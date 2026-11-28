@@ -21,6 +21,15 @@ La [première release](https://github.com/djibian/webeeblocks/releases/tag/v0.1.
 
 Le Grand Prix A1–A8 est la référence de livraison : les anciennes activités, les essais U, les autres paquets Windows et les PASS W1/W2/#481/#619/#632 ne valent que pour leur sujet. Ne pas recréer de prérequis de démarrage séquentiel A1/A8 → A2–A7. L'interface native Webots + Robot Window et Blockly/Zelos sont retenus. #476 est clos dans le périmètre hors ligne scolaire redéfini ; #800 est un FAIL historique du paquet privé M2, non une dépendance de la release actuelle.
 
+## Acquis historiques à conserver
+
+Sur le poste Windows 11 / Chrome / Webots R2025a de référence (#81, Dell OptiPlex 3050) :
+
+- **W1 — coherence: PASS** : démarrage hors Internet, PRÊT, exécution normale et pas à pas, correction de programme, sauvegarde et réouverture.
+- **W2 — 30-minute stability: PASS** : répétition de ces opérations pendant 30 minutes, sans dégradation observée de la réactivité ou de la connexion.
+
+Les trois constats W2 ont été corrigés depuis (findings subsequently closed) : missing-`atterrir` — préflight intelligible (#129) ; voluntary interruption — arrêt volontaire neutre USER_STOPPED (#150) ; purely visual Blockly moves — déplacement visuel sans faux avertissement de modification (#144). Ne pas refaire ces travaux sans preuve contradictoire. Ces acquis concernent leur version et leur environnement, pas une acceptation de v0.1.0.
+
 ## Ensuite : matériel réel indépendant
 
 **#157 — première exécution limitée et sûre d'un même .wbb en simulation et sur le Crazyflie.** Le vocabulaire simulé et le sous-ensemble logiciel à hôte de confiance sont établis pour les besoins actuellement justifiés. Pas de nouvelle couverture spéculative. Exiger une preuve représentative du témoin simple sur sol uniforme, avec capacité/decks, fraîcheur, autorité enseignant, session/effets/watchdog, refus et récupération, firmware/configuration vérifiables, marges et énergie mesurées. Les preuves déterministes ne qualifient pas le matériel.
