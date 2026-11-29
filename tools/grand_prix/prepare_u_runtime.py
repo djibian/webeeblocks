@@ -19,25 +19,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
           printf("GP_U_LAND_GROUND_READY t=%.9f window=%.9f\\n",
                  now, now - gp_ground_since);
           fflush(stdout);'''),
-      ('''static double wrap_angle(double angle) {
-  while (angle > PI)
-    angle -= 2.0 * PI;
-  while (angle <= -PI)
-    angle += 2.0 * PI;
-  return angle;
-}''', '''/* Every composed angle path must terminate, including malformed input.
-   Do not normalize an invalid IMU observation into a plausible attitude. */
-static int gp_valid_attitude(const double *rpy) {
-  return rpy && isfinite(rpy[0]) && isfinite(rpy[1]) && isfinite(rpy[2]) &&
-    fabs(rpy[0]) <= PI && fabs(rpy[1]) <= PI / 2.0 && fabs(rpy[2]) <= PI;
-}
-static double wrap_angle(double angle) {
-  if (!isfinite(angle)) return NAN;
-  angle = fmod(angle, 2.0 * PI);
-  if (angle > PI) angle -= 2.0 * PI;
-  if (angle <= -PI) angle += 2.0 * PI;
-  return angle;
-}'''),
       ('  double land_start_z = origin_z;',
        '''  /* Native LAND contact diagnostics: observational, never decision authority. */
   double gp_land_diag_at = -1.0;

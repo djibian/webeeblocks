@@ -110,11 +110,26 @@ static double motor_power(double value) {
   return value;
 }
 
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+/* Every composed angle path must terminate, including malformed input.
+   Do not normalize an invalid IMU observation into a plausible attitude. */
+static int gp_valid_attitude(const double *rpy) {
+  return rpy && isfinite(rpy[0]) && isfinite(rpy[1]) && isfinite(rpy[2]) &&
+    fabs(rpy[0]) <= PI && fabs(rpy[1]) <= PI / 2.0 && fabs(rpy[2]) <= PI;
+}
+#endif
 static double wrap_angle(double angle) {
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  if (!isfinite(angle)) return NAN;
+  angle = fmod(angle, 2.0 * PI);
+  if (angle > PI) angle -= 2.0 * PI;
+  if (angle <= -PI) angle += 2.0 * PI;
+#else
   while (angle > PI)
     angle -= 2.0 * PI;
   while (angle <= -PI)
     angle += 2.0 * PI;
+#endif
   return angle;
 }
 
