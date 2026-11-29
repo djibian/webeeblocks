@@ -19,6 +19,9 @@ from run_webots_pause_wwi_probe import (
 )
 
 from pause_wwi_evidence import verify_native_pause_evidence
+from run_grand_prix_route_pause_product_native import (
+    native_reset_log_pending, verify_native_stop_postconditions,
+)
 
 
 SCHEMA = "webeeblocks-webots-pause-controller-sidecar-v1"
@@ -141,7 +144,47 @@ def check_orphaned_launcher_cleanup(detached=False):
         raise AssertionError('private profile was not removed')
 
 
+def check_reset_log_publication():
+    # Model the two independent streams: the browser has an exact RESET ACK
+    # before stdout becomes visible. Neither prefix may satisfy the oracle.
+    reply = 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 8 OK'
+    trace_line = 'WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.0 y=0.0 z=0.015'
+    items = [
+        {'stage': 'RESET_NATIVE_REQUEST_SENT',
+         'value': {'id': 8, 'pendingBeforeSend': True}},
+        {'stage': 'RESET_NATIVE_RESPONSE_RECEIVED',
+         'value': {'id': 8, 'pendingAtArrival': True, 'raw': reply}},
+        {'stage': 'RESET_CONFIRMED', 'value': {'state': 'PRÊT'}},
+        {'stage': 'PASS', 'value': None},
+    ]
+    trace_line += '\n'
+    reply += '\n'
+    assert native_reset_log_pending('', items)
+    assert native_reset_log_pending(trace_line, items)
+    assert not native_reset_log_pending(trace_line + reply, items)
+    assert verify_native_stop_postconditions(trace_line + reply, items) is None
+    for invalid in ('', trace_line, reply, reply + trace_line,
+                    trace_line * 2 + reply, trace_line + reply * 2):
+        try:
+            verify_native_stop_postconditions(invalid, items)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('incomplete or invalid native RESET log accepted')
+    for invalid in (reply, reply + trace_line, trace_line * 2):
+        assert not native_reset_log_pending(invalid, items)
+    forged = copy.deepcopy(items)
+    forged[1]['value']['id'] = 9
+    try:
+        native_reset_log_pending('', forged)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('unbound native RESET ACK accepted for log collection')
+
+
 def main():
+    check_reset_log_publication()
     with tempfile.TemporaryDirectory(prefix="wb-pause-verifier-") as tmp:
         path = Path(tmp) / "controller-sidecar.jsonl"
         check_case("valid native fsync proof, stdout PASS absent", path,

@@ -403,6 +403,34 @@ function testNativeCompletedIdStopContract() {
   assert.match(runner, /--case idle-stop/, 'native Webots STOP/ACK regression must remain wired to progression');
 }
 
+function projectNativeResetLoop(loop, grandPrix) {
+  // Resolve the actual flat C guards before checking the reachable RESET body.
+  // Unknown/nested directives cannot silently turn dead code into evidence.
+  const lines = [];
+  let branch = null;
+  let seenElse = false;
+  for (const line of loop.split('\n')) {
+    const directive = line.trim();
+    if (directive === '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION') {
+      assert(branch === null, 'nested RESET composition guard');
+      branch = grandPrix;
+      seenElse = false;
+    } else if (directive === '#else') {
+      assert(branch !== null && !seenElse, 'unmatched RESET #else');
+      branch = !branch;
+      seenElse = true;
+    } else if (directive === '#endif') {
+      assert(branch !== null, 'unmatched RESET #endif');
+      branch = null;
+    } else {
+      assert(!directive.startsWith('#'), 'unresolved RESET directive: ' + directive);
+      if (branch === null || branch) lines.push(line);
+    }
+  }
+  assert(branch === null, 'unterminated RESET composition guard');
+  return lines.join('\n');
+}
+
 function testNativeResetTimeoutSourceContract() {
   const source = fs.readFileSync(path.join(__dirname, '../../controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'), 'utf8');
   assert.match(source, /#define RESET_TIMEOUT [0-9.]+/);
@@ -414,16 +442,25 @@ function testNativeResetTimeoutSourceContract() {
   const resetRequest = source.match(/if \(request.kind == REQUEST_RESET\) \{([\s\S]*?)if \(failsafe_latched\) \{/);
   const resetLoop = source.match(/if \(command == CMD_RESET\) \{([\s\S]*?)if \(command == CMD_TAKEOFF\) \{/);
   assert(resetRequest && resetLoop, 'native RESET branches missing');
+  const legacyLoop = projectNativeResetLoop(resetLoop[1], false);
+  const gpLoop = projectNativeResetLoop(resetLoop[1], true);
   for (const name of ['reset_pose_bad_samples', 'reset_motion_bad_samples', 'reset_both_ready_samples']) {
     assert(source.includes('unsigned long ' + name + ' = 0;'));
     assert(resetRequest[1].includes(name + ' = 0;'), 'RESET must clear ' + name);
   }
   assert(resetRequest[1].includes('reset_max_stable = 0.0;'));
-  assert.match(resetLoop[1], /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
-  assert.match(resetLoop[1], /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
-  assert.match(resetLoop[1], /if \(pose_ready && motion_ready\) \{\s*\+\+reset_both_ready_samples;/);
-  assert.match(resetLoop[1], /if \(now - stable_since > reset_max_stable\)/);
-  assert.match(resetLoop[1], /if \(now - stable_since >= RESET_WINDOW\)/);
+  assert.match(legacyLoop, /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
+  assert.match(legacyLoop, /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
+  assert.match(legacyLoop, /if \(pose_ready && motion_ready\) \{\s*\+\+reset_both_ready_samples;/);
+  assert.match(legacyLoop, /if \(now - stable_since > reset_max_stable\)/);
+  assert.match(legacyLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
+  assert.match(gpLoop, /const int pose_ready = gp_ground_sample && fabs\(x - origin_x\) < POSITION_TOL/);
+  assert.match(gpLoop, /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
+  assert.match(gpLoop, /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
+  assert.match(gpLoop, /if \(pose_ready && motion_ready && gp_ground_sample && now > action_start\) \{\s*\+\+reset_both_ready_samples;/);
+  assert.match(gpLoop, /if \(now - stable_since > reset_max_stable\)/);
+  assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*gp_u_reset_complete\(\);/);
+  assert.doesNotMatch(gpLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
   assert.match(source, /pose_bad=%lu motion_bad=%lu/);
   assert.match(source, /both_ready=%lu max_stable=%\.6f/);
 }
