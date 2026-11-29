@@ -139,18 +139,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
         }
         gp_ground_since = -1.0;
         command = CMD_TAKEOFF;'''),
-      ('      if (request.kind == REQUEST_STOP) {', '''      /* The deadline already ran for this tick. Refuse malformed samples
-         before any command can consume them; RESET still times out natively. */
-      if (!gp_control_sample) {
-        response_error(request.id, "UNSAFE_OR_TIMEOUT");
-        continue;
-      }
-      if (request.kind == REQUEST_STOP) {'''),
-      ('''    if (command != CMD_IDLE && command != CMD_RESET &&
-        (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)) {''',
-       '''    if (command != CMD_RESET &&
-        ((!gp_control_sample && (airborne || command != CMD_IDLE)) ||
-         (command != CMD_IDLE && (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)))) {'''),
     ]
     result='#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+source
     for old,new in edits:
