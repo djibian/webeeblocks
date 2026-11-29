@@ -216,11 +216,7 @@ def events(journal):
     return result
 
 
-def verify_native_stop_postconditions(native, items):
-    # PAUSE/STOP/RESET proof is NOT a successful Grand Prix mission.
-    # The actual 0.4 m flight at its origin crosses the 15 s native takeoff
-    # exemption under the 0.60 m minimum, legitimately closing the oracle.
-    lines = native.splitlines()
+def exact_reset_reply(items):
     sent = [e['value'] for e in items if e['stage'] == 'RESET_NATIVE_REQUEST_SENT']
     received = [e['value'] for e in items if e['stage'] == 'RESET_NATIVE_RESPONSE_RECEIVED']
     confirmed = [e['value'] for e in items if e['stage'] == 'RESET_CONFIRMED']
@@ -234,9 +230,31 @@ def verify_native_stop_postconditions(native, items):
             received[0].get('raw') !=
                 f"WEBEEBLOCKS_RUNTIME_V2 RESPONSE {sent[0]['id']} OK"):
         raise RuntimeError('native RESET request and exact in-flight ACK not attested')
+    return received[0]['raw']
+
+
+def native_reset_log_pending(native, items):
+    """Only wait for append-only stdout publication, never for a new RESET."""
+    reply = exact_reset_reply(items)
+    lines = native.splitlines()
+    traces = [i for i, line in enumerate(lines)
+              if line.startswith('WEBEEBLOCKS_RUNTIME_V2 TRACE RESET ')]
+    replies = [i for i, line in enumerate(lines) if line == reply]
+    # A present ACK without its preceding trace cannot be repaired by append.
+    # Duplicates and wrong order remain errors in the existing final verifier.
+    return ('Segmentation fault' not in native and
+            len(traces) <= 1 and not replies)
+
+
+def verify_native_stop_postconditions(native, items):
+    # PAUSE/STOP/RESET proof is NOT a successful Grand Prix mission.
+    # The actual 0.4 m flight at its origin crosses the 15 s native takeoff
+    # exemption under the 0.60 m minimum, legitimately closing the oracle.
+    lines = native.splitlines()
+    reply = exact_reset_reply(items)
     reset_trace = [i for i, line in enumerate(lines)
                    if line.startswith('WEBEEBLOCKS_RUNTIME_V2 TRACE RESET ')]
-    reset_reply = [i for i, line in enumerate(lines) if line == received[0]['raw']]
+    reset_reply = [i for i, line in enumerate(lines) if line == reply]
     if len(reset_trace) != 1 or len(reset_reply) != 1 or reset_trace[0] >= reset_reply[0]:
         raise RuntimeError('real native RESET postcondition missing')
     closes = [(i, re.fullmatch(
@@ -548,7 +566,7 @@ def main():
         raise RuntimeError('real Chrome / Xvfb Robot Window unavailable')
     OUT.mkdir(parents=True, exist_ok=True)
     for name in ('result.json','browser-launch.log','browser-stdout.log',
-                 'webots.log','qt-preflight.log','robot-window-http-preflight.json',
+                 'webots.log','first-pass-webots.log','qt-preflight.log','robot-window-http-preflight.json',
                  'browser-main.pid','browser-terminated.json'):
         (OUT/name).unlink(missing_ok=True)
     compiled = compile_native(home)
@@ -639,6 +657,7 @@ def main():
                         start_new_session=True)
                 ui_deadline = time.monotonic() + 95
                 deadline = time.monotonic() + 550
+                first_pass_snapshot = False
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError('real product Webots process ended early')
@@ -678,7 +697,16 @@ def main():
                                 raise RuntimeError('true native window-loss touchdown not confirmed')
                             break
                     elif any(item['stage']=='PASS' for item in current):
-                        break
+                        # The WWI/browser trace and Webots stdout are independent
+                        # streams. PASS is not proof the stdout tail is visible.
+                        native = log.read_text(errors='replace')
+                        if not native_reset_log_pending(native, current):
+                            break
+                        if not first_pass_snapshot:
+                            (OUT/'first-pass-webots.log').write_text(native)
+                            first_pass_snapshot = True
+                        # Continue under the original 550s deadline, with the
+                        # original liveness/FAIL checks; do not send RESET again.
                     if (not any(item['stage']=='REAL_UI_READY' for item in current)
                         and time.monotonic() > ui_deadline):
                         raise RuntimeError('real Webots Robot Window failed to reach Blockly READY; '
@@ -687,6 +715,8 @@ def main():
                         raise RuntimeError('real Chrome exited before Blockly end-to-end PASS')
                     time.sleep(.25)
                 else:
+                    if first_pass_snapshot:
+                        raise RuntimeError('native RESET log publication missing within original 550s deadline')
                     raise RuntimeError('real product RobotWindow end-to-end hard timeout 550s')
             if not (OUT/'browser-launch.log').exists() or \
                'google-chrome' not in (OUT/'browser-launch.log').read_text():

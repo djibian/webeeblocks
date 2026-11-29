@@ -151,14 +151,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
        '''    if (command != CMD_RESET &&
         ((!gp_control_sample && (airborne || command != CMD_IDLE)) ||
          (command != CMD_IDLE && (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)))) {'''),
-      ('      if (pose_ready && motion_ready) {',
-       '      if (pose_ready && motion_ready && gp_ground_sample && now > action_start) {'),
-      ('      const int pose_ready = fabs(x - origin_x)',
-       '      const int pose_ready = gp_ground_sample && fabs(x - origin_x)'),
-      ('        if (now - stable_since >= RESET_WINDOW) {',
-       '''        /* The administrative RESET window cannot finalize recovery.
-           Every observation since teleport/loss must confirm the full pose. */
-        if (now - stable_since >= STOP_WINDOW) {'''),
     ]
     result='#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+source
     for old,new in edits:

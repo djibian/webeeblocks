@@ -870,7 +870,11 @@ int main(void) {
 
     if (command == CMD_RESET) {
       stop_motors(m1, m2, m3, m4);
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+      const int pose_ready = gp_ground_sample && fabs(x - origin_x) < POSITION_TOL && fabs(y - origin_y) < POSITION_TOL &&
+#else
       const int pose_ready = fabs(x - origin_x) < POSITION_TOL && fabs(y - origin_y) < POSITION_TOL &&
+#endif
                              fabs(z - origin_z) < ALT_TOL && fabs(rpy[0] - origin_roll) < YAW_TOL &&
                              fabs(rpy[1] - origin_pitch) < YAW_TOL && fabs(wrap_angle(yaw - origin_yaw)) < YAW_TOL;
       const int motion_ready = hypot(actual.vx, actual.vy) < SPEED_TOL && fabs(vz) < VZ_TOL &&
@@ -879,13 +883,23 @@ int main(void) {
         ++reset_pose_bad_samples;
       if (!motion_ready)
         ++reset_motion_bad_samples;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+      if (pose_ready && motion_ready && gp_ground_sample && now > action_start) {
+#else
       if (pose_ready && motion_ready) {
+#endif
         ++reset_both_ready_samples;
         if (stable_since < 0.0)
           stable_since = now;
         if (now - stable_since > reset_max_stable)
           reset_max_stable = now - stable_since;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+        /* The administrative RESET window cannot finalize recovery.
+           Every observation since teleport/loss must confirm the full pose. */
+        if (now - stable_since >= STOP_WINDOW) {
+#else
         if (now - stable_since >= RESET_WINDOW) {
+#endif
           trace_reset(x, y, z, origin_x, origin_y, origin_z);
           response_ok(active_id);
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
