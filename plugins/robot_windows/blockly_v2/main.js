@@ -646,8 +646,13 @@ async function runProgram() {
       if (runtimeStopCompletion) await runtimeStopCompletion;
       return;
     }
-    if (WebeeBlocksRuntimeOutcome.requiresSafeStop(error) && takeoffRequested) {
-      // Student arithmetic or an execution limit may fail in flight. Never retry or RESET before STOP ACK.
+    // A refused vertical command has no effect, but the preceding TAKEOFF may
+    // still be airborne. Only the simulation recovery contract authorizes STOP.
+    var verticalRefused = error && error.code === 'VERTICAL_LIMIT' && runtimeBackend &&
+      runtimeBackend.capabilities && runtimeBackend.capabilities.simulationStop === true &&
+      runtimeBackend.capabilities.simulationReset === true;
+    if ((WebeeBlocksRuntimeOutcome.requiresSafeStop(error) || verticalRefused) && takeoffRequested) {
+      // Never retry or RESET before STOP ACK after a recoverable in-flight error.
       try {
         if (!runtimeBackend || !runtimeBackend.capabilities ||
             runtimeBackend.capabilities.simulationStop !== true ||

@@ -31,7 +31,8 @@ async function proveStudentStop(backend, waitForForcedLanding) {
     {manual:false, kind:'arithmetic', code:'PROGRAM_INVALID'},
     {manual:true, kind:'arithmetic', code:'USER_STOPPED'},
     {manual:false, kind:'loop', code:'LOOP_ITERATION_LIMIT'},
-    {manual:false, kind:'budget', code:'EXECUTION_BUDGET_LIMIT'}
+    {manual:false, kind:'budget', code:'EXECUTION_BUDGET_LIMIT'},
+    {manual:false, kind:'vertical', code:'VERTICAL_LIMIT'}
   ];
   for (const [index, {manual, kind, code}] of scenarios.entries()) {
     const ws = new Blockly.Workspace();
@@ -49,9 +50,9 @@ async function proveStudentStop(backend, waitForForcedLanding) {
       CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
       WebeeBlocksRuntimeOutcome:Outcome,WebeeBlocksActivityContract:Contract,
       WebeeBlocksSemanticAst:Semantic,WebeeBlocksInterpreter:Interpreter};
-    const original = Object.fromEntries(['stopSimulation','resetSimulation','readRange','move','takeoff','land'].map(k=>[k,backend[k]]));
+    const original = Object.fromEntries(['stopSimulation','resetSimulation','readRange','move','takeoff','land','vertical'].map(k=>[k,backend[k]]));
     const started = deferred(), release = deferred();
-    let stops=0,resets=0,moves=0,moveAcks=0,takeoffs=0,lands=0,rangeValue,manualStop,nativeAck;
+    let stops=0,resets=0,moves=0,moveAcks=0,takeoffs=0,lands=0,verticals=0,verticalRefusal,rangeValue,manualStop,nativeAck;
     const ranges=[];
     try {
       const block=(type,fields={})=>{
@@ -60,7 +61,7 @@ async function proveStudentStop(backend, waitForForcedLanding) {
         return b;
       };
       const connect=(b,name,child)=>b.getInput(name).connection.connect(child.outputConnection);
-      const t=block('webeeblocks_v2_takeoff'),m=block('webeeblocks_v2_move',{DIRECTION:'forward'}),l=block('webeeblocks_v2_land');
+      const t=block('webeeblocks_v2_takeoff'),m=kind==='vertical'?null:block('webeeblocks_v2_move',{DIRECTION:'forward'}),l=block('webeeblocks_v2_land');
       connect(t,'HEIGHT',block('math_number',{NUM:.9}));
       const next=(a,b)=>a.nextConnection.connect(b.previousConnection);
       if(kind==='arithmetic'){
@@ -69,6 +70,10 @@ async function proveStudentStop(backend, waitForForcedLanding) {
         connect(subtraction,'B',block('webeeblocks_v2_range',{DIRECTION:'front'}));
         connect(m,'DISTANCE',subtraction);
         next(t,m);next(m,l);
+      } else if(kind==='vertical'){
+        const v=block('webeeblocks_v2_vertical',{DIRECTION:'up'});
+        connect(v,'DISTANCE',block('math_number',{NUM:.30}));
+        next(t,v);next(v,l);
       } else {
         connect(m,'DISTANCE',block('math_number',{NUM:.20}));
         if(kind==='loop'){
@@ -108,6 +113,9 @@ async function proveStudentStop(backend, waitForForcedLanding) {
         assert.equal(ast.program[1].distance_m.op,'MINUS');
         assert.equal(ast.program[1].distance_m.right.kind,'range');
         left=ast.program[1].distance_m.left.value;
+      } else if(kind==='vertical'){
+        assert.deepEqual(ast.program.map(node=>node.kind),['takeoff','vertical','land']);
+        assert.deepEqual(ast.program[1],{kind:'vertical',direction:'up',distance_m:.30});
       } else if(kind==='loop'){
         assert.equal(ast.program[1].kind,'while');
         assert.equal(ast.program[1].max_iterations,1);
@@ -131,6 +139,11 @@ async function proveStudentStop(backend, waitForForcedLanding) {
       context.updateRuntimeActions();
       backend.takeoff=async function(...args){takeoffs++;return original.takeoff.apply(this,args);};
       backend.move=async function(...args){moves++;const result=await original.move.apply(this,args);moveAcks++;return result;};
+      backend.vertical=async function(...args){
+        verticals++;
+        try { return await original.vertical.apply(this,args); }
+        catch(error){verticalRefusal=error.code;throw error;}
+      };
       backend.land=async function(...args){lands++;return original.land.apply(this,args);};
       backend.resetSimulation=async function(...args){resets++;return original.resetSimulation.apply(this,args);};
       backend.stopSimulation=async function(...args){
@@ -155,9 +168,11 @@ async function proveStudentStop(backend, waitForForcedLanding) {
       const run=context.runProgram();
       await Promise.race([started.promise,run.then(()=>{throw Error('run ended before native STOP');})]);
       await until(()=>context.runtimeOutcomePending===true);
-      const expectedMoves=kind==='arithmetic'?0:1;
+      const expectedMoves=kind==='arithmetic'||kind==='vertical'?0:1;
       assert.equal(takeoffs,1);assert.equal(stops,1);assert.equal(moves,expectedMoves);assert.equal(moveAcks,expectedMoves);assert.equal(lands,0);
       assert.equal(ranges.length,kind==='arithmetic'?1:kind==='loop'?2:0);
+      assert.equal(verticals,kind==='vertical'?1:0);
+      if(kind==='vertical')assert.equal(verticalRefusal,'VERTICAL_LIMIT');
       assert.equal(element('submit').disabled,true);assert.equal(element('resetSimulation').disabled,true);
       await context.resetSimulation();await context.runProgram();
       assert.equal(resets,0);assert.equal(takeoffs,1);assert.equal(stops,1);
@@ -168,7 +183,7 @@ async function proveStudentStop(backend, waitForForcedLanding) {
       if(manual)assert.equal(await manualStop,true);
       assert.equal(stops,1);assert.equal(moves,expectedMoves);assert.equal(moveAcks,expectedMoves);assert.equal(lands,0);
       assert.equal(context.runtimeTerminal,true);assert.equal(context.runtimeSafetyUnknown,false);
-      assert.equal(element('runtimeState').textContent,code==='PROGRAM_INVALID'?'À CORRIGER':'ARRÊTÉ');
+      assert.equal(element('runtimeState').textContent,code==='PROGRAM_INVALID'?'À CORRIGER':kind==='vertical'?'ERREUR':'ARRÊTÉ');
       if(kind==='loop')assert.match(element('runtimeDetail').textContent,/limite de 1 itérations.*Réinitialisez/);
       if(kind==='budget')assert.match(element('runtimeDetail').textContent,/limite d’étapes.*Réinitialisez/);
       assert.equal(element('resetSimulation').disabled,false);
@@ -183,7 +198,11 @@ async function proveStudentStop(backend, waitForForcedLanding) {
       if(kind==='arithmetic')
         console.log('A7_STUDENT_STOP_PASS '+JSON.stringify({manual,rangeValue,takeoffs,stops,moves,resets,
           code:diagnostics[0].machineCode,blockly:Blockly.VERSION,forcedLandings:3+index}));
-      else
+      else if(kind==='vertical'){
+        assert.equal(verticals,1);assert.equal(verticalRefusal,'VERTICAL_LIMIT');
+        console.log('A7_VERTICAL_LIMIT_STOP_PASS '+JSON.stringify({kind,takeoffs,verticals,verticalRefusal,stops,moves,moveAcks,lands,resets,
+          code:diagnostics[0].machineCode,blockly:Blockly.VERSION,forcedLandings:3+index,workspacePreserved:true}));
+      } else
         console.log('A7_EXECUTION_LIMIT_STOP_PASS '+JSON.stringify({kind,ranges,takeoffs,stops,moves,moveAcks,lands,resets,
           code:diagnostics[0].machineCode,blockly:Blockly.VERSION,forcedLandings:3+index,maxSteps:profile.runtime.maxSteps}));
     } finally {

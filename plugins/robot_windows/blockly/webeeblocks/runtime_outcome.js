@@ -20,7 +20,7 @@
   function requiresSafeStop(error) {
     return isRetryable(error) || !!(error &&
       (error.code === 'EXECUTION_BUDGET_LIMIT' || error.code === 'LOOP_ITERATION_LIMIT' ||
-       error.code === 'FLIGHT_REQUEST_TIMEOUT'));
+       error.code === 'FLIGHT_REQUEST_TIMEOUT' || error.code === 'FLIGHT_REQUEST_UNCONFIRMED'));
   }
 
   // These are technical observations/refusals, not a diagnosis of the
