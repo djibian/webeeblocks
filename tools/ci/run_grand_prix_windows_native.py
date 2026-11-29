@@ -145,7 +145,7 @@ def _windows_process_snapshot(root_pid, watched=()):
     """Observe process parent PID and creation identity via native Windows CIM.
 
     A Toolhelp/CIM snapshot can race child creation and is NOT proof of total
-    extinction. Preserve both snapshots; never use them to excuse taskkill.
+    extinction. Preserve both snapshots; never use them to excuse an API failure.
     """
     if sys.platform != 'win32':
         return {'available': False, 'error': 'Windows-only observation'}
@@ -274,6 +274,35 @@ def _write_cleanup_diagnostic(path, evidence):
                     encoding='utf-8')
 
 
+def _retire_windows_job(process, evidence):
+    """Retire the exact owned Job, never a reconstructed PID tree."""
+    # Recheck after the pre-stop census: do not relabel a spontaneous exit
+    # as intentional termination. There is no retry if the native call fails.
+    status = process.poll()
+    evidence['root_exit_before_job_termination'] = status
+    if status is not None:
+        raise RuntimeError(f'Owned Windows PID {process.pid} exited before Job termination: process={status!r}')
+    deadline = time.monotonic() + 20
+    evidence['job_termination'] = 'attempted'
+    process.terminate_job()
+    evidence['job_termination'] = 'succeeded'
+    status = process.wait(timeout=max(0, deadline - time.monotonic()))
+    evidence['wait_returncode'] = status
+    if status != 1:
+        raise RuntimeError(f'Owned Windows PID {process.pid} unexpected exit after Job termination: process={status!r}')
+    while True:
+        active = process.active_job_processes()
+        if type(active) is not int or active < 0:
+            raise ValueError('Invalid Webots job process count')
+        evidence['job_termination_last_active_processes'] = active
+        if active == 0:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f'Owned Windows PID {process.pid} job cleanup unproven: active processes={active}')
+        time.sleep(min(.05, remaining))
+
+
 def stop(process, diagnostic_path=None, launch_snapshot=None):
     if process is None:
         return
@@ -289,8 +318,8 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
     # diagnostic_path and MUST attest its descendants, even after exit=0.
     if already_exited and diagnostic_path is None:
         return
-    # Diagnostic only. Unchanged decision: taskkill failure with nonzero exit
-    # must still FAIL, regardless of textual SUCCESS or a vanishing PID.
+    # A native Job termination error remains a failure even if later CIM
+    # and accounting observations happen to be clear. Node retains taskkill.
     evidence = {'schema': 'webeeblocks-windows-owned-cleanup-v1',
                 'root_pid': process.pid,
                 'snapshot_limitations': 'Not an exhaustive process-lifetime monitor'}
@@ -306,7 +335,9 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
             evidence['root_exit_at_stop'] = 0
     failures = []
     try:
-        if not already_exited:
+        if not already_exited and diagnostic_path is not None:
+            _retire_windows_job(process, evidence)
+        elif not already_exited:
             try:
                 result = subprocess.run(
                     ['taskkill', '/PID', str(process.pid), '/T', '/F'], check=True,
@@ -344,11 +375,6 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
                 if status_error is not None:
                     error.add_note(f'Observing Webots exit after taskkill failed: {_error_detail(status_error)}')
                 raise error from failure
-            if diagnostic_path is not None and 'taskkill_output' not in evidence:
-                evidence['taskkill_output'] = (
-                    output.decode('utf-8', errors='replace') if isinstance(output, bytes)
-                    else str(output))[:16384]
-                evidence['taskkill_output_truncated'] = len(output) > 16384
             evidence['wait_returncode'] = process.wait(timeout=20)
     except BaseException as error:
         failures.append(error)
@@ -392,8 +418,8 @@ def _attest_windows_cleanup(process, evidence, *, no_prior_error):
     # Positive evidence of a surviving child is a veto. Missing
     # before/after CIM evidence or a missing creation identity is
     # independently inconclusive: do not report a safe retirement.
-    # Neither two snapshots nor taskkill's SUCCESS text prove full
-    # process-lifetime monitoring; keep that limitation explicit.
+    # Neither two snapshots nor a successful termination API alone prove
+    # full process-lifetime monitoring; keep that limitation explicit.
     survivors = evidence.get('still_present_same_pid_and_creation', [])
     untracked = evidence.get('untracked_owned_after_cleanup', [])
     gaps = []
@@ -531,6 +557,7 @@ if sys.platform == 'win32':
 
     _create_job = _win32('CreateJobObjectW', w.HANDLE, c.c_void_p, w.LPCWSTR)
     _set_job = _win32('SetInformationJobObject', w.BOOL, w.HANDLE, c.c_int, c.c_void_p, w.DWORD)
+    _terminate_job = _win32('TerminateJobObject', w.BOOL, w.HANDLE, w.UINT)
     _query_job = _win32('QueryInformationJobObject', w.BOOL, w.HANDLE, c.c_int,
                         c.c_void_p, w.DWORD, c.POINTER(w.DWORD))
     _init_attributes = _win32('InitializeProcThreadAttributeList', w.BOOL,
@@ -643,6 +670,11 @@ if sys.platform == 'win32':
                 raise subprocess.TimeoutExpired(self.args, timeout)
             self.returncode = _winapi.GetExitCodeProcess(self._process)
             return self.returncode
+
+        def terminate_job(self):
+            if self._job_close_state != 'owned' or self._job is None:
+                raise RuntimeError('Webots Job handle ownership unproven')
+            _check(_terminate_job(self._job, 1), 'TerminateJobObject(Webots)')
 
         def active_job_processes(self):
             accounting = _Accounting()
@@ -865,7 +897,7 @@ def trial(package, home, output, seed):
             stop(node)
         finally:
             # captured_engine already retired Webots once. Do not reinterpret
-            # an intentional taskkill exit as a spontaneous crash on retry.
+            # an intentional Job termination as a spontaneous crash on retry.
             (directory / 'launch.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     result = validate(directory, seed)
     (directory / 'result.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

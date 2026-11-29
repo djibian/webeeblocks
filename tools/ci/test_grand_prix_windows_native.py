@@ -270,36 +270,39 @@ class EvidenceTests(unittest.TestCase):
                     if child.poll() is None:
                         child.kill()
 
-    def test_taskkill_128_remains_primary_when_capture_pipe_stays_open(self):
+    def test_job_api_failure_remains_primary_when_capture_pipe_stays_open(self):
         root = dict(pid=2232, parent=50, created='t0', name='webots-bin.exe')
         before = dict(available=True, root_present=True, owned=[root])
         after = dict(available=True, root_present=False, owned=[], watched=[])
         process = mock.Mock(pid=2232)
-        process.poll.side_effect = [None, None, None, 0]
+        process.poll.return_value = None
         process.active_job_processes.return_value = 1
-        failed = subprocess.CalledProcessError(128, ['taskkill'], output=b'SUCCESS: terminated root')
+        failed = OSError('TerminateJobObject failed')
+        process.terminate_job.side_effect = failed
         thread = mock.Mock()
         thread.is_alive.return_value = True
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            with mock.patch.object(sys, 'platform', 'win32'), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native.WindowsJobProcess',
-                    return_value=process, create=True), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                    side_effect=[before, before, after]), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native.threading.Thread', return_value=thread), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native.subprocess.run', side_effect=failed):
-                with self.assertRaisesRegex(RuntimeError, 'taskkill=128, process=0') as raised:
+            with mock.patch.object(sys, 'platform', 'win32'), mock.patch.object(
+                    harness, 'WindowsJobProcess', return_value=process, create=True), mock.patch.object(
+                    harness, '_windows_process_snapshot', side_effect=[before, before, after]), mock.patch.object(
+                    harness.threading, 'Thread', return_value=thread), mock.patch.object(
+                    harness.subprocess, 'run') as run:
+                with self.assertRaises(OSError) as raised:
                     with captured_engine(['webots-bin.exe'], directory, {},
                                          directory / 'stdout', directory / 'stderr'):
                         pass
-            self.assertIs(raised.exception.__cause__, failed)
+                run.assert_not_called()
+            self.assertIs(raised.exception, failed)
             self.assertIn('pipes did not close', raised.exception.__notes__[0])
             evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
-            self.assertEqual(evidence['taskkill_returncode'], 128)
-            self.assertIn('taskkill=128', evidence['exception'])
+            self.assertEqual(evidence['job_termination'], 'attempted')
+            self.assertEqual(evidence['job_active_processes'], 1)
+            self.assertIn('TerminateJobObject failed', evidence['exception'])
             self.assertIn('pipes did not close', evidence['secondary_errors'][0])
+            process.terminate_job.assert_called_once_with()
             process.close_job.assert_called_once_with()
+            process.close_process.assert_called_once_with()
 
     def test_capture_preserves_primary_when_cleanup_operations_fail(self):
         for stop_fails in (False, True):
@@ -418,9 +421,9 @@ class EvidenceTests(unittest.TestCase):
                 guard.restore()
             signal.signal(signal.SIGINT, previous)
 
-    def test_taskkill_128_remains_primary_with_sigint_deferred_in_close(self):
-        root_error = subprocess.CalledProcessError(128, ['taskkill'])
-        primary = RuntimeError('Owned Windows PID 2232 cleanup unproven: taskkill=128')
+    def test_job_api_failure_remains_primary_with_sigint_deferred_in_close(self):
+        root_error = OSError('TerminateJobObject failed')
+        primary = RuntimeError('Owned Windows PID 2232 cleanup unproven: Job termination failed')
         primary.__cause__ = root_error
         previous = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -459,41 +462,44 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(closed, ['job', 'process'])
                 self.assertTrue(any('KeyboardInterrupt' in n for n in primary.__notes__))
                 record = json.loads((directory / 'webots-process-cleanup.json').read_text())
-                self.assertIn('taskkill=128', record['primary_exception'])
+                self.assertIn('Job termination failed', record['primary_exception'])
                 self.assertTrue(any('KeyboardInterrupt' in n for n in record['secondary_errors']))
         finally:
             if guard is not None and not guard._restored:
                 guard.restore()
             signal.signal(signal.SIGINT, previous)
 
-    def test_taskkill_128_remains_primary_when_post_cim_raises(self):
+    def test_job_api_failure_remains_primary_when_post_cim_raises(self):
         process = mock.Mock(pid=2232)
-        process.poll.side_effect = [None, None, None, 0]
+        process.poll.return_value = None
         before = _filter_windows_tree([
             dict(ProcessId=2232, ParentProcessId=50, CreationDate='t0', Name='webots-bin.exe')
         ], 2232)
-        failed = subprocess.CalledProcessError(128, ['taskkill'], output=b'SUCCESS: terminated root')
+        failed = OSError('TerminateJobObject failed')
+        process.terminate_job.side_effect = failed
         thread = mock.Mock()
         thread.is_alive.return_value = False
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            post_cim_error = KeyboardInterrupt('during post-taskkill CIM')
+            post_cim_error = KeyboardInterrupt('during post-Job CIM')
             with mock.patch.object(sys, 'platform', 'win32'), mock.patch.object(
                     harness, 'WindowsJobProcess', return_value=process, create=True), mock.patch.object(
                     harness, '_windows_process_snapshot', side_effect=[before, before, post_cim_error]), mock.patch.object(
                     harness.threading, 'Thread', return_value=thread), mock.patch.object(
-                    harness.subprocess, 'run', side_effect=failed):
-                with self.assertRaisesRegex(RuntimeError, 'taskkill=128, process=0') as raised:
+                    harness.subprocess, 'run') as run:
+                with self.assertRaises(OSError) as raised:
                     with captured_engine(['webots-bin.exe'], directory, {},
                                          directory / 'stdout', directory / 'stderr'):
                         pass
-            self.assertIs(raised.exception.__cause__, failed)
+                run.assert_not_called()
+            self.assertIs(raised.exception, failed)
+            process.terminate_job.assert_called_once_with()
             process.close_job.assert_called_once_with()
             process.close_process.assert_called_once_with()
             evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
-            self.assertEqual(evidence['taskkill_returncode'], 128)
-            self.assertIn('taskkill=128', evidence['primary_exception'])
-            self.assertEqual(evidence['secondary_errors'], ['KeyboardInterrupt: during post-taskkill CIM'])
+            self.assertEqual(evidence['job_termination'], 'attempted')
+            self.assertIn('TerminateJobObject failed', evidence['primary_exception'])
+            self.assertEqual(evidence['secondary_errors'], ['KeyboardInterrupt: during post-Job CIM'])
             self.assertEqual(raised.exception.__notes__, evidence['secondary_errors'])
             self.assertNotIn('job_active_processes', evidence)
 
@@ -622,143 +628,103 @@ class EvidenceTests(unittest.TestCase):
             _filter_windows_tree([idle, root, dict(ProcessId=True,
                 ParentProcessId=77, Name='spoof.exe')], 77)
 
-    def test_taskkill_128_preserves_failure_and_full_evidence_not_just_tail(self):
-        command = ['taskkill', '/PID', '2232', '/T', '/F']
+    def test_job_api_failure_preserves_survivor_and_api_error_evidence(self):
         process = mock.Mock(pid=2232)
-        process.poll.side_effect = [None, 1]
-        failed = subprocess.CalledProcessError(
-            128, command,
-            output=b'ERROR: hypothetical missing child before successes\r\n'
-                   + b'SUCCESS: terminated child\r\n' * 40)
+        process.poll.return_value = None
+        failed = OSError('TerminateJobObject failed with Win32 error')
+        process.terminate_job.side_effect = failed
+        process.active_job_processes.return_value = 1
         before = dict(available=True, owned=[
-            dict(pid=2232, parent=100, name='webots-bin.exe',
-                 created='t1'),
-            dict(pid=4520, parent=2232, name='child.exe',
-                 created='t2')])
+            dict(pid=2232, parent=100, name='webots-bin.exe', created='t1'),
+            dict(pid=4520, parent=2232, name='child.exe', created='t2')])
         after = dict(available=True, owned=[], watched=[
             dict(pid=4520, parent=2232, name='child.exe', created='t2')])
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp) / 'webots-process-cleanup.json'
-            with mock.patch(
-                'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                side_effect=[before, after]) as snap, mock.patch(
-                'tools.ci.run_grand_prix_windows_native.subprocess.run',
-                side_effect=failed) as invoked:
-                with self.assertRaisesRegex(RuntimeError, 'cleanup unproven'):
+            with mock.patch.object(harness, '_windows_process_snapshot',
+                                   side_effect=[before, after]) as snap, mock.patch.object(
+                    harness.subprocess, 'run') as invoked:
+                with self.assertRaises(OSError) as raised:
                     stop(process, diagnostic_path=evidence)
+                self.assertIs(raised.exception, failed)
                 snap.assert_any_call(2232)
                 snap.assert_any_call(2232, [2232, 4520])
-                invoked.assert_called_once()
-                self.assertTrue(invoked.call_args.kwargs['check'])
+                invoked.assert_not_called()
             record = json.loads(evidence.read_text(encoding='utf-8'))
-            self.assertEqual(record['taskkill_returncode'], 128)
-            self.assertEqual(record['process_after_taskkill'], 1)
-            self.assertIn('ERROR: hypothetical missing child',
-                          record['taskkill_output'])
-            self.assertFalse(record['taskkill_output_truncated'])
-            self.assertEqual(record['still_present_same_pid_and_creation'],
-                             after['watched'])
-            self.assertIn('cleanup unproven', record['exception'])
+            self.assertEqual(record['job_termination'], 'attempted')
+            self.assertEqual(record['still_present_same_pid_and_creation'], after['watched'])
+            self.assertEqual(record['job_active_processes'], 1)
+            self.assertIn('TerminateJobObject failed with Win32 error', record['exception'])
+        process.terminate_job.assert_called_once_with()
         process.wait.assert_not_called()
 
-    def test_observed_surviving_descendant_vetoes_taskkill_success_or_race(self):
-        # taskkill exit=0 or root exit=0 is not retirement proof when the
-        # native CIM witness still observes the exact child incarnation.
+    def test_observed_surviving_descendant_vetoes_job_success_and_pid_reuse_is_distinct(self):
         root = dict(pid=2232, parent=50, created='start', name='webots-bin.exe')
         child = dict(pid=4520, parent=2232, created='child-start',
                      name='QtWebEngineProcess.exe')
         before = dict(available=True, owned=[root, child])
-        after = dict(available=True, owned=[], watched=[child])
-        for taskkill_ok in (True, False):
-            with self.subTest(taskkill_ok=taskkill_ok), tempfile.TemporaryDirectory() as tmp:
+        for watched, survivor in ((child, True), (dict(child, created='new-incarnation'), False)):
+            with self.subTest(survivor=survivor), tempfile.TemporaryDirectory() as tmp:
                 evidence = Path(tmp) / 'cleanup.json'
                 process = mock.Mock(pid=2232)
-                process.poll.side_effect = [None, 0] if not taskkill_ok else [None]
-                process.wait.return_value = 1 if taskkill_ok else 0
-                if taskkill_ok:
-                    action = dict(return_value=subprocess.CompletedProcess(
-                        ['taskkill'], 0, stdout=b'SUCCESS: terminated'))
-                else:
-                    action = dict(side_effect=subprocess.CalledProcessError(
-                        128, ['taskkill'], output=b'SUCCESS: terminated'))
-                with mock.patch(
-                        'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                        side_effect=[before, after]), mock.patch(
-                        'tools.ci.run_grand_prix_windows_native.subprocess.run',
-                        **action):
-                    expected = ('cleanup unproven: 1 same-identity descendants survived'
-                                if taskkill_ok else 'taskkill=128, process=0')
-                    with self.assertRaisesRegex(RuntimeError, expected):
+                process.poll.return_value = None
+                process.wait.return_value = 1
+                process.active_job_processes.return_value = 0
+                after = dict(available=True, owned=[], watched=[watched])
+                with mock.patch.object(harness, '_windows_process_snapshot',
+                                       side_effect=[before, after]), mock.patch.object(
+                        harness.subprocess, 'run') as run:
+                    if survivor:
+                        with self.assertRaisesRegex(RuntimeError, '1 same-identity descendants survived'):
+                            stop(process, diagnostic_path=evidence)
+                    else:
                         stop(process, diagnostic_path=evidence)
+                    run.assert_not_called()
                 record = json.loads(evidence.read_text(encoding='utf-8'))
-                self.assertEqual(record['still_present_same_pid_and_creation'], [child])
-                self.assertIn('observed same-identity' if taskkill_ok else 'taskkill=128',
-                              record['exception'])
+                self.assertEqual(record['job_termination'], 'succeeded')
+                self.assertEqual(record['still_present_same_pid_and_creation'], [child] if survivor else [])
+                self.assertEqual(record['job_active_processes'], 0)
+                if survivor:
+                    self.assertIn('observed same-identity', record['exception'])
 
-        # PID reuse is not evidence the originally owned child survived.
-        replaced = dict(child, created='new-incarnation')
+    def test_job_api_failure_with_clean_cim_and_empty_job_still_refused(self):
+        root = dict(pid=2232, parent=50, created='root-start', name='webots-bin.exe')
         process = mock.Mock(pid=2232)
         process.poll.return_value = None
-        process.wait.return_value = 1
         process.active_job_processes.return_value = 0
-        with tempfile.TemporaryDirectory() as tmp:
-            evidence = Path(tmp) / 'cleanup.json'
-            with mock.patch(
-                    'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                    side_effect=[before, dict(available=True, owned=[],
-                                              watched=[replaced])]), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native.subprocess.run',
-                    return_value=subprocess.CompletedProcess(
-                        ['taskkill'], 0, stdout=b'SUCCESS: terminated')):
-                stop(process, diagnostic_path=evidence)
-            record = json.loads(evidence.read_text(encoding='utf-8'))
-            self.assertEqual(record['still_present_same_pid_and_creation'], [])
-            self.assertEqual(record['job_active_processes'], 0)
-
-    def test_taskkill_128_with_success_text_and_clean_cim_still_refused(self):
-        root = dict(pid=2232, parent=50, created='root-start',
-                    name='webots-bin.exe')
-        process = mock.Mock(pid=2232)
-        process.poll.side_effect = [None, 0]
+        failed = OSError('TerminateJobObject failed')
+        process.terminate_job.side_effect = failed
         with tempfile.TemporaryDirectory() as tmp:
             diagnostic = Path(tmp) / 'cleanup.json'
-            with mock.patch(
-                'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
+            with mock.patch.object(harness, '_windows_process_snapshot',
                 side_effect=[dict(available=True, owned=[root]),
-                             dict(available=True, watched=[], owned=[])]), \
-                mock.patch('tools.ci.run_grand_prix_windows_native.subprocess.run',
-                           side_effect=subprocess.CalledProcessError(
-                               128, ['taskkill'], output=b'SUCCESS: terminated')):
-                with self.assertRaisesRegex(RuntimeError, 'taskkill=128, process=0'):
+                             dict(available=True, watched=[], owned=[])]), mock.patch.object(
+                    harness.subprocess, 'run') as run:
+                with self.assertRaises(OSError) as raised:
                     stop(process, diagnostic_path=diagnostic)
+                self.assertIs(raised.exception, failed)
+                run.assert_not_called()
             record = json.loads(diagnostic.read_text(encoding='utf-8'))
-            self.assertEqual(record['taskkill_returncode'], 128)
+            self.assertEqual(record['job_termination'], 'attempted')
             self.assertEqual(record['cleanup_observation_gaps'], [])
             self.assertEqual(record['still_present_same_pid_and_creation'], [])
-            self.assertIn('taskkill=128', record['exception'])
-            self.assertIn('SUCCESS', record['taskkill_output'])
+            self.assertEqual(record['job_active_processes'], 0)
+            self.assertIn('TerminateJobObject failed', record['exception'])
+        process.terminate_job.assert_called_once_with()
+        process.wait.assert_not_called()
 
     def test_missing_cim_snapshot_or_creation_identity_vetoes_cleanup(self):
-        root = dict(pid=2232, parent=50, created='root-start',
-                    name='webots-bin.exe')
-        child = dict(pid=4520, parent=2232, created='child-start',
-                     name='QtWebEngineProcess.exe')
+        root = dict(pid=2232, parent=50, created='root-start', name='webots-bin.exe')
+        child = dict(pid=4520, parent=2232, created='child-start', name='QtWebEngineProcess.exe')
         before = dict(available=True, owned=[root, child])
         after = dict(available=True, owned=[], watched=[])
         cases = [
-            ('before-snapshot-unavailable',
-             dict(available=False, error='CIM startup failed'), after),
-            ('after-snapshot-unavailable',
-             before, dict(available=False, error='CIM teardown failed')),
-            ('creation-identity-unavailable',
-             dict(available=True, owned=[dict(root, created=None), child]),
-             after),
+            ('before-snapshot-unavailable', dict(available=False, error='CIM startup failed'), after),
+            ('after-snapshot-unavailable', before, dict(available=False, error='CIM teardown failed')),
+            ('creation-identity-unavailable', dict(available=True, owned=[dict(root, created=None), child]), after),
             ('after-creation-identity-unavailable', before,
              dict(available=True, owned=[], watched=[dict(child, created=None)])),
-            # An available CIM response can omit the owned root even when
-            # the Popen handle was live at the start of stop().
-            ('before-root-identity-unavailable',
-             dict(available=True, root_present=False, owned=[]), after),
+            ('before-root-identity-unavailable', dict(available=True, root_present=False, owned=[]), after),
         ]
         for reason, first, last in cases:
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
@@ -766,62 +732,141 @@ class EvidenceTests(unittest.TestCase):
                 process = mock.Mock(pid=2232)
                 process.poll.return_value = None
                 process.wait.return_value = 1
-                with mock.patch(
-                    'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                    side_effect=[first, last]), mock.patch(
-                    'tools.ci.run_grand_prix_windows_native.subprocess.run',
-                    return_value=subprocess.CompletedProcess(
-                        ['taskkill'], 0, stdout=b'SUCCESS: terminated')):
-                    with self.assertRaisesRegex(RuntimeError,
-                                                'cleanup observation unavailable'):
+                process.active_job_processes.return_value = 0
+                with mock.patch.object(harness, '_windows_process_snapshot',
+                                       side_effect=[first, last]):
+                    with self.assertRaisesRegex(RuntimeError, 'cleanup observation unavailable'):
                         stop(process, diagnostic_path=diagnostic)
                 record = json.loads(diagnostic.read_text(encoding='utf-8'))
                 self.assertIn(reason, record['cleanup_observation_gaps'])
                 self.assertIn('observation unavailable', record['exception'])
-                self.assertEqual(record['taskkill_returncode'], 0)
-
-        # Never mask an earlier causal taskkill failure with the later
-        # diagnostic inability to observe CIM.
+                self.assertEqual(record['job_termination'], 'succeeded')
+        # Missing observations never mask the native API failure.
         process = mock.Mock(pid=2232)
-        process.poll.side_effect = [None, 1]
-        failed = subprocess.CalledProcessError(
-            128, ['taskkill'], output=b'ERROR: failed to terminate')
+        process.poll.return_value = None
+        process.active_job_processes.return_value = 0
+        failed = OSError('TerminateJobObject failed')
+        process.terminate_job.side_effect = failed
         with tempfile.TemporaryDirectory() as tmp:
             diagnostic = Path(tmp) / 'cleanup.json'
-            with mock.patch(
-                'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                side_effect=[dict(available=False), dict(available=False)]), \
-                mock.patch('tools.ci.run_grand_prix_windows_native.subprocess.run',
-                           side_effect=failed):
-                with self.assertRaisesRegex(RuntimeError, 'cleanup unproven'):
+            with mock.patch.object(harness, '_windows_process_snapshot',
+                                   side_effect=[dict(available=False), dict(available=False)]):
+                with self.assertRaises(OSError) as raised:
                     stop(process, diagnostic_path=diagnostic)
+                self.assertIs(raised.exception, failed)
             record = json.loads(diagnostic.read_text(encoding='utf-8'))
-            self.assertIn('cleanup unproven', record['exception'])
+            self.assertIn('TerminateJobObject failed', record['exception'])
             self.assertEqual(len(record['cleanup_observation_gaps']), 2)
 
-    def test_successful_taskkill_is_only_observed_not_manufactured(self):
+    def test_successful_job_termination_is_only_observed_not_manufactured(self):
         process = mock.Mock(pid=456)
         process.poll.return_value = None
-        process.wait.return_value = 1  # taskkill intentionally terminates process
-        process.active_job_processes.return_value = 0
+        process.wait.return_value = 1
+        process.active_job_processes.side_effect = [1, 0, 0]
         before = dict(available=True, owned=[
             dict(pid=456, parent=100, created='t1', name='native.exe')])
         after = dict(available=True, owned=[], watched=[])
         with tempfile.TemporaryDirectory() as tmp:
             diagnostic = Path(tmp) / 'cleanup.json'
-            with mock.patch(
-                'tools.ci.run_grand_prix_windows_native._windows_process_snapshot',
-                side_effect=[before, after]), mock.patch(
-                'tools.ci.run_grand_prix_windows_native.subprocess.run',
-                return_value=subprocess.CompletedProcess(
-                    ['taskkill'], 0, stdout=b'SUCCESS: terminated')):
+            with mock.patch.object(harness, '_windows_process_snapshot',
+                                   side_effect=[before, after]), mock.patch.object(
+                    harness.subprocess, 'run') as run, mock.patch.object(harness.time, 'sleep') as sleep:
                 stop(process, diagnostic_path=diagnostic)
+                run.assert_not_called()
+                sleep.assert_called_once()
             actual = json.loads(diagnostic.read_text(encoding='utf-8'))
-            self.assertEqual(actual['taskkill_returncode'], 0)
+            self.assertEqual(actual['job_termination'], 'succeeded')
             self.assertEqual(actual['wait_returncode'], 1)
+            self.assertEqual(actual['job_termination_last_active_processes'], 0)
             self.assertEqual(actual['still_present_same_pid_and_creation'], [])
             self.assertEqual(actual['job_active_processes'], 0)
-        process.wait.assert_called_once_with(timeout=20)
+        process.terminate_job.assert_called_once_with()
+        process.wait.assert_called_once()
+        self.assertGreater(process.wait.call_args.kwargs['timeout'], 0)
+        self.assertLessEqual(process.wait.call_args.kwargs['timeout'], 20)
+
+    def test_job_retirement_refuses_timeout_unknown_count_wrong_exit_and_spontaneous_exit(self):
+        for scenario in ('timeout', 'unknown', 'query-error', 'wrong-exit', 'spontaneous-exit', 'wait-timeout', 'interrupt'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                process = mock.Mock(pid=456)
+                process.poll.side_effect = [None, 1 if scenario == 'spontaneous-exit' else None]
+                process.wait.return_value = 2 if scenario == 'wrong-exit' else 1
+                if scenario == 'wait-timeout':
+                    process.wait.side_effect = subprocess.TimeoutExpired(['webots'], 20)
+                if scenario == 'interrupt':
+                    process.terminate_job.side_effect = KeyboardInterrupt('Job termination interrupted')
+                if scenario == 'query-error':
+                    process.active_job_processes.side_effect = [OSError('Query failed'), 0]
+                else:
+                    process.active_job_processes.side_effect = [1 if scenario == 'timeout' else None, 0]
+                diagnostic = Path(tmp) / 'cleanup.json'
+                before = dict(available=True, owned=[dict(pid=456, parent=100, created='t1', name='native.exe')])
+                after = dict(available=True, owned=[], watched=[])
+                with mock.patch.object(harness, '_windows_process_snapshot',
+                                       side_effect=[before, after]), mock.patch.object(
+                        harness.time, 'monotonic', side_effect=[0, 0, 20]), mock.patch.object(
+                        harness.subprocess, 'run') as run:
+                    with self.assertRaises((RuntimeError, ValueError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt)):
+                        stop(process, diagnostic_path=diagnostic)
+                    run.assert_not_called()
+                actual = json.loads(diagnostic.read_text(encoding='utf-8'))
+                self.assertIn('exception', actual)
+                if scenario == 'spontaneous-exit':
+                    process.terminate_job.assert_not_called()
+                    self.assertEqual(actual['root_exit_before_job_termination'], 1)
+                else:
+                    process.terminate_job.assert_called_once_with()
+
+    @unittest.skipUnless(sys.platform == 'win32', 'requires native Win32 Job retirement')
+    def test_native_job_termination_retires_live_root_and_child_before_handle_close(self):
+        import _winapi
+        code = """
+from pathlib import Path
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path('child.tmp').write_text(str(child.pid), encoding='ascii')
+Path('child.tmp').replace('child.pid')
+time.sleep(60)
+"""
+        handles = []
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            try:
+                with captured_engine([sys.executable, '-c', code], directory, os.environ.copy(),
+                                     directory / 'stdout', directory / 'stderr') as process:
+                    pidfile = directory / 'child.pid'
+                    deadline = time.monotonic() + 10
+                    while not pidfile.exists() and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(pidfile.is_file())
+                    for pid in (process.pid, int(pidfile.read_text(encoding='ascii'))):
+                        handles.append(_winapi.OpenProcess(0x100000, False, pid))
+                    self.assertEqual(process.active_job_processes(), 2)
+                    for handle in handles:
+                        self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_TIMEOUT)
+                    # Check the actual process handles while the owned Job is
+                    # still open, so KILL_ON_JOB_CLOSE cannot manufacture PASS.
+                    real_close = process.close_job
+                    def close_after_attestation():
+                        try:
+                            self.assertEqual(process.active_job_processes(), 0)
+                            for handle in handles:
+                                self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_OBJECT_0)
+                        finally:
+                            real_close()
+                    process.close_job = close_after_attestation
+                evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
+                self.assertEqual(evidence['job_termination'], 'succeeded')
+                self.assertEqual(evidence['job_active_processes'], 0)
+                self.assertEqual(evidence['wait_returncode'], 1)
+                self.assertEqual(evidence['cleanup_observation_gaps'], [])
+                self.assertEqual(evidence['still_present_same_pid_and_creation'], [])
+                self.assertIsNone(process._job)
+                self.assertIsNone(process._process)
+            finally:
+                for handle in handles:
+                    _winapi.CloseHandle(handle)
 
     def test_offline_world_uses_exact_webots_floor_plane_not_box(self):
         # Upstream R2025a Floor.proto has a locked Solid/Plane collider.
