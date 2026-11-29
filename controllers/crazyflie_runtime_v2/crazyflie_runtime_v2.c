@@ -581,6 +581,9 @@ int main(void) {
         active_value = 0.0;
         active_direction[0] = '\0';
         move_speed_limit = VX_MAX;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+        gp_ground_since = -1.0; /* Require post-teleport observations. */
+#endif
         command = CMD_RESET;
         stable_since = -1.0;
         reset_pose_bad_samples = 0;
@@ -885,6 +888,10 @@ int main(void) {
         if (now - stable_since >= RESET_WINDOW) {
           trace_reset(x, y, z, origin_x, origin_y, origin_z);
           response_ok(active_id);
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+          gp_ground_since = -1.0;
+          gp_u_reset_complete();
+#endif
           command = CMD_IDLE;
           active_id = -1;
           stable_since = -1.0;
