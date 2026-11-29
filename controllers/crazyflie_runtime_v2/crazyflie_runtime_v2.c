@@ -535,6 +535,14 @@ int main(void) {
         response_error(request.id, "INVALID_REQUEST");
         continue;
       }
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+      /* The deadline already ran for this tick. Refuse malformed samples
+         before any command can consume them; RESET still times out natively. */
+      if (!gp_control_sample) {
+        response_error(request.id, "UNSAFE_OR_TIMEOUT");
+        continue;
+      }
+#endif
       if (request.kind == REQUEST_STOP) {
         simulation_clock_revoke(&program_clock);
         if (command == CMD_RESET) {
@@ -818,8 +826,14 @@ int main(void) {
       continue;
     }
 
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+    if (command != CMD_RESET &&
+        ((!gp_control_sample && (airborne || command != CMD_IDLE)) ||
+         (command != CMD_IDLE && (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)))) {
+#else
     if (command != CMD_IDLE && command != CMD_RESET &&
         (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)) {
+#endif
       response_error(active_id, "UNSAFE_OR_TIMEOUT");
       fprintf(stderr, PREFIX " FATAL unsafe attitude or action timeout\n");
       stop_motors(m1, m2, m3, m4);

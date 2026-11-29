@@ -366,10 +366,27 @@ function testNativeAirborneIdleSafetyContract() {
     path.join(__dirname, '../../controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'), 'utf8');
   // Do not accept a dead-code guard after the pre-existing active-command path.
   const guardStart = source.indexOf('if (command == CMD_IDLE && airborne &&');
-  const activeStart = source.indexOf('if (command != CMD_IDLE && command != CMD_RESET &&');
-  assert(guardStart >= 0 && activeStart > guardStart,
+  const timeoutStart = source.indexOf('if (command == CMD_RESET && now - action_start > RESET_TIMEOUT)', guardStart);
+  assert(guardStart >= 0 && timeoutStart > guardStart, 'native safety region missing');
+  const safetyRegion = source.slice(guardStart, timeoutStart);
+  const legacy = projectNativeCompositionBlock(safetyRegion, false);
+  const gp = projectNativeCompositionBlock(safetyRegion, true);
+  const activeStart = legacy.indexOf('if (command != CMD_IDLE && command != CMD_RESET &&');
+  assert(activeStart > 0,
     'airborne idle unsafe attitude must latch fail-safe before motor PID dispatch');
-  const guard = source.slice(guardStart, activeStart);
+  const guard = legacy.slice(0, activeStart);
+  const gpActiveStart = gp.indexOf('if (command != CMD_RESET &&');
+  assert(gpActiveStart > 0, 'Grand Prix active safety guard missing');
+  assert.strictEqual(gp.slice(0, gpActiveStart), guard);
+  assert.match(gp.slice(gpActiveStart), /if \(command != CMD_RESET &&\s*\(\(!gp_control_sample && \(airborne \|\| command != CMD_IDLE\)\) \|\|\s*\(command != CMD_IDLE && \(fabs\(actual\.roll\) > 1\.2 \|\| fabs\(actual\.pitch\) > 1\.2 \|\| now - action_start > ACTION_TIMEOUT\)\)\)\) \{\s*response_error\(active_id, "UNSAFE_OR_TIMEOUT"\);/);
+  const requestStart = source.indexOf('request_t request = parse_request(message);');
+  const stopStart = source.indexOf('if (request.kind == REQUEST_STOP) {', requestStart);
+  assert(requestStart >= 0 && stopStart > requestStart, 'native request admission region missing');
+  const requests = source.slice(requestStart, stopStart);
+  const legacyRequests = projectNativeCompositionBlock(requests, false);
+  const gpRequests = projectNativeCompositionBlock(requests, true);
+  assert.doesNotMatch(legacyRequests, /gp_control_sample/);
+  assert.match(gpRequests, /if \(!gp_control_sample\) \{\s*response_error\(request\.id, "UNSAFE_OR_TIMEOUT"\);\s*continue;\s*\}\s*$/);
   assert.match(guard, /fabs\(actual\.roll\) > 1\.2 \|\| fabs\(actual\.pitch\) > 1\.2/);
   for (const effect of ['stop_motors(m1, m2, m3, m4);',
     'airborne = 0;', 'simulation_clock_revoke(&program_clock);',
@@ -403,8 +420,8 @@ function testNativeCompletedIdStopContract() {
   assert.match(runner, /--case idle-stop/, 'native Webots STOP/ACK regression must remain wired to progression');
 }
 
-function projectNativeResetLoop(loop, grandPrix) {
-  // Resolve the actual flat C guards before checking the reachable RESET body.
+function projectNativeCompositionBlock(loop, grandPrix) {
+  // Resolve the actual flat C guards before checking the reachable native body.
   // Unknown/nested directives cannot silently turn dead code into evidence.
   const lines = [];
   let branch = null;
@@ -412,22 +429,22 @@ function projectNativeResetLoop(loop, grandPrix) {
   for (const line of loop.split('\n')) {
     const directive = line.trim();
     if (directive === '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION') {
-      assert(branch === null, 'nested RESET composition guard');
+      assert(branch === null, 'nested native composition guard');
       branch = grandPrix;
       seenElse = false;
     } else if (directive === '#else') {
-      assert(branch !== null && !seenElse, 'unmatched RESET #else');
+      assert(branch !== null && !seenElse, 'unmatched native #else');
       branch = !branch;
       seenElse = true;
     } else if (directive === '#endif') {
-      assert(branch !== null, 'unmatched RESET #endif');
+      assert(branch !== null, 'unmatched native #endif');
       branch = null;
     } else {
-      assert(!directive.startsWith('#'), 'unresolved RESET directive: ' + directive);
+      assert(!directive.startsWith('#'), 'unresolved native directive: ' + directive);
       if (branch === null || branch) lines.push(line);
     }
   }
-  assert(branch === null, 'unterminated RESET composition guard');
+  assert(branch === null, 'unterminated native composition guard');
   return lines.join('\n');
 }
 
@@ -442,8 +459,8 @@ function testNativeResetTimeoutSourceContract() {
   const resetRequest = source.match(/if \(request.kind == REQUEST_RESET\) \{([\s\S]*?)if \(failsafe_latched\) \{/);
   const resetLoop = source.match(/if \(command == CMD_RESET\) \{([\s\S]*?)if \(command == CMD_TAKEOFF\) \{/);
   assert(resetRequest && resetLoop, 'native RESET branches missing');
-  const legacyLoop = projectNativeResetLoop(resetLoop[1], false);
-  const gpLoop = projectNativeResetLoop(resetLoop[1], true);
+  const legacyLoop = projectNativeCompositionBlock(resetLoop[1], false);
+  const gpLoop = projectNativeCompositionBlock(resetLoop[1], true);
   for (const name of ['reset_pose_bad_samples', 'reset_motion_bad_samples', 'reset_both_ready_samples']) {
     assert(source.includes('unsigned long ' + name + ' = 0;'));
     assert(resetRequest[1].includes(name + ' = 0;'), 'RESET must clear ' + name);
