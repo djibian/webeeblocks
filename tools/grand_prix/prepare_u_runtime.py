@@ -151,8 +151,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
        '''    if (command != CMD_RESET &&
         ((!gp_control_sample && (airborne || command != CMD_IDLE)) ||
          (command != CMD_IDLE && (fabs(actual.roll) > 1.2 || fabs(actual.pitch) > 1.2 || now - action_start > ACTION_TIMEOUT)))) {'''),
-      ('        command = CMD_RESET;',
-       '        gp_ground_since = -1.0; /* Require post-teleport observations. */\n        command = CMD_RESET;'),
       ('      if (pose_ready && motion_ready) {',
        '      if (pose_ready && motion_ready && gp_ground_sample && now > action_start) {'),
       ('      const int pose_ready = fabs(x - origin_x)',
@@ -161,8 +159,7 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
        '''        /* The administrative RESET window cannot finalize recovery.
            Every observation since teleport/loss must confirm the full pose. */
         if (now - stable_since >= STOP_WINDOW) {'''),
-      ('          trace_reset(x, y, z, origin_x, origin_y, origin_z);\n          response_ok(active_id);',
-       '          trace_reset(x, y, z, origin_x, origin_y, origin_z);\n          response_ok(active_id);\n          gp_ground_since = -1.0;\n          gp_u_reset_complete();')]
+    ]
     result='#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+source
     for old,new in edits:
         if result.count(old)!=1:raise RuntimeError('shared Runtime anchor changed; revalidation required')
