@@ -37,7 +37,7 @@ function harness(options = {}) {
       if (options.completeResult)
         response = options.completeResult;
       payload = 'OK';
-    } else if (options.flightTimeout && (command === 'TAKEOFF' || command === 'MOVE' || command === 'VERTICAL' || command === 'ELAPSED')) {
+    } else if (options.flightTimeout && (command === 'TAKEOFF' || command === 'MOVE' || command === 'VERTICAL' || command === 'ELAPSED' || command === 'RANGE')) {
       if (command === options.flightTimeout) {
         if (options.flightFault === 'send') throw new Error('injected transport exception');
         if (!options.flightFault) return; // missing native reply
@@ -77,6 +77,7 @@ function harness(options = {}) {
         await target.takeoff(0.5);
         if (options.flightTimeout === 'VERTICAL') await target.vertical('up', 0.3);
         else if (options.flightTimeout === 'ELAPSED') await target.readElapsedTime();
+        else if (options.flightTimeout === 'RANGE') await target.readRange('front');
         else await target.move('forward', 0.3);
         throw new Error('missing reply unexpectedly resolved');
       }
@@ -163,9 +164,10 @@ async function proveFlightTimeoutRecovery() {
 }
 
 async function proveUnconfirmedFlightRecovery() {
-  for (const flightTimeout of ['TAKEOFF', 'MOVE', 'ELAPSED']) {
+  for (const flightTimeout of ['TAKEOFF', 'MOVE', 'ELAPSED', 'RANGE']) {
     const faults = flightTimeout === 'ELAPSED' ?
       ['OK', 'VALUE -1', 'VALUE Infinity', 'STATE achieved', 'send'] :
+      flightTimeout === 'RANGE' ? ['VALUE -0.1', 'VALUE 2.002'] :
       ['VALUE 0', 'STATE achieved', 'send'];
     for (const flightFault of faults) {
       for (const stopFault of [undefined, 'VALUE 0']) {
@@ -201,6 +203,8 @@ async function proveUnconfirmedFlightRecovery() {
     [b=>b.land(), 'OK', 'VALUE 0'],
     [b=>b.readRange('front'), 'VALUE 0.8', 'OK'],
     [b=>b.readRange('front'), 'VALUE 0.8', 'VALUE NaN'],
+    [b=>b.readRange('front'), 'VALUE 0', 'VALUE -0.1'],
+    [b=>b.readRange('front'), 'VALUE 2.001', 'VALUE 2.002'],
     [b=>b.readElapsedTime(), 'VALUE 1', 'STATE achieved'],
     [b=>b.readElapsedTime(), 'VALUE 1', 'VALUE Infinity'],
     [b=>b.readElapsedTime(), 'VALUE 1', 'VALUE -1']

@@ -234,7 +234,9 @@
     } else if (pending.flightReply && match[6] === undefined &&
         (pending.flightReply === 'OK' ? match[2] !== 'OK' :
           match[3] === undefined || !Number.isFinite(Number(match[3])) ||
-          (pending.flightCommand === 'ELAPSED' && Number(match[3]) < 0))) {
+          (pending.flightCommand === 'ELAPSED' && Number(match[3]) < 0) ||
+          // Native RANGE rejects samples outside [0, 2.001] metres.
+          (pending.flightCommand === 'RANGE' && (Number(match[3]) < 0 || Number(match[3]) > 2.001)))) {
       var invalidFlightReply = new RuntimeV2BackendError('FLIGHT_REQUEST_UNCONFIRMED');
       // Keep the established elapsed-time diagnostic alongside the recovery code.
       if (pending.flightCommand === 'ELAPSED')
