@@ -123,6 +123,12 @@
         return Promise.reject(new RuntimeV2BackendError('ADMISSION_UNAVAILABLE'));
       requestTimeout = Math.min(requestTimeout, waitMs);
     }
+    // Simulation program requests must have a response of the expected kind.
+    var flightReply = null;
+    if (this.capabilities.simulationStop === true && this.capabilities.simulationReset === true) {
+      if (/^(TAKEOFF|MOVE|VERTICAL|TURN|WAIT|SPEED|LIGHT|LAND)$/.test(parts[0])) flightReply = 'OK';
+      if (/^(RANGE|ELAPSED)$/.test(parts[0])) flightReply = 'VALUE';
+    }
     var id = this.nextId++;
     return new Promise(function(resolve, reject) {
       var timer = setTimeout(function() {
@@ -131,20 +137,24 @@
         var error = new Error('Runtime v2 request timeout id=' + id + ' command=' + parts[0]);
         // A lost reply to a flight-program command is not a native refusal.
         // Reuse the simulation recovery STOP path; do not retry the command.
-        if (self.capabilities.simulationStop === true && self.capabilities.simulationReset === true &&
-            /^(TAKEOFF|MOVE|VERTICAL|TURN|WAIT|SPEED|LIGHT|LAND|RANGE|ELAPSED)$/.test(parts[0]))
+        if (flightReply)
           error.code = 'FLIGHT_REQUEST_TIMEOUT';
         reject(error);
       }, requestTimeout);
       self.pending[id] = {resolve: resolve, reject: reject, timer: timer, sceneNonce: sceneNonce,
-        admission: parts[0] === 'ADMISSION',
+        admission: parts[0] === 'ADMISSION', flightReply: flightReply, flightCommand: parts[0],
         recoveryAckOnly: parts[0] === 'STOP' || parts[0] === 'RESET'};
       try {
         self.robotWindow.send(PREFIX + ' REQUEST ' + id + ' ' + parts.join(' '));
       } catch (error) {
         clearTimeout(timer);
         delete self.pending[id];
-        reject(error);
+        // A transport exception cannot attest whether the effect reached native code.
+        if (flightReply) {
+          var unconfirmed = new RuntimeV2BackendError('FLIGHT_REQUEST_UNCONFIRMED');
+          unconfirmed.cause = error;
+          reject(unconfirmed);
+        } else reject(error);
       }
     });
   };
@@ -221,6 +231,17 @@
     // value or mission state carrying the same numerical request ID.
     if (pending.recoveryAckOnly && match[2] !== 'OK' && match[6] === undefined) {
       pending.reject(new RuntimeV2BackendError('INVALID_RESPONSE'));
+    } else if (pending.flightReply && match[6] === undefined &&
+        (pending.flightReply === 'OK' ? match[2] !== 'OK' :
+          match[3] === undefined || !Number.isFinite(Number(match[3])) ||
+          (pending.flightCommand === 'ELAPSED' && Number(match[3]) < 0) ||
+          // Native RANGE rejects samples outside [0, 2.001] metres.
+          (pending.flightCommand === 'RANGE' && (Number(match[3]) < 0 || Number(match[3]) > 2.001)))) {
+      var invalidFlightReply = new RuntimeV2BackendError('FLIGHT_REQUEST_UNCONFIRMED');
+      // Keep the established elapsed-time diagnostic alongside the recovery code.
+      if (pending.flightCommand === 'ELAPSED')
+        invalidFlightReply.message = 'Runtime v2 invalid elapsed time response';
+      pending.reject(invalidFlightReply);
     } else if (match[2] === 'OK') {
       pending.resolve(null);
     } else if (match[3] !== undefined) {

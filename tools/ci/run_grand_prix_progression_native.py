@@ -39,8 +39,8 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
         if last_attempt == 5:
             forced_attempts += (5,)
         if variant == 1:
-            last_attempt = 8
-            forced_attempts += (5, 6, 7, 8)
+            last_attempt = 9
+            forced_attempts += (5, 6, 7, 8, 9)
         if variant == 7:
             last_attempt = 6
             forced_attempts += (6,)
@@ -240,6 +240,18 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
                     (case[0] == 'budget' and proof.get('ranges') != [])
                     for proof, case in zip(limits, expected_limits)):
                 raise RuntimeError('Missing exact native execution-limit STOP/RESET proof')
+            prefix = 'A7_VERTICAL_LIMIT_STOP_PASS '
+            vertical = [json.loads(line.removeprefix(prefix))
+                        for line in (out / 'wwi.log').read_text().splitlines()
+                        if line.startswith(prefix)]
+            if vertical != [{'kind': 'vertical', 'takeoffs': 1, 'verticals': 1,
+                             'verticalRefusal': 'VERTICAL_LIMIT', 'stops': 1,
+                             'moves': 0, 'moveAcks': 0, 'lands': 0, 'resets': 1,
+                             'code': 'VERTICAL_LIMIT', 'blockly': '13.2.1',
+                             'forcedLandings': 7, 'workspacePreserved': True}]:
+                raise RuntimeError('Missing exact native vertical-limit STOP/RESET proof')
+            if len(re.findall(r'^GP_CEILING_PREFLIGHT_V1 command=VERTICAL .* code=VERTICAL_LIMIT$', log, re.M)) != 1:
+                raise RuntimeError('Missing exact native ceiling preflight refusal')
         print(f'PASS A7 product .wbb SHA256={hashlib.sha256(project.read_bytes()).hexdigest()}')
     if activity == 8:
         import csv

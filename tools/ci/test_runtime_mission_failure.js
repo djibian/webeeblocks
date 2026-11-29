@@ -37,12 +37,15 @@ function harness(options = {}) {
       if (options.completeResult)
         response = options.completeResult;
       payload = 'OK';
-    } else if (options.flightTimeout && (command === 'TAKEOFF' || command === 'MOVE')) {
-      if (command === options.flightTimeout) return; // missing native reply
-      payload = 'OK';
+    } else if (options.flightTimeout && (command === 'TAKEOFF' || command === 'MOVE' || command === 'VERTICAL' || command === 'ELAPSED' || command === 'RANGE')) {
+      if (command === options.flightTimeout) {
+        if (options.flightFault === 'send') throw new Error('injected transport exception');
+        if (!options.flightFault) return; // missing native reply
+        payload = options.flightFault;
+      } else payload = 'OK';
     } else if (command === 'STOP' && (options.stopRequested || options.flightTimeout)) {
       if (options.stopMissing) return;
-      payload = 'OK';
+      payload = options.stopFault || 'OK';
     } else if (command === 'RESET') {
       response = 'ERR OUTCOME_UNAVAILABLE';
       payload = 'OK';
@@ -72,7 +75,10 @@ function harness(options = {}) {
       if (options.flightTimeout) {
         await hooks.hooks.beforeStep({role:'statement', node:{kind:'takeoff'}});
         await target.takeoff(0.5);
-        await target.move('forward', 0.3);
+        if (options.flightTimeout === 'VERTICAL') await target.vertical('up', 0.3);
+        else if (options.flightTimeout === 'ELAPSED') await target.readElapsedTime();
+        else if (options.flightTimeout === 'RANGE') await target.readRange('front');
+        else await target.move('forward', 0.3);
         throw new Error('missing reply unexpectedly resolved');
       }
       // Exercise the production STOP path, not an impossible bare intent flag.
@@ -157,8 +163,112 @@ async function proveFlightTimeoutRecovery() {
   assert.strictEqual(physical.events.find(e => e.type === 'webeeblocks-runtime-v2-diagnostic').detail.machineCode, null);
 }
 
+async function proveUnconfirmedFlightRecovery() {
+  for (const flightTimeout of ['TAKEOFF', 'MOVE', 'ELAPSED', 'RANGE']) {
+    const faults = flightTimeout === 'ELAPSED' ?
+      ['OK', 'VALUE -1', 'VALUE Infinity', 'STATE achieved', 'send'] :
+      flightTimeout === 'RANGE' ? ['VALUE -0.1', 'VALUE 2.002'] :
+      ['VALUE 0', 'STATE achieved', 'send'];
+    for (const flightFault of faults) {
+      for (const stopFault of [undefined, 'VALUE 0']) {
+        const h = harness({route:true, flightTimeout, flightFault, stopFault});
+        await h.context.runProgram();
+        const commands = h.sent.map(message => message.split(' ')[3]);
+        assert.deepStrictEqual(commands, flightTimeout === 'TAKEOFF' ? ['TAKEOFF', 'STOP'] : ['TAKEOFF', flightTimeout, 'STOP']);
+        assert.strictEqual(h.element('runtimeState').textContent, 'ERREUR');
+        assert.strictEqual(h.context.runtimeTerminal, true);
+        assert.strictEqual(h.context.runtimeSafetyUnknown, !!stopFault);
+        assert.strictEqual(h.element('submit').disabled, true);
+        assert.strictEqual(h.element('resetSimulation').disabled, !!stopFault);
+        assert.strictEqual(h.events.find(e => e.type === 'webeeblocks-runtime-v2-diagnostic').detail.machineCode,
+          stopFault ? 'INVALID_RESPONSE' : 'FLIGHT_REQUEST_UNCONFIRMED');
+        await h.context.resetSimulation();
+        if (stopFault) assert.deepStrictEqual(h.sent.map(message => message.split(' ')[3]), commands);
+        else {
+          assert.strictEqual(h.sent.at(-1).split(' ')[3], 'RESET');
+          assert.strictEqual(h.element('runtimeState').textContent, 'PRÊT');
+        }
+      }
+    }
+  }
+  // Explicit native refusal remains a refusal, not an unknown transport result.
+  for (const [action, good, wrong] of [
+    [b=>b.takeoff(0.5), 'OK', 'VALUE 0'],
+    [b=>b.move('forward',0.3), 'OK', 'STATE achieved'],
+    [b=>b.vertical('up',0.2), 'OK', 'VALUE 0'],
+    [b=>b.turn(90), 'OK', 'VALUE 0'],
+    [b=>b.wait(1), 'OK', 'VALUE 0'],
+    [b=>b.setSpeed(0.2), 'OK', 'VALUE 0'],
+    [b=>b.setLight('red'), 'OK', 'VALUE 0'],
+    [b=>b.land(), 'OK', 'VALUE 0'],
+    [b=>b.readRange('front'), 'VALUE 0.8', 'OK'],
+    [b=>b.readRange('front'), 'VALUE 0.8', 'VALUE NaN'],
+    [b=>b.readRange('front'), 'VALUE 0', 'VALUE -0.1'],
+    [b=>b.readRange('front'), 'VALUE 2.001', 'VALUE 2.002'],
+    [b=>b.readElapsedTime(), 'VALUE 1', 'STATE achieved'],
+    [b=>b.readElapsedTime(), 'VALUE 1', 'VALUE Infinity'],
+    [b=>b.readElapsedTime(), 'VALUE 1', 'VALUE -1']
+  ]) {
+    for (const reply of [good, wrong, 'ERR UNSAFE_OR_TIMEOUT']) {
+      let b;
+      b = new WwiBackend({send(message) {
+        const id = message.split(' ')[2];
+        Promise.resolve().then(() => b.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE ' + id + ' ' + reply));
+      }}, {simulationStop:true, simulationReset:true, timeoutMs:1000});
+      if (reply === good) await action(b);
+      else await assert.rejects(action(b), e=>e.code === (reply === wrong ?
+        'FLIGHT_REQUEST_UNCONFIRMED' : 'UNSAFE_OR_TIMEOUT'));
+    }
+  }
+  // Keep the original transport exception as evidence, and do not rewrite
+  // the error on backends outside the simulation recovery contract.
+  const transportError = new Error('injected transport exception');
+  for (const simulationReset of [true, false]) {
+    const b = new WwiBackend({send() { throw transportError; }},
+      {simulationStop:true, simulationReset});
+    await assert.rejects(b.move('forward',0.3), e=>simulationReset ?
+      e.code === 'FLIGHT_REQUEST_UNCONFIRMED' && e.cause === transportError : e === transportError);
+  }
+  const physical = harness({physical:true, flightTimeout:'TAKEOFF', flightFault:'send'});
+  await physical.context.runProgram();
+  assert.deepStrictEqual(physical.sent.map(message => message.split(' ')[3]), ['TAKEOFF']);
+  assert.strictEqual(physical.events.find(e => e.type === 'webeeblocks-runtime-v2-diagnostic').detail.machineCode, null);
+}
+
+async function proveVerticalLimitRecovery() {
+  for (const stop of ['OK', 'VALUE 0', 'missing', 'ERR LANDING_UNCONFIRMED']) {
+    const h = harness({route:true, flightTimeout:'VERTICAL', flightFault:'ERR VERTICAL_LIMIT',
+      stopMissing:stop === 'missing', stopFault:stop});
+    await h.context.runProgram();
+    const commands = h.sent.map(message => message.split(' ')[3]);
+    assert.deepStrictEqual(commands, ['TAKEOFF', 'VERTICAL', 'STOP']);
+    assert.strictEqual(h.context.runtimeTerminal, true);
+    assert.strictEqual(h.context.runtimeSafetyUnknown, stop !== 'OK');
+    assert.strictEqual(h.element('submit').disabled, true);
+    assert.strictEqual(h.element('resetSimulation').disabled, stop !== 'OK');
+    if (stop === 'OK') assert.strictEqual(h.events.find(e => e.type === 'webeeblocks-runtime-v2-diagnostic').detail.machineCode, 'VERTICAL_LIMIT');
+    await h.context.resetSimulation();
+    if (stop !== 'OK') assert.deepStrictEqual(h.sent.map(message => message.split(' ')[3]), commands);
+    else {
+      assert.deepStrictEqual(h.sent.map(message => message.split(' ')[3]), ['TAKEOFF', 'VERTICAL', 'STOP', 'RESET']);
+      assert.strictEqual(h.element('runtimeState').textContent, 'PRÊT');
+      assert.strictEqual(h.context.runtimeTerminal, false);
+      assert(h.events.some(e => e.type === 'webeeblocks-runtime-v2-reset' && e.detail.workspacePreserved === true));
+    }
+  }
+  const physical = harness({physical:true, flightTimeout:'VERTICAL', flightFault:'ERR VERTICAL_LIMIT'});
+  await physical.context.runProgram();
+  assert.deepStrictEqual(physical.sent.map(message => message.split(' ')[3]), ['TAKEOFF', 'VERTICAL']);
+  assert.strictEqual(physical.events.find(e => e.type === 'webeeblocks-runtime-v2-diagnostic').detail.machineCode, 'VERTICAL_LIMIT');
+  const beforeTakeoff = harness({route:true, code:'VERTICAL_LIMIT'});
+  await beforeTakeoff.context.runProgram();
+  assert.deepStrictEqual(beforeTakeoff.sent, []);
+}
+
 async function proveMissionFailure() {
   await proveFlightTimeoutRecovery();
+  await proveVerticalLimitRecovery();
+  await proveUnconfirmedFlightRecovery();
   proveNativeCInterpositionBoundary();
   proveNativeBrokerRetention();
 
