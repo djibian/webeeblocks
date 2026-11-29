@@ -421,9 +421,9 @@ class EvidenceTests(unittest.TestCase):
                 guard.restore()
             signal.signal(signal.SIGINT, previous)
 
-    def test_taskkill_128_remains_primary_with_sigint_deferred_in_close(self):
-        root_error = subprocess.CalledProcessError(128, ['taskkill'])
-        primary = RuntimeError('Owned Windows PID 2232 cleanup unproven: taskkill=128')
+    def test_job_api_failure_remains_primary_with_sigint_deferred_in_close(self):
+        root_error = OSError('TerminateJobObject failed')
+        primary = RuntimeError('Owned Windows PID 2232 cleanup unproven: Job termination failed')
         primary.__cause__ = root_error
         previous = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -462,7 +462,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(closed, ['job', 'process'])
                 self.assertTrue(any('KeyboardInterrupt' in n for n in primary.__notes__))
                 record = json.loads((directory / 'webots-process-cleanup.json').read_text())
-                self.assertIn('taskkill=128', record['primary_exception'])
+                self.assertIn('Job termination failed', record['primary_exception'])
                 self.assertTrue(any('KeyboardInterrupt' in n for n in record['secondary_errors']))
         finally:
             if guard is not None and not guard._restored:
@@ -786,13 +786,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertLessEqual(process.wait.call_args.kwargs['timeout'], 20)
 
     def test_job_retirement_refuses_timeout_unknown_count_wrong_exit_and_spontaneous_exit(self):
-        for scenario in ('timeout', 'unknown', 'query-error', 'wrong-exit', 'spontaneous-exit', 'wait-timeout'):
+        for scenario in ('timeout', 'unknown', 'query-error', 'wrong-exit', 'spontaneous-exit', 'wait-timeout', 'interrupt'):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
                 process = mock.Mock(pid=456)
                 process.poll.side_effect = [None, 1 if scenario == 'spontaneous-exit' else None]
                 process.wait.return_value = 2 if scenario == 'wrong-exit' else 1
                 if scenario == 'wait-timeout':
                     process.wait.side_effect = subprocess.TimeoutExpired(['webots'], 20)
+                if scenario == 'interrupt':
+                    process.terminate_job.side_effect = KeyboardInterrupt('Job termination interrupted')
                 if scenario == 'query-error':
                     process.active_job_processes.side_effect = [OSError('Query failed'), 0]
                 else:
@@ -804,7 +806,7 @@ class EvidenceTests(unittest.TestCase):
                                        side_effect=[before, after]), mock.patch.object(
                         harness.time, 'monotonic', side_effect=[0, 0, 20]), mock.patch.object(
                         harness.subprocess, 'run') as run:
-                    with self.assertRaises((RuntimeError, ValueError, OSError, subprocess.TimeoutExpired)):
+                    with self.assertRaises((RuntimeError, ValueError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt)):
                         stop(process, diagnostic_path=diagnostic)
                     run.assert_not_called()
                 actual = json.loads(diagnostic.read_text(encoding='utf-8'))
@@ -847,10 +849,12 @@ time.sleep(60)
                     # still open, so KILL_ON_JOB_CLOSE cannot manufacture PASS.
                     real_close = process.close_job
                     def close_after_attestation():
-                        self.assertEqual(process.active_job_processes(), 0)
-                        for handle in handles:
-                            self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_OBJECT_0)
-                        real_close()
+                        try:
+                            self.assertEqual(process.active_job_processes(), 0)
+                            for handle in handles:
+                                self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_OBJECT_0)
+                        finally:
+                            real_close()
                     process.close_job = close_after_attestation
                 evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
                 self.assertEqual(evidence['job_termination'], 'succeeded')
