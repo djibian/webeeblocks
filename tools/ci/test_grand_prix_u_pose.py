@@ -75,11 +75,13 @@ class PoseTests(unittest.TestCase):
     def test_bounded_angle_and_imu_domain(self):
         prepare()
         source=(ROOT/'controllers/grand_prix_u_flight/build/runtime_u.c').read_text()
-        helpers=source[source.index('static int gp_valid_attitude'):source.index('static void stop_motors')]
+        helper_start = '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n/* Every composed angle path'
+        helpers=source[source.index(helper_start):source.index('static void stop_motors')]
         with tempfile.TemporaryDirectory(prefix='gp-u-angles-') as tmp:
             base=Path(tmp)
             (base/'angles.c').write_text('#include <math.h>\n#include <float.h>\n#include <assert.h>\n'
-                '#define PI 3.14159265358979323846\n'+helpers+'''
+                '#define PI 3.14159265358979323846\n'
+                '#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+helpers+'''
 int main(void) {
   assert(wrap_angle(PI) == PI && wrap_angle(-PI) == PI);
   assert(wrap_angle(0) == 0 && wrap_angle(2*PI) == 0);
