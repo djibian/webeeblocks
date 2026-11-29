@@ -26,14 +26,10 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
   unsigned long gp_land_diag_count = 0;
   unsigned long gp_land_diag_fails[9] = {0};
   double land_start_z = origin_z;'''),
-      ('  double stable_since = -1.0;',
-       '  double stable_since = -1.0;\n  double gp_ground_since = -1.0;'),
       ('  const int step = (int)wb_robot_get_basic_time_step();',
        '  const int step = 32; /* Preserve the shared PID/sensor update period. */'),
       ('  while (wb_robot_step(step) != -1) {',
        '  while (wb_robot_step(gp_u_next_step(step)) != -1) {'),
-      ('    if (dt <= 0.0)\n      continue;',
-       '    if (dt <= 0.0) {\n      gp_ground_since = -1.0;\n      stable_since = -1.0;\n      continue;\n    }'),
       ('  send_text(PREFIX " READY");', '''  if ((long long)llround(wb_robot_get_basic_time_step()) != 8) {
     fprintf(stderr, "GP_U_PREPARE_ERROR required_basic_step_ms=8\\n");
     wb_robot_cleanup(); return 1;

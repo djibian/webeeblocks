@@ -442,6 +442,9 @@ int main(void) {
   double move_speed_limit = VX_MAX;
   char active_direction[32] = {0};
   double stable_since = -1.0;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  double gp_ground_since = -1.0;
+#endif
   double action_start = 0.0;
   double land_start_z = origin_z;
   int land_touchdown = 0;
@@ -476,8 +479,16 @@ int main(void) {
   while (wb_robot_step(step) != -1) {
     const double now = wb_robot_get_time();
     const double dt = now - previous_time;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+    if (dt <= 0.0) {
+      gp_ground_since = -1.0;
+      stable_since = -1.0;
+      continue;
+    }
+#else
     if (dt <= 0.0)
       continue;
+#endif
 
     position = wb_gps_get_values(gps);
     rpy = wb_inertial_unit_get_roll_pitch_yaw(imu);
