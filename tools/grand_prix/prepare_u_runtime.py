@@ -104,15 +104,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
       }
     }
     const int gp_pose_confirmed = !airborne'''),
-      ('        simulation_clock_begin(&program_clock, now);\n        command = CMD_TAKEOFF;', '''        simulation_clock_begin(&program_clock, now);
-        if (!gp_u_start(now)) {
-          simulation_clock_revoke(&program_clock);
-          response_error(active_id, "INVALID_ATTEMPT");
-          active_id = -1; command = CMD_IDLE;
-          continue;
-        }
-        gp_ground_since = -1.0;
-        command = CMD_TAKEOFF;'''),
     ]
     result='#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+source
     for old,new in edits:
