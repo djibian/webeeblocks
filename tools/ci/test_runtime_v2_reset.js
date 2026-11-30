@@ -420,17 +420,19 @@ function testNativeCompletedIdStopContract() {
   assert.match(runner, /--case idle-stop/, 'native Webots STOP/ACK regression must remain wired to progression');
 }
 
-function projectNativeCompositionBlock(loop, grandPrix) {
+function projectNativeCompositionBlock(loop, grandPrix, route = false) {
   // Resolve the actual flat C guards before checking the reachable native body.
   // Unknown/nested directives cannot silently turn dead code into evidence.
+  assert(!route || grandPrix, 'route composition requires Grand Prix');
   const lines = [];
   let branch = null;
   let seenElse = false;
   for (const line of loop.split('\n')) {
     const directive = line.trim();
-    if (directive === '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION') {
+    if (directive === '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION' ||
+        directive === '#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION') {
       assert(branch === null, 'nested native composition guard');
-      branch = grandPrix;
+      branch = directive === '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION' ? grandPrix : route;
       seenElse = false;
     } else if (directive === '#else') {
       assert(branch !== null && !seenElse, 'unmatched native #else');
@@ -448,6 +450,41 @@ function projectNativeCompositionBlock(loop, grandPrix) {
   return lines.join('\n');
 }
 
+function assertGpResetLoop(gpLoop) {
+  assert.match(gpLoop, /const int pose_ready = gp_ground_sample && fabs\(x - origin_x\) < POSITION_TOL/);
+  assert.match(gpLoop, /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
+  assert.match(gpLoop, /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
+  assert.match(gpLoop, /if \(pose_ready && motion_ready && gp_ground_sample && now > action_start\) \{\s*\+\+reset_both_ready_samples;/);
+  assert.match(gpLoop, /if \(now - stable_since > reset_max_stable\)/);
+  assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*gp_u_reset_complete\(\);/);
+  assert.doesNotMatch(gpLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
+}
+
+function testNativeCompositionProfiles() {
+  const gp = '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION';
+  const route = '#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION';
+  const body = [gp, 'gp', '#else', 'legacy', '#endif',
+    route, 'route', '#else', 'nonroute', '#endif'].join('\n');
+  assert.strictEqual(projectNativeCompositionBlock(body, false), 'legacy\nnonroute');
+  assert.strictEqual(projectNativeCompositionBlock(body, true), 'gp\nnonroute');
+  assert.strictEqual(projectNativeCompositionBlock(body, true, true), 'gp\nroute');
+  assert.throws(() => projectNativeCompositionBlock(body, false, true));
+  for (const mutation of [
+    body.replace(route, '#ifdef UNKNOWN_ROUTE'),
+    '#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n' + body,
+    '#undef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n' + body,
+    body.replace(route, route + '\n' + gp + '\n#endif'),
+    body.replace(route, route + '\n#else\n#else'),
+    body + '\n#endif',
+    body.slice(0, -'#endif'.length),
+  ]) {
+    assert.notStrictEqual(mutation, body);
+    for (const profile of [[false, false], [true, false], [true, true]]) {
+      assert.throws(() => projectNativeCompositionBlock(mutation, ...profile));
+    }
+  }
+}
+
 function testNativeResetTimeoutSourceContract() {
   const source = fs.readFileSync(path.join(__dirname, '../../controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'), 'utf8');
   assert.match(source, /#define RESET_TIMEOUT [0-9.]+/);
@@ -461,6 +498,7 @@ function testNativeResetTimeoutSourceContract() {
   assert(resetRequest && resetLoop, 'native RESET branches missing');
   const legacyLoop = projectNativeCompositionBlock(resetLoop[1], false);
   const gpLoop = projectNativeCompositionBlock(resetLoop[1], true);
+  const routeLoop = projectNativeCompositionBlock(resetLoop[1], true, true);
   for (const name of ['reset_pose_bad_samples', 'reset_motion_bad_samples', 'reset_both_ready_samples']) {
     assert(source.includes('unsigned long ' + name + ' = 0;'));
     assert(resetRequest[1].includes(name + ' = 0;'), 'RESET must clear ' + name);
@@ -471,13 +509,16 @@ function testNativeResetTimeoutSourceContract() {
   assert.match(legacyLoop, /if \(pose_ready && motion_ready\) \{\s*\+\+reset_both_ready_samples;/);
   assert.match(legacyLoop, /if \(now - stable_since > reset_max_stable\)/);
   assert.match(legacyLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
-  assert.match(gpLoop, /const int pose_ready = gp_ground_sample && fabs\(x - origin_x\) < POSITION_TOL/);
-  assert.match(gpLoop, /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
-  assert.match(gpLoop, /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
-  assert.match(gpLoop, /if \(pose_ready && motion_ready && gp_ground_sample && now > action_start\) \{\s*\+\+reset_both_ready_samples;/);
-  assert.match(gpLoop, /if \(now - stable_since > reset_max_stable\)/);
-  assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*gp_u_reset_complete\(\);/);
-  assert.doesNotMatch(gpLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
+  assertGpResetLoop(gpLoop);
+  assertGpResetLoop(routeLoop);
+  // A route-only missing diagnostic must not be hidden by a valid U projection.
+  const sample = '        ++reset_pose_bad_samples;';
+  assert.strictEqual(resetLoop[1].split(sample).length, 2);
+  const routeMutant = resetLoop[1].replace(sample,
+    '#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n' +
+    '        /* hypothetical missing route pose diagnostic */\n#else\n' + sample + '\n#endif');
+  assertGpResetLoop(projectNativeCompositionBlock(routeMutant, true));
+  assert.throws(() => assertGpResetLoop(projectNativeCompositionBlock(routeMutant, true, true)));
   assert.match(source, /pose_bad=%lu motion_bad=%lu/);
   assert.match(source, /both_ready=%lu max_stable=%\.6f/);
 }
@@ -490,6 +531,7 @@ function testNativeResetTimeoutSourceContract() {
   await testProjectFileOperationsOutliveReadinessTimeout();
   await testProjectOpenKeepsResetRequirementAndLocksDuringReset();
   testStartupHandshakeSourceContract();
+  testNativeCompositionProfiles();
   testNativeResetTimeoutSourceContract();
   testNativeAirborneIdleSafetyContract();
   testNativeCompletedIdStopContract();
