@@ -443,6 +443,9 @@ int main(void) {
   command_t command = CMD_IDLE;
   int active_id = -1;
   double active_value = 0.0;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  double gp_move_start_x = origin_x, gp_move_start_y = origin_y;
+#endif
   double move_speed_limit = VX_MAX;
   char active_direction[32] = {0};
   double stable_since = -1.0;
@@ -854,6 +857,10 @@ int main(void) {
           target_x = x + sin(yaw) * request.value;
           target_y = y - cos(yaw) * request.value;
         }
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        gp_move_start_x = x;
+        gp_move_start_y = y;
+#endif
         command = CMD_MOVE;
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
         printf("GP_HORIZONTAL_START id=%d t=%.9f x=%.9f y=%.9f gx=%.9f gy=%.9f yaw=%.9f speed=%.9f vx=%.9f vy=%.9f\n",
@@ -1106,14 +1113,33 @@ int main(void) {
     } else if (command == CMD_MOVE) {
       const double error_x = target_x - x;
       const double error_y = target_y - y;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      const double dx = target_x - gp_move_start_x, dy = target_y - gp_move_start_y;
+      double fraction, reference_speed, reference_duration;
+      gp_motion_reference(active_value, move_speed_limit, now - action_start,
+                        &fraction, &reference_speed, &reference_duration);
+      const double reference_x = gp_move_start_x + fraction * dx;
+      const double reference_y = gp_move_start_y + fraction * dy;
+      const double world_vx = POSITION_KP * (reference_x - x) + reference_speed * dx / active_value;
+      const double world_vy = POSITION_KP * (reference_y - y) + reference_speed * dy / active_value;
+      desired.vx = world_vx * cy + world_vy * sy;
+      desired.vy = -world_vx * sy + world_vy * cy;
+      clip_vector(&desired.vx, &desired.vy, move_speed_limit);
+#else
       const double body_x = error_x * cy + error_y * sy;
       const double body_y = -error_x * sy + error_y * cy;
       desired.vx = POSITION_KP * body_x;
       desired.vy = POSITION_KP * body_y;
       clip_vector(&desired.vx, &desired.vy, move_speed_limit);
+#endif
       desired.yaw_rate = clip(YAW_KP * wrap_angle(target_yaw - yaw), YAW_RATE_MAX);
       desired.altitude = target_z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      if (now - action_start >= reference_duration &&
+          hypot(error_x, error_y) <= POSITION_TOL && fabs(wrap_angle(target_yaw - yaw)) <= YAW_TOL &&
+#else
       if (hypot(error_x, error_y) <= POSITION_TOL && fabs(wrap_angle(target_yaw - yaw)) <= YAW_TOL &&
+#endif
           hypot(actual.vx, actual.vy) < SPEED_TOL && fabs(actual.yaw_rate) < YAW_RATE_TOL && fabs(vz) < VZ_TOL &&
           fabs(z - target_z) < ALT_TOL) {
         if (stable_since < 0.0)
