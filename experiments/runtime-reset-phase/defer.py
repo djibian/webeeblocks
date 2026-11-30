@@ -38,8 +38,20 @@ static const char *reset_phase_receive(void) {
 
 def defer(source, steps):
     anchor = "#define ACTION_TIMEOUT 25.0\n"
-    receive = "while ((message = wb_robot_wwi_receive_text()) != NULL) {"
-    if source.count(anchor) != 1 or source.count(receive) != 1:
+    call = "wb_robot_wwi_receive_text()"
+    receivers = (
+        "    while ((message = wb_robot_wwi_receive_text()) != NULL) {",
+        "    while (\n"
+        "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n"
+        "      /* Re-evaluate after each runtime request, before draining the broker.\n"
+        "         An admitted TAKEOFF/RESET in this same tick must close file access. */\n"
+        "      gp_u_file_idle(command == CMD_IDLE && !airborne && gp_ground_sample),\n"
+        "#endif\n"
+        "      (message = wb_robot_wwi_receive_text()) != NULL) {",
+    )
+    if (source.count(anchor) != 1 or source.count(call) != 1 or
+            sum(source.count(form) for form in receivers) != 1 or
+            "reset_phase_receive" in source):
         raise ValueError("unrecognized original receiver; refuse timing intervention")
-    return source.replace(anchor, anchor + receiver(steps), 1).replace(
-        receive, "while ((message = reset_phase_receive()) != NULL) {", 1)
+    return source.replace(call, "reset_phase_receive()", 1).replace(
+        anchor, anchor + receiver(steps), 1)

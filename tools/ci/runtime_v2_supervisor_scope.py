@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Keep the shared runtime's Supervisor inventory explicit and body-local.
 
-Contact observation is a private LAND actuation input. It cannot query another
-node, choose a mission target, or replace an independent mission outcome oracle.
-This static inventory complements, and does not replace, native evidence.
+The legacy LAND actuation input remains private and body-local. Grand Prix
+also has one post-touchdown diagnostic of that same body. Neither may query
+another node, choose a mission target, or replace an independent outcome oracle.
+Check both native configurations and the unprojected API inventory. This static
+inventory complements, and does not replace, native evidence.
 """
 from pathlib import Path
 import re
@@ -23,13 +25,44 @@ ALLOWED = {
 }
 
 
-def validate(source: str) -> None:
+def _project(source: str, grand_prix: bool) -> str:
+    """Resolve only the existing flat native GP guards; fail closed on others."""
+    lines = []
+    branch = None
+    seen_else = False
+    for line in source.splitlines():
+        directive = line.strip()
+        if directive == "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION":
+            if branch is not None:
+                raise ValueError("nested native composition guard")
+            branch = grand_prix
+            seen_else = False
+        elif directive == "#else":
+            if branch is None or seen_else:
+                raise ValueError("unmatched native #else")
+            branch = not branch
+            seen_else = True
+        elif directive == "#endif":
+            if branch is None:
+                raise ValueError("unmatched native #endif")
+            branch = None
+        elif (re.match(r"^#\s*(?:if|ifdef|ifndef|elif|else|endif)\b", directive) or
+              re.match(r"^#\s*(?:define|undef)\s+WEBEEBLOCKS_GP_U_COMPOSITION\b", directive)):
+            raise ValueError("unresolved native composition directive")
+        elif branch is None or branch:
+            lines.append(line)
+    if branch is not None:
+        raise ValueError("unterminated native composition guard")
+    return "\n".join(lines)
+
+
+def _validate_private_land(source: str, expected_contacts: int) -> None:
     used = set(API.findall(source))
     if used != ALLOWED:
         raise ValueError(f"unexpected Runtime v2 Supervisor API set: used={sorted(used)} allowed={sorted(ALLOWED)}")
     contact = "wb_supervisor_node_get_contact_points"
-    if API.findall(source).count(contact) != 1:
-        raise ValueError("exactly one private contact observation required")
+    if API.findall(source).count(contact) != expected_contacts:
+        raise ValueError(f"expected exactly {expected_contacts} body-local contact observation sites")
     helper = re.search(
         r"static int land_has_ground_contact\(double z, double ground_z\) \{(?P<body>.*?)\n\}",
         source, re.S,
@@ -49,6 +82,41 @@ def validate(source: str) -> None:
         raise ValueError("contact observation must remain private to LAND")
 
 
+def validate(source: str) -> None:
+    # Raw inventory is checked too: an inactive branch cannot conceal an API
+    # or an extra contact site from the scope contract.
+    _validate_private_land(source, 2)
+    _validate_private_land(_project(source, False), 1)
+    gp = _project(source, True)
+    _validate_private_land(gp, 2)
+
+    contact = "wb_supervisor_node_get_contact_points"
+    diagnostic = re.search(
+        r"^    if \(command == CMD_LAND && land_touchdown\) \{\n"
+        r"(?P<body>.*?)^    \}\n    const int gp_pose_confirmed\b",
+        gp, re.M | re.S,
+    )
+    if diagnostic is None:
+        raise ValueError("missing GP post-touchdown LAND diagnostic")
+    body = diagnostic.group("body")
+    sample = re.search(
+        r"^      if \(gp_land_diag_at < 0\.0 \|\| now - gp_land_diag_at >= 0\.5\) \{\n"
+        r"(?P<body>.*?)^      \}",
+        body, re.M | re.S,
+    )
+    if (API.findall(body) != [contact] or sample is None or
+            API.findall(sample.group("body")) != [contact] or
+            not re.search(r"\bwb_supervisor_node_get_contact_points\(\s*"
+                          r"self_node,\s*true,\s*&gp_contact_count\s*\)", sample.group("body"))):
+        raise ValueError("GP diagnostic must observe only the current LAND body after touchdown")
+    # Prove the existing cached body handle comes from self and is not
+    # reassigned or passed by address. No additional Supervisor authority.
+    if (gp.count("WbNodeRef self_node = wb_supervisor_node_get_self();") != 1 or
+            len(re.findall(r"\bself_node\s*(?:[+\-*/%&|^]?=(?!=)|\+\+|--)", gp)) != 1 or
+            re.search(r"(?:&|\+\+|--)\s*self_node\b", gp)):
+        raise ValueError("GP diagnostic body handle must be the current body")
+
+
 if __name__ == "__main__":
     validate(SOURCE.read_text())
-    print("PASS exact Supervisor inventory; contact observation restricted to body-local LAND")
+    print("PASS exact Supervisor inventory; legacy LAND and GP touchdown diagnostic are body-local")
