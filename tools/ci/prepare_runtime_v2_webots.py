@@ -2,6 +2,30 @@
 import json
 from pathlib import Path
 
+def instrument_turn_start(source: str) -> str:
+    """Preserve the exact CI witness before either native TURN entry form."""
+    prefix = '''        target_x = x;
+        target_y = y;
+        target_z = z;
+        target_yaw = wrap_angle(yaw + request.value * PI / 180.0);
+'''
+    command = "        command = CMD_TURN;"
+    capture = '''#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        gp_turn_start_yaw = yaw;
+#endif
+'''
+    trace = r'''        printf(PREFIX " CI TURN_START angle_deg=%.9f x=%.9f y=%.9f z=%.9f yaw=%.9f target_yaw=%.9f\n",
+               request.value, x, y, z, yaw, target_yaw);
+        fflush(stdout);
+'''
+    forms = (prefix + command, prefix + capture + command)
+    if ("CI TURN_START" in source or source.count(command) != 1 or
+            sum(source.count(form) for form in forms) != 1):
+        raise SystemExit('Runtime v2 TURN start instrumentation point not unique')
+    needle = next(form for form in forms if source.count(form) == 1)
+    return source.replace(needle, prefix + trace + needle[len(prefix):], 1)
+
+
 ROOT = Path(__file__).resolve().parents[2]
 html_path = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
 controller_path = ROOT / 'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'
@@ -84,22 +108,7 @@ vertical_end_replacement = r'''          trace_vertical(active_direction, active
 if vertical_end_needle not in controller:
     raise SystemExit('Runtime v2 VERTICAL end instrumentation point not found')
 controller = controller.replace(vertical_end_needle, vertical_end_replacement, 1)
-turn_start_needle = '''        target_x = x;
-        target_y = y;
-        target_z = z;
-        target_yaw = wrap_angle(yaw + request.value * PI / 180.0);
-        command = CMD_TURN;'''
-turn_start_replacement = r'''        target_x = x;
-        target_y = y;
-        target_z = z;
-        target_yaw = wrap_angle(yaw + request.value * PI / 180.0);
-        printf(PREFIX " CI TURN_START angle_deg=%.9f x=%.9f y=%.9f z=%.9f yaw=%.9f target_yaw=%.9f\n",
-               request.value, x, y, z, yaw, target_yaw);
-        fflush(stdout);
-        command = CMD_TURN;'''
-if turn_start_needle not in controller:
-    raise SystemExit('Runtime v2 TURN start instrumentation point not found')
-controller = controller.replace(turn_start_needle, turn_start_replacement, 1)
+controller = instrument_turn_start(controller)
 turn_end_needle = '''          trace_turn(active_value);
           response_ok(active_id);'''
 turn_end_replacement = r'''          trace_turn(active_value);
