@@ -714,7 +714,18 @@ int main(void) {
         target_yaw = yaw;
         target_z = origin_z + request.value;
         simulation_clock_begin(&program_clock, now);
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+        if (!gp_u_start(now)) {
+          simulation_clock_revoke(&program_clock);
+          response_error(active_id, "INVALID_ATTEMPT");
+          active_id = -1; command = CMD_IDLE;
+          continue;
+        }
+        gp_ground_since = -1.0;
         command = CMD_TAKEOFF;
+#else
+        command = CMD_TAKEOFF;
+#endif
         stable_since = -1.0;
         action_start = now;
         continue;
