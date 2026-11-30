@@ -112,6 +112,47 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), original)
                 self.assertEqual((artifact / "runtime-original.c").read_bytes(), original)
 
+    def test_defer_receiver_anchor_stays_exact(self):
+        path = ROOT / "experiments/runtime-reset-phase/defer.py"
+        spec = importlib.util.spec_from_file_location("reset_defer_anchor", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        current = (ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c").read_text()
+        anchor = "#define ACTION_TIMEOUT 25.0\n"
+        call = "wb_robot_wwi_receive_text()"
+        form = (
+            "    while (\n"
+            "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n"
+            "      /* Re-evaluate after each runtime request, before draining the broker.\n"
+            "         An admitted TAKEOFF/RESET in this same tick must close file access. */\n"
+            "      gp_u_file_idle(command == CMD_IDLE && !airborne && gp_ground_sample),\n"
+            "#endif\n"
+            "      (message = wb_robot_wwi_receive_text()) != NULL) {"
+        )
+        self.assertEqual(current.count(form), 1)
+        legacy = current.replace(form, "    while ((message = wb_robot_wwi_receive_text()) != NULL) {")
+        for source in (current, legacy):
+            for steps in (1, 8, 16):
+                with self.subTest(legacy=source == legacy, steps=steps):
+                    modified = module.defer(source, steps)
+                    self.assertEqual(modified, source.replace(call, "reset_phase_receive()", 1)
+                                     .replace(anchor, anchor + module.receiver(steps), 1))
+                    self.assertEqual(modified.count(call), 1)
+                    for bad in (source + source, source.replace(call, "other_receiver()"),
+                                source + "\n" + call + ";\n", source.replace(anchor, ""), modified):
+                        with self.assertRaises(ValueError):
+                            module.defer(bad, steps)
+        for bad in (current.replace("gp_u_file_idle(command == CMD_IDLE && !airborne && gp_ground_sample)",
+                                    "gp_u_file_idle(1)"),
+                    current.replace("#endif\n      (message = wb_robot_wwi_receive_text())",
+                                    "#else\n      (message = wb_robot_wwi_receive_text())")):
+            self.assertNotEqual(current, bad)
+            with self.assertRaises(ValueError):
+                module.defer(bad, 1)
+        for steps in (0, 2, 32):
+            with self.assertRaises(ValueError):
+                module.defer(current, steps)
+
     def test_world_change_is_only_def_window_and_empty_observer(self):
         source = (ROOT / "worlds/crazyflie_runtime_v2.wbt").read_text()
         world = observed_world(source)
