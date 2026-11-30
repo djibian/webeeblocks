@@ -457,6 +457,9 @@ int main(void) {
   unsigned long gp_land_diag_count = 0;
   unsigned long gp_land_diag_fails[9] = {0};
 #endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  int gp_route_move_completed = 0;
+#endif
   double land_start_z = origin_z;
   int land_touchdown = 0;
   // Diagnostic only: count completed RESET samples before a timeout.
@@ -922,8 +925,20 @@ int main(void) {
         active_id = request.id;
         active_value = 0.0;
         active_direction[0] = '\0';
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* A normal LAND after an acknowledged MOVE may keep the active XY
+           reference within the existing MOVE position tolerance. Forced LAND
+           still starts from the current observation. */
+        const int gp_keep_move_target = gp_route_move_completed &&
+          hypot(target_x - x, target_y - y) <= POSITION_TOL;
+        if (!gp_keep_move_target) {
+          target_x = x;
+          target_y = y;
+        }
+#else
         target_x = x;
         target_y = y;
+#endif
         target_yaw = yaw;
         target_z = origin_z;
         land_start_z = z;
@@ -934,6 +949,10 @@ int main(void) {
       }
     }
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    if (command != CMD_IDLE) gp_route_move_completed = 0;
+
+#endif
     // The PID also drives motors while airborne with no active request.
     // An unsafe attitude in that state has no request id to fail: latch the
     // fail-safe without inventing a WWI response or a successful RESET.
@@ -1095,6 +1114,9 @@ int main(void) {
         if (stable_since < 0.0)
           stable_since = now;
         if (now - stable_since >= STOP_WINDOW) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+          gp_route_move_completed = 1;
+#endif
           trace_move(active_direction, active_value);
           response_ok(active_id);
           command = CMD_IDLE;

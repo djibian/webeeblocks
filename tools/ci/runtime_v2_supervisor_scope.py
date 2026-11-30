@@ -4,7 +4,7 @@
 The legacy LAND actuation input remains private and body-local. Grand Prix
 also has one post-touchdown diagnostic of that same body. Neither may query
 another node, choose a mission target, or replace an independent outcome oracle.
-Check both native configurations and the unprojected API inventory. This static
+Check all three native configurations and the unprojected API inventory. This static
 inventory complements, and does not replace, native evidence.
 """
 from pathlib import Path
@@ -25,17 +25,23 @@ ALLOWED = {
 }
 
 
-def _project(source: str, grand_prix: bool) -> str:
-    """Resolve only the existing flat native GP guards; fail closed on others."""
+def _project(source: str, grand_prix: bool, route: bool = False) -> str:
+    """Resolve the two flat native selectors; reject unknown or invalid profiles."""
+    if route and not grand_prix:
+        raise ValueError("route composition requires Grand Prix")
+    selectors = {
+        "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION": grand_prix,
+        "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION": route,
+    }
     lines = []
     branch = None
     seen_else = False
     for line in source.splitlines():
         directive = line.strip()
-        if directive == "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION":
+        if directive in selectors:
             if branch is not None:
                 raise ValueError("nested native composition guard")
-            branch = grand_prix
+            branch = selectors[directive]
             seen_else = False
         elif directive == "#else":
             if branch is None or seen_else:
@@ -47,7 +53,7 @@ def _project(source: str, grand_prix: bool) -> str:
                 raise ValueError("unmatched native #endif")
             branch = None
         elif (re.match(r"^#\s*(?:if|ifdef|ifndef|elif|else|endif)\b", directive) or
-              re.match(r"^#\s*(?:define|undef)\s+WEBEEBLOCKS_GP_U_COMPOSITION\b", directive)):
+              re.match(r"^#\s*(?:define|undef)\s+WEBEEBLOCKS_GP_(?:U|ROUTE)_COMPOSITION\b", directive)):
             raise ValueError("unresolved native composition directive")
         elif branch is None or branch:
             lines.append(line)
@@ -87,9 +93,12 @@ def validate(source: str) -> None:
     # or an extra contact site from the scope contract.
     _validate_private_land(source, 2)
     _validate_private_land(_project(source, False), 1)
-    gp = _project(source, True)
-    _validate_private_land(gp, 2)
+    _validate_gp(_project(source, True))
+    _validate_gp(_project(source, True, True))
 
+
+def _validate_gp(gp: str) -> None:
+    _validate_private_land(gp, 2)
     contact = "wb_supervisor_node_get_contact_points"
     diagnostic = re.search(
         r"^    if \(command == CMD_LAND && land_touchdown\) \{\n"
@@ -119,4 +128,4 @@ def validate(source: str) -> None:
 
 if __name__ == "__main__":
     validate(SOURCE.read_text())
-    print("PASS exact Supervisor inventory; legacy LAND and GP touchdown diagnostic are body-local")
+    print("PASS exact Supervisor inventory; legacy LAND and U/route touchdown diagnostics are body-local")
