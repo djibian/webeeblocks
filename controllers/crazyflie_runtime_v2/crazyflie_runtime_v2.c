@@ -636,14 +636,13 @@ int main(void) {
     }
 #endif
     const char *message;
+    while (
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
-    /* Re-evaluate after each runtime request, before draining the broker.
-       An admitted TAKEOFF/RESET in this same tick must close file access. */
-    while ((gp_u_file_idle(command == CMD_IDLE && !airborne && gp_ground_sample),
-            (message = wb_robot_wwi_receive_text())) != NULL) {
-#else
-    while ((message = wb_robot_wwi_receive_text()) != NULL) {
+      /* Re-evaluate after each runtime request, before draining the broker.
+         An admitted TAKEOFF/RESET in this same tick must close file access. */
+      gp_u_file_idle(command == CMD_IDLE && !airborne && gp_ground_sample),
 #endif
+      (message = wb_robot_wwi_receive_text()) != NULL) {
       if (strncmp(message, PREFIX " REQUEST ", strlen(PREFIX " REQUEST ")) != 0)
         continue;
       request_t request = parse_request(message);
