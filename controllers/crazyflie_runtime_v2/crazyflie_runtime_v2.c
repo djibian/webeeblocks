@@ -1080,8 +1080,20 @@ int main(void) {
       if (z <= origin_z + ALT_TOL && fabs(vz) < VZ_TOL) {
         if (stable_since < 0.0)
           stable_since = now;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+        /* LAND must not ACK on vertical-only stability before the full
+           independent ground observation that RESET already requires. */
+        if (now - stable_since >= STOP_WINDOW && gp_ground_sample &&
+            gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {
+#else
         if (now - stable_since >= STOP_WINDOW) {
+#endif
           stop_motors(m1, m2, m3, m4);
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+          printf("GP_U_LAND_GROUND_READY t=%.9f window=%.9f\n",
+                 now, now - gp_ground_since);
+          fflush(stdout);
+#endif
           airborne = 0;
           simulation_clock_revoke(&program_clock);
           trace_land();

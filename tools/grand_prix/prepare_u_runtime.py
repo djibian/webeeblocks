@@ -9,16 +9,6 @@ sys.path.insert(0,str(ROOT))
 def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     source=(ROOT/'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c').read_text()
     edits=[
-      ('''        if (now - stable_since >= STOP_WINDOW) {
-          stop_motors(m1, m2, m3, m4);''',
-       '''        /* LAND must not ACK on vertical-only stability before the full
-           independent ground observation that RESET already requires. */
-        if (now - stable_since >= STOP_WINDOW && gp_ground_sample &&
-            gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {
-          stop_motors(m1, m2, m3, m4);
-          printf("GP_U_LAND_GROUND_READY t=%.9f window=%.9f\\n",
-                 now, now - gp_ground_since);
-          fflush(stdout);'''),
       ('  double land_start_z = origin_z;',
        '''  /* Native LAND contact diagnostics: observational, never decision authority. */
   double gp_land_diag_at = -1.0;
