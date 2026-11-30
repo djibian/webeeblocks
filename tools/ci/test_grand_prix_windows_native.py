@@ -1002,7 +1002,8 @@ from pathlib import Path
 import subprocess, sys, time
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-Path('child.pid').write_text(str(child.pid), encoding='ascii')
+Path('child.pid.tmp').write_text(str(child.pid), encoding='ascii')
+Path('child.pid.tmp').replace('child.pid')
 time.sleep(60)
 """
         for target, count in (('_job', 1), ('_process', 1), ('_job', 2)):
@@ -1021,7 +1022,7 @@ time.sleep(60)
                     while not pidfile.exists() and time.monotonic() < deadline:
                         time.sleep(.02)
                     self.assertTrue(pidfile.is_file(), 'Child handshake missing')
-                    for pid in (process.pid, int(pidfile.read_text())):
+                    for pid in (process.pid, int(pidfile.read_text(encoding='ascii'))):
                         handles.append(_winapi.OpenProcess(0x100000, False, pid))
                     for handle in handles:
                         self.assertEqual(_winapi.WaitForSingleObject(handle, 0), _winapi.WAIT_TIMEOUT)
