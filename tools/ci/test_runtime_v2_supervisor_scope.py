@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reject extra world queries and relocation of the private contact input."""
 import unittest
-from runtime_v2_supervisor_scope import SOURCE, validate
+from runtime_v2_supervisor_scope import SOURCE, _project, validate
 
 
 class SupervisorScopeTests(unittest.TestCase):
@@ -52,6 +52,36 @@ class SupervisorScopeTests(unittest.TestCase):
         )
         for index, mutation in enumerate(mutations):
             self.assertNotEqual(source, mutation, f"mutation {index} did not apply")
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate(mutation)
+
+
+    def test_route_composition_cannot_hide_world_queries(self):
+        source = SOURCE.read_text()
+        route_guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
+        gp_guard = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION"
+        query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
+        scope = gp_guard + "\n    /* IDLE/airborne=0"
+        self.assertIn(route_guard, source)
+        self.assertEqual(source.count(scope), 1)
+        for profile in ((False, False), (True, False)):
+            self.assertNotIn("gp_route_move_completed", _project(source, *profile))
+        self.assertIn("gp_route_move_completed", _project(source, True, True))
+        with self.assertRaises(ValueError):
+            _project(source, False, True)
+        mutations = (
+            source.replace(route_guard, "#ifdef UNKNOWN_ROUTE", 1),
+            "#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n" + source,
+            "#undef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" + source,
+            source.replace(route_guard, route_guard + "\n" + gp_guard + "\n#endif", 1),
+            source + "\n" + route_guard + "\nvoid extra(void) { " + query + "; }\n#endif\n",
+            source.replace(query, "0") + "\n" + route_guard +
+            "\nvoid extra(void) { " + query + "; }\n#endif\n",
+            source.replace(scope, scope.replace(gp_guard, route_guard)),
+            source.replace(route_guard, route_guard + "\n#else\n#else", 1),
+        )
+        for index, mutation in enumerate(mutations):
+            self.assertNotEqual(source, mutation, f"route mutation {index} did not apply")
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate(mutation)
 
