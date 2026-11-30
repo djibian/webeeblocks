@@ -445,6 +445,7 @@ int main(void) {
   double active_value = 0.0;
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
   double gp_move_start_x = origin_x, gp_move_start_y = origin_y;
+  double gp_turn_start_yaw = origin_yaw;
 #endif
   double move_speed_limit = VX_MAX;
   char active_direction[32] = {0};
@@ -907,7 +908,15 @@ int main(void) {
         target_y = y;
         target_z = z;
         target_yaw = wrap_angle(yaw + request.value * PI / 180.0);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        gp_turn_start_yaw = yaw;
+#endif
         command = CMD_TURN;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        printf("GP_TURN_START id=%d t=%.9f yaw=%.9f goal=%.9f angle_deg=%.9f rate=%.9f\n",
+               active_id, now, yaw, target_yaw, active_value, actual.yaw_rate);
+        fflush(stdout);
+#endif
         stable_since = -1.0;
         action_start = now;
         continue;
@@ -1193,14 +1202,34 @@ int main(void) {
       desired.vx = POSITION_KP * body_x;
       desired.vy = POSITION_KP * body_y;
       clip_vector(&desired.vx, &desired.vy, VX_MAX);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      const double angle = active_value * PI / 180.0;
+      double fraction, reference_rate, reference_duration;
+      gp_motion_reference(fabs(angle), YAW_RATE_MAX, now - action_start,
+                          &fraction, &reference_rate, &reference_duration);
+      const double reference_yaw = wrap_angle(gp_turn_start_yaw + fraction * angle);
+      desired.yaw_rate = clip(copysign(reference_rate, angle) +
+                              YAW_KP * wrap_angle(reference_yaw - yaw), YAW_RATE_MAX);
+#else
       desired.yaw_rate = clip(YAW_KP * wrap_angle(target_yaw - yaw), YAW_RATE_MAX);
+#endif
       desired.altitude = target_z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      if (now - action_start >= reference_duration &&
+          hypot(error_x, error_y) <= POSITION_TOL && fabs(wrap_angle(target_yaw - yaw)) <= YAW_TOL &&
+#else
       if (hypot(error_x, error_y) <= POSITION_TOL && fabs(wrap_angle(target_yaw - yaw)) <= YAW_TOL &&
+#endif
           hypot(actual.vx, actual.vy) < SPEED_TOL && fabs(actual.yaw_rate) < YAW_RATE_TOL && fabs(vz) < VZ_TOL &&
           fabs(z - target_z) < ALT_TOL) {
         if (stable_since < 0.0)
           stable_since = now;
         if (now - stable_since >= STOP_WINDOW) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+          printf("GP_TURN_ACK id=%d t=%.9f yaw=%.9f goal=%.9f rate=%.9f\n",
+                 active_id, now, yaw, target_yaw, actual.yaw_rate);
+          fflush(stdout);
+#endif
           trace_turn(active_value);
           response_ok(active_id);
           command = CMD_IDLE;

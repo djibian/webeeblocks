@@ -209,18 +209,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
             if result.count(old) != 1:
                 raise RuntimeError("horizontal experiment control anchor drift")
             result = result.replace(old, new, 1)
-        # EXPERIMENT C: reuse the same bounded profile for signed yaw.
-        # A/B native A3 showed the next independent bias at each TURN.
-        # Keep XY hold, yaw cap, endpoint, and all stability/safety gates.
-        for old, new in (
-            ("  double gp_move_start_x = origin_x, gp_move_start_y = origin_y;", "  double gp_move_start_x = origin_x, gp_move_start_y = origin_y;\n  double gp_turn_start_yaw = origin_yaw;"),
-            ("        command = CMD_TURN;", "        gp_turn_start_yaw = yaw;\n        command = CMD_TURN;\n        printf(\"GP_TURN_START id=%d t=%.9f yaw=%.9f goal=%.9f angle_deg=%.9f rate=%.9f\\n\",\n               active_id, now, yaw, target_yaw, active_value, actual.yaw_rate);\n        fflush(stdout);"),
-            ("    } else if (command == CMD_TURN) {\n      const double error_x = target_x - x;\n      const double error_y = target_y - y;\n      const double body_x = error_x * cy + error_y * sy;\n      const double body_y = -error_x * sy + error_y * cy;\n      desired.vx = POSITION_KP * body_x;\n      desired.vy = POSITION_KP * body_y;\n      clip_vector(&desired.vx, &desired.vy, VX_MAX);\n      desired.yaw_rate = clip(YAW_KP * wrap_angle(target_yaw - yaw), YAW_RATE_MAX);\n      desired.altitude = target_z;\n      if (hypot(error_x, error_y) <= POSITION_TOL", "    } else if (command == CMD_TURN) {\n      const double error_x = target_x - x;\n      const double error_y = target_y - y;\n      const double body_x = error_x * cy + error_y * sy;\n      const double body_y = -error_x * sy + error_y * cy;\n      desired.vx = POSITION_KP * body_x;\n      desired.vy = POSITION_KP * body_y;\n      clip_vector(&desired.vx, &desired.vy, VX_MAX);\n      const double angle = active_value * PI / 180.0;\n      double fraction, reference_rate, reference_duration;\n      gp_motion_reference(fabs(angle), YAW_RATE_MAX, now - action_start,\n                          &fraction, &reference_rate, &reference_duration);\n      const double reference_yaw = wrap_angle(gp_turn_start_yaw + fraction * angle);\n      desired.yaw_rate = clip(copysign(reference_rate, angle) +\n                              YAW_KP * wrap_angle(reference_yaw - yaw), YAW_RATE_MAX);\n      desired.altitude = target_z;\n      if (now - action_start >= reference_duration &&\n          hypot(error_x, error_y) <= POSITION_TOL"),
-            ("          trace_turn(active_value);", "          printf(\"GP_TURN_ACK id=%d t=%.9f yaw=%.9f goal=%.9f rate=%.9f\\n\",\n                 active_id, now, yaw, target_yaw, actual.yaw_rate);\n          fflush(stdout);\n          trace_turn(active_value);"),
-        ):
-            if result.count(old) != 1:
-                raise RuntimeError("yaw experiment control anchor drift")
-            result = result.replace(old, new, 1)
         # EXPERIMENT D: C native A3 froze each small TURN tracking residual
         # at the next MOVE. Keep the commanded yaw reference in nominal
         # non-turning requests; do not accumulate XY or change TURN's measured
