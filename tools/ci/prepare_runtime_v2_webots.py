@@ -26,6 +26,69 @@ def instrument_turn_start(source: str) -> str:
     return source.replace(needle, prefix + trace + needle[len(prefix):], 1)
 
 
+def instrument_heading_starts(source: str) -> str:
+    """Insert unchanged CI witnesses at the exact legacy or native heading entries."""
+    capture = "        target_yaw = yaw;\n"
+    native_capture = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n        /* Keep the commanded heading; XY/Z start from observation. */\n#else\n        target_yaw = yaw;\n#endif\n"
+    direction = '''        if (strcmp(request.direction, "forward") == 0) {
+          target_x = x + cos(yaw) * request.value;
+          target_y = y + sin(yaw) * request.value;
+        } else if (strcmp(request.direction, "back") == 0) {
+          target_x = x - cos(yaw) * request.value;
+          target_y = y - sin(yaw) * request.value;
+        } else if (strcmp(request.direction, "left") == 0) {
+          target_x = x - sin(yaw) * request.value;
+          target_y = y + cos(yaw) * request.value;
+        } else {
+          target_x = x + sin(yaw) * request.value;
+          target_y = y - cos(yaw) * request.value;
+        }
+'''
+    native_direction = ("#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" +
+                        direction.replace("cos(yaw)", "cos(target_yaw)").replace("sin(yaw)", "sin(target_yaw)") +
+                        "#else\n" + direction + "#endif\n")
+    move_trace = r'''        printf(PREFIX " CI MOVE_START %s x=%.9f y=%.9f yaw=%.9f sim_time=%.9f speed_limit=%.9f\n",
+               request.direction, x, y, yaw, now, move_speed_limit);
+        fflush(stdout);
+'''
+    vertical_trace = r'''        printf(PREFIX " CI VERTICAL_START %s x=%.9f y=%.9f z=%.9f yaw=%.9f target_z=%.9f\n",
+               request.direction, x, y, z, yaw, target_z);
+        fflush(stdout);
+'''
+    vertical_prefix = "        target_x = x;\n        target_y = y;\n"
+    vertical_suffix = "        target_z = next_target_z;\n"
+    vertical_command = "        command = CMD_VERTICAL;"
+    wait_trace = r'''        printf(PREFIX " CI WAIT_START seconds=%.9f sim_time=%.9f x=%.9f y=%.9f z=%.9f yaw=%.9f\n",
+               request.value, now, x, y, z, yaw);
+        fflush(stdout);
+'''
+    wait_prefix = "        target_x = x;\n        target_y = y;\n        target_z = z;\n"
+    wait_suffix = ""
+    wait_command = "        command = CMD_WAIT;"
+    forms = (
+        ("MOVE", capture + direction, native_capture + native_direction,
+         capture + move_trace + direction, native_capture + move_trace + native_direction),
+        ("VERTICAL", vertical_prefix + capture + vertical_suffix + vertical_command,
+         vertical_prefix + native_capture + vertical_suffix + vertical_command,
+         vertical_prefix + capture + vertical_suffix + vertical_trace + vertical_command,
+         vertical_prefix + native_capture + vertical_suffix + vertical_trace + vertical_command),
+        ("WAIT", wait_prefix + capture + wait_suffix + wait_command,
+         wait_prefix + native_capture + wait_suffix + wait_command,
+         wait_prefix + capture + wait_suffix + wait_trace + wait_command,
+         wait_prefix + native_capture + wait_suffix + wait_trace + wait_command),
+    )
+    for kind, legacy, native, legacy_out, native_out in forms:
+        command = f"        command = CMD_{kind};"
+        if (f"CI {kind}_START" in source or source.count(command) != 1 or
+                source.count(legacy) + source.count(native) != 1):
+            raise SystemExit(f"Runtime v2 {kind} start instrumentation point not unique")
+        if source.count(legacy) == 1:
+            source = source.replace(legacy, legacy_out, 1)
+        else:
+            source = source.replace(native, native_out, 1)
+    return source
+
+
 ROOT = Path(__file__).resolve().parents[2]
 html_path = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
 controller_path = ROOT / 'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'
@@ -62,16 +125,7 @@ replacement = r'''  printf(PREFIX " CI READY_DELAY_BEGIN time=%.3f\n", wb_robot_
 if needle not in controller:
     raise SystemExit('Runtime v2 READY injection point not found')
 controller = controller.replace(needle, replacement, 1)
-move_start_needle = '''        target_yaw = yaw;
-        if (strcmp(request.direction, "forward") == 0) {'''
-move_start_replacement = r'''        target_yaw = yaw;
-        printf(PREFIX " CI MOVE_START %s x=%.9f y=%.9f yaw=%.9f sim_time=%.9f speed_limit=%.9f\n",
-               request.direction, x, y, yaw, now, move_speed_limit);
-        fflush(stdout);
-        if (strcmp(request.direction, "forward") == 0) {'''
-if move_start_needle not in controller:
-    raise SystemExit('Runtime v2 MOVE start instrumentation point not found')
-controller = controller.replace(move_start_needle, move_start_replacement, 1)
+controller = instrument_heading_starts(controller)
 move_end_needle = '''          trace_move(active_direction, active_value);
           response_ok(active_id);'''
 move_end_replacement = r'''          trace_move(active_direction, active_value);
@@ -82,22 +136,6 @@ move_end_replacement = r'''          trace_move(active_direction, active_value);
 if move_end_needle not in controller:
     raise SystemExit('Runtime v2 MOVE end instrumentation point not found')
 controller = controller.replace(move_end_needle, move_end_replacement, 1)
-vertical_start_needle = '''        target_x = x;
-        target_y = y;
-        target_yaw = yaw;
-        target_z = next_target_z;
-        command = CMD_VERTICAL;'''
-vertical_start_replacement = r'''        target_x = x;
-        target_y = y;
-        target_yaw = yaw;
-        target_z = next_target_z;
-        printf(PREFIX " CI VERTICAL_START %s x=%.9f y=%.9f z=%.9f yaw=%.9f target_z=%.9f\n",
-               request.direction, x, y, z, yaw, target_z);
-        fflush(stdout);
-        command = CMD_VERTICAL;'''
-if vertical_start_needle not in controller:
-    raise SystemExit('Runtime v2 VERTICAL start instrumentation point not found')
-controller = controller.replace(vertical_start_needle, vertical_start_replacement, 1)
 vertical_end_needle = '''          trace_vertical(active_direction, active_value);
           response_ok(active_id);'''
 vertical_end_replacement = r'''          trace_vertical(active_direction, active_value);
@@ -119,22 +157,6 @@ turn_end_replacement = r'''          trace_turn(active_value);
 if turn_end_needle not in controller:
     raise SystemExit('Runtime v2 TURN end instrumentation point not found')
 controller = controller.replace(turn_end_needle, turn_end_replacement, 1)
-wait_start_needle = '''        target_x = x;
-        target_y = y;
-        target_z = z;
-        target_yaw = yaw;
-        command = CMD_WAIT;'''
-wait_start_replacement = r'''        target_x = x;
-        target_y = y;
-        target_z = z;
-        target_yaw = yaw;
-        printf(PREFIX " CI WAIT_START seconds=%.9f sim_time=%.9f x=%.9f y=%.9f z=%.9f yaw=%.9f\n",
-               request.value, now, x, y, z, yaw);
-        fflush(stdout);
-        command = CMD_WAIT;'''
-if wait_start_needle not in controller:
-    raise SystemExit('Runtime v2 WAIT start instrumentation point not found')
-controller = controller.replace(wait_start_needle, wait_start_replacement, 1)
 wait_end_needle = '''        trace_wait(active_value, now - action_start);
         response_ok(active_id);'''
 wait_end_replacement = r'''        trace_wait(active_value, now - action_start);
