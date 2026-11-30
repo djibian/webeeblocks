@@ -450,6 +450,13 @@ int main(void) {
   double gp_ground_since = -1.0;
 #endif
   double action_start = 0.0;
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  /* Native LAND contact diagnostics: observational, never decision authority. */
+  double gp_land_diag_at = -1.0;
+  int gp_land_diag_id = -1;
+  unsigned long gp_land_diag_count = 0;
+  unsigned long gp_land_diag_fails[9] = {0};
+#endif
   double land_start_z = origin_z;
   int land_touchdown = 0;
   // Diagnostic only: count completed RESET samples before a timeout.
