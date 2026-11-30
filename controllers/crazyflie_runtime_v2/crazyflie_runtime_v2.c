@@ -855,6 +855,11 @@ int main(void) {
           target_y = y - cos(yaw) * request.value;
         }
         command = CMD_MOVE;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        printf("GP_HORIZONTAL_START id=%d t=%.9f x=%.9f y=%.9f gx=%.9f gy=%.9f yaw=%.9f speed=%.9f vx=%.9f vy=%.9f\n",
+               active_id, now, x, y, target_x, target_y, yaw, move_speed_limit, vx_global, vy_global);
+        fflush(stdout);
+#endif
         stable_since = -1.0;
         action_start = now;
         continue;
@@ -1116,6 +1121,9 @@ int main(void) {
         if (now - stable_since >= STOP_WINDOW) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
           gp_route_move_completed = 1;
+          printf("GP_HORIZONTAL_ACK id=%d t=%.9f x=%.9f y=%.9f gx=%.9f gy=%.9f vx=%.9f vy=%.9f\n",
+                 active_id, now, x, y, target_x, target_y, vx_global, vy_global);
+          fflush(stdout);
 #endif
           trace_move(active_direction, active_value);
           response_ok(active_id);

@@ -75,6 +75,16 @@ def instrument_position(source: str) -> str:
     """Observe GPS versus Supervisor coordinates without changing flight rules."""
     if 'sequence_ci_position' in source:
         raise ValueError('sequence position instrumentation already present')
+    # Accept only the two literal native MOVE entry forms. Preserve the route
+    # diagnostic block verbatim; insert the CI counter before stable_since.
+    move_command = "        command = CMD_MOVE;"
+    move_entries = (
+        "        command = CMD_MOVE;\n        stable_since = -1.0;",
+        "        command = CMD_MOVE;\n#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n        printf(\"GP_HORIZONTAL_START id=%d t=%.9f x=%.9f y=%.9f gx=%.9f gy=%.9f yaw=%.9f speed=%.9f vx=%.9f vy=%.9f\\n\",\n               active_id, now, x, y, target_x, target_y, yaw, move_speed_limit, vx_global, vy_global);\n        fflush(stdout);\n#endif\n        stable_since = -1.0;",
+    )
+    if source.count(move_command) != 1 or sum(source.count(entry) for entry in move_entries) != 1:
+        raise ValueError('ambiguous sequence position instrumentation: MOVE entry')
+    move_entry = next(entry for entry in move_entries if source.count(entry) == 1)
     helper = r'''
 #include <sys/time.h>
 #include <time.h>
@@ -174,10 +184,9 @@ static void sequence_ci_native_land(int request_id, double now, WbNodeRef self) 
          '  unsigned long sequence_ci_move_samples = 0;'),
         # CI-only paired clocks for the already-active MOVE: never change
         # simulated deadlines, student behavior, response codes or oracles.
-        ('        command = CMD_MOVE;\n        stable_since = -1.0;',
-         '        command = CMD_MOVE;\n'
-         '        sequence_ci_move_samples = 0;\n'
-         '        stable_since = -1.0;'),
+        (move_entry, move_entry[:-len("        stable_since = -1.0;")] +
+         "        sequence_ci_move_samples = 0;\n"
+         "        stable_since = -1.0;"),
         # Read-only, bounded sample after wb_robot_step has *returned* during
         # LAND. When a LAND response times out, absence of this marker after
         # a POST_CONTACT marker separates a blocked Webots step from a blocked

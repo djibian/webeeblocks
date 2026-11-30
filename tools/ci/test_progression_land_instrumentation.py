@@ -141,14 +141,31 @@ class LandInstrumentationTests(unittest.TestCase):
         self.assertEqual(p.count("#define RESET_TIMEOUT 5.0"), 1)
 
     def test_move_probe_guard_fails_closed(self):
-        changed = self.original.replace(
-            "        command = CMD_MOVE;\n        stable_since = -1.0;",
-            "        command = CMD_MOVE;\n        stable_since = 1.0;",
-            1,
+        # Exercise both exact native entry forms, not only the old raw anchor.
+        route_entry = "        command = CMD_MOVE;\n#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n        printf(\"GP_HORIZONTAL_START id=%d t=%.9f x=%.9f y=%.9f gx=%.9f gy=%.9f yaw=%.9f speed=%.9f vx=%.9f vy=%.9f\\n\",\n               active_id, now, x, y, target_x, target_y, yaw, move_speed_limit, vx_global, vy_global);\n        fflush(stdout);\n#endif\n        stable_since = -1.0;"
+        legacy_entry = "        command = CMD_MOVE;\n        stable_since = -1.0;"
+        self.assertEqual(self.original.count(route_entry), 1)
+        legacy = self.original.replace(route_entry, legacy_entry, 1)
+        expected = "        sequence_ci_move_samples = 0;\n        stable_since = -1.0;"
+        self.assertIn(route_entry.replace("        stable_since = -1.0;", expected),
+                      self.instrumented)
+        self.assertIn(legacy_entry.replace("        stable_since = -1.0;", expected),
+                      instrument_position(legacy))
+        mutations = (
+            self.original.replace(route_entry, route_entry.replace("stable_since = -1.0;", "stable_since = 1.0;"), 1),
+            self.original.replace(route_entry, route_entry.replace("WEBEEBLOCKS_GP_ROUTE_COMPOSITION", "UNKNOWN_ROUTE"), 1),
+            self.original.replace(route_entry, route_entry.replace("GP_HORIZONTAL_START", "GP_HORIZONTAL_CHANGED"), 1),
+            self.original + "\n        command = CMD_MOVE;\n",
+            self.original + "\n" + legacy_entry,
+            self.original + "\n" + route_entry,
+            legacy.replace(legacy_entry, legacy_entry.replace("stable_since = -1.0;", "stable_since = 1.0;"), 1),
         )
-        self.assertNotEqual(changed, self.original)
-        with self.assertRaisesRegex(ValueError, "ambiguous sequence position instrumentation"):
-            instrument_position(changed)
+        for changed in mutations:
+            self.assertNotEqual(changed, self.original)
+            with self.assertRaisesRegex(ValueError, "ambiguous sequence position instrumentation"):
+                instrument_position(changed)
+        with self.assertRaisesRegex(ValueError, "sequence position instrumentation already present"):
+            instrument_position(self.instrumented)
 
     def test_guard_fails_closed_if_land_entry_changes(self):
         changed = self.original.replace(
