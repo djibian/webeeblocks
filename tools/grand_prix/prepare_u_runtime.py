@@ -9,13 +9,6 @@ sys.path.insert(0,str(ROOT))
 def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     source=(ROOT/'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c').read_text()
     edits=[
-      ('  double land_start_z = origin_z;',
-       '''  /* Native LAND contact diagnostics: observational, never decision authority. */
-  double gp_land_diag_at = -1.0;
-  int gp_land_diag_id = -1;
-  unsigned long gp_land_diag_count = 0;
-  unsigned long gp_land_diag_fails[9] = {0};
-  double land_start_z = origin_z;'''),
       ('    const char *message;\n    while ((message = wb_robot_wwi_receive_text()) != NULL) {', '''    /* IDLE/airborne=0 also follows UNSAFE_OR_TIMEOUT: it is not a pose.
        Confirm fresh, finite ground observations independently of command state.
        A lost sample/gap revokes the whole continuous stability window. */
