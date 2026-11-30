@@ -95,5 +95,105 @@ class TurnStartInstrumentationTests(unittest.TestCase):
                     self.instrument(changed)
 
 
+class HeadingStartInstrumentationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        harness = ROOT / "tools/ci/prepare_runtime_v2_webots.py"
+        nodes = [node for node in ast.parse(harness.read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "instrument_heading_starts"]
+        if len(nodes) != 1:
+            raise AssertionError("expected exactly one heading instrumenter")
+        namespace = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(harness), "exec"), namespace)
+        cls.instrument = staticmethod(namespace["instrument_heading_starts"])
+        cls.source = (ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c").read_text()
+        capture = "        target_yaw = yaw;\n"
+        native_capture = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n        /* Keep the commanded heading; XY/Z start from observation. */\n#else\n        target_yaw = yaw;\n#endif\n"
+        directions = '''        if (strcmp(request.direction, "forward") == 0) {
+          target_x = x + cos(yaw) * request.value;
+          target_y = y + sin(yaw) * request.value;
+        } else if (strcmp(request.direction, "back") == 0) {
+          target_x = x - cos(yaw) * request.value;
+          target_y = y - sin(yaw) * request.value;
+        } else if (strcmp(request.direction, "left") == 0) {
+          target_x = x - sin(yaw) * request.value;
+          target_y = y + cos(yaw) * request.value;
+        } else {
+          target_x = x + sin(yaw) * request.value;
+          target_y = y - cos(yaw) * request.value;
+        }
+'''
+        native_directions = ("#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" +
+                             directions.replace("cos(yaw)", "cos(target_yaw)").replace("sin(yaw)", "sin(target_yaw)") +
+                             "#else\n" + directions + "#endif\n")
+        entries = (
+            ("MOVE", capture + directions,
+             native_capture + native_directions,
+             r'''        printf(PREFIX " CI MOVE_START %s x=%.9f y=%.9f yaw=%.9f sim_time=%.9f speed_limit=%.9f\n",
+               request.direction, x, y, yaw, now, move_speed_limit);
+        fflush(stdout);
+'''),
+            ("VERTICAL", "        target_x = x;\n        target_y = y;\n" + capture + "        target_z = next_target_z;\n        command = CMD_VERTICAL;",
+             "        target_x = x;\n        target_y = y;\n" + native_capture + "        target_z = next_target_z;\n        command = CMD_VERTICAL;",
+             r'''        printf(PREFIX " CI VERTICAL_START %s x=%.9f y=%.9f z=%.9f yaw=%.9f target_z=%.9f\n",
+               request.direction, x, y, z, yaw, target_z);
+        fflush(stdout);
+'''),
+            ("WAIT", "        target_x = x;\n        target_y = y;\n        target_z = z;\n" + capture + "        command = CMD_WAIT;",
+             "        target_x = x;\n        target_y = y;\n        target_z = z;\n" + native_capture + "        command = CMD_WAIT;",
+             r'''        printf(PREFIX " CI WAIT_START seconds=%.9f sim_time=%.9f x=%.9f y=%.9f z=%.9f yaw=%.9f\n",
+               request.value, now, x, y, z, yaw);
+        fflush(stdout);
+'''),
+        )
+        cls.forms = []
+        for kind, old, native, trace in entries:
+            if kind == "MOVE":
+                old_out = capture + trace + directions
+                new_out = native_capture + trace + native_directions
+            else:
+                command = f"        command = CMD_{kind};"
+                old_out = old.replace(command, trace + command, 1)
+                new_out = native.replace(command, trace + command, 1)
+            cls.forms.append((kind, old, native, old_out, new_out))
+
+    def test_exact_native_and_legacy_forms(self):
+        for native in (False, True):
+            source = self.source
+            expected = self.source
+            for kind, old, new, old_out, new_out in self.forms:
+                self.assertEqual(source.count(new), 1)
+                if native:
+                    expected = expected.replace(new, new_out, 1)
+                else:
+                    source = source.replace(new, old, 1)
+                    expected = expected.replace(new, old_out, 1)
+            result = self.instrument(source)
+            self.assertEqual(result, expected)
+            for kind, *_ in self.forms:
+                self.assertEqual(result.count(f"CI {kind}_START"), 1)
+
+    def test_rejects_drift_ambiguity_and_duplicate_instrumentation(self):
+        for kind, old, new, _, _ in self.forms:
+            changes = (
+                self.source.replace(new, new.replace("WEBEEBLOCKS_GP_ROUTE_COMPOSITION", "UNKNOWN_ROUTE"), 1),
+                self.source + "\n" + old,
+                self.source + "\n" + new,
+                self.source + "\n" + f"        command = CMD_{kind};",
+            )
+            for changed in changes:
+                with self.subTest(kind=kind, changed=changed[-100:]):
+                    self.assertNotEqual(changed, self.source)
+                    with self.assertRaisesRegex(SystemExit, "start instrumentation point not unique"):
+                        self.instrument(changed)
+        with self.assertRaisesRegex(SystemExit, "start instrumentation point not unique"):
+            self.instrument(self.instrument(self.source))
+        altered = self.source.replace("target_x = x + cos(target_yaw) * request.value;",
+                                      "target_x = x - cos(target_yaw) * request.value;", 1)
+        self.assertNotEqual(altered, self.source)
+        with self.assertRaisesRegex(SystemExit, "MOVE start instrumentation point not unique"):
+            self.instrument(altered)
+
+
 if __name__ == "__main__":
     unittest.main()

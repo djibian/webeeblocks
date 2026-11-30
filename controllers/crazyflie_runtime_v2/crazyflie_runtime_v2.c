@@ -844,7 +844,26 @@ int main(void) {
         active_value = request.value;
         strncpy(active_direction, request.direction, sizeof(active_direction) - 1);
         active_direction[sizeof(active_direction) - 1] = '\0';
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* Keep the commanded heading; XY/Z start from observation. */
+#else
         target_yaw = yaw;
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (strcmp(request.direction, "forward") == 0) {
+          target_x = x + cos(target_yaw) * request.value;
+          target_y = y + sin(target_yaw) * request.value;
+        } else if (strcmp(request.direction, "back") == 0) {
+          target_x = x - cos(target_yaw) * request.value;
+          target_y = y - sin(target_yaw) * request.value;
+        } else if (strcmp(request.direction, "left") == 0) {
+          target_x = x - sin(target_yaw) * request.value;
+          target_y = y + cos(target_yaw) * request.value;
+        } else {
+          target_x = x + sin(target_yaw) * request.value;
+          target_y = y - cos(target_yaw) * request.value;
+        }
+#else
         if (strcmp(request.direction, "forward") == 0) {
           target_x = x + cos(yaw) * request.value;
           target_y = y + sin(yaw) * request.value;
@@ -858,6 +877,7 @@ int main(void) {
           target_x = x + sin(yaw) * request.value;
           target_y = y - cos(yaw) * request.value;
         }
+#endif
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
         gp_move_start_x = x;
         gp_move_start_y = y;
@@ -889,7 +909,11 @@ int main(void) {
         active_direction[sizeof(active_direction) - 1] = '\0';
         target_x = x;
         target_y = y;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* Keep the commanded heading; XY/Z start from observation. */
+#else
         target_yaw = yaw;
+#endif
         target_z = next_target_z;
         command = CMD_VERTICAL;
         stable_since = -1.0;
@@ -932,7 +956,11 @@ int main(void) {
         target_x = x;
         target_y = y;
         target_z = z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* Keep the commanded heading; XY/Z start from observation. */
+#else
         target_yaw = yaw;
+#endif
         command = CMD_WAIT;
         stable_since = -1.0;
         action_start = now;
