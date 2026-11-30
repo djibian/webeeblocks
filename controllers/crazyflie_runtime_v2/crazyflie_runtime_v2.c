@@ -354,7 +354,11 @@ static void trace_reset(double x, double y, double z, double origin_x, double or
 
 int main(void) {
   wb_robot_init();
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  const int step = 32; /* Preserve the shared PID/sensor update period. */
+#else
   const int step = (int)wb_robot_get_basic_time_step();
+#endif
 
   WbDeviceTag m1 = wb_robot_get_device("m1_motor");
   WbDeviceTag m2 = wb_robot_get_device("m2_motor");
@@ -474,9 +478,19 @@ int main(void) {
   memset(&desired, 0, sizeof(desired));
   memset(&power, 0, sizeof(power));
 
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  if ((long long)llround(wb_robot_get_basic_time_step()) != 8) {
+    fprintf(stderr, "GP_U_PREPARE_ERROR required_basic_step_ms=8\n");
+    wb_robot_cleanup(); return 1;
+  }
+#endif
   send_text(PREFIX " READY");
 
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+  while (wb_robot_step(gp_u_next_step(step)) != -1) {
+#else
   while (wb_robot_step(step) != -1) {
+#endif
     const double now = wb_robot_get_time();
     const double dt = now - previous_time;
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
