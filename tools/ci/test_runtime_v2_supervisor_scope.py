@@ -1,12 +1,29 @@
 #!/usr/bin/env python3
 """Reject extra world queries and relocation of the private contact input."""
 import unittest
-from runtime_v2_supervisor_scope import SOURCE, _project, validate
+from runtime_v2_supervisor_scope import SOURCE, _project, project_generated, validate
 
 
 class SupervisorScopeTests(unittest.TestCase):
     def test_current_shared_source(self):
         validate(SOURCE.read_text())
+
+    def test_generated_profile_prefix_is_exact(self):
+        source = SOURCE.read_text()
+        u = "#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n"
+        route = "#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n"
+        self.assertEqual(project_generated(u + source, route=False), _project(source, True))
+        self.assertEqual(project_generated(route + u + source, route=True), _project(source, True, True))
+        for raw, profile in (
+            (source, False), (u + source, True), (route + source, True),
+            (u + route + source, True), (route + u + source, False),
+            (route + u + route + source, True), (u + u + source, False),
+            (u.replace(" 1", " 0") + source, False),
+            (u + "#undef WEBEEBLOCKS_GP_U_COMPOSITION\n" + source, False),
+            (route + u + "#ifdef UNKNOWN_ROUTE\n#endif\n" + source, True),
+        ):
+            with self.subTest(prefix=raw[:90], route=profile), self.assertRaises(ValueError):
+                project_generated(raw, route=profile)
 
     def test_forbidden_or_relocated_queries(self):
         source = SOURCE.read_text()

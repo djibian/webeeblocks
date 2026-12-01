@@ -11,6 +11,7 @@ import unittest
 
 from tools.grand_prix.prepare_u_runtime import prepare
 from tools.grand_prix.route_vertical_product import compose_route_vertical_product
+from tools.ci.runtime_v2_supervisor_scope import _project, project_generated
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,8 +32,15 @@ class RouteVerticalProductTests(unittest.TestCase):
             legacy = Path(temp) / "legacy"
             prepare(output_dir=route, legacy_worlds=False, route_observations=True)
             prepare(output_dir=legacy, legacy_worlds=False, route_observations=False)
-            flight = (route / "runtime_u.c").read_text()
-            unchanged = (legacy / "runtime_u.c").read_text()
+            raw_flight = (route / "runtime_u.c").read_text()
+            raw_u = (legacy / "runtime_u.c").read_text()
+            flight = project_generated(raw_flight, route=True)
+            unchanged = project_generated(raw_u, route=False)
+        definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
+        for raw in (raw_flight, raw_u, SHARED.read_text()):
+            self.assertEqual(raw.count(definition), 1)
+            self.assertEqual(raw.count("static void gp_multirate_pid("), 1)
+        self.assertNotIn("gp_route_upward_headroom(", _project(SHARED.read_text(), False))
         self.assertEqual(hashlib.sha256(SHARED.read_bytes()).hexdigest(),
                          original_sha, "shared original C must not be changed")
         self.assertNotIn("GP_CEILING_PREFLIGHT_V1", unchanged)
@@ -98,6 +106,30 @@ class RouteVerticalProductTests(unittest.TestCase):
             source = (route / "runtime_u.c").read_text()
         with self.assertRaises(RuntimeError):
             compose_route_vertical_product(source)
+
+    def test_native_helper_precondition(self):
+        # Capture the actual input to the remaining vertical composition, not
+        # an invented source or a source already containing injected calls.
+        from unittest.mock import patch
+        inputs = []
+        def witness(source):
+            inputs.append(source)
+            return compose_route_vertical_product(source)
+        with TemporaryDirectory() as temp, patch(
+                "tools.grand_prix.route_vertical_product.compose_route_vertical_product", witness):
+            prepare(output_dir=Path(temp), legacy_worlds=False, route_observations=True)
+        self.assertEqual(len(inputs), 1)
+        source = inputs[0]
+        definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
+        self.assertEqual(source.count(definition), 1)
+        for mutation in (
+            source.replace(definition, "static double missing_headroom(double measured_vz, double requested_up) {", 1),
+            source + "\n" + definition,
+            source + "\n" + "gp_route_upward_headroom(0, 0);",
+        ):
+            self.assertNotEqual(source, mutation)
+            with self.assertRaises(RuntimeError):
+                compose_route_vertical_product(mutation)
 
     def test_margin_is_monotone_and_preserves_takeoff(self):
         for amplitude in (0.1, 0.2, 0.3, 0.5):

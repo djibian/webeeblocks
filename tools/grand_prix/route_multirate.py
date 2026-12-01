@@ -1,29 +1,7 @@
 """Route-only synchronous 8-ms feedback; G1 decimation retired after #1114."""
 
-CASCADE = r'''
-/* #1114 D2: do not hold roll/pitch across native feedback ticks.
- * Every powered tick uses the same shared velocity/height/attitude PID,
- * with the actual measured dt. Only the analytic reference cache is
- * multi-rate (32-ms knots); range, safety and motor latch are unchanged.
- * Keep the existing counters for comparable native diagnostic logs. */
-typedef struct {
-  unsigned long long ticks, updates;
-} gp_multirate_t;
-
-static void gp_multirate_pid(gp_multirate_t *s, actual_state_t actual,
-                            desired_state_t *desired, gains_pid_t gains,
-                            double dt, motor_power_t *power) {
-  pid_velocity_fixed_height_controller(actual, desired, gains, dt, power);
-  ++s->ticks;
-  ++s->updates;
-}
-'''
-
-
 def compose(source):
     edits = (
-        ('static double gp_move_ramp_position(double u) {',
-         CASCADE + '\nstatic double gp_move_ramp_position(double u) {'),
         ('  gains_pid_t gains;\n',
          '  gp_multirate_t gp_xy = {0};\n  gains_pid_t gains;\n'),
         ('        init_pid_attitude_fixed_height_controller();',

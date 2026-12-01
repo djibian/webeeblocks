@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tools.grand_prix.prepare_u_runtime import prepare
-from tools.grand_prix.route_multirate_reference import REFERENCE
+from tools.ci.runtime_v2_supervisor_scope import SOURCE, _project, project_generated
 
 
 class ReferenceTests(unittest.TestCase):
@@ -14,11 +14,16 @@ class ReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prepare(root, legacy_worlds=False, route_observations=True)
-            source = (root / 'runtime_u.c').read_text()
+            source = project_generated((root / 'runtime_u.c').read_text(), route=True)
             begin = source.index('static double gp_move_ramp_position(')
             end = source.index('static double wrap_angle(', begin)
             profile = source[begin:end]
-            self.assertIn(REFERENCE, profile)
+            native = _project(SOURCE.read_text(), True, True)
+            native_begin = native.index('static double gp_move_ramp_position(')
+            native_end = native.index('static double wrap_angle(', native_begin)
+            self.assertEqual(profile, native[native_begin:native_end])
+            self.assertEqual(profile.count('static void gp_reference_cached('), 1)
+            self.assertNotIn('gp_reference_cached(', _project(SOURCE.read_text(), True))
             self.assertEqual(source.count('gp_reference_cached(&gp_ref,'), 2)
             self.assertIn('memset(&gp_ref, 0, sizeof(gp_ref));', source)
             constants = '\n'.join(re.findall(

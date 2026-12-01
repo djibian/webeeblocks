@@ -4,19 +4,25 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.grand_prix.route_multirate import CASCADE
+from tools.ci.runtime_v2_supervisor_scope import SOURCE, _project
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 class MultirateTests(unittest.TestCase):
     def test_cascade(self):
+        source = _project(SOURCE.read_text(), True, True)
+        begin = source.index("typedef struct {\n  unsigned long long ticks, updates;")
+        end = source.index("static double gp_move_ramp_position(", begin)
+        cascade = source[begin:end]
+        self.assertEqual(source.count("static void gp_multirate_pid("), 1)
+        self.assertNotIn("gp_multirate_pid(", _project(SOURCE.read_text(), True))
         harness = r'''
 #include <assert.h>
 #include <math.h>
 #include <string.h>
 #include "pid_controller.h"
-''' + CASCADE + r'''
+''' + cascade + r'''
 /* Compare the composed function with the real shared PID on every tick,
  * including a perpendicular transition, reversal, variable dt and reset.
  * No held command or skipped derivative update is admissible. */
