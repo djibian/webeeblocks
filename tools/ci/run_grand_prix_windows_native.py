@@ -69,7 +69,7 @@ def _cim_creation_millis(value):
     return int(match.group(1)) if match else None
 
 
-def _filter_windows_tree(rows, root_pid, watched=()):
+def _filter_windows_tree(rows, root_pid, watched=(), *, prior_root=None):
     """Bounded process-identity evidence; NEVER a successful-cleanup oracle."""
     if (not isinstance(rows, list) or len(rows) > 4096 or len(watched) > 64 or
             type(root_pid) is not int or root_pid <= 0 or
@@ -111,6 +111,14 @@ def _filter_windows_tree(rows, root_pid, watched=()):
     # independent Job accounting still vetoes any surviving member.
     created_ms = {pid: _cim_creation_millis(row['created'])
                   for pid, row in by_pid.items()}
+    # After retirement the root can be absent, but its attested creation
+    # identity still bounds its own parent edges. Never infer ownership
+    # from process names or exclude equal/unknown creation timestamps.
+    missing_root = root_pid not in by_pid
+    if missing_root and prior_root is not None:
+        if prior_root.get('pid') != root_pid:
+            raise ValueError('Prior root identity does not match owned PID')
+        created_ms[root_pid] = _cim_creation_millis(prior_root.get('created'))
     rejected = set()
     owned = {root_pid}
     for _ in range(65):
@@ -134,14 +142,17 @@ def _filter_windows_tree(rows, root_pid, watched=()):
     return dict(available=True, root_present=root_pid in by_pid,
                 excluded_system_idle_rows=system_idle_excluded,
                 rejected_older_parent_links=[
-                    {'child': by_pid[pid], 'current_parent': by_pid[by_pid[pid]['parent']]}
+                    {'child': by_pid[pid],
+                     **({'prior_parent': prior_root}
+                        if missing_root and by_pid[pid]['parent'] == root_pid
+                        else {'current_parent': by_pid[by_pid[pid]['parent']]})}
                     for pid in sorted(rejected)],
                 owned=[by_pid[pid] for pid in sorted(owned) if pid in by_pid],
                 watched=[by_pid[pid] for pid in sorted(set(watched))
                          if pid in by_pid])
 
 
-def _windows_process_snapshot(root_pid, watched=()):
+def _windows_process_snapshot(root_pid, watched=(), *, prior_root=None):
     """Observe process parent PID and creation identity via native Windows CIM.
 
     A Toolhelp/CIM snapshot can race child creation and is NOT proof of total
@@ -163,7 +174,7 @@ def _windows_process_snapshot(root_pid, watched=()):
         rows = json.loads(result.stdout.decode('utf-8-sig', errors='replace'))
         if isinstance(rows, dict):
             rows = [rows]
-        return _filter_windows_tree(rows, root_pid, watched)
+        return _filter_windows_tree(rows, root_pid, watched, prior_root=prior_root)
     except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as error:
         return {'available': False,
                 'error': (type(error).__name__ + ': ' + str(error))[:512]}
@@ -398,7 +409,10 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
 def _attest_windows_cleanup(process, evidence, *, no_prior_error):
     before = evidence.get('before', {})
     watched = [x['pid'] for x in before.get('owned', [])]
-    after = _windows_process_snapshot(process.pid, watched)
+    prior_root = next((p for p in before.get('owned', [])
+                       if p['pid'] == process.pid), None) if (
+                           before.get('available') and before.get('root_present') is not False) else None
+    after = _windows_process_snapshot(process.pid, watched, prior_root=prior_root)
     evidence['after'] = after
     if before.get('available') and after.get('available'):
         old = {(p['pid'], p['created']) for p in before['owned']

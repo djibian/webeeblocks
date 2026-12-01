@@ -125,7 +125,7 @@ class EvidenceTests(unittest.TestCase):
                                 else 'post-census descendants still present')
                     with self.assertRaisesRegex(RuntimeError, expected):
                         stop(process, diagnostic_path=evidence, launch_snapshot=early)
-                    snap.assert_called_once_with(2232, watched)
+                    snap.assert_called_once_with(2232, watched, prior_root=root)
                     run.assert_not_called()
                 actual = json.loads(evidence.read_text(encoding='utf-8'))
                 self.assertEqual(actual['root_exit_at_stop'], 0)
@@ -190,7 +190,7 @@ class EvidenceTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RuntimeError, 'after-snapshot-unavailable'):
                             stop(process, diagnostic_path=diagnostic, launch_snapshot=early)
-                    snap.assert_called_once_with(2232, [2232, 4520])
+                    snap.assert_called_once_with(2232, [2232, 4520], prior_root=root)
                     run.assert_not_called()
                 actual = json.loads(diagnostic.read_text(encoding='utf-8'))
                 self.assertEqual(actual['before'], early)
@@ -580,6 +580,80 @@ class EvidenceTests(unittest.TestCase):
                             stop(process, diagnostic_path=diagnostic, launch_snapshot=before)
                 self.assertEqual(json.loads(diagnostic.read_text())['job_active_processes'], count)
 
+    def test_retired_root_keeps_its_attested_creation_boundary(self):
+        # Exact identity counterexample: Ready 46593835475 seed 4,
+        # artifact 15460049156. No process-name exemptions.
+        def raw(pid, parent, created, name):
+            return dict(ProcessId=pid, ParentProcessId=parent,
+                        CreationDate=f'/Date({created})/' if created is not None else None,
+                        Name=name)
+        root_pid = 6568
+        root_time = 1796108443505
+        root = raw(root_pid, 3720, root_time, 'webots-bin.exe')
+        historical = [
+            raw(6584, root_pid, 1796108100215, 'csrss.exe'),
+            raw(6632, root_pid, 1796108100227, 'winlogon.exe'),
+            raw(6680, 6632, 1796108100257, 'fontdrvhost.exe'),
+            raw(6704, 6632, 1796108100274, 'dwm.exe'),
+        ]
+        before = _filter_windows_tree([root] + historical, root_pid)
+        self.assertEqual([p['pid'] for p in before['owned']], [root_pid])
+        prior = before['owned'][0]
+        self.assertEqual(len(before['rejected_older_parent_links']), 2)
+        # Reproduce the old false-positive precisely without the identity.
+        self.assertEqual(len(_filter_windows_tree(historical, root_pid)['owned']), 4)
+        after = _filter_windows_tree(historical, root_pid, prior_root=prior)
+        self.assertFalse(after['root_present'])
+        self.assertEqual(after['owned'], [])
+        self.assertEqual({edge['child']['pid'] for edge in after['rejected_older_parent_links']},
+                         {6584, 6632})
+        for edge in after['rejected_older_parent_links']:
+            self.assertEqual(edge['prior_parent'], prior)
+        # Equal, newer and unknown dates are never excluded, even for
+        # identical names/PIDs. A reused live parent still has its own date.
+        for created in (root_time, root_time + 1, None):
+            candidate = raw(6584, root_pid, created, 'csrss.exe')
+            result = _filter_windows_tree([candidate], root_pid, prior_root=prior)
+            self.assertEqual([p['pid'] for p in result['owned']], [6584])
+        unknown_prior = dict(prior, created='unrecognized')
+        self.assertEqual(len(_filter_windows_tree(historical, root_pid,
+                                                  prior_root=unknown_prior)['owned']), 4)
+        with self.assertRaises(ValueError):
+            _filter_windows_tree(historical, root_pid, prior_root=dict(prior, pid=999))
+        live = _filter_windows_tree([raw(root_pid, 3720, root_time + 10, 'new.exe'),
+                                     raw(6584, root_pid, root_time + 1, 'child.exe')],
+                                    root_pid, prior_root=prior)
+        self.assertEqual([p['pid'] for p in live['owned']], [root_pid])
+        self.assertIn('current_parent', live['rejected_older_parent_links'][0])
+
+        # Run the actual post-census path, including forwarding the prior
+        # root to the real filter and the independent Job/CIM vetoes.
+        for active, extra, expected in (
+                (0, [], None),
+                (1, [], 'job cleanup unproven'),
+                (None, [], 'job cleanup unproven'),
+                (0, [raw(6584, root_pid, root_time, 'csrss.exe')], 'post-census descendants'),
+                (0, [raw(6584, root_pid, None, 'csrss.exe')], 'post-census descendants')):
+            with self.subTest(active=active, extra=extra), tempfile.TemporaryDirectory() as tmp:
+                process = mock.Mock(pid=root_pid)
+                process.poll.return_value = 0
+                process.active_job_processes.return_value = active
+                diagnostic = Path(tmp) / 'cleanup.json'
+                rows = [p for p in historical if not extra or p['ProcessId'] != 6584] + extra
+                response = mock.Mock(stdout=json.dumps(rows).encode('utf-8'))
+                with mock.patch.object(harness.sys, 'platform', 'win32'), mock.patch.object(
+                        harness.subprocess, 'run', return_value=response):
+                    if expected is None:
+                        stop(process, diagnostic_path=diagnostic, launch_snapshot=before)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            stop(process, diagnostic_path=diagnostic, launch_snapshot=before)
+                record = json.loads(diagnostic.read_text())
+                self.assertEqual(record['job_active_processes'], active)
+                self.assertEqual(record['cleanup_observation_gaps'], [])
+                self.assertEqual(record['still_present_same_pid_and_creation'], [])
+                self.assertEqual(bool(record['untracked_owned_after_cleanup']), bool(extra))
+
     def test_cim_blank_or_duplicate_creation_identity_is_not_valid_evidence(self):
         root = dict(ProcessId=77, ParentProcessId=4,
                     CreationDate=' ', Name='webots-bin.exe')
@@ -648,7 +722,7 @@ class EvidenceTests(unittest.TestCase):
                     stop(process, diagnostic_path=evidence)
                 self.assertIs(raised.exception, failed)
                 snap.assert_any_call(2232)
-                snap.assert_any_call(2232, [2232, 4520])
+                snap.assert_any_call(2232, [2232, 4520], prior_root=before['owned'][0])
                 invoked.assert_not_called()
             record = json.loads(evidence.read_text(encoding='utf-8'))
             self.assertEqual(record['job_termination'], 'attempted')
