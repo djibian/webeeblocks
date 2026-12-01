@@ -14,25 +14,6 @@ def _once(source: str, anchor: str, replacement: str, name: str) -> str:
     return source.replace(anchor, replacement, 1)
 
 
-_CEILING_FUNCTION = """/* The existing PID owns this integral (declared by the #953 diagnostic
- * header in the native prototype); link to it without modifying the PID. */
-extern double altitudeIntegrator;
-/* Route simulation only: empirical request-admission clearance, not an oracle.
- * Reference: #954 R2025a native run 42878862498 (artifact 13795080041).
- * 32ms controller; 8ms physics; 64ms response budget; assumed >=0.25m/s^2
- * deceleration. The oracle's origin+1.15m ceiling remains unchanged.
- * Positive upward velocity and requested upward travel both add clearance.
- */
-static double gp_route_upward_headroom(double measured_vz, double requested_up) {
-  if (!isfinite(measured_vz) || !isfinite(requested_up) ||
-      requested_up < 0.0) return NAN;
-  const double v_up = fmax(0.0, measured_vz);
-  const double amplitude_margin = requested_up > 0.0 ?
-    0.095 + 0.30 * requested_up : 0.080;
-  return amplitude_margin + 0.064 * v_up + v_up * v_up / 0.50;
-}
-"""
-
 _TAKEOFF_PREFLIGHT = """        /* Reject before assigning active_id, target or any flight state. */
         const double gp_headroom = gp_route_upward_headroom(vz, 0.0);
         if (!isfinite(gp_headroom) ||
@@ -130,9 +111,13 @@ _PRODUCT_TRACE = """    if (getenv("WBB_GP_PRODUCT_TRACE") &&
 def compose_route_vertical_product(source: str) -> str:
     """Apply only after #952 route TAKEOFF composition, never to shared U."""
     if ("GP_CEILING_PREFLIGHT_V1 command=" in source or
-            "gp_route_upward_headroom(" in source or
             "const double corrected_u = 55.368085898" in source):
         raise RuntimeError("duplicate route-only vertical control injection")
+    # The helper now lives in the native route branch. No call may already
+    # exist before this composition stage; a second definition is also drift.
+    definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
+    if source.count(definition) != 1 or source.count("gp_route_upward_headroom(") != 1:
+        raise RuntimeError("route-only native ceiling helper drift")
     required = (
         '#include "../gp_route_takeoff_profile.h"',
         "gp_route_takeoff_next(&gp_route_takeoff,",
@@ -143,9 +128,6 @@ def compose_route_vertical_product(source: str) -> str:
     for marker in required:
         if source.count(marker) != 1:
             raise RuntimeError("route-only native safety/composition marker drift: " + marker)
-    source = _once(source, "static double wrap_angle(double angle) {",
-                   _CEILING_FUNCTION + "\nstatic double wrap_angle(double angle) {",
-                   "ceiling helper")
     # Restrict TAKEOFF insertion to the request branch. This fixes #954's
     # experimental late guard, which had mutated active_id before refusal.
     begin = "      if (request.kind == REQUEST_TAKEOFF) {"

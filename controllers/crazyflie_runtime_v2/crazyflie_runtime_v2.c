@@ -118,6 +118,131 @@ static int gp_valid_attitude(const double *rpy) {
     fabs(rpy[0]) <= PI && fabs(rpy[1]) <= PI / 2.0 && fabs(rpy[2]) <= PI;
 }
 #endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+/* The existing PID owns this integral (declared by the #953 diagnostic
+ * header in the native prototype); link to it without modifying the PID. */
+extern double altitudeIntegrator;
+/* Route simulation only: empirical request-admission clearance, not an oracle.
+ * Reference: #954 R2025a native run 42878862498 (artifact 13795080041).
+ * 32ms controller; 8ms physics; 64ms response budget; assumed >=0.25m/s^2
+ * deceleration. The oracle's origin+1.15m ceiling remains unchanged.
+ * Positive upward velocity and requested upward travel both add clearance.
+ */
+static double gp_route_upward_headroom(double measured_vz, double requested_up) {
+  if (!isfinite(measured_vz) || !isfinite(requested_up) ||
+      requested_up < 0.0) return NAN;
+  const double v_up = fmax(0.0, measured_vz);
+  const double amplitude_margin = requested_up > 0.0 ?
+    0.095 + 0.30 * requested_up : 0.080;
+  return amplitude_margin + 0.064 * v_up + v_up * v_up / 0.50;
+}
+
+/* Derived from the endpoint constraints of Bitcraze pptraj.c poly7_nojerk,
+ * firmware 2026.08, 54f31e243a0b28b67efef5ba20dbb6d9890a5478.
+ * Original algorithm: Wolfgang Hoenig and James Alan Preiss (2018), MIT.
+ * This normalized, speed-capped piecewise adaptation is not firmware timing.
+ */
+
+/* #1114 D2: do not hold roll/pitch across native feedback ticks.
+ * Every powered tick uses the same shared velocity/height/attitude PID,
+ * with the actual measured dt. Only the analytic reference cache is
+ * multi-rate (32-ms knots); range, safety and motor latch are unchanged.
+ * Keep the existing counters for comparable native diagnostic logs. */
+typedef struct {
+  unsigned long long ticks, updates;
+} gp_multirate_t;
+
+static void gp_multirate_pid(gp_multirate_t *s, actual_state_t actual,
+                            desired_state_t *desired, gains_pid_t gains,
+                            double dt, motor_power_t *power) {
+  pid_velocity_fixed_height_controller(actual, desired, gains, dt, power);
+  ++s->ticks;
+  ++s->updates;
+}
+
+static double gp_move_ramp_position(double u) {
+  return u*u*u*u * (1.0 + u*(0.6 + u*(-2.0 + u*(6.0/7.0))));
+}
+static double gp_move_ramp_speed(double u) {
+  return u*u*u * (4.0 + u*(3.0 + u*(-12.0 + 6.0*u)));
+}
+static void gp_motion_reference(double distance, double limit, double elapsed,
+                              double *fraction, double *speed, double *duration) {
+  const double ramp = 1.0 / POSITION_KP;
+  const double ratio = 16.0 / 35.0;
+  const double travel = distance / limit;
+  elapsed = fmax(0.0, elapsed);
+  if (travel <= 2.0 * ratio * ramp) {
+    /* Preserve the two-ramp time scale even for tiny moves. A speed-only
+     * duration collapses as distance tends to zero and excites the velocity
+     * loop (native A7 run 45599318202, 4 cm command / >0.50 m/s actual). */
+    *duration = fmax(2.0 * ramp, travel / ratio);
+    const double u = fmin(1.0, elapsed / *duration);
+    const double q = 1.0 - u;
+    *fraction = u*u*u*u * (35.0 + u*(-84.0 + u*(70.0 - 20.0*u)));
+    *speed = (distance / *duration) * 140.0*u*u*u*q*q*q;
+  } else {
+    const double cruise = travel - 2.0 * ratio * ramp;
+    *duration = 2.0 * ramp + cruise;
+    if (elapsed < ramp) {
+      const double u = elapsed / ramp;
+      *fraction = limit*ramp*gp_move_ramp_position(u) / distance;
+      *speed = limit*gp_move_ramp_speed(u);
+    } else if (elapsed < ramp + cruise) {
+      *fraction = limit*(ratio*ramp + elapsed - ramp) / distance;
+      *speed = limit;
+    } else {
+      const double u = fmax(0.0, (*duration - elapsed) / ramp);
+      *fraction = 1.0 - limit*ramp*gp_move_ramp_position(u) / distance;
+      *speed = limit*gp_move_ramp_speed(u);
+    }
+  }
+  if (elapsed >= *duration) { *fraction = 1.0; *speed = 0.0; }
+}
+
+
+/* Cache the analytic trajectory, not a measured pose or a safety decision.
+ * Each 32-ms segment is interpolated at the native 8-ms pilot tick.
+ * A command/epoch transition rebuilds the cache; the exact endpoint and
+ * original reference duration remain authoritative for completion. */
+typedef struct {
+  int valid, mode, request;
+  long long segment;
+  double start, distance, limit, duration, lo, hi, f0, f1, v0, v1;
+  unsigned long long calls, knots;
+} gp_reference_cache_t;
+
+static void gp_reference_cached(gp_reference_cache_t *c, int mode, int request,
+                                double start, double now, double distance, double limit,
+                                double *fraction, double *speed, double *duration) {
+  const double elapsed = fmax(0.0, now - start);
+  const long long segment = llround(elapsed * 1000.0) / 32;
+  const int same = c->valid && c->mode == mode && c->request == request &&
+                   c->start == start && c->distance == distance && c->limit == limit;
+  ++c->calls;
+  if (!same || (segment != c->segment && elapsed < c->duration)) {
+    const double lo = segment * 0.032;
+    if (same && segment == c->segment + 1 && c->hi == lo) {
+      c->f0 = c->f1; c->v0 = c->v1;
+    } else {
+      gp_motion_reference(distance, limit, lo, &c->f0, &c->v0, &c->duration);
+      ++c->knots;
+    }
+    c->lo = lo;
+    c->hi = fmin(c->duration, (segment + 1) * 0.032);
+    gp_motion_reference(distance, limit, c->hi, &c->f1, &c->v1, &c->duration);
+    ++c->knots;
+    c->valid = 1; c->mode = mode; c->request = request; c->segment = segment;
+    c->start = start; c->distance = distance; c->limit = limit;
+  }
+  *duration = c->duration;
+  if (elapsed >= c->duration) { *fraction = 1.0; *speed = 0.0; return; }
+  const double u = fmin(1.0, fmax(0.0, (elapsed - c->lo) / (c->hi - c->lo)));
+  *fraction = fmin(1.0, fmax(0.0, c->f0 + u * (c->f1 - c->f0)));
+  *speed = fmin(limit, fmax(0.0, c->v0 + u * (c->v1 - c->v0)));
+}
+
+#endif
 static double wrap_angle(double angle) {
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
   if (!isfinite(angle)) return NAN;

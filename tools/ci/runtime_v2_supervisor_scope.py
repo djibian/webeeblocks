@@ -62,6 +62,15 @@ def _project(source: str, grand_prix: bool, route: bool = False) -> str:
     return "\n".join(lines)
 
 
+def project_generated(source: str, *, route: bool) -> str:
+    """Select the actual generated profile after checking its exact macro prefix."""
+    prefix = ("#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n" if route else "") + \
+        "#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n"
+    if not source.startswith(prefix):
+        raise ValueError("unexpected generated native composition prefix")
+    return _project(source[len(prefix):], True, route)
+
+
 def _validate_private_land(source: str, expected_contacts: int) -> None:
     used = set(API.findall(source))
     if used != ALLOWED:
