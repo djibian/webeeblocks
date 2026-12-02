@@ -157,6 +157,18 @@ class FlightObservationTests(unittest.TestCase):
                 self.assertIn(f'wb_{kind}_get_sampling_period({device}) == step', route)
             self.assertIn('dt <= 0.008001', route)
             self.assertIn('GP_ROUTE_CONTROL_TIMING', route)
+            ready = '  send_text(PREFIX " READY");'
+            for source in (normal, route):
+                self.assertEqual(source.count(ready), 1)
+            for raw in (shared, raw_u, raw_route):
+                self.assertEqual(raw.count('GP_ROUTE_CONTROL_TIMING'), 1)
+                self.assertEqual(raw.count('GP_ROUTE_CONTROL_PERIOD_MISMATCH'), 1)
+            self.assertNotIn('GP_ROUTE_CONTROL_TIMING', normal)
+            self.assertNotIn('GP_ROUTE_CONTROL_PERIOD_MISMATCH', normal)
+            self.assertNotIn('GP_ROUTE_CONTROL_TIMING', _project(shared, False))
+            self.assertLess(route.index('GP_ROUTE_CONTROL_PERIOD_MISMATCH'),
+                            route.index('GP_ROUTE_CONTROL_TIMING'))
+            self.assertLess(route.index('GP_ROUTE_CONTROL_TIMING'), route.index(ready))
             gate = route.index('if (command == CMD_TAKEOFF && gp_route_waiting_for_first_alive())')
             release = route.index('if (command == CMD_TAKEOFF) {', gate)
             self.assertIn('stop_motors(m1, m2, m3, m4);', route[gate:release])

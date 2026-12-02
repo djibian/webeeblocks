@@ -37,6 +37,60 @@ class LandTraceTests(unittest.TestCase):
                                "WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\n"), ["TAKEOFF", "LAND"])
 
 
+class ReadyDelayInstrumentationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        harness = ROOT / "tools/ci/prepare_runtime_v2_webots.py"
+        nodes = [node for node in ast.parse(harness.read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "instrument_ready_delay"]
+        if len(nodes) != 1:
+            raise AssertionError("expected exactly one READY instrumenter")
+        namespace = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(harness), "exec"), namespace)
+        cls.instrument = staticmethod(namespace["instrument_ready_delay"])
+        cls.source = (ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c").read_text()
+
+    def test_delay_precedes_native_check_and_single_ready(self):
+        from tools.ci.runtime_v2_supervisor_scope import _project
+        result = self.instrument(self.source)
+        begin = result.index('  printf(PREFIX " CI READY_DELAY_BEGIN')
+        end = result.index('  send_text(PREFIX " READY");')
+        guard = result.index('#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n'
+                             '  if (wb_gps_get_sampling_period(gps) != step ||', begin)
+        self.assertLess(result.index('CI READY_DELAY_END', begin), guard)
+        self.assertLess(guard, result.index('GP_ROUTE_CONTROL_TIMING', guard))
+        self.assertLess(result.index('GP_ROUTE_CONTROL_TIMING', guard), end)
+        self.assertEqual(result[:begin] + result[guard:], self.source)
+        for gp, route in ((False, False), (True, False), (True, True)):
+            projected = _project(result, gp, route)
+            self.assertEqual(projected.count('CI READY_DELAY_BEGIN'), 1)
+            self.assertEqual(projected.count('CI READY_DELAY_END'), 1)
+            self.assertEqual(projected.count('  send_text(PREFIX " READY");'), 1)
+            self.assertEqual(projected.count('GP_ROUTE_CONTROL_TIMING'), int(route))
+            self.assertEqual(projected.count('GP_ROUTE_CONTROL_PERIOD_MISMATCH'), int(route))
+
+    def test_refuses_missing_drift_duplicate_or_reordered_check(self):
+        ready = '  send_text(PREFIX " READY");\n'
+        start = '#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n  if (wb_gps_get_sampling_period(gps) != step ||'
+        i = self.source.index(start)
+        j = self.source.index(ready, i)
+        guard = self.source[i:j]
+        mutations = (
+            self.source.replace(guard, '', 1),
+            self.source.replace(start, start.replace('GP_ROUTE_COMPOSITION', 'GP_U_COMPOSITION'), 1),
+            self.source.replace('wb_gyro_get_sampling_period(gyro) != step',
+                                'wb_gyro_get_sampling_period(gyro) == step', 1),
+            self.source.replace(guard + ready, ready + guard, 1),
+            self.source + ready,
+            self.source + guard,
+            self.instrument(self.source),
+        )
+        for changed in mutations:
+            self.assertNotEqual(changed, self.source)
+            with self.assertRaisesRegex(SystemExit, "READY instrumentation point not unique"):
+                self.instrument(changed)
+
+
 class TurnStartInstrumentationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
