@@ -163,8 +163,26 @@ class FlightObservationTests(unittest.TestCase):
             self.assertIn('continue;', route[gate:release])
             self.assertLess(release, route.index('gp_route_takeoff_next', release))
             self.assertNotIn('gp_route_waiting_for_first_alive', normal)
-            for side in ('front', 'back', 'left', 'right', 'up'):
+            legacy = _project(shared, False)
+            sides = ('front', 'back', 'left', 'right', 'up')
+            for side in sides:
+                route_enable = f'wb_distance_sensor_enable(range_{side}, range_step);'
+                ordinary_enable = f'wb_distance_sensor_enable(range_{side}, step);'
                 self.assertIn(f'wb_distance_sensor_enable(range_{side}, range_step);', route)
+                self.assertEqual(route.count(route_enable), 1)
+                self.assertNotIn(ordinary_enable, route)
+                for source in (legacy, normal):
+                    self.assertEqual(source.count(ordinary_enable), 1)
+                    self.assertNotIn(route_enable, source)
+                for raw in (shared, raw_u, raw_route):
+                    self.assertEqual(raw.count(route_enable), 1)
+                    self.assertEqual(raw.count(ordinary_enable), 1)
+            for source, period in ((legacy, 'step'), (normal, 'step'), (route, 'range_step')):
+                activation = ('  wb_gyro_enable(gyro, step);\n' + ''.join(
+                    f'  wb_distance_sensor_enable(range_{side}, {period});\n' for side in sides
+                ) + '  wb_led_set(color_led, 0);')
+                self.assertEqual(source.count(activation), 1)
+                self.assertLess(source.index(activation), source.index('while (wb_robot_step(step) != -1 && wb_robot_get_time() < 2.0)'))
             begin = route.index('const double gp_route_ranges[5]')
             end = route.index('    if (gp_u_deadline(now, gp_pose_confirmed))', begin)
             native = route[begin:end]

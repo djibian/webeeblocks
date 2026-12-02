@@ -211,11 +211,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
              '  fflush(stdout);\n'
              '  send_text(PREFIX " READY");'),
         ]
-        for side in ('front', 'back', 'left', 'right', 'up'):
-            timing_edits.extend((
-                (f'wb_distance_sensor_enable(range_{side}, step);',
-                 f'wb_distance_sensor_enable(range_{side}, range_step);'),
-            ))
         for old, new in timing_edits:
             if result.count(old) != 1:
                 raise RuntimeError('route 8-ms control anchor drift')
