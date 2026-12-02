@@ -44,33 +44,6 @@ _VERTICAL_PREFLIGHT = """        if (strcmp(request.direction, "up") == 0) {
         }
 """
 
-# Compensate the COMMON collective only. Attitude/yaw mixing stays from the
-# original PID. The original motor_power() clamp and the immutable LAND
-# touchdown branch remain downstream and take precedence over this trim.
-_COLLECTIVE_COMPENSATION = """      /* Native R2025a route-only vertical trim shared by all aerial modes.
-       * Does not add a second trajectory governor to VERTICAL.
-       */
-      if (command == CMD_TAKEOFF ||
-          (airborne && (command == CMD_IDLE || command == CMD_MOVE ||
-                        command == CMD_VERTICAL || command == CMD_TURN ||
-                        command == CMD_WAIT || command == CMD_LAND))) {
-        const double old_u = (power.m1 + power.m2 + power.m3 + power.m4) / 4.0;
-        const double e = desired.altitude - z;
-        if (altitudeIntegrator > 0.20) altitudeIntegrator = 0.20;
-        if (altitudeIntegrator < -0.20) altitudeIntegrator = -0.20;
-        const double p_z = gains.kp_z * fmax(-1.0, fmin(1.0, e));
-        const double i_z = gains.ki_z * altitudeIntegrator;
-        const double d_z = -gains.kd_z * vz;
-        const double corrected_u = 55.368085898 + p_z + i_z + d_z;
-        const double trim = corrected_u - old_u;
-        power.m1 += trim;
-        power.m2 += trim;
-        power.m3 += trim;
-        power.m4 += trim;
-      }
-"""
-
-
 # Observational only, compiled into the very same candidate binary and
 # enabled only for the native R2025a qualification environment. It never
 # alters the flight state, calls the oracle, nor writes motor setpoints.
@@ -110,8 +83,7 @@ _PRODUCT_TRACE = """    if (getenv("WBB_GP_PRODUCT_TRACE") &&
 
 def compose_route_vertical_product(source: str) -> str:
     """Apply only after #952 route TAKEOFF composition, never to shared U."""
-    if ("GP_CEILING_PREFLIGHT_V1 command=" in source or
-            "const double corrected_u = 55.368085898" in source):
+    if "GP_CEILING_PREFLIGHT_V1 command=" in source:
         raise RuntimeError("duplicate route-only vertical control injection")
     # The helper now lives in the native route branch. No call may already
     # exist before this composition stage; a second definition is also drift.
@@ -124,6 +96,7 @@ def compose_route_vertical_product(source: str) -> str:
         "gp_route_observe_native(",
         "gp_u_deadline(now, gp_pose_confirmed)",
         "gp_u_reset_complete()",
+        "const double corrected_u = 55.368085898",
     )
     for marker in required:
         if source.count(marker) != 1:
@@ -180,9 +153,6 @@ def compose_route_vertical_product(source: str) -> str:
               '(strcmp(request.direction, "up") == 0 ? request.value : -request.value);')
     source = _once(source, anchor, anchor + "\n" + _VERTICAL_PREFLIGHT,
                    "VERTICAL side-effect-free refusal")
-    anchor = "      pid_velocity_fixed_height_controller(actual, &desired, gains, dt, &power);"
-    source = _once(source, anchor, anchor + "\n" + _COLLECTIVE_COMPENSATION,
-                   "common collective")
     # Physical contact witness is emitted at the end of the actual control
     # cycle, including unpowered settling after a transient contact.
     phase_tail = """    } else {

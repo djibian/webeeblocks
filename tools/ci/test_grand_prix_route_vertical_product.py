@@ -71,6 +71,43 @@ class RouteVerticalProductTests(unittest.TestCase):
         self.assertNotIn('elapsed >= 0.015999', flight)
         self.assertNotIn('desired->roll = s->roll', flight)
         self.assertIn('++s->ticks;\n  ++s->updates;', flight)
+        legacy_effective = _project(SHARED.read_text(), False)
+        markers = (
+            'gp_multirate_t gp_xy = {0};',
+            'gp_reference_cache_t gp_ref = {0};',
+            'memset(&gp_xy, 0, sizeof(gp_xy));',
+            'memset(&gp_ref, 0, sizeof(gp_ref));',
+            'gp_multirate_pid(&gp_xy, actual, &desired, gains, dt, &power);',
+            'GP_ROUTE_MULTIRATE ticks=',
+            'GP_ROUTE_REFERENCE calls=',
+            'const double corrected_u = 55.368085898',
+        )
+        for marker in markers:
+            for raw in (raw_flight, raw_u, SHARED.read_text()):
+                self.assertEqual(raw.count(marker), 1)
+            self.assertEqual(flight.count(marker), 1)
+            self.assertNotIn(marker, unchanged)
+            self.assertNotIn(marker, legacy_effective)
+        for raw in (raw_flight, raw_u, SHARED.read_text()):
+            self.assertEqual(raw.count('gp_reference_cached(&gp_ref,'), 2)
+        self.assertEqual(flight.count('gp_reference_cached(&gp_ref,'), 2)
+        self.assertNotIn('gp_reference_cached(&gp_ref,', unchanged)
+        self.assertNotIn('gp_reference_cached(&gp_ref,', legacy_effective)
+        # Compare actual order through RESET, PID diagnostics, trim and motor
+        # application. The original controller call remains exclusive to non-Route.
+        reset = flight.index('        init_pid_attitude_fixed_height_controller();')
+        self.assertLess(reset, flight.index('memset(&gp_xy,', reset))
+        self.assertLess(flight.index('memset(&gp_xy,', reset), flight.index('memset(&gp_ref,', reset))
+        self.assertLess(flight.index('memset(&gp_ref,', reset), flight.index('        command = CMD_RESET;', reset))
+        pid = flight.index('gp_multirate_pid(&gp_xy,')
+        self.assertLess(flight.index('if (land_touchdown) {\n      // Latch through loss of contact'), pid)
+        self.assertLess(pid, flight.index('GP_ROUTE_MULTIRATE ticks=', pid))
+        self.assertLess(flight.index('GP_ROUTE_MULTIRATE ticks=', pid),
+                        flight.index('GP_ROUTE_REFERENCE calls=', pid))
+        self.assertLess(flight.index('GP_ROUTE_REFERENCE calls=', pid),
+                        flight.index('const double corrected_u = 55.368085898', pid))
+        self.assertLess(flight.index('power.m4 += trim;', pid),
+                        flight.index('wb_motor_set_velocity(m1, -motor_power(power.m1));', pid))
         # The TAKEOFF refusal must be truly side-effect-free, not the late
         # experimental refusal after active_id had already been assigned.
         takeoff = flight.split("if (request.kind == REQUEST_TAKEOFF) {", 1)[1].split(
@@ -126,6 +163,8 @@ class RouteVerticalProductTests(unittest.TestCase):
             source.replace(definition, "static double missing_headroom(double measured_vz, double requested_up) {", 1),
             source + "\n" + definition,
             source + "\n" + "gp_route_upward_headroom(0, 0);",
+            source.replace("const double corrected_u = 55.368085898", "const double missing_trim = 55.368085898", 1),
+            source + "\nconst double corrected_u = 55.368085898;",
         ):
             self.assertNotEqual(source, mutation)
             with self.assertRaises(RuntimeError):

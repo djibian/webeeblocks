@@ -166,6 +166,34 @@ class FlightObservationTests(unittest.TestCase):
                 self.assertIn(f'wb_{kind}_enable({device}, step);', route)
                 self.assertIn(f'wb_{kind}_get_sampling_period({device}) == step', route)
             self.assertIn('dt <= 0.008001', route)
+            common_sample = (
+                '      isfinite(x) && isfinite(y) && isfinite(z) && isfinite(origin_z) &&\n'
+                '      isfinite(vx_global) && isfinite(vy_global) && isfinite(vz) &&\n'
+                '      isfinite(rpy[0]) && isfinite(rpy[1]) && isfinite(rpy[2]) &&\n'
+                '      isfinite(gyro_values[0]) && isfinite(gyro_values[1]) && isfinite(gyro_values[2]);'
+            )
+            sample_head = '    const int gp_control_sample = isfinite(now) && isfinite(dt) && '
+            periods = (
+                '      wb_gps_get_sampling_period(gps) == step &&\n'
+                '      wb_inertial_unit_get_sampling_period(imu) == step &&\n'
+                '      wb_gyro_get_sampling_period(gyro) == step &&\n'
+            )
+            for raw in (shared, raw_u, raw_route):
+                self.assertEqual(raw.count(sample_head), 2)
+                self.assertEqual(raw.count(common_sample), 1)
+                self.assertEqual(raw.count(periods), 1)
+            for effective, expected in (
+                (normal, sample_head + 'dt <= 0.032001 &&\n' + common_sample),
+                (route, sample_head + 'dt <= 0.008001 &&\n' + periods + common_sample),
+            ):
+                self.assertEqual(effective.count(sample_head), 1)
+                self.assertEqual(effective.count(expected), 1)
+                self.assertLess(effective.index(expected), effective.index('const int gp_ground_sample'))
+            self.assertNotIn(periods, normal)
+            self.assertNotIn('dt <= 0.008001', normal)
+            self.assertNotIn('dt <= 0.032001', route)
+            self.assertNotIn(sample_head, _project(shared, False))
+            self.assertNotIn(periods, _project(shared, False))
             self.assertIn('GP_ROUTE_CONTROL_TIMING', route)
             ready = '  send_text(PREFIX " READY");'
             for source in (normal, route):

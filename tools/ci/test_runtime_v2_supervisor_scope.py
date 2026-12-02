@@ -68,9 +68,10 @@ class SupervisorScopeTests(unittest.TestCase):
     def test_gp_diagnostic_cannot_escape_its_native_scope(self):
         source = SOURCE.read_text()
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n    /* IDLE/airborne=0"
+        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n      isfinite(x) && isfinite(y)"
         self.assertEqual(source.count(query), 1)
         self.assertEqual(source.count(scope), 1)
+        self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
         mutations = (
             source.replace(query, query.replace("self_node", "another_body")),
             source.replace(query, query.replace("true", "false")),
@@ -100,9 +101,10 @@ class SupervisorScopeTests(unittest.TestCase):
         route_guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
         gp_guard = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION"
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = gp_guard + "\n    /* IDLE/airborne=0"
+        scope = gp_guard + "\n      isfinite(x) && isfinite(y)"
         self.assertIn(route_guard, source)
         self.assertEqual(source.count(scope), 1)
+        self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
         for profile in ((False, False), (True, False)):
             self.assertNotIn("gp_route_move_completed", _project(source, *profile))
         self.assertIn("gp_route_move_completed", _project(source, True, True))

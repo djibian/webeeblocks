@@ -152,15 +152,27 @@ class ReboundTraceOracleTest(unittest.TestCase):
                       b'#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n')
             middle = b'#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)'
             self.assertTrue(source.startswith(prefix))
-            self.assertEqual(source.count(middle), 1)
+            # Each expected chain must be unique; a second valid chain is
+            # not a duplicate #elif within the first chain.
+            anchors = (
+                b'  const int range_step = 32; /* Preserve range acquisition. */\n' + middle,
+                b'      wb_gyro_get_sampling_period(gyro) == step &&\n' + middle,
+            )
+            self.assertEqual(source.count(middle), len(anchors))
+            guard_mutations = []
+            for anchor in anchors:
+                self.assertEqual(source.count(anchor), 1)
+                for invalid in (b'#elif defined(UNKNOWN)', middle + b'\n' + middle,
+                                b'#else\n' + middle):
+                    guard_mutations.append(source.replace(
+                        anchor, anchor.replace(middle, invalid, 1), 1))
+            self.assertEqual(len(set(guard_mutations)), 3 * len(anchors))
             for changed in (
                 source[len(prefix):],
                 source.replace(prefix, prefix.replace(b'ROUTE_COMPOSITION 1', b'ROUTE_COMPOSITION 0'), 1),
                 source.replace(prefix, b'#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n', 1),
                 source.replace(prefix, prefix + b'#undef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n', 1),
-                source.replace(middle, b'#elif defined(UNKNOWN)', 1),
-                source.replace(middle, middle + b'\n' + middle, 1),
-                source.replace(middle, b'#else\n' + middle, 1),
+                *guard_mutations,
                 source.replace(b'  const int step = 8;', b'  const int step = 8;\n  const int step = 32;', 1),
                 source.replace(b'  const int step = 8;', b'  const int step = 8;\n  const int step = 16;', 1),
                 source.replace(b'  const int step = 8;', b'  const int step = 16;', 1),

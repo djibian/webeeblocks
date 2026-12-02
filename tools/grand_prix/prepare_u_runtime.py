@@ -179,24 +179,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
             "      desired.yaw_rate = clip(YAW_KP * wrap_angle(target_yaw - yaw), YAW_RATE_MAX);\n"
             "      desired.altitude = land_altitude_reference(land_start_z, origin_z, now - action_start);"
         ), 1)
-        # EXPERIMENT F: change only the native control/kinematic cadence.
-        # Keep true range acquisition at 32 ms and its existing wire contract.
-        # Do not rescale PID gains, stability windows, or safety thresholds.
-        timing_edits = [
-            ('dt <= 0.032001 &&',
-             'dt <= 0.008001 &&\n'
-             '      wb_gps_get_sampling_period(gps) == step &&\n'
-             '      wb_inertial_unit_get_sampling_period(imu) == step &&\n'
-             '      wb_gyro_get_sampling_period(gyro) == step &&'),
-        ]
-        for old, new in timing_edits:
-            if result.count(old) != 1:
-                raise RuntimeError('route 8-ms control anchor drift')
-            result = result.replace(old, new, 1)
-        from tools.grand_prix.route_multirate import compose
-        result = compose(result)
-        from tools.grand_prix.route_multirate_reference import compose as compose_reference
-        result = compose_reference(result)
     destination=Path(output_dir) if output_dir is not None else ROOT/'controllers/grand_prix_u_flight/build'
     output=destination/'runtime_u.c'
     output.parent.mkdir(parents=True,exist_ok=True)
