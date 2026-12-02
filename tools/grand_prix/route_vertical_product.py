@@ -160,12 +160,6 @@ def compose_route_vertical_product(source: str) -> str:
     )
     source = _once(source, original_contact, native_contact,
                    "native contact sample refresh on every LAND cycle")
-    # Reset the timer whenever the flight controller is not in LAND, so a
-    # separate landing cannot reuse an old contact observation window.
-    idle_anchor = "    if (command == CMD_TAKEOFF) {"
-    source = _once(source, idle_anchor,
-                   "    if (command != CMD_LAND) gp_land_contact_since = -1.0;\n" +
-                   idle_anchor, "separate LAND window freshness")
     # #956 H3: independent oracle observed native LAND ACK at t=87.744s
     # before any actual contact (touchdown only at t=88.416s). Tighten only
     # route-only LAND ACK: geometric ground stability cannot replace a

@@ -1295,6 +1295,15 @@ int main(void) {
       continue;
     }
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    if (command != CMD_LAND) gp_land_contact_since = -1.0;
+    if (command == CMD_TAKEOFF && gp_route_waiting_for_first_alive()) {
+      /* Admission is not yet authority to apply thrust. */
+      stop_motors(m1, m2, m3, m4);
+      previous_time = now; previous_x = x; previous_y = y; previous_z = z;
+      continue;
+    }
+#endif
     if (command == CMD_TAKEOFF) {
       desired.altitude = target_z;
       if (fabs(z - target_z) < ALT_TOL && fabs(vz) < VZ_TOL && hypot(actual.vx, actual.vy) < SPEED_TOL &&

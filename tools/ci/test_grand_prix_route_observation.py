@@ -175,6 +175,21 @@ class FlightObservationTests(unittest.TestCase):
             self.assertIn('continue;', route[gate:release])
             self.assertLess(release, route.index('gp_route_takeoff_next', release))
             self.assertNotIn('gp_route_waiting_for_first_alive', normal)
+            reset_window = '    if (command != CMD_LAND) gp_land_contact_since = -1.0;'
+            first_alive = '    if (command == CMD_TAKEOFF && gp_route_waiting_for_first_alive()) {'
+            for raw in (shared, raw_u, raw_route):
+                self.assertEqual(raw.count(reset_window), 1)
+                self.assertEqual(raw.count(first_alive), 1)
+                self.assertIn(reset_window + '\n' + first_alive, raw)
+            for source in (_project(shared, False), normal):
+                self.assertNotIn(reset_window, source)
+                self.assertNotIn(first_alive, source)
+            self.assertEqual(route.count(reset_window), 1)
+            self.assertEqual(route.count(first_alive), 1)
+            self.assertIn(reset_window + '\n' + first_alive, route)
+            self.assertLess(route.index(reset_window), gate)
+            self.assertIn('previous_time = now; previous_x = x; previous_y = y; previous_z = z;',
+                          route[gate:release])
             legacy = _project(shared, False)
             sides = ('front', 'back', 'left', 'right', 'up')
             for side in sides:
