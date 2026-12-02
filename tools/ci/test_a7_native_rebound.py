@@ -126,6 +126,66 @@ class ReboundTraceOracleTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'digest mismatch'):
                 archived_control_period(out, journal)
 
+    def test_archive_period_projects_only_the_exact_route_profile(self):
+        import hashlib
+        from tools.ci.a7_native_rebound import archived_control_period
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            prepare(out, legacy_worlds=False, route_observations=True)
+            generated = (out / 'runtime_u.c').read_text()
+            source = instrument_pilot(generated).encode('utf-8')
+            journal, _, _ = fixture_8ms('stop')
+
+            def save(content):
+                (out / 'runtime_u.c').write_bytes(content)
+                (out / 'identity.json').write_text(json.dumps(
+                    {'sha256': {'runtime_u.c': hashlib.sha256(content).hexdigest()}}))
+
+            save(source)
+            self.assertEqual(archived_control_period(out, journal), 8)
+            for bad_journal in ('', journal.replace('control_ms=8', 'control_ms=32'),
+                                journal + 'GP_ROUTE_CONTROL_TIMING physics_ms=8 control_ms=8 range_ms=32\n'):
+                with self.subTest(journal=bad_journal), self.assertRaisesRegex(RuntimeError, 'startup timing'):
+                    archived_control_period(out, bad_journal)
+
+            prefix = (b'#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n'
+                      b'#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n')
+            middle = b'#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)'
+            self.assertTrue(source.startswith(prefix))
+            self.assertEqual(source.count(middle), 1)
+            for changed in (
+                source[len(prefix):],
+                source.replace(prefix, prefix.replace(b'ROUTE_COMPOSITION 1', b'ROUTE_COMPOSITION 0'), 1),
+                source.replace(prefix, b'#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n', 1),
+                source.replace(prefix, prefix + b'#undef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n', 1),
+                source.replace(middle, b'#elif defined(UNKNOWN)', 1),
+                source.replace(middle, middle + b'\n' + middle, 1),
+                source.replace(middle, b'#else\n' + middle, 1),
+                source.replace(b'  const int step = 8;', b'  const int step = 8;\n  const int step = 32;', 1),
+                source.replace(b'  const int step = 8;', b'  const int step = 8;\n  const int step = 16;', 1),
+                source.replace(b'  const int step = 8;', b'  const int step = 16;', 1),
+            ):
+                self.assertNotEqual(changed, source)
+                save(changed)
+                with self.subTest(changed=changed[:100]), self.assertRaisesRegex(RuntimeError, 'control (profile|period)'):
+                    archived_control_period(out, journal)
+
+            # Previous native format had the same prefix but a single 8-ms
+            # declaration in the U branch. Older composed archives had no guards.
+            old_native = prefix + (b'#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n'
+                                   b'  const int step = 8;\n#else\n'
+                                   b'  const int step = (int)wb_robot_get_basic_time_step();\n#endif\n')
+            for historical in (old_native, b'  const int step = 8;\n'):
+                save(historical)
+                self.assertEqual(archived_control_period(out, journal), 8)
+            save(b'  const int step = 32;\n')
+            self.assertEqual(archived_control_period(out, ''), 32)
+            with self.assertRaisesRegex(RuntimeError, 'startup timing'):
+                archived_control_period(out, journal)
+            save(b'#ifdef UNKNOWN\n  const int step = 8;\n#endif\n')
+            with self.assertRaisesRegex(RuntimeError, 'control profile'):
+                archived_control_period(out, journal)
+
     def test_isolated_internal_pilot_keeps_webots_qt_loader_config(self):
         def link_controller(command, **kwargs):
             flight = Path(command[2])

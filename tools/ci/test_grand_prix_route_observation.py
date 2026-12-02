@@ -152,6 +152,16 @@ class FlightObservationTests(unittest.TestCase):
             self.assertNotIn('range_step', normal)
             self.assertIn('const int step = 8;', route)
             self.assertIn('const int range_step = 32;', route)
+            for raw in (shared, raw_u, raw_route):
+                for declaration in ('const int step = 8;', 'const int step = 32;',
+                                    'const int step = (int)wb_robot_get_basic_time_step();',
+                                    'const int range_step = 32;'):
+                    self.assertEqual(raw.count(declaration), 1)
+            for effective, expected in ((_project(shared, False), 'const int step = (int)wb_robot_get_basic_time_step();'),
+                                        (normal, 'const int step = 32;'), (route, 'const int step = 8;')):
+                self.assertEqual(effective.count('const int step = '), 1)
+                self.assertIn(expected, effective)
+                self.assertEqual(effective.count('const int range_step = 32;'), int(effective == route))
             for device, kind in (('gps', 'gps'), ('imu', 'inertial_unit'), ('gyro', 'gyro')):
                 self.assertIn(f'wb_{kind}_enable({device}, step);', route)
                 self.assertIn(f'wb_{kind}_get_sampling_period({device}) == step', route)

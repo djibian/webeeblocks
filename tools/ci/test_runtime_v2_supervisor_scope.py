@@ -25,6 +25,28 @@ class SupervisorScopeTests(unittest.TestCase):
             with self.subTest(prefix=raw[:90], route=profile), self.assertRaises(ValueError):
                 project_generated(raw, route=profile)
 
+    def test_flat_route_u_legacy_chain(self):
+        route = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
+        u = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION"
+        middle = "#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)"
+        chain = "\n".join((route, "route", middle, "u", "#else", "legacy", "#endif"))
+        for profile, expected in (((False, False), "legacy"), ((True, False), "u"),
+                                  ((True, True), "route")):
+            self.assertEqual(_project(chain, *profile), expected)
+        for changed in (
+            chain.replace(route, u, 1),
+            chain.replace(middle, "#elif defined(UNKNOWN)"),
+            chain.replace(middle, middle + "\n" + middle),
+            chain.replace(middle, "#else\n" + middle),
+            chain.replace(middle, "#elif 1"),
+            chain.replace(route, route + "\n" + u + "\n#endif"),
+            chain + "\n" + middle,
+        ):
+            self.assertNotEqual(changed, chain)
+            for profile in ((False, False), (True, False), (True, True)):
+                with self.subTest(profile=profile, changed=changed), self.assertRaises(ValueError):
+                    _project(changed, *profile)
+
     def test_forbidden_or_relocated_queries(self):
         source = SOURCE.read_text()
         mutations = (

@@ -35,6 +35,9 @@ def _project(source: str, grand_prix: bool, route: bool = False) -> str:
     }
     lines = []
     branch = None
+    opening = None
+    matched = False
+    seen_elif = False
     seen_else = False
     for line in source.splitlines():
         directive = line.strip()
@@ -42,11 +45,21 @@ def _project(source: str, grand_prix: bool, route: bool = False) -> str:
             if branch is not None:
                 raise ValueError("nested native composition guard")
             branch = selectors[directive]
+            opening = directive
+            matched = branch
+            seen_elif = False
             seen_else = False
+        elif directive == "#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)":
+            if (branch is None or opening != "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
+                    or seen_elif or seen_else):
+                raise ValueError("unmatched native #elif")
+            branch = not matched and grand_prix
+            matched = matched or branch
+            seen_elif = True
         elif directive == "#else":
             if branch is None or seen_else:
                 raise ValueError("unmatched native #else")
-            branch = not branch
+            branch = not matched
             seen_else = True
         elif directive == "#endif":
             if branch is None:
