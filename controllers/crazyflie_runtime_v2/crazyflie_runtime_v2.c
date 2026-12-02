@@ -608,6 +608,10 @@ int main(void) {
   unsigned long reset_both_ready_samples = 0;
   double reset_max_stable = 0.0;
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  gp_multirate_t gp_xy = {0};
+  gp_reference_cache_t gp_ref = {0};
+#endif
   gains_pid_t gains;
   memset(&gains, 0, sizeof(gains));
   gains.kp_att_y = 1.0;
@@ -880,6 +884,10 @@ int main(void) {
         wb_supervisor_node_reset_physics(self_node);
         wb_led_set(color_led, 0);
         init_pid_attitude_fixed_height_controller();
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        memset(&gp_xy, 0, sizeof(gp_xy));
+        memset(&gp_ref, 0, sizeof(gp_ref));
+#endif
         airborne = 0;
         failsafe_latched = 0;
         target_x = origin_x;
@@ -1339,7 +1347,8 @@ int main(void) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
       const double dx = target_x - gp_move_start_x, dy = target_y - gp_move_start_y;
       double fraction, reference_speed, reference_duration;
-      gp_motion_reference(active_value, move_speed_limit, now - action_start,
+      gp_reference_cached(&gp_ref, command, active_id, action_start, now,
+                          active_value, move_speed_limit,
                         &fraction, &reference_speed, &reference_duration);
       const double reference_x = gp_move_start_x + fraction * dx;
       const double reference_y = gp_move_start_y + fraction * dy;
@@ -1419,7 +1428,8 @@ int main(void) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
       const double angle = active_value * PI / 180.0;
       double fraction, reference_rate, reference_duration;
-      gp_motion_reference(fabs(angle), YAW_RATE_MAX, now - action_start,
+      gp_reference_cached(&gp_ref, command, active_id, action_start, now,
+                          fabs(angle), YAW_RATE_MAX,
                           &fraction, &reference_rate, &reference_duration);
       const double reference_yaw = wrap_angle(gp_turn_start_yaw + fraction * angle);
       desired.yaw_rate = clip(copysign(reference_rate, angle) +
@@ -1540,7 +1550,40 @@ int main(void) {
       // until a separate, admitted takeoff; LAND still waits for its window.
       stop_motors(m1, m2, m3, m4);
     } else if (airborne || command != CMD_IDLE) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      gp_multirate_pid(&gp_xy, actual, &desired, gains, dt, &power);
+      if (gp_xy.ticks % 125 == 0) {
+        printf("GP_ROUTE_MULTIRATE ticks=%llu xy_updates=%llu\n",
+               gp_xy.ticks, gp_xy.updates);
+        printf("GP_ROUTE_REFERENCE calls=%llu knots=%llu period_ms=32\n",
+               gp_ref.calls, gp_ref.knots);
+        fflush(stdout);
+      }
+      /* Native R2025a route-only vertical trim shared by all aerial modes.
+       * Does not add a second trajectory governor to VERTICAL.
+       */
+      if (command == CMD_TAKEOFF ||
+          (airborne && (command == CMD_IDLE || command == CMD_MOVE ||
+                        command == CMD_VERTICAL || command == CMD_TURN ||
+                        command == CMD_WAIT || command == CMD_LAND))) {
+        const double old_u = (power.m1 + power.m2 + power.m3 + power.m4) / 4.0;
+        const double e = desired.altitude - z;
+        if (altitudeIntegrator > 0.20) altitudeIntegrator = 0.20;
+        if (altitudeIntegrator < -0.20) altitudeIntegrator = -0.20;
+        const double p_z = gains.kp_z * fmax(-1.0, fmin(1.0, e));
+        const double i_z = gains.ki_z * altitudeIntegrator;
+        const double d_z = -gains.kd_z * vz;
+        const double corrected_u = 55.368085898 + p_z + i_z + d_z;
+        const double trim = corrected_u - old_u;
+        power.m1 += trim;
+        power.m2 += trim;
+        power.m3 += trim;
+        power.m4 += trim;
+      }
+
+#else
       pid_velocity_fixed_height_controller(actual, &desired, gains, dt, &power);
+#endif
       wb_motor_set_velocity(m1, -motor_power(power.m1));
       wb_motor_set_velocity(m2, motor_power(power.m2));
       wb_motor_set_velocity(m3, -motor_power(power.m3));

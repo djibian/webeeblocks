@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from tools.grand_prix.prepare_u_runtime import prepare
+from tools.ci.runtime_v2_supervisor_scope import project_generated
 
 
 def between(text, start, end):
@@ -118,7 +119,7 @@ class LandLatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare(root / 'route', legacy_worlds=False, route_observations=True)
-            source = (root / 'route/runtime_u.c').read_text()
+            source = project_generated((root / 'route/runtime_u.c').read_text(), route=True)
             probe = root / 'phase.c'
             probe.write_text(harness(source))
             executable = root / 'phase'
