@@ -12,28 +12,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     if route_observations:
         result='#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n'+result
     if route_observations:
-        anchor='    if (gp_u_deadline(now, gp_pose_confirmed)) {'
-        if result.count(anchor)!=1:
-            raise RuntimeError('native route observation anchor changed; revalidation required')
-        result=result.replace(anchor, '''    /* Host-only evidence, measured on this Robot, after the native step.
-       Verify the effective 32-ms device periods without assuming phase zero. */
-    const double gp_route_ranges[5] = {
-      wb_distance_sensor_get_value(range_front) / 1000.0,
-      wb_distance_sensor_get_value(range_back) / 1000.0,
-      wb_distance_sensor_get_value(range_left) / 1000.0,
-      wb_distance_sensor_get_value(range_right) / 1000.0,
-      wb_distance_sensor_get_value(range_up) / 1000.0
-    };
-    const int gp_route_periods_valid =
-      wb_distance_sensor_get_sampling_period(range_front) == step &&
-      wb_distance_sensor_get_sampling_period(range_back) == step &&
-      wb_distance_sensor_get_sampling_period(range_left) == step &&
-      wb_distance_sensor_get_sampling_period(range_right) == step &&
-      wb_distance_sensor_get_sampling_period(range_up) == step;
-    gp_route_observe_native(now, gp_control_sample && gp_route_periods_valid,
-                            gp_pose_confirmed, gp_route_ranges);
-''' + anchor, 1)
-    if route_observations:
         # A continuous native-feedback reference for every valid TAKEOFF
         # altitude. Critically, the legacy U and shared PID sources are intact.
         # Changing these exact anchors must fail closed on composition.
@@ -237,8 +215,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
             timing_edits.extend((
                 (f'wb_distance_sensor_enable(range_{side}, step);',
                  f'wb_distance_sensor_enable(range_{side}, range_step);'),
-                (f'wb_distance_sensor_get_sampling_period(range_{side}) == step',
-                 f'wb_distance_sensor_get_sampling_period(range_{side}) == range_step'),
             ))
         for old, new in timing_edits:
             if result.count(old) != 1:

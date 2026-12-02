@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tools.grand_prix.route_evaluator_wire_v2 import Challenge, Start
 from tools.grand_prix.route_flight_observation_v2 import parse_flight_observation
 from tools.grand_prix.prepare_u_runtime import prepare
+from tools.ci.runtime_v2_supervisor_scope import SOURCE, _project, project_generated
 
 CONFIG = 'gp-route-v2-L2000-2500-3000-TGD-s17-H2'
 EPOCH = 'ab' * 16
@@ -134,8 +135,18 @@ class FlightObservationTests(unittest.TestCase):
             root = Path(directory)
             prepare(root / 'u', legacy_worlds=False)
             prepare(root / 'route', legacy_worlds=False, route_observations=True)
-            normal = (root / 'u/runtime_u.c').read_text()
-            route = (root / 'route/runtime_u.c').read_text()
+            raw_u = (root / 'u/runtime_u.c').read_text()
+            raw_route = (root / 'route/runtime_u.c').read_text()
+            normal = project_generated(raw_u, route=False)
+            route = project_generated(raw_route, route=True)
+            shared = SOURCE.read_text()
+            # Native selectors, not Python rewrites, own the single observation site.
+            for raw in (shared, raw_u, raw_route):
+                self.assertEqual(raw.count('gp_route_observe_native('), 1)
+                self.assertEqual(raw.count('const double gp_route_ranges[5]'), 1)
+            self.assertNotIn('gp_route_observe_native(', _project(shared, False))
+            self.assertNotIn('gp_route_observe_native(', _project(shared, True))
+            self.assertEqual(_project(shared, True, True).count('gp_route_observe_native('), 1)
             self.assertNotIn('gp_route_observe_native', normal)
             self.assertIn('const int step = 32;', normal)
             self.assertNotIn('range_step', normal)
@@ -159,9 +170,15 @@ class FlightObservationTests(unittest.TestCase):
             native = route[begin:end]
             for side in ('front', 'back', 'left', 'right', 'up'):
                 self.assertIn(f'wb_distance_sensor_get_value(range_{side}) / 1000.0', native)
-                self.assertIn(f'wb_distance_sensor_get_sampling_period(range_{side}) == range_step', native)
+                period = f'wb_distance_sensor_get_sampling_period(range_{side}) == range_step'
+                self.assertIn(period, native)
+                self.assertEqual(route.count(period), 1)
+                self.assertNotIn(period, normal)
+                for raw in (shared, raw_u, raw_route):
+                    self.assertEqual(raw.count(period), 1)
             self.assertIn('gp_control_sample && gp_route_periods_valid', native)
             self.assertIn('gp_pose_confirmed, gp_route_ranges', native)
+            self.assertLess(route.index('const int gp_pose_confirmed ='), begin)
             self.assertLess(route.index('while (wb_robot_step(gp_u_next_step(step))'), begin)
             self.assertLess(end, route.index('if (!gp_u_start(now))'))
             # The legacy U broker stays unchanged; the route broker includes
