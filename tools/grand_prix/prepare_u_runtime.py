@@ -199,17 +199,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
              '      wb_gps_get_sampling_period(gps) == step &&\n'
              '      wb_inertial_unit_get_sampling_period(imu) == step &&\n'
              '      wb_gyro_get_sampling_period(gyro) == step &&'),
-            ('  send_text(PREFIX " READY");',
-             '  if (wb_gps_get_sampling_period(gps) != step ||\n'
-             '      wb_inertial_unit_get_sampling_period(imu) != step ||\n'
-             '      wb_gyro_get_sampling_period(gyro) != step) {\n'
-             '    fprintf(stderr, "GP_ROUTE_CONTROL_PERIOD_MISMATCH\\n");\n'
-             '    wb_robot_cleanup(); return 1;\n'
-             '  }\n'
-             '  printf("GP_ROUTE_CONTROL_TIMING physics_ms=%d control_ms=%d range_ms=%d\\n",\n'
-             '         (int)wb_robot_get_basic_time_step(), step, range_step);\n'
-             '  fflush(stdout);\n'
-             '  send_text(PREFIX " READY");'),
         ]
         for old, new in timing_edits:
             if result.count(old) != 1:

@@ -631,6 +631,17 @@ int main(void) {
     wb_robot_cleanup(); return 1;
   }
 #endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  if (wb_gps_get_sampling_period(gps) != step ||
+      wb_inertial_unit_get_sampling_period(imu) != step ||
+      wb_gyro_get_sampling_period(gyro) != step) {
+    fprintf(stderr, "GP_ROUTE_CONTROL_PERIOD_MISMATCH\n");
+    wb_robot_cleanup(); return 1;
+  }
+  printf("GP_ROUTE_CONTROL_TIMING physics_ms=%d control_ms=%d range_ms=%d\n",
+         (int)wb_robot_get_basic_time_step(), step, range_step);
+  fflush(stdout);
+#endif
   send_text(PREFIX " READY");
 
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION

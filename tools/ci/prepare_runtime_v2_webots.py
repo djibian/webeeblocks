@@ -2,6 +2,50 @@
 import json
 from pathlib import Path
 
+def instrument_ready_delay(source: str) -> str:
+    """Delay before the native startup period check, not before READY alone."""
+    ready = '  send_text(PREFIX " READY");\n'
+    native_check = r'''#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  if (wb_gps_get_sampling_period(gps) != step ||
+      wb_inertial_unit_get_sampling_period(imu) != step ||
+      wb_gyro_get_sampling_period(gyro) != step) {
+    fprintf(stderr, "GP_ROUTE_CONTROL_PERIOD_MISMATCH\n");
+    wb_robot_cleanup(); return 1;
+  }
+  printf("GP_ROUTE_CONTROL_TIMING physics_ms=%d control_ms=%d range_ms=%d\n",
+         (int)wb_robot_get_basic_time_step(), step, range_step);
+  fflush(stdout);
+#endif
+'''
+    delay = r'''  printf(PREFIX " CI READY_DELAY_BEGIN time=%.3f\n", wb_robot_get_time());
+  fflush(stdout);
+  while (wb_robot_get_time() < 12.0) {
+    if (wb_robot_step(step) == -1) {
+      wb_robot_cleanup();
+      return 1;
+    }
+  }
+  position = wb_gps_get_values(gps);
+  rpy = wb_inertial_unit_get_roll_pitch_yaw(imu);
+  target_x = position[0];
+  target_y = position[1];
+  target_z = position[2];
+  target_yaw = rpy[2];
+  previous_x = position[0];
+  previous_y = position[1];
+  previous_z = position[2];
+  previous_time = wb_robot_get_time();
+  printf(PREFIX " CI READY_DELAY_END time=%.3f\n", previous_time);
+  fflush(stdout);
+'''
+    anchor = native_check + ready
+    if (source.count(ready) != 1 or source.count(anchor) != 1 or
+            source.count('GP_ROUTE_CONTROL_PERIOD_MISMATCH') != 1 or
+            source.count('GP_ROUTE_CONTROL_TIMING') != 1 or 'CI READY_DELAY_' in source):
+        raise SystemExit('Runtime v2 READY instrumentation point not unique')
+    return source.replace(anchor, delay + anchor, 1)
+
+
 def instrument_turn_start(source: str) -> str:
     """Preserve the exact CI witness before either native TURN entry form."""
     prefix = '''        target_x = x;
@@ -99,32 +143,7 @@ html = html_path.read_text(encoding='utf-8')
 # postpone READY long enough for the real Robot Window to prove its pre-READY
 # behavior. This mutation happens only in the checked-out CI working tree.
 controller = controller_path.read_text(encoding='utf-8')
-needle = '  send_text(PREFIX " READY");\n'
-replacement = r'''  printf(PREFIX " CI READY_DELAY_BEGIN time=%.3f\n", wb_robot_get_time());
-  fflush(stdout);
-  while (wb_robot_get_time() < 12.0) {
-    if (wb_robot_step(step) == -1) {
-      wb_robot_cleanup();
-      return 1;
-    }
-  }
-  position = wb_gps_get_values(gps);
-  rpy = wb_inertial_unit_get_roll_pitch_yaw(imu);
-  target_x = position[0];
-  target_y = position[1];
-  target_z = position[2];
-  target_yaw = rpy[2];
-  previous_x = position[0];
-  previous_y = position[1];
-  previous_z = position[2];
-  previous_time = wb_robot_get_time();
-  printf(PREFIX " CI READY_DELAY_END time=%.3f\n", previous_time);
-  fflush(stdout);
-  send_text(PREFIX " READY");
-'''
-if needle not in controller:
-    raise SystemExit('Runtime v2 READY injection point not found')
-controller = controller.replace(needle, replacement, 1)
+controller = instrument_ready_delay(controller)
 controller = instrument_heading_starts(controller)
 move_end_needle = '''          trace_move(active_direction, active_value);
           response_ok(active_id);'''
