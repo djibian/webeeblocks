@@ -39,8 +39,15 @@ class RouteVerticalProductTests(unittest.TestCase):
         definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
         for raw in (raw_flight, raw_u, SHARED.read_text()):
             self.assertEqual(raw.count(definition), 1)
+            self.assertEqual(raw.count("gp_route_upward_headroom("), 3)
+            for marker in ("gp_route_upward_headroom(vz, 0.0)",
+                           "gp_route_upward_headroom(vz, request.value)",
+                           "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                           "GP_CEILING_PREFLIGHT_V1 command=VERTICAL"):
+                self.assertEqual(raw.count(marker), 1)
             self.assertEqual(raw.count("static void gp_multirate_pid("), 1)
         self.assertNotIn("gp_route_upward_headroom(", _project(SHARED.read_text(), False))
+        self.assertNotIn("GP_CEILING_PREFLIGHT_V1", _project(SHARED.read_text(), False))
         self.assertEqual(hashlib.sha256(SHARED.read_bytes()).hexdigest(),
                          original_sha, "shared original C must not be changed")
         self.assertNotIn("GP_CEILING_PREFLIGHT_V1", unchanged)
@@ -116,8 +123,12 @@ class RouteVerticalProductTests(unittest.TestCase):
                         takeoff.index("active_id = request.id;"))
         vertical = flight.split("if (request.kind == REQUEST_VERTICAL) {", 1)[1].split(
             "if (request.kind == REQUEST_TURN) {", 1)[0]
+        self.assertLess(vertical.index('const double next_target_z = z +'),
+                        vertical.index('gp_route_upward_headroom(vz, request.value)'))
         self.assertLess(vertical.index('code=VERTICAL_LIMIT'),
                         vertical.index("active_id = request.id;"))
+        self.assertLess(vertical.index('code=VERTICAL_LIMIT'),
+                        vertical.index('if (next_target_z < origin_z + 0.2'))
         self.assertTrue('CMD_LAND' in flight and 'land_touchdown' in flight)
         # Inspect the complete generated control ordering, not a hand-written
         # approximation of the route state machine.
@@ -146,7 +157,7 @@ class RouteVerticalProductTests(unittest.TestCase):
 
     def test_native_helper_precondition(self):
         # Capture the actual input to the remaining vertical composition, not
-        # an invented source or a source already containing injected calls.
+        # an invented source or a source already containing residual injections.
         from unittest.mock import patch
         inputs = []
         def witness(source):
@@ -165,6 +176,16 @@ class RouteVerticalProductTests(unittest.TestCase):
             source + "\n" + "gp_route_upward_headroom(0, 0);",
             source.replace("const double corrected_u = 55.368085898", "const double missing_trim = 55.368085898", 1),
             source + "\nconst double corrected_u = 55.368085898;",
+            source.replace("gp_route_upward_headroom(vz, 0.0)", "0.0", 1),
+            source.replace("gp_route_upward_headroom(vz, request.value)", "0.0", 1),
+            source.replace("GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                           "GP_CEILING_PREFLIGHT_V1 command=VERTICAL", 1),
+            source + "\nGP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+            source + "\nGP_CEILING_PREFLIGHT_V1 command=OTHER",
+            source + "\n  double gp_land_contact_since = -1.0;",
+            source + "\nGP_PRODUCT_SAMPLE t=",
+            source.replace("gp_route_takeoff_begin(&gp_route_takeoff, z)", "missing_begin()", 1),
+            source.replace('if (request.kind == REQUEST_TURN) {', 'if (false) {', 1),
         ):
             self.assertNotEqual(source, mutation)
             with self.assertRaises(RuntimeError):

@@ -83,12 +83,50 @@ class TestRouteTakeoffProfile(unittest.TestCase):
 
     def test_route_only_native_composition_and_historical_u_unchanged(self):
         from tools.grand_prix.prepare_u_runtime import prepare
+        from tools.ci.runtime_v2_supervisor_scope import SOURCE, _project, project_generated
         with tempfile.TemporaryDirectory() as td:
             route, historical = Path(td) / 'route', Path(td) / 'historical'
             prepare(route, route_observations=True, legacy_worlds=False)
             prepare(historical, route_observations=False, legacy_worlds=False)
-            route_source = (route / 'runtime_u.c').read_text()
-            u_source = (historical / 'runtime_u.c').read_text()
+            raw_route = (route / 'runtime_u.c').read_text()
+            raw_u = (historical / 'runtime_u.c').read_text()
+            shared = SOURCE.read_text()
+            route_source = project_generated(raw_route, route=True)
+            u_source = project_generated(raw_u, route=False)
+            legacy = _project(shared, False)
+            for marker in ('#include "../gp_route_takeoff_profile.h"',
+                           'gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};',
+                           'gp_route_takeoff_begin(&gp_route_takeoff, z)',
+                           'gp_route_takeoff_next(&gp_route_takeoff,'):
+                for raw in (shared, raw_u, raw_route):
+                    self.assertEqual(raw.count(marker), 1)
+                self.assertEqual(route_source.count(marker), 1)
+                self.assertNotIn(marker, u_source)
+                self.assertNotIn(marker, legacy)
+            request = route_source.split('if (request.kind == REQUEST_TAKEOFF) {', 1)[1].split(
+                'if (request.kind == REQUEST_MOVE) {', 1)[0]
+            self.assertLess(request.index('code=INVALID_TAKEOFF'), request.index('active_id = request.id;'))
+            self.assertLess(request.index('target_z = origin_z + request.value;'),
+                            request.index('gp_route_takeoff_begin(&gp_route_takeoff, z)'))
+            self.assertLess(request.index('gp_route_takeoff_begin(&gp_route_takeoff, z)'),
+                            request.index('simulation_clock_begin(&program_clock, now)'))
+            self.assertLess(request.index('simulation_clock_begin(&program_clock, now)'),
+                            request.index('gp_u_start(now)'))
+            boundary = '    if (command == CMD_TAKEOFF) {'
+            for source in (shared, raw_route, raw_u, route_source, u_source, legacy):
+                self.assertEqual(source.count(boundary), 1)
+            for source in (legacy, u_source):
+                self.assertIn(boundary + '\n      desired.altitude = target_z;', source)
+            control = route_source.split(boundary, 1)[1].split('    } else if (command == CMD_MOVE)', 1)[0]
+            failure = control.split('if (!isfinite(desired.altitude)) {', 1)[1].split('      }', 1)[0]
+            for marker in ('response_error(active_id, "UNSAFE_OR_TIMEOUT");',
+                           'stop_motors(m1, m2, m3, m4);',
+                           'airborne = 0; simulation_clock_revoke(&program_clock);',
+                           'failsafe_latched = 1; command = CMD_IDLE; active_id = -1;',
+                           'stable_since = -1.0;',
+                           'previous_time = now; previous_x = x; previous_y = y; previous_z = z;',
+                           'continue;'):
+                self.assertIn(marker, failure)
             self.assertIn('gp_route_takeoff_next(&gp_route_takeoff', route_source)
             self.assertIn('gp_route_takeoff_begin(&gp_route_takeoff, z)', route_source)
             self.assertNotIn('gp_route_takeoff_next', u_source)

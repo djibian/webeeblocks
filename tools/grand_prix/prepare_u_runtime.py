@@ -12,38 +12,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     if route_observations:
         result='#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n'+result
     if route_observations:
-        # A continuous native-feedback reference for every valid TAKEOFF
-        # altitude. Critically, the legacy U and shared PID sources are intact.
-        # Changing these exact anchors must fail closed on composition.
-        route_edits = [
-          ('#include "pid_controller.h"',
-           '#include "pid_controller.h"\n#include "../gp_route_takeoff_profile.h"'),
-          ('  double target_z = origin_z;',
-           '  double target_z = origin_z;\n'
-           '  gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};'),
-          ('        target_z = origin_z + request.value;\n'
-           '        simulation_clock_begin(&program_clock, now);',
-           '        target_z = origin_z + request.value;\n'
-           '        gp_route_takeoff_begin(&gp_route_takeoff, z);\n'
-           '        simulation_clock_begin(&program_clock, now);'),
-          ('    if (command == CMD_TAKEOFF) {\n      desired.altitude = target_z;',
-           '    if (command == CMD_TAKEOFF) {\n'
-           '      desired.altitude = gp_route_takeoff_next(&gp_route_takeoff,\n'
-           '        target_z, z, vz, dt);\n'
-           '      if (!isfinite(desired.altitude)) {\n'
-           '        response_error(active_id, "UNSAFE_OR_TIMEOUT");\n'
-           '        stop_motors(m1, m2, m3, m4);\n'
-           '        airborne = 0; simulation_clock_revoke(&program_clock);\n'
-           '        failsafe_latched = 1; command = CMD_IDLE; active_id = -1;\n'
-           '        stable_since = -1.0;\n'
-           '        previous_time = now; previous_x = x; previous_y = y; previous_z = z;\n'
-           '        continue;\n'
-           '      }'),
-        ]
-        for old, new in route_edits:
-            if result.count(old) != 1:
-                raise RuntimeError('route TAKEOFF composition anchor changed; revalidation required')
-            result = result.replace(old, new, 1)
         # Route-mode only. Preserve legacy U and the shared Crazyflie runtime.
         from tools.grand_prix.route_vertical_product import compose_route_vertical_product
         result = compose_route_vertical_product(result)
