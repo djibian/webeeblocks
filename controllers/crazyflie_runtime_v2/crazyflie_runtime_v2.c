@@ -527,11 +527,19 @@ int main(void) {
   wb_gps_enable(gps, step);
   wb_inertial_unit_enable(imu, step);
   wb_gyro_enable(gyro, step);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  wb_distance_sensor_enable(range_front, range_step);
+  wb_distance_sensor_enable(range_back, range_step);
+  wb_distance_sensor_enable(range_left, range_step);
+  wb_distance_sensor_enable(range_right, range_step);
+  wb_distance_sensor_enable(range_up, range_step);
+#else
   wb_distance_sensor_enable(range_front, step);
   wb_distance_sensor_enable(range_back, step);
   wb_distance_sensor_enable(range_left, step);
   wb_distance_sensor_enable(range_right, step);
   wb_distance_sensor_enable(range_up, step);
+#endif
   wb_led_set(color_led, 0);
 
   while (wb_robot_step(step) != -1 && wb_robot_get_time() < 2.0) {
