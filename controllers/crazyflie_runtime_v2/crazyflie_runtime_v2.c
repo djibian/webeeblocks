@@ -479,7 +479,10 @@ static void trace_reset(double x, double y, double z, double origin_x, double or
 
 int main(void) {
   wb_robot_init();
-#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  const int step = 8; /* Experimental 125 Hz control. */
+  const int range_step = 32; /* Preserve range acquisition. */
+#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)
   const int step = 32; /* Preserve the shared PID/sensor update period. */
 #else
   const int step = (int)wb_robot_get_basic_time_step();

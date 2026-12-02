@@ -183,9 +183,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
         # Keep true range acquisition at 32 ms and its existing wire contract.
         # Do not rescale PID gains, stability windows, or safety thresholds.
         timing_edits = [
-            ('  const int step = 32; /* Preserve the shared PID/sensor update period. */',
-             '  const int step = 8; /* Experimental 125 Hz control. */\n'
-             '  const int range_step = 32; /* Preserve range acquisition. */'),
             ('dt <= 0.032001 &&',
              'dt <= 0.008001 &&\n'
              '      wb_gps_get_sampling_period(gps) == step &&\n'

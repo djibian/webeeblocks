@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import time
 
+from tools.ci.runtime_v2_supervisor_scope import project_generated
 from tools.grand_prix.evaluator_native_contacts_v2 import read_contacts
 from tools.grand_prix.evaluator_native_kinematics_v2 import _now_ms
 from tools.grand_prix.evaluator_publisher_v2 import NativeRouteEvaluator
@@ -277,12 +278,26 @@ def archived_control_period(out, journal):
     source = (out / 'runtime_u.c').read_bytes()
     if hashlib.sha256(source).hexdigest() != identity['sha256']['runtime_u.c']:
         raise RuntimeError('archived pilot source digest mismatch')
-    steps = re.findall(rb'^  const int step = (8|32);', source, re.M)
-    if len(steps) != 1:
+    # Historical archives are already composed; current ones retain the two
+    # native selectors. Never fall back to the historical regex on a malformed
+    # native profile, and never choose a period from the journal alone.
+    native_profile = re.search(rb'\bWEBEEBLOCKS_GP_(?:U|ROUTE)_COMPOSITION\b', source)
+    if native_profile:
+        try:
+            effective = project_generated(source.decode('utf-8'), route=True).encode('utf-8')
+        except ValueError as exc:
+            raise RuntimeError('unknown compiled pilot control profile') from exc
+    else:
+        if re.search(rb'^[ \t]*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b', source, re.M):
+            raise RuntimeError('unknown compiled pilot control profile')
+        effective = source
+    steps = re.findall(rb'^  const int step = (8|32);', effective, re.M)
+    declarations = re.findall(rb'\bconst\s+int\s+step\s*=', effective)
+    if len(steps) != 1 or len(declarations) != 1:
         raise RuntimeError('unknown compiled pilot control period')
     period = int(steps[0])
     markers = re.findall(r'^GP_ROUTE_CONTROL_TIMING (.*)$', journal, re.M)
-    if (period == 8 or markers) and markers != [
+    if (native_profile or period == 8 or markers) and markers != [
             f'physics_ms=8 control_ms={period} range_ms=32']:
         raise RuntimeError('native startup timing absent or inconsistent')
     return period
