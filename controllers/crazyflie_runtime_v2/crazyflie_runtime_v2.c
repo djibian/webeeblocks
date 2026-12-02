@@ -703,7 +703,16 @@ int main(void) {
     /* IDLE/airborne=0 also follows UNSAFE_OR_TIMEOUT: it is not a pose.
        Confirm fresh, finite ground observations independently of command state.
        A lost sample/gap revokes the whole continuous stability window. */
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    const int gp_control_sample = isfinite(now) && isfinite(dt) && dt <= 0.008001 &&
+      wb_gps_get_sampling_period(gps) == step &&
+      wb_inertial_unit_get_sampling_period(imu) == step &&
+      wb_gyro_get_sampling_period(gyro) == step &&
+#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)
     const int gp_control_sample = isfinite(now) && isfinite(dt) && dt <= 0.032001 &&
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
       isfinite(x) && isfinite(y) && isfinite(z) && isfinite(origin_z) &&
       isfinite(vx_global) && isfinite(vy_global) && isfinite(vz) &&
       isfinite(rpy[0]) && isfinite(rpy[1]) && isfinite(rpy[2]) &&
