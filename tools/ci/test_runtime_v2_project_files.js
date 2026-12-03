@@ -401,38 +401,60 @@ async function proveSceneReattachment() {
 }
 
 async function proveProjectStartupRace() {
-  for (const hasVariant of [false,true]) for (const failReady of [false,true]) {
-    const listeners = {}, timers = [], elements = {};
-    let created = 0, releaseReady, rejectReady;
+  for (const hasVariant of [false,true]) for (const phase of ['none','simulation','files','manager']) {
+    const listeners = {}, timers = [], elements = {}, diagnostics = [];
+    let created = 0, transportCalls = 0, releaseReady, rejectReady;
     const readiness = new Promise((resolve,reject)=>{releaseReady=resolve;rejectReady=reject;});
     const document = {body:{dataset:{}},getElementById:id=>
       id === 'activityVariant' && !hasVariant ? null :
         (elements[id] || (elements[id]={dataset:{},handlers:{},
           addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context = {
-      window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){}},document,
+      window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(event){diagnostics.push(event);}},document,
       workspace:{},runtimeProfile:{id:'reactive-obstacle-v2'},
-      WebeeBlocksProjectFiles:{createBrowserTransport:()=>({nativeFileSystemAccess:true}),
-        createManager:()=>{created++;return {nativeFileSystemAccess:true,hasCurrentTarget:()=>false};}},
+      WebeeBlocksProjectFiles:{createBrowserTransport:()=>{
+          transportCalls++;
+          if(phase==='files')throw new Error('file transport unavailable');
+          return {nativeFileSystemAccess:true};
+        },
+        createManager:()=>{
+          created++;
+          if(phase==='manager')throw new Error('manager unavailable');
+          return {nativeFileSystemAccess:true,hasCurrentTarget:()=>false};
+        }},
       Blockly:{},WebeeBlocksActivityProfiles:{},WebeeBlocksActivities:{DOCUMENT:{},BLOCK_CATALOG:{}},
       WebeeBlocksSemanticAst:{},WebeeBlocksActivityContract:{},
-      CustomEvent:function(){},console:{error(){},warn(){}},Date,
+      CustomEvent:function(type,options){this.type=type;this.detail=options.detail;},console:{error(){},warn(){}},Date,
       setTimeout:fn=>{timers.push(fn);}
     };
     vm.runInNewContext(fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8'),context);
-    const flush = async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+    const flush = async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
     listeners.load(); await flush();
     assert.strictEqual(created,0,'Chrome exposed project loading before Robot Window import');
     context.robotWindow={send(){},receive(){}};
     context.runtimeBackend={waitUntilReady:()=>readiness};
     timers.shift()(); await flush();
     assert.strictEqual(created,0,'Chrome exposed project loading before native READY');
-    if(failReady) rejectReady(new Error('native READY failed')); else releaseReady();
+    assert.strictEqual(transportCalls,0,'browser capabilities were inspected before native READY');
+    if(phase==='simulation') rejectReady(new Error('native READY failed')); else releaseReady();
     await flush();
-    assert.strictEqual(created,failReady?0:1);
-    assert.strictEqual(document.body.dataset.projectFileMode,failReady?'unavailable':'browser-native');
-    if(failReady)assert.strictEqual(elements.projectOpen.disabled,true);
-    else {
+    assert.strictEqual(transportCalls,phase==='simulation'?0:1);
+    assert.strictEqual(created,['none','manager'].includes(phase)?1:0);
+    assert.strictEqual(document.body.dataset.projectFileMode,phase==='none'?'browser-native':'unavailable');
+    if(phase!=='none'){
+      const message=elements.projectFileState.textContent;
+      const expected={simulation:/connexion à la simulation non établie/,
+        files:/accès aux fichiers projet impossible/,
+        manager:/interface des fichiers projet impossible/}[phase];
+      assert.match(message,expected);
+      if(phase==='simulation')assert(!/navigateur/.test(message),'READY failure falsely blamed browser');
+      assert.strictEqual(elements.projectFileState.dataset.error,'true');
+      for(const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
+        assert.strictEqual(elements[id].disabled,true,'startup failure allowed project action '+id);
+      const failures=diagnostics.filter(e=>e.type==='webeeblocks-project-file-diagnostic');
+      assert.strictEqual(failures.length,1);
+      assert.strictEqual(failures[0].detail.operation,'initialisation-'+phase);
+    } else {
       for (const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
         assert.strictEqual(typeof elements[id].handlers.click,'function',
           id + ' not bound when optional activityVariant is ' + (hasVariant?'present':'absent'));

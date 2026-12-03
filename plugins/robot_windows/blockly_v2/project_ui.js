@@ -189,13 +189,17 @@
     });
   }
 
-  async function createDirectTransport() {
-    // Chrome's native file picker can be available before the asynchronous
-    // Robot Window import. Do not expose project actions before scene authority.
+  async function waitForSimulationReady() {
+    // Browser file APIs can be available before the asynchronous Robot Window
+    // import. The existing native scene-authority gate remains mandatory.
     var directRobotWindow = await waitForRobotWindow(5000);
     if (typeof runtimeBackend === 'undefined' || !runtimeBackend || typeof runtimeBackend.waitUntilReady !== 'function')
       throw new Error('Runtime v2 backend unavailable for project files');
     await runtimeBackend.waitUntilReady();
+    return directRobotWindow;
+  }
+
+  async function createDirectTransport(directRobotWindow) {
     var browserTransport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
     if (browserTransport.nativeFileSystemAccess) {
       browserTransport.mode = 'browser-native';
@@ -403,23 +407,20 @@
   window.addEventListener('webeeblocks-runtime-v2-outcome-settled', renderButtons);
 
   window.addEventListener('load', function() {
+    var phase = 'interface';
     (async function() {
       if (!workspace || !runtimeProfile) {
-        fileState('Fichiers projet indisponibles', true);
-        renderButtons();
-        return;
-      }
-
-      var transport;
-      try {
-        transport = await createDirectTransport();
-      } catch (error) {
-        diagnostic('initialisation', error);
-        fileState('Gestion des fichiers projet indisponible dans ce navigateur', true);
+        fileState('Fichiers projet indisponibles : interface non initialisée.', true);
         document.body.dataset.projectFileMode = 'unavailable';
         renderButtons();
         return;
       }
+
+      phase = 'simulation';
+      var directRobotWindow = await waitForSimulationReady();
+      phase = 'files';
+      var transport = await createDirectTransport(directRobotWindow);
+      phase = 'manager';
 
       manager = WebeeBlocksProjectFiles.createManager({
         Blockly: Blockly,
@@ -443,7 +444,7 @@
       }));
 
       if (!supported) {
-        fileState('Gestion des fichiers projet indisponible dans ce navigateur', true);
+        fileState('Aucun accès aux fichiers projet utilisable. Prévenez votre enseignant.', true);
         renderButtons();
         return;
       }
@@ -452,8 +453,17 @@
       bindProjectButtons();
       renderButtons();
     })().catch(function(error) {
-      diagnostic('initialisation', error);
-      fileState('Gestion des fichiers projet indisponible dans ce navigateur', true);
+      diagnostic('initialisation-' + phase, error);
+      // A transport/READY failure is not a browser capability observation.
+      // Keep every project action disabled; do not retry an uncertain start.
+      supported = false;
+      document.body.dataset.projectFileMode = 'unavailable';
+      var message = phase === 'simulation' ?
+        'Fichiers projet indisponibles : connexion à la simulation non établie.' :
+        phase === 'files' ?
+          'Initialisation de l’accès aux fichiers projet impossible (navigateur ou service local).' :
+          'Initialisation de l’interface des fichiers projet impossible.';
+      fileState(message + ' Prévenez votre enseignant.', true);
       renderButtons();
     });
   });
