@@ -174,6 +174,7 @@ jobs:
               python3 tools/ci/run_classroom_decision_h_pupil.py
               pupil_status=$?
               export WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-decision-h-blind
+              python3 -m tools.ci.a4_blind_boundary_experiment build || exit 1
               python3 tools/ci/run_classroom_decision_h_blind.py
               blind_status=$?
               set -e

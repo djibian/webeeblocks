@@ -76,6 +76,14 @@ def main()->int:
                 break
             time.sleep(.2)
     finally:
+        if process:
+            # Diagnostic only: capture the last native boundaries before cleanup.
+            sys.path.insert(0, str(ROOT))
+            from tools.ci.a4_blind_boundary_experiment import snapshot
+            try:
+                snapshot(ARTIFACT)
+            except OSError as error:
+                print('A4_BLIND_DIAGNOSTIC_SNAPSHOT_ERROR ' + str(error), file=sys.stderr)
         if process and process.poll() is None:
             os.killpg(process.pid,signal.SIGTERM)
             try:process.wait(timeout=8)
