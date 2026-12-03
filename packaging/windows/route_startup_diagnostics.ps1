@@ -3,12 +3,13 @@
 function Get-WebeeBlocksStartupClassification {
   param([string]$NativeText, [string]$Name, [string]$ProcessObservation)
   $escaped = [regex]::Escape($Name)
-  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*failed to start:") { return 'failed-to-start' }
+  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*failed to start:" -or
+      $NativeText -match "(?im)^[^\r\n]*failed to start:[^\r\n]*$escaped") { return 'failed-to-start' }
   if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller crashed") { return 'crashed' }
   if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller exited with status") { return 'exited-with-status' }
   if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller exited successfully") { return 'exited-successfully' }
-  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller directory has not been found" -or
-      $NativeText -match "(?im)^[^\r\n]*controller directory has not been found[^\r\n]*$escaped") { return 'lookup-failed' }
+  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*(controller directory has not been found|could not find the controller directory)" -or
+      $NativeText -match "(?im)^[^\r\n]*(controller directory has not been found|could not find the controller directory)[^\r\n]*$escaped") { return 'lookup-failed' }
   return $ProcessObservation
 }
 
@@ -165,6 +166,8 @@ function Test-WebeeBlocksStartupClassification {
     @("INFO: 'grand_prix_route_flight' controller exited successfully.",'engine-exited','exited-successfully'),
     @("WARNING: 'grand_prix_route_flight' controller exited with status: 1.",'not-observed','exited-with-status'),
     @('WARNING: grand_prix_route_flight controller directory has not been found','not-observed','lookup-failed'),
+    @('WARNING: grand_prix_route_flight: Could not find the controller directory.','not-observed','lookup-failed'),
+    @('WARNING: Crazyflie "Crazyflie WebeeBlocks": The controller directory has not been found, searched the following locations:','not-observed','not-observed'),
     @('WARNING: grand_prix_route_evaluator: failed to start: python','not-observed','not-observed'),
     @('','observation-unavailable','observation-unavailable'),
     @('WEBEEBLOCKS_RUNTIME_V2 READY','permanent-process-observed','permanent-process-observed'))
