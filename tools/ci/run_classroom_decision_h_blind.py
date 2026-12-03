@@ -62,7 +62,8 @@ def main()->int:
         output=logfile.open('w',encoding='utf-8')
         process=subprocess.Popen(
             ['timeout','-k','5s','360s','xvfb-run','-a','webots',
-             '--stdout','--stderr','--batch','--mode=realtime',str(WORLD)],
+             '--stdout','--stderr','--batch','--mode=realtime','--no-rendering',
+             str(WORLD)],
             cwd=ROOT,env={**os.environ,'WEBOTS_WEB_BROWSER':
                           '/workspace/tools/ci/webots_runtime_v2_browser.sh'},
             stdout=output,stderr=subprocess.STDOUT,start_new_session=True)
