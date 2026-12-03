@@ -156,6 +156,8 @@ class SelectCiTests(unittest.TestCase):
         # or the activity-outcome oracle executed by Runtime's core harness.
         paths = (
             "tools/ci/run_classroom_neutral_start.py",
+            "tools/ci/run_classroom_decision_h_pupil.py",
+            "tools/ci/run_classroom_decision_h_blind.py",
             "tools/ci/run_progression_repeat_mission.py",
             "tools/ci/run_progression_simple_decision_mission.py",
             "tools/ci/run_progression_reactive_mission.py",
