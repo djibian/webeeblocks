@@ -181,12 +181,25 @@ jobs:
               pupil_status=$?
               export WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-decision-h-blind
               python3 -m tools.ci.a4_blind_boundary_experiment build || exit 1
-              python3 tools/ci/run_classroom_decision_h_blind.py
-              blind_status=$?
+              WBB_A4_DIAGNOSTIC_NO_RENDERING=0 python3 tools/ci/run_classroom_decision_h_blind.py
+              rendered_status=$?
               set -e
-              echo "A4_PUPIL_EXIT=$pupil_status A4_BLIND_EXIT=$blind_status"
+              blind_dir=/workspace/ci-artifacts/progression-decision-h-blind
+              rendered_dir=/workspace/ci-artifacts/progression-decision-h-blind-rendered
+              test ! -e "$rendered_dir"
+              mv "$blind_dir" "$rendered_dir"
+              mkdir "$blind_dir"
+              cp "$rendered_dir/diagnostic-inputs.json" "$rendered_dir/pilot-observer-boundaries.json" "$blind_dir/"
+              # Same binaries, host, image and exact world; fresh Webots process.
+              sha256sum controllers/crazyflie_classroom_v2/crazyflie_classroom_v2 controllers/progression_decision_h_v1/progression_decision_h_v1 > "$blind_dir/binary-sha256.txt"
+              set +e
+              WBB_A4_DIAGNOSTIC_NO_RENDERING=1 python3 tools/ci/run_classroom_decision_h_blind.py
+              unrendered_status=$?
+              set -e
+              echo "A4_PUPIL_EXIT=$pupil_status A4_BLIND_RENDERED_EXIT=$rendered_status A4_BLIND_UNRENDERED_EXIT=$unrendered_status"
               test "$pupil_status" -eq 0
-              test "$blind_status" -eq 0
+              test "$rendered_status" -eq 0
+              test "$unrendered_status" -eq 0
             '
       - name: Retain actual low-floor physical obstacle contacts A4
         if: always()
@@ -208,6 +221,13 @@ jobs:
         with:
           name: a4-draft-r2025a-blind-path-adversaries
           path: ci-artifacts/progression-decision-h-blind/
+          if-no-files-found: warn
+      - name: Preserve rendered arm of paired native blind diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a4-draft-r2025a-blind-rendered
+          path: ci-artifacts/progression-decision-h-blind-rendered/
           if-no-files-found: warn
       - name: Retain exact native witnesses including failures
         if: always()

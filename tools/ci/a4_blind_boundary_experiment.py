@@ -49,7 +49,7 @@ static double a4_ci_wall_time(void) {
  * 5 parsed request, 6 activate, 7 send enter, 8 send return, 9 PID state.
  * This is evidence only, never an oracle or a watchdog.
  */
-#define A4_CI_RING_CAP 16384u
+#define A4_CI_RING_CAP 65536u
 typedef struct {
   uint64_t seq;
   double wall, sim, z, target_z, vz, stable_since;
@@ -306,7 +306,7 @@ def build():
                     sources={str(p.relative_to(ROOT)): dict(original=digest(originals[p]),
                                                              instrumented=digest(patched[p]))
                              for p in originals},
-                    ring=dict(capacity=16384, version=1, header_bytes=16, record_bytes=72,
+                    ring=dict(capacity=65536, version=1, header_bytes=16, record_bytes=72,
                               phases={'1':'step-enter','2':'step-return','3':'receive/read-enter',
                                       '4':'receive/read-return','5':'parsed-request','6':'activate',
                                       '7':'send/publish-enter','8':'send/publish-return','9':'post-pid'}))
@@ -348,10 +348,10 @@ def snapshot(directory):
             with p.open('rb') as f:
                 before = f.read(16)
                 f.seek(0)
-                data = f.read(16 + 16384 * 72 + 1)
+                data = f.read(16 + 65536 * 72 + 1)
                 f.seek(0)
                 after = f.read(16)
-            if len(data) != 16 + 16384 * 72:
+            if len(data) != 16 + 65536 * 72:
                 raise ValueError('unexpected ring size')
             item.update(before=list(struct.unpack('<QII', before)),
                         after=list(struct.unpack('<QII', after)),
