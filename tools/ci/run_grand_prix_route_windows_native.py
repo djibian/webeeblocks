@@ -108,13 +108,49 @@ def installed_controller_processes(process, package, output, required=True):
             raise RuntimeError("Native evaluator bootstrap command not observed")
 
 
+def stage_native_session(package, case, index):
+    """Use the product's data-only topology, never auto-open the browser.
+
+    Copy the exact WBT and native assets; remove only the same perspective
+    entry as the public launcher. Retain visible before/after perspective
+    witnesses because Actions omits dotfiles by default.
+    """
+    project = case / "Writable project with spaces"
+    (project / "worlds").mkdir(parents=True)
+    stem = f"grand_prix_route_v2_{index:02d}_fps20"
+    shutil.copyfile(package / "worlds" / (stem + ".wbt"),
+                    project / "worlds" / (stem + ".wbt"))
+    perspective = "." + stem + ".wbproj"
+    view = (package / "worlds" / perspective).read_text(encoding="utf-8")
+    clean, count = re.subn(r"(?m)^robotWindow:\s+Crazyflie WebeeBlocks\s*\r?\n?", "", view)
+    if count != 1 or re.search(r"(?m)^robotWindow:", clean):
+        raise RuntimeError("Canonical perspective isolation anchor changed")
+    (project / "worlds" / perspective).write_text(clean, encoding="utf-8")
+    shutil.copytree(package / "protos", project / "protos")
+    window = Path("plugins/robot_windows/grand_prix_route_v2")
+    (project / window).mkdir(parents=True)
+    html = window / "grand_prix_route_v2.html"
+    shutil.copyfile(package / html, project / html)
+    (case / "perspective-original.txt").write_text(view, encoding="utf-8")
+    (case / "perspective-staged.txt").write_text(clean, encoding="utf-8")
+    if (package / "worlds" / (stem + ".wbt")).read_bytes() != (project / "worlds" / (stem + ".wbt")).read_bytes():
+        raise RuntimeError("Staged world is not the exact extracted world")
+    return project
+
+
 def run_one(package, home, root, index, *, split_project=None, missing_extra=False):
     folder = root / f"route-{index:02d}"
     folder.mkdir()
-    project = split_project if split_project is not None else package
-    file = project / f"worlds/grand_prix_route_v2_{index:02d}_fps20.wbt"
     if missing_extra and split_project is None:
         raise ValueError("Missing-path control requires an isolated world project")
+    # Positive route and unified progression smokes must exercise the same
+    # installed-controller/data-session topology as the released launcher.
+    # Opening the original perspective in a headless probe starts the default
+    # browser (observed Edge descendants in run 47153716472).
+    if split_project is None:
+        split_project = stage_native_session(package, folder, index)
+    project = split_project
+    file = project / f"worlds/grand_prix_route_v2_{index:02d}_fps20.wbt"
     engine = home / "msys64/mingw64/bin/webots-bin.exe"
     node = shutil.which("node")
     if not engine.is_file() or not node:
@@ -224,22 +260,7 @@ def probe_split_resolution(package, home, output, index):
         for missing in (True, False):
             case = folder / ("without-extra" if missing else "with-extra")
             case.mkdir()
-            project = case / "Writable project with spaces"
-            (project / "worlds").mkdir(parents=True)
-            stem = f"grand_prix_route_v2_{index:02d}_fps20"
-            shutil.copyfile(package / "worlds" / (stem + ".wbt"),
-                            project / "worlds" / (stem + ".wbt"))
-            perspective = "." + stem + ".wbproj"
-            view = (package / "worlds" / perspective).read_text(encoding="utf-8")
-            clean, count = re.subn(r"(?m)^robotWindow:\s+Crazyflie WebeeBlocks\s*\r?\n?", "", view)
-            if count != 1 or re.search(r"(?m)^robotWindow:", clean):
-                raise RuntimeError("Canonical perspective isolation anchor changed")
-            (project / "worlds" / perspective).write_text(clean, encoding="utf-8")
-            shutil.copytree(package / "protos", project / "protos")
-            window = Path("plugins/robot_windows/grand_prix_route_v2")
-            (project / window).mkdir(parents=True)
-            html = window / "grand_prix_route_v2.html"
-            shutil.copyfile(package / html, project / html)
+            project = stage_native_session(package, case, index)
             results.append(run_one(package, home, case, index,
                                    split_project=project, missing_extra=missing))
             (folder/"results.json").write_text(json.dumps(results, indent=2)+"\n")
