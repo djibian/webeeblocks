@@ -43,6 +43,8 @@ function New-WebeeBlocksStartupJournal {
     Stderr=(Join-Path $Session.Staging 'native-stderr.tmp')
     ReadySeen=$false
     TimingSeen=$false
+    ClockSamples=@{}
+    ClockInvalid=$false
     FlightSeen=$false
     EvaluatorSeen=$false
     Samples=@()
@@ -76,6 +78,38 @@ function Get-WebeeBlocksControllerCensus {
   return $answer
 }
 
+function Update-WebeeBlocksStartupClock {
+  param($Journal, [string]$NativeText)
+  foreach ($match in [regex]::Matches($NativeText,'(?m)\bGP_ROUTE_STARTUP_CLOCK_V1 sample=([0-2]) time_ms=(0|[1-9][0-9]{0,9})\s*$')) {
+    $sequence = [int]$match.Groups[1].Value
+    $ms = [long]$match.Groups[2].Value
+    if (($ms % 8) -ne 0) { $Journal.ClockInvalid=$true; continue }
+    if ($Journal.ClockSamples.ContainsKey($sequence)) {
+      if ($Journal.ClockSamples[$sequence] -ne $ms) { $Journal.ClockInvalid=$true }
+      continue
+    }
+    $Journal.ClockSamples[$sequence]=$ms
+  }
+  $samples=$Journal.ClockSamples
+  if (($samples.ContainsKey(0) -and $samples.ContainsKey(1) -and $samples[1] -le $samples[0]) -or
+      ($samples.ContainsKey(1) -and $samples.ContainsKey(2) -and $samples[2] -le $samples[1]) -or
+      ($samples.ContainsKey(0) -and $samples.ContainsKey(2) -and ($samples[2]-$samples[0]) -lt 1000)) {
+    $Journal.ClockInvalid=$true
+  }
+}
+
+function Get-WebeeBlocksStartupProgress {
+  param($Journal, [bool]$LogAvailable, [string]$Phase)
+  if ($Journal.ClockInvalid) { return 'clock-observation-invalid' }
+  $samples=$Journal.ClockSamples
+  if ($samples.ContainsKey(0) -and $samples.ContainsKey(1)) { return 'native-clock-progress-observed' }
+  if ($LogAvailable -and $samples.ContainsKey(0) -and $Phase -eq 'startup-observation') {
+    return 'baseline-observed-no-completed-progress-sample'
+  }
+  if ($Journal.TimingSeen) { return 'initialization-marker-reached' }
+  return 'not-established'
+}
+
 function Save-WebeeBlocksStartupObservation {
   param($Journal, [System.Diagnostics.Process]$Process, [string]$Phase)
   if ($null -eq $Journal) { return }
@@ -89,6 +123,7 @@ function Save-WebeeBlocksStartupObservation {
   } catch { $logAvailable = $false }
   $Journal.ReadySeen = $Journal.ReadySeen -or ($native -match '(?m)\bWEBEEBLOCKS_RUNTIME_V2 READY\s*$')
   $Journal.TimingSeen = $Journal.TimingSeen -or ($native -match '(?m)\bGP_ROUTE_CONTROL_TIMING physics_ms=8\b')
+  Update-WebeeBlocksStartupClock -Journal $Journal -NativeText $native
   $census = Get-WebeeBlocksControllerCensus -Process $Process
   $flight = Get-WebeeBlocksStartupClassification $native 'grand_prix_route_flight' $census.flight
   $evaluator = Get-WebeeBlocksStartupClassification $native 'grand_prix_route_evaluator' $census.evaluator
@@ -101,7 +136,10 @@ function Save-WebeeBlocksStartupObservation {
     flight=$flight; evaluator=$evaluator
     native_log_readable=$logAvailable; native_ready_observed=$Journal.ReadySeen
     startup_timing_marker_observed=$Journal.TimingSeen
-    simulation_progress= $(if ($Journal.TimingSeen) {'initialization-marker-reached'} else {'not-established'})
+    simulation_progress= (Get-WebeeBlocksStartupProgress $Journal $logAvailable $Phase)
+    native_startup_clock_ms=@($Journal.ClockSamples.GetEnumerator() | Sort-Object Name | ForEach-Object {
+      [PSCustomObject]@{sample=[int]$_.Key; time_ms=[long]$_.Value}
+    })
     browser_ready='not-observed-by-launcher'
   }
   $record = [PSCustomObject]@{source_sha=$Journal.Source; course_index=$Journal.Index; fps=$Journal.Fps;
@@ -134,4 +172,13 @@ function Test-WebeeBlocksStartupClassification {
     $actual = Get-WebeeBlocksStartupClassification $case[0] 'grand_prix_route_flight' $case[1]
     if ($actual -cne $case[2]) { throw "Startup classification regression: $actual" }
   }
+  $clock=[PSCustomObject]@{ClockSamples=@{}; ClockInvalid=$false; TimingSeen=$false}
+  if ((Get-WebeeBlocksStartupProgress $clock $false 'startup-observation') -cne 'not-established') { throw 'Clock unavailable must remain unknown.' }
+  Update-WebeeBlocksStartupClock $clock 'GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0'
+  if ((Get-WebeeBlocksStartupProgress $clock $true 'startup-observation') -cne 'baseline-observed-no-completed-progress-sample') { throw 'Missing progress diagnostic changed.' }
+  if ((Get-WebeeBlocksStartupProgress $clock $false 'startup-observation') -cne 'not-established') { throw 'Unreadable native log must not prove no progress.' }
+  Update-WebeeBlocksStartupClock $clock "GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0`nGP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=8"
+  if ((Get-WebeeBlocksStartupProgress $clock $true 'startup-observation') -cne 'native-clock-progress-observed') { throw 'Positive native clock evidence missing.' }
+  Update-WebeeBlocksStartupClock $clock 'GP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=16'
+  if ((Get-WebeeBlocksStartupProgress $clock $true 'startup-observation') -cne 'clock-observation-invalid') { throw 'Contradictory clock evidence accepted.' }
 }

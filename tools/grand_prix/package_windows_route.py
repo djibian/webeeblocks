@@ -527,6 +527,7 @@ function Test-WebeeBlocksSessionHtml {
     # This environment is inherited only by the launched process tree.
     text = replace_once(text, "  $webotsProcess = Start-Process -FilePath $webots",
         "  $env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot\n"
+        "  $env:WEBEEBLOCKS_GP_STARTUP_CLOCK = '1'\n"
         "  $webotsProcess = Start-Process -FilePath $webots")
     # The console wrapper starts the same installed R2025a engine and carries
     # its actual output handles. Never launch either controller as a test from

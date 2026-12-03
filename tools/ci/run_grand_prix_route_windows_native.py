@@ -162,6 +162,7 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
     env.update(
         WEBOTS_HOME=str(home),
         WBB_GP_PRODUCT_TRACE="1",
+        WEBEEBLOCKS_GP_STARTUP_CLOCK="1",
         WEBEEBLOCKS_GP_PYTHON_DIR=str(package / "runtime/python"),
         WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE="true",
         PYTHONHOME=str(folder / "nonexistent"),
@@ -231,6 +232,15 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
         if classes.count("dynamic-refusal-confirmed") != 1:
             raise RuntimeError("No distinct native dynamic-oracle refusal")
         logs=read(folder/"webots.stdout.log")+"\n"+read(folder/"webots.stderr.log")
+        samples = [(int(a), int(b)) for a, b in re.findall(
+            r"\bGP_ROUTE_STARTUP_CLOCK_V1 sample=([0-2]) time_ms=(0|[1-9][0-9]*)\s*$",
+            logs, re.MULTILINE)]
+        if (len(samples) != 3 or [a for a, _ in samples] != [0, 1, 2] or
+                not samples[0][1] < samples[1][1] < samples[2][1] or
+                samples[2][1] - samples[0][1] < 1000 or
+                any(ms % 8 for _, ms in samples)):
+            raise RuntimeError("Bounded native startup clock evidence missing or invalid")
+        (folder/"startup-clock.json").write_text(json.dumps(samples)+"\n")
         if "Traceback (most recent call last)" in logs or any(
                 line.startswith("ERROR:") for line in logs.splitlines()):
             raise RuntimeError("Webots reported a native engine/controller error")
