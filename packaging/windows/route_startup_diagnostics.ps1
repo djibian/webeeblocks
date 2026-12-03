@@ -4,7 +4,9 @@ function Get-WebeeBlocksStartupClassification {
   param([string]$NativeText, [string]$Name, [string]$ProcessObservation)
   $escaped = [regex]::Escape($Name)
   if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*failed to start:") { return 'failed-to-start' }
-  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*(controller crashed|controller exited)") { return 'exited-or-crashed' }
+  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller crashed") { return 'crashed' }
+  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller exited with status") { return 'exited-with-status' }
+  if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller exited successfully") { return 'exited-successfully' }
   if ($NativeText -match "(?im)^[^\r\n]*$escaped[^\r\n]*controller directory has not been found" -or
       $NativeText -match "(?im)^[^\r\n]*controller directory has not been found[^\r\n]*$escaped") { return 'lookup-failed' }
   return $ProcessObservation
@@ -74,13 +76,13 @@ function Get-WebeeBlocksControllerCensus {
   return $answer
 }
 
-function Write-WebeeBlocksStartupObservation {
+function Save-WebeeBlocksStartupObservation {
   param($Journal, [System.Diagnostics.Process]$Process, [string]$Phase)
   if ($null -eq $Journal) { return }
   # Only bounded, whitelisted categories persist. Do not retain raw controller
   # messages, arguments, file names, browser profile paths or pupil content.
   $native = ''
-  $logAvailable = $true
+  $logAvailable = (Test-Path -LiteralPath $Journal.Stdout -PathType Leaf) -and (Test-Path -LiteralPath $Journal.Stderr -PathType Leaf)
   try {
     $native = (Read-WebeeBlocksStartupTail $Journal.Stdout) + [Environment]::NewLine +
               (Read-WebeeBlocksStartupTail $Journal.Stderr)
@@ -110,10 +112,20 @@ function Write-WebeeBlocksStartupObservation {
   }
 }
 
+function Write-WebeeBlocksStartupObservation {
+  param($Journal, [System.Diagnostics.Process]$Process, [string]$Phase)
+  # A failed diagnostic is not a failed flight or reason to stop the asset
+  # server while an already-open Robot Window is using it.
+  try { Save-WebeeBlocksStartupObservation $Journal $Process $Phase }
+  catch { Write-Warning 'Journal de demarrage indisponible : aucune conclusion technique.' }
+}
+
 function Test-WebeeBlocksStartupClassification {
   $cases = @(
     @('WARNING: grand_prix_route_flight: failed to start: executable','not-observed','failed-to-start'),
-    @("WARNING: 'grand_prix_route_flight' controller crashed.",'not-observed','exited-or-crashed'),
+    @("WARNING: 'grand_prix_route_flight' controller crashed.",'not-observed','crashed'),
+    @("INFO: 'grand_prix_route_flight' controller exited successfully.",'engine-exited','exited-successfully'),
+    @("WARNING: 'grand_prix_route_flight' controller exited with status: 1.",'not-observed','exited-with-status'),
     @('WARNING: grand_prix_route_flight controller directory has not been found','not-observed','lookup-failed'),
     @('WARNING: grand_prix_route_evaluator: failed to start: python','not-observed','not-observed'),
     @('','observation-unavailable','observation-unavailable'),

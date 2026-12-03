@@ -537,6 +537,16 @@ function Test-WebeeBlocksSessionHtml {
         "  }\n"
         "  throw\n"
         "}\nfinally {\n  Stop-WebeeBlocksLocalServer -Server $server")
+    # A launcher failure must not delete an active Webots project's files.
+    # No automatic retry or killing an unrelated process; keep the exact local
+    # session for diagnosis if the process is still alive.
+    text = replace_once(text,
+        "  Remove-WebeeBlocksRobotWindowSession -Session $session\n}",
+        "  if ($null -ne $webotsProcess -and -not $webotsProcess.HasExited) {\n"
+        "    Write-Warning 'Webots est encore actif : fermez-le. Session locale conservee pour diagnostic.'\n"
+        "  } else {\n"
+        "    Remove-WebeeBlocksRobotWindowSession -Session $session\n"
+        "  }\n}")
     if ('New-WebeeBlocksRobotWindowSession' not in text or
             'grand_prix_route_v2' not in text or
             'GetRelativePath(' in text or
