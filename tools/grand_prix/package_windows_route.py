@@ -479,14 +479,14 @@ function Test-WebeeBlocksSessionHtml {
     text = replace_once(text, anchor, witness + anchor)
     text = replace_once(text,
         "$rewritten = $rewritten.Replace('<head>', '<head><link rel=\"icon\" href=\"data:,\">')",
-        "$marker = '<meta name=\"webeeblocks-session\" content=\"' + $Session.Token + '\">'\\n"
+        "$marker = '<meta name=\"webeeblocks-session\" content=\"' + $Session.Token + '\">'\n"
         "  $rewritten = $rewritten.Replace('<head>', '<head>' + $marker + '<link rel=\"icon\" href=\"data:,\">')")
     text = replace_once(text,
         "          return [PSCustomObject]@{ Uri = $uri; Port = $port }",
-        "          $reader = [IO.StreamReader]::new($response.GetResponseStream())\\n"
-        "          try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }\\n"
-        "          if (Test-WebeeBlocksSessionHtml -Session $Session -Html $html) {\\n"
-        "            return [PSCustomObject]@{ Uri = $uri; Port = $port }\\n"
+        "          $reader = [IO.StreamReader]::new($response.GetResponseStream())\n"
+        "          try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }\n"
+        "          if (Test-WebeeBlocksSessionHtml -Session $Session -Html $html) {\n"
+        "            return [PSCustomObject]@{ Uri = $uri; Port = $port }\n"
         "          }")
     # Permanent static assets remain served from the verified install.
     text = replace_once(text, "-PluginRoot $Session.Root -Port $Port",
