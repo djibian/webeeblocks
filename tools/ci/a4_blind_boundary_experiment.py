@@ -270,10 +270,12 @@ def prepare_manifest():
         if p.read_bytes() != committed:
             raise RuntimeError('refusing modified checkout input: ' + rel)
         sources[rel] = digest(committed)
-    ARTIFACT.mkdir(parents=True, exist_ok=True)
-    INPUT_MANIFEST.write_text(json.dumps(
-        dict(schema='a4-blind-diagnostic-inputs-v1', head=head, sources=sources),
-        sort_keys=True, indent=2) + '\n', encoding='utf-8')
+    # Validate the exact instrumentation anchors before invoking Webots.
+    instrument(_project(SOURCE.read_text(encoding='utf-8'), False))
+    instrument_observer(OBSERVER.read_text(encoding='utf-8'))
+    # No host-side writes into directories owned by earlier root containers.
+    print(json.dumps(dict(schema='a4-blind-diagnostic-inputs-v1',
+                          head=head, sources=sources), sort_keys=True))
 
 
 def attest_inputs(originals, evidence, head):
@@ -288,8 +290,10 @@ def build():
     ARTIFACT.mkdir(parents=True, exist_ok=True)
     originals = {p: p.read_bytes() for p in INPUTS}
     head = expected_head()
-    evidence = json.loads(INPUT_MANIFEST.read_text(encoding='utf-8'))
+    evidence = json.loads(os.environ['WBB_A4_DIAGNOSTIC_INPUTS'])
     attest_inputs(originals, evidence, head)
+    INPUT_MANIFEST.write_text(json.dumps(evidence, sort_keys=True, indent=2) + '\n',
+                              encoding='utf-8')
     legacy = _project(originals[SOURCE].decode('utf-8'), False)
     patched = {
         SOURCE: (instrument(legacy) + '\n').encode('utf-8'),

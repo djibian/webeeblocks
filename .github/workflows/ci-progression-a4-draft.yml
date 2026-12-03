@@ -152,9 +152,11 @@ jobs:
         env:
           WBB_A4_DIAGNOSTIC_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 -m tools.ci.a4_blind_boundary_experiment prepare-manifest
+          WBB_A4_DIAGNOSTIC_INPUTS="$(python3 -m tools.ci.a4_blind_boundary_experiment prepare-manifest)"
+          export WBB_A4_DIAGNOSTIC_INPUTS
           docker run --rm \
             -e WBB_A4_DIAGNOSTIC_HEAD \
+            -e WBB_A4_DIAGNOSTIC_INPUTS \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-decision-h-blockly \
