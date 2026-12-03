@@ -134,10 +134,10 @@ def verify(root, include_a8=False):
     if 'src="progression_profile.js"' in script:
         raise ValueError("Session launcher must not reload the shared catalogue")
     front = (root / "Lancer-Progression.ps1").read_text(encoding="utf-8-sig")
-    cmd = b'@echo off\r\npowershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File "%~dp0Lancer-Progression.ps1" %*\r\nexit /b %ERRORLEVEL%\r\n'
+    cmd = b'@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\nexit /b %ERRORLEVEL%\r\n'
     if front != (all_frontend() if include_a8 else FRONTEND) or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
         raise ValueError("Incorrect student Windows course chooser")
-    if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1")):
+    if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
         raise ValueError("A8-only entry point leaked into progression selector")
     if include_a8 and any(anchor not in script for anchor in (
             "@(0,1,2,3,6,11,16,23)", "@(1,1,1,3,5,5,7,12)",

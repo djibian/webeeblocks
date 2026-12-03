@@ -446,6 +446,8 @@ if ($ValidateOnly) {
     text = replace_once(text,
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective",
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)")
+    text = replace_once(text, "-WorkingDirectory $PSScriptRoot -PassThru",
+                        "-WorkingDirectory $session.Staging -PassThru")
     # Permanent static assets remain served from the verified install.
     text = replace_once(text, "-PluginRoot $Session.Root -Port $Port",
                         "-PluginRoot $Session.SourceRoot -Port $Port")
