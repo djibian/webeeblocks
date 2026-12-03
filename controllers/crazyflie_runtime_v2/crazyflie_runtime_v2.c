@@ -15,6 +15,9 @@
 #include <webots/supervisor.h>
 
 #include "pid_controller.h"
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+#include "../gp_route_takeoff_profile.h"
+#endif
 #include "activity_scene.h"
 
 #define PI 3.14159265358979323846
@@ -566,6 +569,9 @@ int main(void) {
   double target_x = origin_x;
   double target_y = origin_y;
   double target_z = origin_z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};
+#endif
   double target_yaw = origin_yaw;
 
   double previous_x = position[0];
@@ -994,6 +1000,20 @@ int main(void) {
           response_error(request.id, "INVALID_TAKEOFF");
           continue;
         }
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* Reject before assigning active_id, target or any flight state. */
+        const double gp_headroom = gp_route_upward_headroom(vz, 0.0);
+        if (!isfinite(gp_headroom) ||
+            origin_z + request.value > origin_z + 1.15 - gp_headroom) {
+          fprintf(stderr,
+             "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF z=%.9f vz=%.9f "
+             "target=%.9f headroom=%.9f ceiling=%.9f "
+             "code=INVALID_TAKEOFF\n",
+             z, vz, origin_z + request.value, gp_headroom, origin_z + 1.15);
+          response_error(request.id, "INVALID_TAKEOFF");
+          continue;
+        }
+#endif
         active_id = request.id;
         active_value = request.value;
         active_direction[0] = '\0';
@@ -1001,6 +1021,9 @@ int main(void) {
         target_y = y;
         target_yaw = yaw;
         target_z = origin_z + request.value;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        gp_route_takeoff_begin(&gp_route_takeoff, z);
+#endif
         simulation_clock_begin(&program_clock, now);
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
         if (!gp_u_start(now)) {
@@ -1084,6 +1107,23 @@ int main(void) {
           continue;
         }
         const double next_target_z = z + (strcmp(request.direction, "up") == 0 ? request.value : -request.value);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (strcmp(request.direction, "up") == 0) {
+          const double gp_headroom = gp_route_upward_headroom(vz, request.value);
+          const double gp_safe_top = origin_z + 1.15 - gp_headroom;
+          if (!isfinite(gp_safe_top) || next_target_z > gp_safe_top) {
+            fprintf(stderr,
+              "GP_CEILING_PREFLIGHT_V1 command=VERTICAL z=%.9f vz=%.9f "
+              "target=%.9f top=%.9f headroom=%.9f ceiling=%.9f "
+              "code=VERTICAL_LIMIT\n",
+              z, vz, next_target_z, gp_safe_top, gp_headroom,
+              origin_z + 1.15);
+            response_error(request.id, "VERTICAL_LIMIT");
+            continue;
+          }
+        }
+
+#endif
         if (next_target_z < origin_z + 0.2 || next_target_z > origin_z + 1.5) {
           response_error(request.id, "VERTICAL_LIMIT");
           continue;
@@ -1325,7 +1365,21 @@ int main(void) {
     }
 #endif
     if (command == CMD_TAKEOFF) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      desired.altitude = gp_route_takeoff_next(&gp_route_takeoff,
+        target_z, z, vz, dt);
+      if (!isfinite(desired.altitude)) {
+        response_error(active_id, "UNSAFE_OR_TIMEOUT");
+        stop_motors(m1, m2, m3, m4);
+        airborne = 0; simulation_clock_revoke(&program_clock);
+        failsafe_latched = 1; command = CMD_IDLE; active_id = -1;
+        stable_since = -1.0;
+        previous_time = now; previous_x = x; previous_y = y; previous_z = z;
+        continue;
+      }
+#else
       desired.altitude = target_z;
+#endif
       if (fabs(z - target_z) < ALT_TOL && fabs(vz) < VZ_TOL && hypot(actual.vx, actual.vy) < SPEED_TOL &&
           fabs(actual.yaw_rate) < YAW_RATE_TOL) {
         if (stable_since < 0.0)

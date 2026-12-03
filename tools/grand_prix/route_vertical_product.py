@@ -1,9 +1,7 @@
-"""Route-only, source-locked assembly of the qualified vertical pilot candidate.
+"""Remaining route-only LAND/contact assembly and observational witness.
 
-This applies to the Grand Prix route native simulation C generated from
-#952; the shared Crazyflie runtime, hardware backend, PID, and evaluators are
-unchanged. The frozen native #954 measurements justify this *Draft candidate*
-only; multi-route and velocity-envelope review remain mandatory before Ready.
+TAKEOFF and the vertical preflights are selected in the shared native C.
+Keep the residual transformations strict and preserve the historical contracts.
 """
 from __future__ import annotations
 
@@ -13,36 +11,6 @@ def _once(source: str, anchor: str, replacement: str, name: str) -> str:
         raise RuntimeError(f"route-only control anchor drift ({name})")
     return source.replace(anchor, replacement, 1)
 
-
-_TAKEOFF_PREFLIGHT = """        /* Reject before assigning active_id, target or any flight state. */
-        const double gp_headroom = gp_route_upward_headroom(vz, 0.0);
-        if (!isfinite(gp_headroom) ||
-            origin_z + request.value > origin_z + 1.15 - gp_headroom) {
-          fprintf(stderr,
-             "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF z=%.9f vz=%.9f "
-             "target=%.9f headroom=%.9f ceiling=%.9f "
-             "code=INVALID_TAKEOFF\\n",
-             z, vz, origin_z + request.value, gp_headroom, origin_z + 1.15);
-          response_error(request.id, "INVALID_TAKEOFF");
-          continue;
-        }
-"""
-
-_VERTICAL_PREFLIGHT = """        if (strcmp(request.direction, "up") == 0) {
-          const double gp_headroom = gp_route_upward_headroom(vz, request.value);
-          const double gp_safe_top = origin_z + 1.15 - gp_headroom;
-          if (!isfinite(gp_safe_top) || next_target_z > gp_safe_top) {
-            fprintf(stderr,
-              "GP_CEILING_PREFLIGHT_V1 command=VERTICAL z=%.9f vz=%.9f "
-              "target=%.9f top=%.9f headroom=%.9f ceiling=%.9f "
-              "code=VERTICAL_LIMIT\\n",
-              z, vz, next_target_z, gp_safe_top, gp_headroom,
-              origin_z + 1.15);
-            response_error(request.id, "VERTICAL_LIMIT");
-            continue;
-          }
-        }
-"""
 
 # Observational only, compiled into the very same candidate binary and
 # enabled only for the native R2025a qualification environment. It never
@@ -82,17 +50,24 @@ _PRODUCT_TRACE = """    if (getenv("WBB_GP_PRODUCT_TRACE") &&
 
 
 def compose_route_vertical_product(source: str) -> str:
-    """Apply only after #952 route TAKEOFF composition, never to shared U."""
-    if "GP_CEILING_PREFLIGHT_V1 command=" in source:
+    """Compose the residual route LAND and trace additions exactly once."""
+    if ("  double gp_land_contact_since = -1.0;" in source or
+            "GP_PRODUCT_SAMPLE t=" in source):
         raise RuntimeError("duplicate route-only vertical control injection")
-    # The helper now lives in the native route branch. No call may already
-    # exist before this composition stage; a second definition is also drift.
     definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
-    if source.count(definition) != 1 or source.count("gp_route_upward_headroom(") != 1:
+    if source.count(definition) != 1 or source.count("gp_route_upward_headroom(") != 3:
         raise RuntimeError("route-only native ceiling helper drift")
+    if source.count("GP_CEILING_PREFLIGHT_V1 command=") != 2:
+        raise RuntimeError("route-only native preflight marker drift")
     required = (
         '#include "../gp_route_takeoff_profile.h"',
         "gp_route_takeoff_next(&gp_route_takeoff,",
+        "gp_route_takeoff_begin(&gp_route_takeoff, z)",
+        "gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};",
+        "gp_route_upward_headroom(vz, 0.0)",
+        "gp_route_upward_headroom(vz, request.value)",
+        "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+        "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
         "gp_route_observe_native(",
         "gp_u_deadline(now, gp_pose_confirmed)",
         "gp_u_reset_complete()",
@@ -101,18 +76,14 @@ def compose_route_vertical_product(source: str) -> str:
     for marker in required:
         if source.count(marker) != 1:
             raise RuntimeError("route-only native safety/composition marker drift: " + marker)
-    # Restrict TAKEOFF insertion to the request branch. This fixes #954's
-    # experimental late guard, which had mutated active_id before refusal.
-    begin = "      if (request.kind == REQUEST_TAKEOFF) {"
-    after = "      if (request.kind == REQUEST_MOVE) {"
-    if source.count(begin) != 1 or source.count(after) != 1:
-        raise RuntimeError("TAKEOFF/next-request control boundaries changed")
-    prefix, tail = source.split(begin, 1)
-    body, suffix = tail.split(after, 1)
-    body = _once(body, "        active_id = request.id;",
-                 _TAKEOFF_PREFLIGHT + "        active_id = request.id;",
-                 "TAKEOFF side-effect-free refusal")
-    source = prefix + begin + body + after + suffix
+    # Retain exact request boundaries; preflight order is checked on the
+    # effective native source by the qualification tests.
+    for boundary in ("      if (request.kind == REQUEST_TAKEOFF) {",
+                     "      if (request.kind == REQUEST_MOVE) {",
+                     "      if (request.kind == REQUEST_VERTICAL) {",
+                     "      if (request.kind == REQUEST_TURN) {"):
+        if source.count(boundary) != 1:
+            raise RuntimeError("native request boundary changed: " + boundary)
     # Native H3 retest 42907396704 proved first touchdown and LAND_READY
     # could coincide (t=88.352): pre-contact pose stability had already
     # aged 1.120s. Require a FRESH continuous real-contact window. A bounced
@@ -148,11 +119,6 @@ def compose_route_vertical_product(source: str) -> str:
         "now - gp_land_contact_since >= STOP_WINDOW && gp_ground_since >= 0.0"
     )
     source = _once(source, land_anchor, land_guarded, "native contact-gated LAND")
-    # VERTICAL target calculation precedes all command-state side effects.
-    anchor = ('        const double next_target_z = z + '
-              '(strcmp(request.direction, "up") == 0 ? request.value : -request.value);')
-    source = _once(source, anchor, anchor + "\n" + _VERTICAL_PREFLIGHT,
-                   "VERTICAL side-effect-free refusal")
     # Physical contact witness is emitted at the end of the actual control
     # cycle, including unpowered settling after a transient contact.
     phase_tail = """    } else {
