@@ -67,12 +67,34 @@ int main() {
     print("MIN_GW_RANDOM_DEVICE_DIAGNOSTIC", json.dumps(observations), flush=True)
 
 
-def installed_controller_processes(process, package, output, required=True):
+def installed_controller_processes(process, package, output, required=True,
+                                   *, wrapper_home=None, blocked_flight=False):
     """Observe actual native child executable paths, not just launch messages."""
+    engine_pid = process.pid
+    if wrapper_home is not None:
+        query = (
+            "$ErrorActionPreference='Stop'; "
+            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+            f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={process.pid}' | "
+            "Where-Object { $_.Name -ieq 'webots-bin.exe' } | "
+            "Select-Object Name,ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress")
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+            capture_output=True, check=True, timeout=15)
+        engines = json.loads(result.stdout.decode("utf-8-sig").strip() or "[]")
+        if isinstance(engines, dict):
+            engines = [engines]
+        output.with_name("wrapper-engine.json").write_text(json.dumps(engines, indent=2)+"\n")
+        if (len(engines) != 1 or engines[0]["ParentProcessId"] != process.pid or
+                not engines[0]["ExecutablePath"] or
+                not Path(engines[0]["ExecutablePath"]).samefile(
+                    wrapper_home / "msys64/mingw64/bin/webots-bin.exe")):
+            raise RuntimeError("Official console wrapper's exact engine not observed")
+        engine_pid = engines[0]["ProcessId"]
     command = (
         "$ErrorActionPreference='Stop'; "
         "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
-        f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={process.pid}' | "
+        f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={engine_pid}' | "
         "Where-Object { $_.Name -in @('grand_prix_route_flight.exe', "
         "'webeeblocks-gp-python.exe') } | "
         "Select-Object Name,ProcessId,ParentProcessId,ExecutablePath,CommandLine | "
@@ -97,10 +119,12 @@ def installed_controller_processes(process, package, output, required=True):
         if rows:
             raise RuntimeError("Unexpected product controller without extra project path")
         return
+    if blocked_flight:
+        del expected["grand_prix_route_flight.exe"]
     if len(rows) != len(expected) or {row["Name"] for row in rows} != set(expected):
-        raise RuntimeError("Both real internal controller processes must be observed")
+        raise RuntimeError("Unexpected native controller census for this treatment")
     for row in rows:
-        if (row["ParentProcessId"] != process.pid or not row["ExecutablePath"] or
+        if (row["ParentProcessId"] != engine_pid or not row["ExecutablePath"] or
                 not Path(row["ExecutablePath"]).samefile(expected[row["Name"]])):
             raise RuntimeError("Native controller did not execute from permanent package")
         if (row["Name"] == "webeeblocks-gp-python.exe" and
@@ -138,11 +162,14 @@ def stage_native_session(package, case, index):
     return project
 
 
-def run_one(package, home, root, index, *, split_project=None, missing_extra=False):
+def run_one(package, home, root, index, *, split_project=None, missing_extra=False,
+            use_wrapper=False, blocked_flight=False):
     folder = root / f"route-{index:02d}"
     folder.mkdir()
     if missing_extra and split_project is None:
         raise ValueError("Missing-path control requires an isolated world project")
+    if missing_extra and blocked_flight:
+        raise ValueError("Independent lookup and execution negatives must not be mixed")
     # Positive route and unified progression smokes must exercise the same
     # installed-controller/data-session topology as the released launcher.
     # Opening the original perspective in a headless probe starts the default
@@ -151,7 +178,8 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
         split_project = stage_native_session(package, folder, index)
     project = split_project
     file = project / f"worlds/grand_prix_route_v2_{index:02d}_fps20.wbt"
-    engine = home / "msys64/mingw64/bin/webots-bin.exe"
+    engine = home / "msys64/mingw64/bin" / ("webots.exe" if use_wrapper else "webots-bin.exe")
+    wrapper_home = home if use_wrapper else None
     node = shutil.which("node")
     if not engine.is_file() or not node:
         raise RuntimeError("Native Windows R2025a engine and Node >=22 required")
@@ -180,7 +208,8 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
            "--no-rendering", f"--port={port}", str(file)]
     metadata = {"course":index,"world_sha256":hashlib.sha256(file.read_bytes()).hexdigest(),
                 "source_sha": (package/"SOURCE_SHA").read_text().strip(),
-                "command":cmd,"native":True,"gui":False}
+                "command":cmd,"native":True,"gui":False,
+                "console_wrapper":use_wrapper,"blocked_flight":blocked_flight}
     if split_project is not None:
         metadata.update(split_project=str(project), permanent_package=str(package),
                         extra_project_path=env.get("WEBOTS_EXTRA_PROJECT_PATH"))
@@ -191,28 +220,56 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
         while time.monotonic()<deadline:
             logs = read(folder/"webots.stdout.log")+"\n"+read(folder/"webots.stderr.log")
             if "WEBEEBLOCKS_RUNTIME_V2 READY" in logs:
-                if missing_extra:
-                    raise RuntimeError("Runtime unexpectedly admitted missing-path control")
+                if missing_extra or blocked_flight:
+                    raise RuntimeError("Runtime unexpectedly emitted READY in a negative startup control")
                 break
             if process.poll() is not None:
                 raise RuntimeError(f"Webots terminated before Runtime READY: {process.returncode}")
             time.sleep(.1)
         else:
-            if not missing_extra:
+            if not missing_extra and not blocked_flight:
                 raise RuntimeError("Real native runtime READY missing")
-            if ("controller directory has not been found" not in logs.lower() or
-                    any(name not in logs for name in
-                        ("grand_prix_route_flight", "grand_prix_route_evaluator"))):
-                raise RuntimeError("No explicit native missing-controller lookup evidence")
+            if missing_extra:
+                if ("controller directory has not been found" not in logs.lower() or
+                        any(name not in logs for name in
+                            ("grand_prix_route_flight", "grand_prix_route_evaluator"))):
+                    raise RuntimeError("No explicit native missing-controller lookup evidence")
+            else:
+                if not re.search(
+                        r"(?:grand_prix_route_flight[^\r\n]*failed to start:|"
+                        r"failed to start:[^\r\n]*grand_prix_route_flight)", logs, re.I):
+                    raise RuntimeError("No explicit native controller execution refusal")
             installed_controller_processes(
-                process, package, folder/"controller-processes.json", required=False)
-            result = {"route": index, "missing_extra_refused": True,
-                      "ready": False, "native": True}
+                process, package, folder/"controller-processes.json",
+                required=blocked_flight, wrapper_home=wrapper_home,
+                blocked_flight=blocked_flight)
+            # Apply the exact shipped launcher classification to the native
+            # log, not to an invented refusal string. The helper is injected
+            # verbatim into the package at composition.
+            def ps_literal(path):
+                return "'" + str(path).replace("'", "''") + "'"
+            helper = ROOT / "packaging/windows/route_startup_diagnostics.ps1"
+            command = (
+                "$ErrorActionPreference='Stop'; . " + ps_literal(helper) + "; "
+                "$native = (Get-Content -LiteralPath " +
+                ps_literal(folder/"webots.stdout.log") + " -Raw) + [Environment]::NewLine + "
+                "(Get-Content -LiteralPath " + ps_literal(folder/"webots.stderr.log") +
+                " -Raw); Get-WebeeBlocksStartupClassification $native 'grand_prix_route_flight' 'not-observed'")
+            classified = subprocess.run(
+                ["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
+                capture_output=True, check=True, timeout=20)
+            diagnostic = classified.stdout.decode("utf-8-sig").strip()
+            expected_diagnostic = "lookup-failed" if missing_extra else "failed-to-start"
+            if diagnostic != expected_diagnostic:
+                raise RuntimeError("Native startup failure classification mismatch: "+diagnostic)
+            result = {"route": index, "missing_extra_refused": missing_extra,
+                      "blocked_flight_refused": blocked_flight,
+                      "diagnostic": diagnostic, "ready": False, "native": True}
             (folder/"result.json").write_text(json.dumps(result, indent=2)+"\n")
             return result
         if split_project is not None:
             installed_controller_processes(
-                process, package, folder/"controller-processes.json")
+                process, package, folder/"controller-processes.json", wrapper_home=wrapper_home)
         script=ROOT/"tools/ci/grand_prix_route_windows_node_probe.js"
         with (folder/"node.log").open("w",encoding="utf-8") as log:
             result=subprocess.run([node,str(script),str(port),
@@ -250,7 +307,7 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
     return result
 
 
-def probe_split_resolution(package, home, output, index):
+def probe_split_resolution(package, home, output, index, *, use_wrapper=False):
     """Causal A/B on actual extracted package, not protected-ACL or GUI PASS.
 
     The writable project contains the same world, perspective, PROTO assets
@@ -272,7 +329,8 @@ def probe_split_resolution(package, home, output, index):
             case.mkdir()
             project = stage_native_session(package, case, index)
             results.append(run_one(package, home, case, index,
-                                   split_project=project, missing_extra=missing))
+                                   split_project=project, missing_extra=missing,
+                                   use_wrapper=use_wrapper))
             (folder/"results.json").write_text(json.dumps(results, indent=2)+"\n")
     finally:
         after = inventory()

@@ -86,7 +86,23 @@ def protected_install_probe(package, home, output, index):
             raise RuntimeError("Protected public launcher preparation failed")
         # Native controller paths, READY, RESET and distinct dynamic refusal
         # on the very same write-denied installation, not merely a hash check.
-        probe_split_resolution(protected, home, folder, index)
+        # The protected case also exercises the exact console wrapper used
+        # by the launcher (headless here), inherited output, and its real
+        # webots-bin -> controllers ancestry.
+        probe_split_resolution(protected, home, folder, index, use_wrapper=True)
+        # Controlled negative: deny execute on the C executable only on the
+        # disposable fixture. Keep all bytes and the lookup path identical.
+        # Webots itself must report failed start, Python must be observed,
+        # and READY must remain absent. Never launch the controller directly.
+        flight = protected / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"
+        subprocess.run(["icacls.exe", str(flight), "/deny", sid + ":(X)", "/Q"],
+                       check=True, capture_output=True, timeout=30)
+        blocked = folder / "execution-denied"
+        blocked.mkdir()
+        negative = run_one(protected, home, blocked, index,
+                           use_wrapper=True, blocked_flight=True)
+        if not negative.get("blocked_flight_refused") or negative.get("ready") is not False:
+            raise RuntimeError("Controller execute-denial negative not established")
         after = inventory()
         changed = sorted(name for name in before.keys() | after.keys()
                          if before.get(name) != after.get(name))
