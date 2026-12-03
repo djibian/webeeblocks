@@ -71,6 +71,17 @@ def validate_native_route_contract(source: str) -> None:
             raise ValueError("native request boundary changed: " + boundary)
     validate(source)
     route = _project(source, True, True)
+    for must in (
+        "if (command == CMD_LAND && land_touchdown)",
+        "stop_motors(m1, m2, m3, m4)",
+        "gp_u_deadline(now, gp_pose_confirmed)",
+        "gp_route_observe_native(",
+        "gp_route_upward_headroom(vz, request.value)",
+        "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+        "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
+    ):
+        if must not in route:
+            raise ValueError("mandatory native guard or pilot instrumentation missing: " + must)
 
 
 class RouteVerticalProductTests(unittest.TestCase):
@@ -125,6 +136,15 @@ class RouteVerticalProductTests(unittest.TestCase):
                        "gp_route_a6_envelope_contact(now)", "gp_route_a7_retreat(now)"):
             for raw in (raw_flight, raw_u, SHARED.read_text(), flight):
                 self.assertEqual(raw.count(marker), 1)
+        for marker in ("GP_PRODUCT_SAMPLE", "land_touchdown && gp_land_contact_since",
+                       "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
+                       "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                       "gp_route_takeoff_next(&gp_route_takeoff,", "gp_route_observe_native("):
+            self.assertIn(marker, flight)
+            self.assertNotIn(marker, unchanged)
+            self.assertNotIn(marker, _project(shared, False))
+        self.assertIn("gp_u_deadline(now, gp_pose_confirmed)", unchanged)
+        self.assertNotIn("gp_u_deadline(now, gp_pose_confirmed)", _project(shared, False))
         self.assertIn("land_touchdown && gp_land_contact_since >= 0.0", flight)
         self.assertIn("now - gp_land_contact_since >= STOP_WINDOW", flight)
         self.assertIn("if (!gp_contact_now) gp_land_contact_since = -1.0", flight)
