@@ -1777,6 +1777,39 @@ int main(void) {
       stop_motors(m1, m2, m3, m4);
     }
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    if (getenv("WBB_GP_PRODUCT_TRACE") &&
+        strcmp(getenv("WBB_GP_PRODUCT_TRACE"), "1") == 0) {
+      int gp_contact = -1;
+      WbNodeRef gp_vehicle = wb_supervisor_node_get_self();
+      if (gp_vehicle) {
+        int gp_n = -1;
+        const WbContactPoint *gp_points =
+          wb_supervisor_node_get_contact_points(gp_vehicle, true, &gp_n);
+        if (gp_n >= 0 && (gp_n == 0 || gp_points != NULL)) {
+          gp_contact = 0;
+          for (int k = 0; k < gp_n; ++k)
+            if (isfinite(gp_points[k].point[2]) &&
+                gp_points[k].point[2] <= origin_z) {
+              gp_contact = 1; break;
+            }
+        }
+      }
+      const char *gp_phase =
+          command == CMD_TAKEOFF ? "TAKEOFF" :
+          command == CMD_MOVE ? "MOVE" :
+          command == CMD_VERTICAL ? "VERTICAL" :
+          command == CMD_TURN ? "TURN" :
+          command == CMD_WAIT ? "WAIT" :
+          command == CMD_LAND ? "LAND" : "IDLE";
+      printf("GP_PRODUCT_SAMPLE t=%.6f cmd=%s x=%.9f y=%.9f "
+             "z=%.9f vz=%.9f yaw=%.9f ref=%.9f target=%.9f "
+             "contact=%d touchdown=%d airborne=%d\n",
+             now, gp_phase, x, y, z, vz, yaw,
+             desired.altitude, target_z, gp_contact, land_touchdown, airborne);
+      fflush(stdout);
+    }
+#endif
     previous_time = now;
     previous_x = x;
     previous_y = y;
