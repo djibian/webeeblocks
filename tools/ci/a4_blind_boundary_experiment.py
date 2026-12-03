@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import sys
 import subprocess
@@ -20,6 +22,8 @@ SOURCE = ROOT / 'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'
 OBSERVER = ROOT / 'controllers/progression_decision_h_v1/progression_decision_h_v1.c'
 ARTIFACT = ROOT / 'ci-artifacts/progression-decision-h-blind'
 MANIFEST = ARTIFACT / 'pilot-observer-boundaries.json'
+INPUT_MANIFEST = ARTIFACT / 'diagnostic-inputs.json'
+INPUTS = (SOURCE, OBSERVER)
 MARKER = 'A4_CI_PILOT_STEP_ENTER'
 
 PROBE = r'''
@@ -245,22 +249,55 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def expected_head():
+    head = os.environ.get('WBB_A4_DIAGNOSTIC_HEAD', '')
+    if not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise RuntimeError('exact diagnostic HEAD required')
+    return head
+
+
+def prepare_manifest():
+    # Only the checkout host needs git. The pinned Webots image lacks it.
+    head = expected_head()
+    actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                     cwd=ROOT, text=True).strip()
+    if actual != head:
+        raise RuntimeError('diagnostic checkout HEAD mismatch')
+    sources = {}
+    for p in INPUTS:
+        rel = str(p.relative_to(ROOT))
+        committed = subprocess.check_output(['git', 'show', head + ':' + rel], cwd=ROOT)
+        if p.read_bytes() != committed:
+            raise RuntimeError('refusing modified checkout input: ' + rel)
+        sources[rel] = digest(committed)
+    ARTIFACT.mkdir(parents=True, exist_ok=True)
+    INPUT_MANIFEST.write_text(json.dumps(
+        dict(schema='a4-blind-diagnostic-inputs-v1', head=head, sources=sources),
+        sort_keys=True, indent=2) + '\n', encoding='utf-8')
+
+
+def attest_inputs(originals, evidence, head):
+    expected = dict(schema='a4-blind-diagnostic-inputs-v1', head=head,
+                    sources={str(p.relative_to(ROOT)): digest(data)
+                             for p, data in originals.items()})
+    if evidence != expected:
+        raise RuntimeError('diagnostic input identity mismatch')
+
+
 def build():
     ARTIFACT.mkdir(parents=True, exist_ok=True)
-    originals = {p: p.read_bytes() for p in (SOURCE, OBSERVER)}
-    git = ['git', '-c', 'safe.directory=' + str(ROOT)]
-    for p, original in originals.items():
-        committed = subprocess.check_output(
-            git + ['show', 'HEAD:' + str(p.relative_to(ROOT))], cwd=ROOT)
-        if original != committed:
-            raise RuntimeError('refusing modified input: ' + str(p))
+    originals = {p: p.read_bytes() for p in INPUTS}
+    head = expected_head()
+    evidence = json.loads(INPUT_MANIFEST.read_text(encoding='utf-8'))
+    attest_inputs(originals, evidence, head)
     legacy = _project(originals[SOURCE].decode('utf-8'), False)
     patched = {
         SOURCE: (instrument(legacy) + '\n').encode('utf-8'),
         OBSERVER: instrument_observer(originals[OBSERVER].decode('utf-8')).encode('utf-8'),
     }
     manifest = dict(schema='a4-blind-pilot-observer-seams-v1',
-                    head=subprocess.check_output(git + ['rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+                    head=head,
+                    input_manifest_sha256=digest(INPUT_MANIFEST.read_bytes()),
                     legacy_sha256=digest(legacy.encode('utf-8')),
                     sources={str(p.relative_to(ROOT)): dict(original=digest(originals[p]),
                                                              instrumented=digest(patched[p]))
@@ -331,6 +368,9 @@ def snapshot(directory):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['build']:
-        raise SystemExit('usage: python3 -m tools.ci.a4_blind_boundary_experiment build')
-    build()
+    if sys.argv[1:] == ['prepare-manifest']:
+        prepare_manifest()
+    elif sys.argv[1:] == ['build']:
+        build()
+    else:
+        raise SystemExit('usage: python3 -m tools.ci.a4_blind_boundary_experiment prepare-manifest|build')
