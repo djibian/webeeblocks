@@ -140,6 +140,8 @@ def verify(root):
     if ("grand_prix_route_v2" not in launcher or
             "._gp_route_session_" not in launcher or
             "Get-WebeeBlocksSessionBase" not in launcher or
+            "Test-WebeeBlocksSessionHtml" not in launcher or
+            "webeeblocks-session" not in launcher or
             "Assert-WebeeBlocksControllerResolution" not in launcher or
             "$env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot" not in launcher or
             "-PluginRoot $Session.SourceRoot -Port $Port" not in launcher or

@@ -223,8 +223,8 @@ def launch_script(text):
     start = text.index("function New-WebeeBlocksRobotWindowSession {")
     end = text.index("function Get-WebeeBlocksContentType {")
     # Keep Webots' original window="grand_prix_route_v2" byte-for-byte. This is
-    # mandatory for the #970 native identity attestation. Isolate the entire
-    # session data only, keeping native controllers and static assets permanent.
+    # mandatory for the #970 native identity attestation. Isolate only
+    # session data, keeping native controllers and static assets permanent.
     replacement = r"""
 function Get-WebeeBlocksSessionBase {
   if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
@@ -297,7 +297,7 @@ function New-WebeeBlocksRobotWindowSession {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'protos') -Destination $staging -Recurse
     $root = Join-Path $staging 'plugins\robot_windows\grand_prix_route_v2'
     New-Item -ItemType Directory -Path $root -Force | Out-Null
-    Copy-Item -LiteralPath $RobotWindow.Html -Destination $root
+    [IO.File]::WriteAllBytes((Join-Path $root 'grand_prix_route_v2.html'), [IO.File]::ReadAllBytes($RobotWindow.Html))
     # powershell.exe on Windows 10/11 is Windows PowerShell 5.1/.NET Framework,
     # whose System.IO.Path lacks GetRelativePath. Both inputs must stay in the
     # single canonical "worlds" folder: never accept an external file.
@@ -312,8 +312,8 @@ function New-WebeeBlocksRobotWindowSession {
     $sessionWorld = Join-Path $staging $relativeWorld
     $relativePerspective = Join-Path 'worlds' ([IO.Path]::GetFileName($PerspectivePath))
     $sessionPerspective = Join-Path $staging $relativePerspective
-    Copy-Item -LiteralPath $world -Destination $sessionWorld
-    Copy-Item -LiteralPath $PerspectivePath -Destination $sessionPerspective
+    [IO.File]::WriteAllBytes($sessionWorld, [IO.File]::ReadAllBytes($world))
+    [IO.File]::WriteAllBytes($sessionPerspective, [IO.File]::ReadAllBytes($PerspectivePath))
     $contents = [IO.File]::ReadAllText($sessionWorld, [Text.Encoding]::UTF8)
     if ($contents -cne $WorldText -or
         [regex]::Matches($contents, 'window "grand_prix_route_v2"').Count -ne 1) {
@@ -366,6 +366,7 @@ function New-WebeeBlocksRobotWindowSession {
     }
     return [PSCustomObject]@{
       Name = 'grand_prix_route_v2'
+      Token = $token
       Root = $root
       SourceRoot = $RobotWindow.Root
       Html = $html
@@ -409,10 +410,23 @@ if ($ValidateOnly) {
   }
   $testServer = $null
   $testSession = $null
+  $otherSession = $null
+  $otherServer = $null
   try {
     $testServer = Start-WebeeBlocksLocalServer -Root $PSScriptRoot
     $testSession = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)
-    Set-WebeeBlocksSessionHtml -Session $testSession -Port $testServer.Port | Out-Null
+    $html = Set-WebeeBlocksSessionHtml -Session $testSession -Port $testServer.Port
+    $otherServer = Start-WebeeBlocksLocalServer -Root $PSScriptRoot
+    $otherSession = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)
+    $otherHtml = Set-WebeeBlocksSessionHtml -Session $otherSession -Port $otherServer.Port
+    if ($testSession.Staging -eq $otherSession.Staging -or $testSession.Token -eq $otherSession.Token -or
+        $testServer.Port -eq $otherServer.Port -or
+        -not (Test-WebeeBlocksSessionHtml -Session $testSession -Html $html) -or
+        -not (Test-WebeeBlocksSessionHtml -Session $otherSession -Html $otherHtml) -or
+        (Test-WebeeBlocksSessionHtml -Session $testSession -Html $otherHtml) -or
+        (Test-WebeeBlocksSessionHtml -Session $otherSession -Html $html)) {
+      throw 'Native Robot Window session identity isolation failed.'
+    }
     $stagedWorldText = [IO.File]::ReadAllText($testSession.World, [Text.Encoding]::UTF8)
     if ($stagedWorldText -cnotmatch ('FPS ' + [regex]::Escape([string]$fpsText) + ' ') -or
         [IO.Path]::GetFileName($testSession.World) -cnotmatch ('_fps' + [regex]::Escape([string]$fpsText) + '\.wbt$')) {
@@ -430,10 +444,13 @@ if ($ValidateOnly) {
     }
   }
   finally {
+    Stop-WebeeBlocksLocalServer -Server $otherServer
     Stop-WebeeBlocksLocalServer -Server $testServer
+    Remove-WebeeBlocksRobotWindowSession -Session $otherSession
     Remove-WebeeBlocksRobotWindowSession -Session $testSession
   }
-  if ($null -eq $testSession -or (Test-Path -LiteralPath $testSession.Staging)) {
+  if ($null -eq $testSession -or $null -eq $otherSession -or
+      (Test-Path -LiteralPath $testSession.Staging) -or (Test-Path -LiteralPath $otherSession.Staging)) {
     throw 'Native Windows session cleanup failed.'
   }
   Write-Host 'GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK (not GUI/READY)'
@@ -448,6 +465,29 @@ if ($ValidateOnly) {
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)")
     text = replace_once(text, "-WorkingDirectory $PSScriptRoot -PassThru",
                         "-WorkingDirectory $session.Staging -PassThru")
+    # A stable native window name is mandatory. Distinguish the actual HTTP
+    # page by a per-session HTML witness, never by a world/controller rewrite.
+    anchor = "function Wait-WebeeBlocksRobotWindow {"
+    witness = r"""
+function Test-WebeeBlocksSessionHtml {
+  param($Session, [string]$Html)
+  $marker = '<meta name="webeeblocks-session" content="' + $Session.Token + '">'
+  return ([regex]::Matches($Html, [regex]::Escape($marker)).Count -eq 1)
+}
+
+"""
+    text = replace_once(text, anchor, witness + anchor)
+    text = replace_once(text,
+        "$rewritten = $rewritten.Replace('<head>', '<head><link rel=\"icon\" href=\"data:,\">')",
+        "$marker = '<meta name=\"webeeblocks-session\" content=\"' + $Session.Token + '\">'\\n"
+        "  $rewritten = $rewritten.Replace('<head>', '<head>' + $marker + '<link rel=\"icon\" href=\"data:,\">')")
+    text = replace_once(text,
+        "          return [PSCustomObject]@{ Uri = $uri; Port = $port }",
+        "          $reader = [IO.StreamReader]::new($response.GetResponseStream())\\n"
+        "          try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }\\n"
+        "          if (Test-WebeeBlocksSessionHtml -Session $Session -Html $html) {\\n"
+        "            return [PSCustomObject]@{ Uri = $uri; Port = $port }\\n"
+        "          }")
     # Permanent static assets remain served from the verified install.
     text = replace_once(text, "-PluginRoot $Session.Root -Port $Port",
                         "-PluginRoot $Session.SourceRoot -Port $Port")
