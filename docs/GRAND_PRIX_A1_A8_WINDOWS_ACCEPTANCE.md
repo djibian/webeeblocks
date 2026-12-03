@@ -10,7 +10,7 @@ Sur le PC personnel Windows, consigner le système/build, CPU/GPU/RAM, navigateu
 Get-FileHash -LiteralPath '.\WebeeBlocks-Progression-A1-A8-Windows-R2025a.zip' -Algorithm SHA256
 ```
 
-Comparer les 64 chiffres au digest publié ; en cas d'absence ou différence, BLOQUÉ. Extraire dans un répertoire local neuf (sans droits administrateur), ouvrir PowerShell à sa racine. Vérifier le SHA Git contre le SHA annoncé, pas simplement son format.
+Comparer les 64 chiffres au digest publié ; en cas d'absence ou différence, BLOQUÉ. Extraire le même ZIP dans un répertoire local neuf autorisé (mode portable), ou faire déployer par l'administrateur dans une racine protégée (mode administré). L'utilisation quotidienne et les essais se font avec un compte standard, sans élévation. Les autorisations d'exécution des scripts et binaires sont décidées par l'administrateur : un refus reste un résultat BLOQUÉ, jamais une invitation à contourner la politique. Ouvrir PowerShell à la racine du paquet. Vérifier le SHA Git contre le SHA annoncé, pas simplement son format.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -52,7 +52,7 @@ Puis lancer les 35 préflights, sans vol :
 $counts = @(1,1,1,3,5,5,7,12)
 for ($a = 1; $a -le 8; $a++) {
   for ($v = 1; $v -le $counts[$a-1]; $v++) {
-    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File '.\Lancer-Progression.ps1' -Activite $a -Variante $v -WebotsHome $env:WEBOTS_HOME -ValidateOnly
+    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File '.\Lancer-Progression.ps1' -Activite $a -Variante $v -WebotsHome $env:WEBOTS_HOME -ValidateOnly
     if ($LASTEXITCODE -ne 0) { throw "PREFLIGHT ÉCHOUÉ A$a/V$v" }
   }
 }
@@ -62,7 +62,11 @@ Vérifier également le refus A1/V2, A8/V13 et l'association activité/indice in
 
 ## 2 — Interface, fichiers et sécurité
 
-Ouvrir `Lancer-Progression.cmd`, choisir explicitement une activité et une variante, obtenir la vraie scène et PRÊT. Tester Démarrer une activité : starter vierge, sans cible de sauvegarde. Construire un programme, provoquer une erreur intelligible puis corriger. Tester Enregistrer sous, Enregistrer, fermeture et réouverture du même fichier, dialogues natifs Windows et annulation sans mutation. Tester si possible Chrome/Firefox et le transport réellement utilisé ; noter cache, droits et profil réseau. Un simple chargement n'est pas un PASS.
+Pour le déploiement administré, consigner le refus d'une écriture de test dans la racine installée (fichier neuf, sans altérer un fichier du produit), les deux chemins de processus réellement exécutés (contrôleur C et Python embarqué dans l'installation permanente), l'intégrité de l'inventaire avant/après et les dossiers de session distincts sous LOCALAPPDATA. Vérifier deux comptes standard sans élévation et sans réutilisation de leur session. Un test ACL de CI sur un dossier jetable n'est pas cette preuve.
+
+Tester Chrome et Firefox selon les politiques réelles : profil effectivement utilisé (Chrome : chrome://version et chrome://policy), refus intelligible si politique incompatible, fichiers .wbb ouverts et enregistrés sur un dossier local puis un lecteur réseau autorisé, hors Internet. Ne modifier ni les politiques ni les protections pour obtenir un PASS. Noter séparément l'absence de contrôleur, un échec READY et une erreur de fichiers.
+
+Ouvrir `Lancer-Progression.cmd`, choisir explicitement une activité et une variante, obtenir la vraie scène et PRÊT. Tester Démarrer une activité : starter vierge, sans cible de sauvegarde. Construire un programme, provoquer une erreur intelligible puis corriger. Tester Enregistrer sous, Enregistrer, fermeture et réouverture du même fichier, dialogues natifs Windows et annulation sans mutation. Tester les deux navigateurs autorisés et le transport réellement utilisé ; noter cache, droits et profil réseau. Une incompatibilité de politique est un refus explicite, non un PASS de ce navigateur. Un simple chargement n'est pas un PASS.
 
 **Portabilité** : ouvrir un programme A7/A8 depuis A1 : conserver les blocs, les valeurs (notamment 0,25 m/s), les variables et la scène A1, refuser les blocs non admis au lancement avant tout décollage. Sauvegarder et rouvrir sans perte ; si le profil courant ne valide pas le programme, conserver le profil source seulement s'il reste valide. Un import invalide ne doit changer ni fichier cible ni workspace. Puis ouvrir un programme simple compatible dans une activité ultérieure et vérifier la réutilisation. Ne jamais confondre ouverture et sélection de scène.
 

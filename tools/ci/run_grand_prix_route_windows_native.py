@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -207,7 +208,7 @@ def probe_split_resolution(package, home, output, index):
     """Causal A/B on actual extracted package, not protected-ACL or GUI PASS.
 
     The writable project contains the same world, perspective, PROTO assets
-    and Robot Window assets, but no controller directory, Python or tools.
+    and Robot Window HTML only, but no controller directory, Python or tools.
     Missing-path and extra-path treatments use disjoint fresh projects.
     Existing positive native protocol checks remain unchanged.
     """
@@ -226,11 +227,19 @@ def probe_split_resolution(package, home, output, index):
             project = case / "Writable project with spaces"
             (project / "worlds").mkdir(parents=True)
             stem = f"grand_prix_route_v2_{index:02d}_fps20"
-            for name in (stem + ".wbt", "." + stem + ".wbproj"):
-                shutil.copyfile(package / "worlds" / name, project / "worlds" / name)
+            shutil.copyfile(package / "worlds" / (stem + ".wbt"),
+                            project / "worlds" / (stem + ".wbt"))
+            perspective = "." + stem + ".wbproj"
+            view = (package / "worlds" / perspective).read_text(encoding="utf-8")
+            clean, count = re.subn(r"(?m)^robotWindow:\s+Crazyflie WebeeBlocks\s*\r?\n?", "", view)
+            if count != 1 or re.search(r"(?m)^robotWindow:", clean):
+                raise RuntimeError("Canonical perspective isolation anchor changed")
+            (project / "worlds" / perspective).write_text(clean, encoding="utf-8")
             shutil.copytree(package / "protos", project / "protos")
             window = Path("plugins/robot_windows/grand_prix_route_v2")
-            shutil.copytree(package / window, project / window)
+            (project / window).mkdir(parents=True)
+            html = window / "grand_prix_route_v2.html"
+            shutil.copyfile(package / html, project / html)
             results.append(run_one(package, home, case, index,
                                    split_project=project, missing_extra=missing))
             (folder/"results.json").write_text(json.dumps(results, indent=2)+"\n")
