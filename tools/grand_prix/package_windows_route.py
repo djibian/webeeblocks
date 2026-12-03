@@ -459,6 +459,11 @@ if ($ValidateOnly) {
 
 """
     text = text[:start] + replacement + text[end:]
+    # Keep diagnostic code separate from the packaging string transformations.
+    # This is injected verbatim into the existing internal launcher.
+    diagnostic = (ROOT / "packaging/windows/route_startup_diagnostics.ps1").read_text(encoding="utf-8")
+    text = replace_once(text, "if ($ValidateOnly) {\n  # This must execute",
+                        diagnostic + "\nif ($ValidateOnly) {\n  Test-WebeeBlocksStartupClassification\n  # This must execute")
     # The ordinary GUI path must use the same bounded preflight staging.
     text = replace_once(text,
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective",
@@ -496,6 +501,42 @@ function Test-WebeeBlocksSessionHtml {
     text = replace_once(text, "  $webotsProcess = Start-Process -FilePath $webots",
         "  $env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot\n"
         "  $webotsProcess = Start-Process -FilePath $webots")
+    # The console wrapper starts the same installed R2025a engine and carries
+    # its actual output handles. Never launch either controller as a test from
+    # the product, and never retry or change the native READY deadline.
+    text = replace_once(text, "$webotsProcess = $null\ntry {",
+                        "$webotsProcess = $null\n$startupJournal = $null\ntry {")
+    text = replace_once(text, "  Set-WebeeBlocksSessionHtml -Session $session -Port $server.Port | Out-Null",
+        "  Set-WebeeBlocksSessionHtml -Session $session -Port $server.Port | Out-Null\n"
+        "  $startupJournal = New-WebeeBlocksStartupJournal -Session $session\n"
+        "  Write-Host \"Diagnostic local : $($startupJournal.Path)\"")
+    text = replace_once(text, '  $webotsProcess = Start-Process -FilePath $webots -ArgumentList @("--port=$requestedPort", \'--mode=realtime\', $worldArgument) -WorkingDirectory $session.Staging -PassThru',
+        '  $consoleWebots = Join-Path (Split-Path -Parent $webots) "webots.exe"\n'
+        '  if (-not (Test-Path -LiteralPath $consoleWebots -PathType Leaf)) { throw "Console Webots R2025a absente." }\n'
+        '  $webotsProcess = Start-Process -FilePath $consoleWebots -ArgumentList @("--port=$requestedPort", \'--mode=realtime\', \'--stdout\', \'--stderr\', $worldArgument) -WorkingDirectory $session.Staging -NoNewWindow -RedirectStandardOutput $startupJournal.Stdout -RedirectStandardError $startupJournal.Stderr -PassThru')
+    text = replace_once(text, "  while (-not $webotsProcess.WaitForExit(15)) {",
+        "  $startupClock = [Diagnostics.Stopwatch]::StartNew()\n"
+        "  $startupSampled = $false\n"
+        "  $startupCompleted = $false\n"
+        "  while (-not $webotsProcess.WaitForExit(15)) {\n"
+        "    if (-not $startupSampled -and $startupClock.Elapsed.TotalSeconds -ge 5) {\n"
+        "      $startupSampled = $true\n"
+        "      Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'startup-sample'\n"
+        "    }\n"
+        "    if (-not $startupCompleted -and $startupClock.Elapsed.TotalSeconds -ge 35) {\n"
+        "      $startupCompleted = $true\n"
+        "      Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'startup-observation'\n"
+        "    }")
+    text = replace_once(text, "  if ($webotsProcess.ExitCode -ne 0) {",
+        "  Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'engine-exit'\n"
+        "  if ($webotsProcess.ExitCode -ne 0) {")
+    text = replace_once(text, "}\nfinally {\n  Stop-WebeeBlocksLocalServer -Server $server",
+        "}\ncatch {\n"
+        "  if ($null -ne $startupJournal) {\n"
+        "    Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'launcher-failure'\n"
+        "  }\n"
+        "  throw\n"
+        "}\nfinally {\n  Stop-WebeeBlocksLocalServer -Server $server")
     if ('New-WebeeBlocksRobotWindowSession' not in text or
             'grand_prix_route_v2' not in text or
             'GetRelativePath(' in text or
