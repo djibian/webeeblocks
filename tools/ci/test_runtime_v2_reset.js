@@ -450,13 +450,19 @@ function projectNativeCompositionBlock(loop, grandPrix, route = false) {
   return lines.join('\n');
 }
 
-function assertGpResetLoop(gpLoop) {
+function assertGpResetLoop(gpLoop, route = false) {
   assert.match(gpLoop, /const int pose_ready = gp_ground_sample && fabs\(x - origin_x\) < POSITION_TOL/);
   assert.match(gpLoop, /if \(!pose_ready\)\s*\+\+reset_pose_bad_samples;/);
   assert.match(gpLoop, /if \(!motion_ready\)\s*\+\+reset_motion_bad_samples;/);
   assert.match(gpLoop, /if \(pose_ready && motion_ready && gp_ground_sample && now > action_start\) \{\s*\+\+reset_both_ready_samples;/);
   assert.match(gpLoop, /if \(now - stable_since > reset_max_stable\)/);
-  assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*gp_u_reset_complete\(\);/);
+  if (route) {
+    assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*land_touchdown = 0; \/\* Qualified RESET only\. \*\/\s*gp_u_reset_complete\(\);/);
+    assert.strictEqual(gpLoop.split('land_touchdown = 0;').length, 2);
+  } else {
+    assert.match(gpLoop, /if \(now - stable_since >= STOP_WINDOW\) \{\s*trace_reset\([^;]+\);\s*response_ok\(active_id\);\s*gp_ground_since = -1\.0;\s*gp_u_reset_complete\(\);/);
+    assert.doesNotMatch(gpLoop, /land_touchdown = 0;/);
+  }
   assert.doesNotMatch(gpLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
 }
 
@@ -494,7 +500,10 @@ function testNativeResetTimeoutSourceContract() {
   // Scope assertions to the request and the timed stability branch.
   // Dead code or declarations elsewhere cannot masquerade as real samples.
   const resetRequest = source.match(/if \(request.kind == REQUEST_RESET\) \{([\s\S]*?)if \(failsafe_latched\) \{/);
-  const resetLoop = source.match(/if \(command == CMD_RESET\) \{([\s\S]*?)if \(command == CMD_TAKEOFF\) \{/);
+  // Match the timed dispatch, not the earlier nested STOP/RESET check.
+  assert.strictEqual([...source.matchAll(/^    if \(command == CMD_RESET\) \{/gm)].length, 1);
+  assert.strictEqual([...source.matchAll(/^    if \(command == CMD_TAKEOFF\) \{/gm)].length, 1);
+  const resetLoop = source.match(/^    if \(command == CMD_RESET\) \{([\s\S]*?)^    if \(command == CMD_TAKEOFF\) \{/m);
   assert(resetRequest && resetLoop, 'native RESET branches missing');
   const legacyLoop = projectNativeCompositionBlock(resetLoop[1], false);
   const gpLoop = projectNativeCompositionBlock(resetLoop[1], true);
@@ -510,7 +519,7 @@ function testNativeResetTimeoutSourceContract() {
   assert.match(legacyLoop, /if \(now - stable_since > reset_max_stable\)/);
   assert.match(legacyLoop, /if \(now - stable_since >= RESET_WINDOW\)/);
   assertGpResetLoop(gpLoop);
-  assertGpResetLoop(routeLoop);
+  assertGpResetLoop(routeLoop, true);
   // A route-only missing diagnostic must not be hidden by a valid U projection.
   const sample = '        ++reset_pose_bad_samples;';
   assert.strictEqual(resetLoop[1].split(sample).length, 2);
@@ -518,7 +527,13 @@ function testNativeResetTimeoutSourceContract() {
     '#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n' +
     '        /* hypothetical missing route pose diagnostic */\n#else\n' + sample + '\n#endif');
   assertGpResetLoop(projectNativeCompositionBlock(routeMutant, true));
-  assert.throws(() => assertGpResetLoop(projectNativeCompositionBlock(routeMutant, true, true)));
+  assert.throws(() => assertGpResetLoop(projectNativeCompositionBlock(routeMutant, true, true), true));
+  const clear = '          land_touchdown = 0; /* Qualified RESET only. */';
+  assert.strictEqual(resetLoop[1].split(clear).length, 2);
+  assert.throws(() => assertGpResetLoop(routeLoop.replace(clear, ''), true));
+  assert.throws(() => assertGpResetLoop(gpLoop.replace('          gp_u_reset_complete();',
+    clear + '\n          gp_u_reset_complete();')));
+  assert.throws(() => assertGpResetLoop(routeLoop.replace(clear, clear + '\n' + clear), true));
   assert.match(source, /pose_bad=%lu motion_bad=%lu/);
   assert.match(source, /both_ready=%lu max_stable=%\.6f/);
 }

@@ -10,8 +10,7 @@ import hashlib
 import unittest
 
 from tools.grand_prix.prepare_u_runtime import prepare
-from tools.grand_prix.route_vertical_product import compose_route_vertical_product
-from tools.ci.runtime_v2_supervisor_scope import _project, project_generated
+from tools.ci.runtime_v2_supervisor_scope import _project, project_generated, validate
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +23,67 @@ def margin(vz: float, upward_m: float) -> float:
         0.064 * positive + positive ** 2 / 0.50)
 
 
+def validate_native_route_contract(source: str) -> None:
+    """Retain the former edit preconditions as read-only qualification."""
+    definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
+    if source.count(definition) != 1 or source.count("gp_route_upward_headroom(") != 3:
+        raise ValueError("route-only native ceiling helper drift")
+    if source.count("GP_CEILING_PREFLIGHT_V1 command=") != 2:
+        raise ValueError("route-only native preflight marker drift")
+    required = (
+        '#include "../gp_route_takeoff_profile.h"',
+        "gp_route_takeoff_next(&gp_route_takeoff,",
+        "gp_route_takeoff_begin(&gp_route_takeoff, z)",
+        "gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};",
+        "gp_route_upward_headroom(vz, 0.0)",
+        "gp_route_upward_headroom(vz, request.value)",
+        "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+        "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
+        "gp_route_observe_native(",
+        "gp_u_deadline(now, gp_pose_confirmed)",
+        "gp_u_reset_complete()",
+        "const double corrected_u = 55.368085898",
+        "  double gp_land_contact_since = -1.0;",
+        "  double gp_a6_recovery_speed = 0.0;",
+        "  double gp_a7_recovery_speed = 0.0;",
+        "const int gp_land_contact_sampled = command == CMD_LAND;",
+        "const int gp_land_contact_before_requests = gp_land_contact_sampled && land_has_ground_contact(z, origin_z);",
+        "const int gp_contact_now = gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z);",
+        "land_touchdown = 0; /* Qualified RESET only. */",
+        "land_touchdown = 0; /* New admitted TAKEOFF only. */",
+        "if (active_id >= 1 && now - stable_since >= STOP_WINDOW",
+        "land_touchdown && gp_land_contact_since >= 0.0 && now - gp_land_contact_since >= STOP_WINDOW",
+        "if (active_id >= 1) gp_route_stop_land();",
+        "if (land_touchdown) {\n#else",
+        "gp_route_a6_envelope_contact(now)",
+        "gp_route_a7_retreat(now)",
+    )
+    for marker in required:
+        if source.count(marker) != 1:
+            raise ValueError("route-only native safety/composition marker drift: " + marker)
+    # Retain exact request boundaries; preflight order is checked on the
+    # effective native source by the qualification tests.
+    for boundary in ("      if (request.kind == REQUEST_TAKEOFF) {",
+                     "      if (request.kind == REQUEST_MOVE) {",
+                     "      if (request.kind == REQUEST_VERTICAL) {",
+                     "      if (request.kind == REQUEST_TURN) {"):
+        if source.count(boundary) != 1:
+            raise ValueError("native request boundary changed: " + boundary)
+    validate(source)
+    route = _project(source, True, True)
+    for must in (
+        "if (command == CMD_LAND && land_touchdown)",
+        "stop_motors(m1, m2, m3, m4)",
+        "gp_u_deadline(now, gp_pose_confirmed)",
+        "gp_route_observe_native(",
+        "gp_route_upward_headroom(vz, request.value)",
+        "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+        "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
+    ):
+        if must not in route:
+            raise ValueError("mandatory native guard or pilot instrumentation missing: " + must)
+
+
 class RouteVerticalProductTests(unittest.TestCase):
     def test_only_route_generated_composition(self):
         original_sha = hashlib.sha256(SHARED.read_bytes()).hexdigest()
@@ -34,18 +94,57 @@ class RouteVerticalProductTests(unittest.TestCase):
             prepare(output_dir=legacy, legacy_worlds=False, route_observations=False)
             raw_flight = (route / "runtime_u.c").read_text()
             raw_u = (legacy / "runtime_u.c").read_text()
+            shared = SHARED.read_text()
+            u_prefix = "#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n"
+            route_prefix = "#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n"
+            self.assertEqual(raw_u, u_prefix + shared)
+            self.assertEqual(raw_flight, route_prefix + u_prefix + shared)
+            prepare(output_dir=route, legacy_worlds=False, route_observations=True)
+            self.assertEqual((route / "runtime_u.c").read_text(), raw_flight)
+            validate_native_route_contract(shared)
             flight = project_generated(raw_flight, route=True)
             unchanged = project_generated(raw_u, route=False)
         definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
         for raw in (raw_flight, raw_u, SHARED.read_text()):
             self.assertEqual(raw.count(definition), 1)
+            self.assertEqual(raw.count("gp_route_upward_headroom("), 3)
+            for marker in ("gp_route_upward_headroom(vz, 0.0)",
+                           "gp_route_upward_headroom(vz, request.value)",
+                           "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                           "GP_CEILING_PREFLIGHT_V1 command=VERTICAL"):
+                self.assertEqual(raw.count(marker), 1)
             self.assertEqual(raw.count("static void gp_multirate_pid("), 1)
         self.assertNotIn("gp_route_upward_headroom(", _project(SHARED.read_text(), False))
+        self.assertNotIn("GP_CEILING_PREFLIGHT_V1", _project(SHARED.read_text(), False))
         self.assertEqual(hashlib.sha256(SHARED.read_bytes()).hexdigest(),
                          original_sha, "shared original C must not be changed")
         self.assertNotIn("GP_CEILING_PREFLIGHT_V1", unchanged)
         self.assertNotIn("gp_route_upward_headroom(", unchanged)
         self.assertNotIn("gp_land_contact_since", unchanged)
+        for marker in ("gp_land_contact_since", "gp_land_contact_sampled",
+                       "gp_land_contact_before_requests", "gp_a6_recovery_speed",
+                       "gp_a7_recovery_speed"):
+            self.assertNotIn(marker, _project(SHARED.read_text(), False))
+            self.assertNotIn(marker, unchanged)
+        for marker in ("  double gp_land_contact_since = -1.0;",
+                       "  double gp_a6_recovery_speed = 0.0;",
+                       "  double gp_a7_recovery_speed = 0.0;",
+                       "const int gp_land_contact_sampled = command == CMD_LAND;",
+                       "land_touchdown = 0; /* Qualified RESET only. */",
+                       "land_touchdown = 0; /* New admitted TAKEOFF only. */",
+                       "if (active_id >= 1) gp_route_stop_land();",
+                       "gp_route_a6_envelope_contact(now)", "gp_route_a7_retreat(now)"):
+            for raw in (raw_flight, raw_u, SHARED.read_text(), flight):
+                self.assertEqual(raw.count(marker), 1)
+        for marker in ("GP_PRODUCT_SAMPLE", "land_touchdown && gp_land_contact_since",
+                       "GP_CEILING_PREFLIGHT_V1 command=VERTICAL",
+                       "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                       "gp_route_takeoff_next(&gp_route_takeoff,", "gp_route_observe_native("):
+            self.assertIn(marker, flight)
+            self.assertNotIn(marker, unchanged)
+            self.assertNotIn(marker, _project(shared, False))
+        self.assertIn("gp_u_deadline(now, gp_pose_confirmed)", unchanged)
+        self.assertNotIn("gp_u_deadline(now, gp_pose_confirmed)", _project(shared, False))
         self.assertIn("land_touchdown && gp_land_contact_since >= 0.0", flight)
         self.assertIn("now - gp_land_contact_since >= STOP_WINDOW", flight)
         self.assertIn("if (!gp_contact_now) gp_land_contact_since = -1.0", flight)
@@ -116,8 +215,12 @@ class RouteVerticalProductTests(unittest.TestCase):
                         takeoff.index("active_id = request.id;"))
         vertical = flight.split("if (request.kind == REQUEST_VERTICAL) {", 1)[1].split(
             "if (request.kind == REQUEST_TURN) {", 1)[0]
+        self.assertLess(vertical.index('const double next_target_z = z +'),
+                        vertical.index('gp_route_upward_headroom(vz, request.value)'))
         self.assertLess(vertical.index('code=VERTICAL_LIMIT'),
                         vertical.index("active_id = request.id;"))
+        self.assertLess(vertical.index('code=VERTICAL_LIMIT'),
+                        vertical.index('if (next_target_z < origin_z + 0.2'))
         self.assertTrue('CMD_LAND' in flight and 'land_touchdown' in flight)
         # Inspect the complete generated control ordering, not a hand-written
         # approximation of the route state machine.
@@ -135,28 +238,15 @@ class RouteVerticalProductTests(unittest.TestCase):
         self.assertNotIn('if (land_touchdown) {\n      // Latch through loss of contact', unchanged)
 
     def test_fail_closed_on_changed_source(self):
-        with self.assertRaises(RuntimeError):
-            compose_route_vertical_product("fake arbitrary C")
-        with TemporaryDirectory() as temp:
-            route = Path(temp) / "route"
-            prepare(output_dir=route, legacy_worlds=False, route_observations=True)
-            source = (route / "runtime_u.c").read_text()
-        with self.assertRaises(RuntimeError):
-            compose_route_vertical_product(source)
+        with self.assertRaises(ValueError):
+            validate_native_route_contract("fake arbitrary C")
+        source = SHARED.read_text()
+        with self.assertRaises(ValueError):
+            validate_native_route_contract(source + "\nGP_PRODUCT_SAMPLE t=")
 
     def test_native_helper_precondition(self):
-        # Capture the actual input to the remaining vertical composition, not
-        # an invented source or a source already containing injected calls.
-        from unittest.mock import patch
-        inputs = []
-        def witness(source):
-            inputs.append(source)
-            return compose_route_vertical_product(source)
-        with TemporaryDirectory() as temp, patch(
-                "tools.grand_prix.route_vertical_product.compose_route_vertical_product", witness):
-            prepare(output_dir=Path(temp), legacy_worlds=False, route_observations=True)
-        self.assertEqual(len(inputs), 1)
-        source = inputs[0]
+        source = SHARED.read_text()
+        validate_native_route_contract(source)
         definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
         self.assertEqual(source.count(definition), 1)
         for mutation in (
@@ -165,10 +255,30 @@ class RouteVerticalProductTests(unittest.TestCase):
             source + "\n" + "gp_route_upward_headroom(0, 0);",
             source.replace("const double corrected_u = 55.368085898", "const double missing_trim = 55.368085898", 1),
             source + "\nconst double corrected_u = 55.368085898;",
+            source.replace("gp_route_upward_headroom(vz, 0.0)", "0.0", 1),
+            source.replace("gp_route_upward_headroom(vz, request.value)", "0.0", 1),
+            source.replace("GP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+                           "GP_CEILING_PREFLIGHT_V1 command=VERTICAL", 1),
+            source + "\nGP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
+            source + "\nGP_CEILING_PREFLIGHT_V1 command=OTHER",
+            source + "\n  double gp_land_contact_since = -1.0;",
+            source.replace("  double gp_land_contact_since = -1.0;", "  double missing_contact = -1.0;", 1),
+            source.replace("gp_route_a6_envelope_contact(now)", "0", 1),
+            source.replace("gp_route_a7_retreat(now)", "0", 1),
+            source.replace("land_touchdown = 0; /* Qualified RESET only. */", "/* missing clear */", 1),
+            source.replace("land_touchdown = 0; /* New admitted TAKEOFF only. */", "/* missing clear */", 1),
+            source.replace("if (active_id >= 1 && now - stable_since >= STOP_WINDOW",
+                           "if (now - stable_since >= STOP_WINDOW", 1),
+            source.replace("gp_land_contact_sampled && land_has_ground_contact(z, origin_z)",
+                           "land_has_ground_contact(z, origin_z)", 1),
+            source.replace("if (active_id >= 1) gp_route_stop_land();", "/* missing cancellation */", 1),
+            source + "\nGP_PRODUCT_SAMPLE t=",
+            source.replace("gp_route_takeoff_begin(&gp_route_takeoff, z)", "missing_begin()", 1),
+            source.replace('if (request.kind == REQUEST_TURN) {', 'if (false) {', 1),
         ):
             self.assertNotEqual(source, mutation)
-            with self.assertRaises(RuntimeError):
-                compose_route_vertical_product(mutation)
+            with self.assertRaises(ValueError):
+                validate_native_route_contract(mutation)
 
     def test_margin_is_monotone_and_preserves_takeoff(self):
         for amplitude in (0.1, 0.2, 0.3, 0.5):

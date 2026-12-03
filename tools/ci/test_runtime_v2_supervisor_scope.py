@@ -68,7 +68,7 @@ class SupervisorScopeTests(unittest.TestCase):
     def test_gp_diagnostic_cannot_escape_its_native_scope(self):
         source = SOURCE.read_text()
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n      isfinite(x) && isfinite(y)"
+        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n    /* After genuine touchdown"
         self.assertEqual(source.count(query), 1)
         self.assertEqual(source.count(scope), 1)
         self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
@@ -101,7 +101,7 @@ class SupervisorScopeTests(unittest.TestCase):
         route_guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
         gp_guard = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION"
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = gp_guard + "\n      isfinite(x) && isfinite(y)"
+        scope = gp_guard + "\n    /* After genuine touchdown"
         self.assertIn(route_guard, source)
         self.assertEqual(source.count(scope), 1)
         self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
@@ -123,6 +123,83 @@ class SupervisorScopeTests(unittest.TestCase):
         )
         for index, mutation in enumerate(mutations):
             self.assertNotEqual(source, mutation, f"route mutation {index} did not apply")
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate(mutation)
+
+
+    def test_route_land_contact_cache_is_private_and_precedes_requests(self):
+        source = SOURCE.read_text()
+        sample = "const int gp_land_contact_sampled = command == CMD_LAND;"
+        before = "gp_land_contact_sampled && land_has_ground_contact(z, origin_z)"
+        fallback = "gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z)"
+        cutoff = "      land_touchdown = 1;\n      stop_motors(m1, m2, m3, m4);"
+        opening = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n    " + sample
+        self.assertEqual(source.count(opening), 1)
+        self.assertEqual(source.count(before), 1)
+        self.assertEqual(source.count(fallback), 1)
+        end = source.index("#endif\n", source.index(opening)) + len("#endif\n")
+        block = source[source.index(opening):end]
+        late = "      const int gp_contact_now = " + fallback + ";\n"
+        self.assertEqual(source.count(late), 1)
+        self.assertEqual(source.count("    const char *message;"), 1)
+        mutations = (
+            source.replace(sample, sample.replace("command == CMD_LAND", "1"), 1),
+            source.replace(before, before.replace("&&", "||"), 1),
+            source.replace(before, before.replace("origin_z", "target_z"), 1),
+            source.replace(fallback, "land_has_ground_contact(z, origin_z)", 1),
+            source.replace(fallback, fallback.replace("gp_land_contact_before_requests", "gp_land_contact_sampled"), 1),
+            source + "\nvoid extra(void) { land_has_ground_contact(z, origin_z); }\n",
+            source.replace(sample, sample + "\n    gp_land_contact_sampled = 0;", 1),
+            source.replace(sample, sample + "\n    escape(&gp_land_contact_sampled);", 1),
+            source.replace(block, "", 1).replace("    const char *message;",
+                                                    block + "    const char *message;", 1),
+            source.replace(block, block.replace(cutoff, "      land_touchdown = 1;"), 1),
+            source.replace(late, "", 1).replace(block, block.replace(
+                "#endif\n", late + "#endif\n"), 1),
+            source.replace(opening, opening.replace("GP_ROUTE_COMPOSITION", "GP_U_COMPOSITION"), 1),
+        )
+        self.assertEqual(block.count(cutoff), 1)
+        for index, mutation in enumerate(mutations):
+            self.assertNotEqual(source, mutation, f"cache mutation {index} did not apply")
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate(mutation)
+
+
+    def test_route_product_trace_is_read_only_and_cycle_local(self):
+        source = SOURCE.read_text()
+        marker = '    if (getenv("WBB_GP_PRODUCT_TRACE") &&'
+        guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n"
+        self.assertEqual(source.count(marker), 1)
+        begin = source.index(guard + marker)
+        end = source.index("#endif\n", begin) + len("#endif\n")
+        block = source[begin:end]
+        for profile in ((False, False), (True, False)):
+            self.assertNotIn("GP_PRODUCT_SAMPLE", _project(source, *profile))
+        self.assertEqual(_project(source, True, True).count("GP_PRODUCT_SAMPLE"), 1)
+        mutations = (
+            source.replace(block, "", 1),
+            source.replace(block, block + block, 1),
+            source.replace(block, block.replace(guard, "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n"), 1),
+            source.replace(block, "", 1).replace("    const char *message;", block + "    const char *message;", 1),
+            source.replace(block, "", 1).replace("    previous_time = now;", "    previous_time = now;\n" + block, 1),
+            source.replace(block, block.replace("wb_supervisor_node_get_self()", "another_body"), 1),
+            source.replace(block, block.replace("gp_vehicle, true, &gp_n", "gp_vehicle, false, &gp_n"), 1),
+            source.replace(block, block.replace("gp_vehicle, true, &gp_n", "gp_vehicle, true, &other"), 1),
+            source.replace(block, block.replace("<= origin_z", "<= target_z"), 1),
+            source.replace(block, block.replace("gp_contact = 1; break;", "gp_contact = 1; land_touchdown = 0; break;"), 1),
+            source.replace(block, block.replace("      int gp_contact = -1;", "      int gp_contact = -1;\n      *(&command) = CMD_IDLE;"), 1),
+            source.replace(block, block.replace("      int gp_contact = -1;", "      int gp_contact = -1;\n      escape(&land_touchdown);"), 1),
+            source.replace(block, block.replace("      int gp_contact = -1;", "      int gp_contact = -1;\n      target_z = origin_z;"), 1),
+            source.replace(block, block.replace("      int gp_contact = -1;", "      int gp_contact = -1;\n      int command = CMD_IDLE;"), 1),
+            source.replace(block, block.replace("      fflush(stdout);", "      stop_motors(m1, m2, m3, m4);"), 1),
+            source.replace(block, block.replace("GP_PRODUCT_SAMPLE t=", "GP_PRODUCT_OTHER t="), 1),
+            source + "\nvoid extra(void) { int gp_contact = 0; }\n",
+            source + "\nGP_PRODUCT_SAMPLE t=\n",
+            source.replace(block, block.replace(guard, guard + "#else\n"), 1),
+        )
+        self.assertEqual(len(set(mutations)), 19)
+        for index, mutation in enumerate(mutations):
+            self.assertNotEqual(source, mutation, f"trace mutation {index} did not apply")
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate(mutation)
 

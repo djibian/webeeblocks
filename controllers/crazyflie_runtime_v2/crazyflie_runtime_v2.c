@@ -15,6 +15,9 @@
 #include <webots/supervisor.h>
 
 #include "pid_controller.h"
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+#include "../gp_route_takeoff_profile.h"
+#endif
 #include "activity_scene.h"
 
 #define PI 3.14159265358979323846
@@ -566,6 +569,9 @@ int main(void) {
   double target_x = origin_x;
   double target_y = origin_y;
   double target_z = origin_z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};
+#endif
   double target_yaw = origin_yaw;
 
   double previous_x = position[0];
@@ -589,6 +595,9 @@ int main(void) {
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
   double gp_ground_since = -1.0;
 #endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  double gp_land_contact_since = -1.0;
+#endif
   double action_start = 0.0;
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
   /* Native LAND contact diagnostics: observational, never decision authority. */
@@ -599,6 +608,10 @@ int main(void) {
 #endif
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
   int gp_route_move_completed = 0;
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  double gp_a6_recovery_speed = 0.0;
+  double gp_a7_recovery_speed = 0.0;
 #endif
   double land_start_z = origin_z;
   int land_touchdown = 0;
@@ -729,6 +742,18 @@ int main(void) {
       fabs(gyro_values[2]) < YAW_RATE_TOL;
     if (!gp_ground_sample) gp_ground_since = -1.0;
     else if (gp_ground_since < 0.0) gp_ground_since = now;
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    const int gp_land_contact_sampled = command == CMD_LAND;
+    const int gp_land_contact_before_requests = gp_land_contact_sampled && land_has_ground_contact(z, origin_z);
+    if (gp_land_contact_before_requests && !land_touchdown) {
+      land_touchdown = 1;
+      stop_motors(m1, m2, m3, m4);
+      printf(PREFIX " TRACE LAND_TOUCHDOWN time=%.9f\n", now);
+      fflush(stdout);
+    }
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
     /* After genuine touchdown, compare exact raw sensor inputs with each
        * unchanged GP ground predicate. Counts include intermediate failures
        * (which a half-second snapshot alone could miss). Not used by control. */
@@ -811,9 +836,61 @@ int main(void) {
       simulation_clock_revoke(&program_clock);
       const int interrupted_id = active_id;
       if (active_id >= 1) response_error(active_id, "TIME_LIMIT");
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      gp_a6_recovery_speed = 0.0;
+      gp_a7_recovery_speed = 0.0;
+      const double retreat_distance = 0.12;
+      const double move_cos = cos(target_yaw), move_sin = sin(target_yaw);
+      const double to_target_x = target_x - x, to_target_y = target_y - y;
+      const double remaining = to_target_x * move_cos + to_target_y * move_sin;
+      const double sideways = to_target_y * move_cos - to_target_x * move_sin;
+      const int backtrack = gp_control_sample && gp_route_periods_valid &&
+        command == CMD_MOVE && strcmp(active_direction, "forward") == 0 &&
+        fabs(wrap_angle(yaw - target_yaw)) < YAW_TOL &&
+        fabs(sideways) < POSITION_TOL && active_value - remaining >= retreat_distance &&
+        gp_route_ranges[0] >= 0.0 && gp_route_ranges[0] < 0.12 &&
+        gp_route_ranges[1] > 0.25 && gp_route_ranges[1] <= 2.001 &&
+        gp_route_a6_envelope_contact(now);
       target_x = x; target_y = y; target_yaw = yaw; target_z = origin_z;
+      if (backtrack) {
+        target_x -= retreat_distance * move_cos;
+        target_y -= retreat_distance * move_sin;
+        gp_a6_recovery_speed = fmin(0.14, move_speed_limit);
+        printf("GP_U_A6_RETREAT t=%.9f front=%.9f back=%.9f\n",
+               now, gp_route_ranges[0], gp_route_ranges[1]);
+        fflush(stdout);
+      }
+      if (gp_control_sample && gp_route_periods_valid &&
+          command == CMD_MOVE && strcmp(active_direction, "forward") == 0 &&
+          gp_route_ranges[0] >= 0.0 && gp_route_ranges[0] < 0.12 &&
+          gp_route_ranges[1] > 0.25 && gp_route_ranges[1] <= 2.001 &&
+          hypot(vx_global, vy_global) <= 0.15 && fabs(vz) <= 0.03) {
+        const int direction = gp_route_a7_retreat(now);
+        if (direction >= 0 &&
+            fabs(wrap_angle(yaw - direction * PI / 2.0)) < YAW_TOL) {
+          const int forward_x[] = {1, 0, -1, 0}, forward_y[] = {0, 1, 0, -1};
+          target_x -= retreat_distance * forward_x[direction];
+          target_y -= retreat_distance * forward_y[direction];
+          gp_a7_recovery_speed = fmin(0.14, move_speed_limit);
+          printf("GP_U_A7_RETREAT t=%.9f x=%.9f y=%.9f target_x=%.9f target_y=%.9f\n",
+                 now, x, y, target_x, target_y);
+          fflush(stdout);
+        }
+      }
+#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)
+      target_x = x; target_y = y; target_yaw = yaw; target_z = origin_z;
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
       land_start_z = z; /* Immediate LAND reference starts at the expiry pose. */
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      /* Preserve any earlier motor cutoff, even after a mode change. */
+      gp_land_contact_since = -1.0;
+#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)
       land_touchdown = 0;
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
       airborne = 1; /* Native LAND also completes if already grounded. */
       command = CMD_LAND; active_id = 2147483646;
       active_value = 0.0; active_direction[0] = '\0';
@@ -854,8 +931,24 @@ int main(void) {
           response_error(request.id, "NOT_RUNNING");
           continue;
         }
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (command == CMD_LAND && active_id == 2147483646) {
+          response_error(request.id, "TIME_LIMIT");
+          continue;
+        }
+#endif
         if (active_id >= 1)
           response_error(active_id, "USER_STOPPED");
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (command == CMD_LAND && active_id != 2147483646) {
+          if (active_id >= 1) gp_route_stop_land();
+          active_id = -1; failsafe_latched = 1;
+          stable_since = -1.0;
+          gp_land_contact_since = -1.0;
+          response_ok(request.id);
+          continue; /* Retain LAND until independent ownership, including pre-contact STOP. */
+        }
+#endif
         target_x = x;
         target_y = y;
         target_z = z;
@@ -994,6 +1087,20 @@ int main(void) {
           response_error(request.id, "INVALID_TAKEOFF");
           continue;
         }
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* Reject before assigning active_id, target or any flight state. */
+        const double gp_headroom = gp_route_upward_headroom(vz, 0.0);
+        if (!isfinite(gp_headroom) ||
+            origin_z + request.value > origin_z + 1.15 - gp_headroom) {
+          fprintf(stderr,
+             "GP_CEILING_PREFLIGHT_V1 command=TAKEOFF z=%.9f vz=%.9f "
+             "target=%.9f headroom=%.9f ceiling=%.9f "
+             "code=INVALID_TAKEOFF\n",
+             z, vz, origin_z + request.value, gp_headroom, origin_z + 1.15);
+          response_error(request.id, "INVALID_TAKEOFF");
+          continue;
+        }
+#endif
         active_id = request.id;
         active_value = request.value;
         active_direction[0] = '\0';
@@ -1001,6 +1108,9 @@ int main(void) {
         target_y = y;
         target_yaw = yaw;
         target_z = origin_z + request.value;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        gp_route_takeoff_begin(&gp_route_takeoff, z);
+#endif
         simulation_clock_begin(&program_clock, now);
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
         if (!gp_u_start(now)) {
@@ -1009,6 +1119,11 @@ int main(void) {
           active_id = -1; command = CMD_IDLE;
           continue;
         }
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        land_touchdown = 0; /* New admitted TAKEOFF only. */
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
         gp_ground_since = -1.0;
         command = CMD_TAKEOFF;
 #else
@@ -1084,6 +1199,23 @@ int main(void) {
           continue;
         }
         const double next_target_z = z + (strcmp(request.direction, "up") == 0 ? request.value : -request.value);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (strcmp(request.direction, "up") == 0) {
+          const double gp_headroom = gp_route_upward_headroom(vz, request.value);
+          const double gp_safe_top = origin_z + 1.15 - gp_headroom;
+          if (!isfinite(gp_safe_top) || next_target_z > gp_safe_top) {
+            fprintf(stderr,
+              "GP_CEILING_PREFLIGHT_V1 command=VERTICAL z=%.9f vz=%.9f "
+              "target=%.9f top=%.9f headroom=%.9f ceiling=%.9f "
+              "code=VERTICAL_LIMIT\n",
+              z, vz, next_target_z, gp_safe_top, gp_headroom,
+              origin_z + 1.15);
+            response_error(request.id, "VERTICAL_LIMIT");
+            continue;
+          }
+        }
+
+#endif
         if (next_target_z < origin_z + 0.2 || next_target_z > origin_z + 1.5) {
           response_error(request.id, "VERTICAL_LIMIT");
           continue;
@@ -1176,7 +1308,11 @@ int main(void) {
         target_yaw = yaw;
         target_z = origin_z;
         land_start_z = z;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        /* A LAND request cannot clear a previous cutoff. */
+#else
         land_touchdown = 0;
+#endif
         command = CMD_LAND;
         stable_since = -1.0;
         action_start = now;
@@ -1299,6 +1435,11 @@ int main(void) {
           response_ok(active_id);
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
           gp_ground_since = -1.0;
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+          land_touchdown = 0; /* Qualified RESET only. */
+#endif
+#ifdef WEBEEBLOCKS_GP_U_COMPOSITION
           gp_u_reset_complete();
 #endif
           command = CMD_IDLE;
@@ -1325,7 +1466,21 @@ int main(void) {
     }
 #endif
     if (command == CMD_TAKEOFF) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      desired.altitude = gp_route_takeoff_next(&gp_route_takeoff,
+        target_z, z, vz, dt);
+      if (!isfinite(desired.altitude)) {
+        response_error(active_id, "UNSAFE_OR_TIMEOUT");
+        stop_motors(m1, m2, m3, m4);
+        airborne = 0; simulation_clock_revoke(&program_clock);
+        failsafe_latched = 1; command = CMD_IDLE; active_id = -1;
+        stable_since = -1.0;
+        previous_time = now; previous_x = x; previous_y = y; previous_z = z;
+        continue;
+      }
+#else
       desired.altitude = target_z;
+#endif
       if (fabs(z - target_z) < ALT_TOL && fabs(vz) < VZ_TOL && hypot(actual.vx, actual.vy) < SPEED_TOL &&
           fabs(actual.yaw_rate) < YAW_RATE_TOL) {
         if (stable_since < 0.0)
@@ -1484,7 +1639,14 @@ int main(void) {
         stable_since = -1.0;
       }
     } else if (command == CMD_LAND) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      const int gp_contact_now = gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z);
+      if (!gp_contact_now) gp_land_contact_since = -1.0;
+      else if (gp_land_contact_since < 0.0) gp_land_contact_since = now;
+      if (!land_touchdown && gp_contact_now) {
+#else
       if (!land_touchdown && land_has_ground_contact(z, origin_z)) {
+#endif
         land_touchdown = 1;
         printf(PREFIX " TRACE LAND_TOUCHDOWN time=%.9f\n", now);
         fflush(stdout);
@@ -1495,9 +1657,23 @@ int main(void) {
       const double error_y = target_y - y;
       const double body_x = error_x * cy + error_y * sy;
       const double body_y = -error_x * sy + error_y * cy;
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+      if (active_id == 2147483646 && gp_route_a6_forced_land()) {
+        desired.vx = POSITION_KP * body_x;
+        desired.vy = POSITION_KP * body_y;
+        clip_vector(&desired.vx, &desired.vy, gp_a6_recovery_speed);
+      } else {
+        desired.vx = POSITION_KP * body_x;
+        desired.vy = POSITION_KP * body_y;
+        clip_vector(&desired.vx, &desired.vy,
+                    active_id == 2147483646 && gp_a7_recovery_speed > 0.0
+                    ? gp_a7_recovery_speed : VX_MAX);
+      }
+#else
       desired.vx = POSITION_KP * body_x;
       desired.vy = POSITION_KP * body_y;
       clip_vector(&desired.vx, &desired.vy, VX_MAX);
+#endif
       desired.yaw_rate = clip(YAW_KP * wrap_angle(target_yaw - yaw), YAW_RATE_MAX);
       desired.altitude = land_altitude_reference(land_start_z, origin_z, now - action_start);
       if (z <= origin_z + ALT_TOL && fabs(vz) < VZ_TOL) {
@@ -1506,6 +1682,11 @@ int main(void) {
 #ifdef WEBEEBLOCKS_GP_U_COMPOSITION
         /* LAND must not ACK on vertical-only stability before the full
            independent ground observation that RESET already requires. */
+#endif
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        if (active_id >= 1 && now - stable_since >= STOP_WINDOW && gp_ground_sample &&
+            land_touchdown && gp_land_contact_since >= 0.0 && now - gp_land_contact_since >= STOP_WINDOW && gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {
+#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)
         if (now - stable_since >= STOP_WINDOW && gp_ground_sample &&
             gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {
 #else
@@ -1545,7 +1726,11 @@ int main(void) {
       desired.altitude = target_z;
     }
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    if (land_touchdown) {
+#else
     if (command == CMD_LAND && land_touchdown) {
+#endif
       // Latch through loss of contact during a rebound. Do not reapply thrust
       // until a separate, admitted takeoff; LAND still waits for its window.
       stop_motors(m1, m2, m3, m4);
@@ -1592,6 +1777,39 @@ int main(void) {
       stop_motors(m1, m2, m3, m4);
     }
 
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+    if (getenv("WBB_GP_PRODUCT_TRACE") &&
+        strcmp(getenv("WBB_GP_PRODUCT_TRACE"), "1") == 0) {
+      int gp_contact = -1;
+      WbNodeRef gp_vehicle = wb_supervisor_node_get_self();
+      if (gp_vehicle) {
+        int gp_n = -1;
+        const WbContactPoint *gp_points =
+          wb_supervisor_node_get_contact_points(gp_vehicle, true, &gp_n);
+        if (gp_n >= 0 && (gp_n == 0 || gp_points != NULL)) {
+          gp_contact = 0;
+          for (int k = 0; k < gp_n; ++k)
+            if (isfinite(gp_points[k].point[2]) &&
+                gp_points[k].point[2] <= origin_z) {
+              gp_contact = 1; break;
+            }
+        }
+      }
+      const char *gp_phase =
+          command == CMD_TAKEOFF ? "TAKEOFF" :
+          command == CMD_MOVE ? "MOVE" :
+          command == CMD_VERTICAL ? "VERTICAL" :
+          command == CMD_TURN ? "TURN" :
+          command == CMD_WAIT ? "WAIT" :
+          command == CMD_LAND ? "LAND" : "IDLE";
+      printf("GP_PRODUCT_SAMPLE t=%.6f cmd=%s x=%.9f y=%.9f "
+             "z=%.9f vz=%.9f yaw=%.9f ref=%.9f target=%.9f "
+             "contact=%d touchdown=%d airborne=%d\n",
+             now, gp_phase, x, y, z, vz, yaw,
+             desired.altitude, target_z, gp_contact, land_touchdown, airborne);
+      fflush(stdout);
+    }
+#endif
     previous_time = now;
     previous_x = x;
     previous_y = y;
