@@ -1,5 +1,5 @@
-"""Bounded build-time extension of CURRENT shared simulation flight source.
-Native Grand Prix branches are selected explicitly; remaining changed anchors refuse.
+"""Select native Grand Prix flight profiles from the shared C without rewriting it.
+The historical broker composition remains strict-anchor C++ preparation.
 """
 import hashlib
 import sys
@@ -11,10 +11,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     result='#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n'+source
     if route_observations:
         result='#define WEBEEBLOCKS_GP_ROUTE_COMPOSITION 1\n'+result
-    if route_observations:
-        # Route-mode only. Preserve legacy U and the shared Crazyflie runtime.
-        from tools.grand_prix.route_vertical_product import compose_route_vertical_product
-        result = compose_route_vertical_product(result)
     destination=Path(output_dir) if output_dir is not None else ROOT/'controllers/grand_prix_u_flight/build'
     output=destination/'runtime_u.c'
     output.parent.mkdir(parents=True,exist_ok=True)

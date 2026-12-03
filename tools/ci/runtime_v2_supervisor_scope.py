@@ -25,6 +25,53 @@ ALLOWED = {
 }
 
 
+# Historical observational witness, used only as a read-only regression oracle.
+# The production C is never generated from this reference.
+_ROUTE_TRACE = r"""    if (getenv("WBB_GP_PRODUCT_TRACE") &&
+        strcmp(getenv("WBB_GP_PRODUCT_TRACE"), "1") == 0) {
+      int gp_contact = -1;
+      WbNodeRef gp_vehicle = wb_supervisor_node_get_self();
+      if (gp_vehicle) {
+        int gp_n = -1;
+        const WbContactPoint *gp_points =
+          wb_supervisor_node_get_contact_points(gp_vehicle, true, &gp_n);
+        if (gp_n >= 0 && (gp_n == 0 || gp_points != NULL)) {
+          gp_contact = 0;
+          for (int k = 0; k < gp_n; ++k)
+            if (isfinite(gp_points[k].point[2]) &&
+                gp_points[k].point[2] <= origin_z) {
+              gp_contact = 1; break;
+            }
+        }
+      }
+      const char *gp_phase =
+          command == CMD_TAKEOFF ? "TAKEOFF" :
+          command == CMD_MOVE ? "MOVE" :
+          command == CMD_VERTICAL ? "VERTICAL" :
+          command == CMD_TURN ? "TURN" :
+          command == CMD_WAIT ? "WAIT" :
+          command == CMD_LAND ? "LAND" : "IDLE";
+      printf("GP_PRODUCT_SAMPLE t=%.6f cmd=%s x=%.9f y=%.9f "
+             "z=%.9f vz=%.9f yaw=%.9f ref=%.9f target=%.9f "
+             "contact=%d touchdown=%d airborne=%d\n",
+             now, gp_phase, x, y, z, vz, yaw,
+             desired.altitude, target_z, gp_contact, land_touchdown, airborne);
+      fflush(stdout);
+    }
+"""
+_ROUTE_TRACE_TAIL = """    } else {
+      stop_motors(m1, m2, m3, m4);
+    }
+
+    previous_time = now;
+    previous_x = x;
+    previous_y = y;
+    previous_z = z;
+  }
+
+  stop_motors(m1, m2, m3, m4);"""
+
+
 def _project(source: str, grand_prix: bool, route: bool = False) -> str:
     """Resolve the two flat native selectors; reject unknown or invalid profiles."""
     if route and not grand_prix:
@@ -114,18 +161,40 @@ def _validate_private_land(source: str, expected_contacts: int, helper_sites: in
 def validate(source: str) -> None:
     # Raw inventory is checked too: an inactive branch cannot conceal an API
     # or an extra contact site from the scope contract.
-    _validate_private_land(source, 2, 4)
+    _validate_private_land(source, 3, 4)
     legacy = _project(source, False)
     u = _project(source, True)
     route = _project(source, True, True)
     _validate_private_land(legacy, 1)
     _validate_gp(u)
     _validate_gp(route, route=True)
+    _validate_route_trace(source, legacy, u, route)
     for name in ("gp_land_contact_sampled", "gp_land_contact_before_requests", "gp_contact_now"):
         if (len(re.findall(r"\b" + name + r"\b", source)) != 3 or
                 re.search(r"\b" + name + r"\b", legacy) or
                 re.search(r"\b" + name + r"\b", u)):
             raise ValueError("LAND contact cache must be exclusive to Route")
+
+
+def _validate_route_trace(source: str, legacy: str, u: str, route: str) -> None:
+    site = "    previous_time = now;"
+    effective = _ROUTE_TRACE_TAIL.replace(site, _ROUTE_TRACE + site)
+    raw = _ROUTE_TRACE_TAIL.replace(
+        site, "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" +
+        _ROUTE_TRACE + "#endif\n" + site)
+    if source.count(raw) != 1 or route.count(effective) != 1:
+        raise ValueError("Route observational witness changed or escaped cycle tail")
+    for marker, count in (("GP_PRODUCT_SAMPLE t=", 1), ("WBB_GP_PRODUCT_TRACE", 2)):
+        if (source.count(marker) != count or route.count(marker) != count or
+                marker in legacy or marker in u):
+            raise ValueError("Route observational witness is not exclusive")
+    for name, count in (("gp_contact", 4), ("gp_vehicle", 3), ("gp_n", 5),
+                        ("gp_points", 4), ("gp_phase", 2)):
+        pattern = r"\b" + name + r"\b"
+        if (len(re.findall(pattern, source)) != count or
+                len(re.findall(pattern, route)) != count or
+                re.search(pattern, legacy) or re.search(pattern, u)):
+            raise ValueError("Route observational witness local escaped its scope")
 
 
 def _validate_route_land(gp: str) -> None:
@@ -162,7 +231,7 @@ def _validate_route_land(gp: str) -> None:
 
 
 def _validate_gp(gp: str, *, route: bool = False) -> None:
-    _validate_private_land(gp, 2, 3 if route else 2)
+    _validate_private_land(gp, 3 if route else 2, 3 if route else 2)
     if route:
         _validate_route_land(gp)
     contact = "wb_supervisor_node_get_contact_points"

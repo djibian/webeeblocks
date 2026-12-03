@@ -29,6 +29,7 @@ from tools.grand_prix.launch_linux import (
     ensure_webots_assets, ensure_blockly_assets, webots_home)
 from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.route_courses_v2 import reference_course
+from tools.ci.runtime_v2_supervisor_scope import project_generated
 
 FLIGHT = ROOT / "controllers/grand_prix_route_flight"
 COURSES = {
@@ -69,7 +70,7 @@ def compile_native(home:Path):
     subprocess.run(["make","-C",str(FLIGHT),"release"],cwd=ROOT,env=env,check=True,timeout=180)
     binary=FLIGHT / "grand_prix_route_flight"
     source=FLIGHT / "build/runtime_u.c"
-    compiled=source.read_text()
+    compiled=project_generated(source.read_text(), route=True)
     for marker in (
         "GP_PRODUCT_SAMPLE",
         "land_touchdown && gp_land_contact_since",
