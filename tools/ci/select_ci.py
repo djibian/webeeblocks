@@ -182,6 +182,9 @@ RUNTIME_ORACLE_EVIDENCE = (
     "tools/ci/run_progression_*",
     "tools/ci/test_progression_*",
     "tools/ci/run_classroom_neutral_start.py",
+    # The A4 native browser witnesses are executed by runtime-v2-core.
+    "tools/ci/run_classroom_decision_h_pupil.py",
+    "tools/ci/run_classroom_decision_h_blind.py",
     "tools/ci/test_runtime_activity_outcome.js",
     # Shared WWI event ingestion is also directly invoked from Runtime jobs.
     "tools/ci/runtime_wwi_event_server.py",
