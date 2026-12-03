@@ -196,10 +196,13 @@ jobs:
               WBB_A4_DIAGNOSTIC_NO_RENDERING=1 python3 tools/ci/run_classroom_decision_h_blind.py
               unrendered_status=$?
               set -e
-              echo "A4_PUPIL_EXIT=$pupil_status A4_BLIND_RENDERED_EXIT=$rendered_status A4_BLIND_UNRENDERED_EXIT=$unrendered_status"
+              blind_status=0
+              if [ "$rendered_status" -ne 0 ] || [ "$unrendered_status" -ne 0 ]; then
+                blind_status=1
+              fi
+              echo "A4_PUPIL_EXIT=$pupil_status A4_BLIND_EXIT=$blind_status A4_BLIND_RENDERED_EXIT=$rendered_status A4_BLIND_UNRENDERED_EXIT=$unrendered_status"
               test "$pupil_status" -eq 0
-              test "$rendered_status" -eq 0
-              test "$unrendered_status" -eq 0
+              test "$blind_status" -eq 0
             '
       - name: Retain actual low-floor physical obstacle contacts A4
         if: always()
