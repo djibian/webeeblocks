@@ -68,7 +68,7 @@ class SupervisorScopeTests(unittest.TestCase):
     def test_gp_diagnostic_cannot_escape_its_native_scope(self):
         source = SOURCE.read_text()
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n      isfinite(x) && isfinite(y)"
+        scope = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n    /* After genuine touchdown"
         self.assertEqual(source.count(query), 1)
         self.assertEqual(source.count(scope), 1)
         self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
@@ -101,7 +101,7 @@ class SupervisorScopeTests(unittest.TestCase):
         route_guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION"
         gp_guard = "#ifdef WEBEEBLOCKS_GP_U_COMPOSITION"
         query = "wb_supervisor_node_get_contact_points(self_node, true, &gp_contact_count)"
-        scope = gp_guard + "\n      isfinite(x) && isfinite(y)"
+        scope = gp_guard + "\n    /* After genuine touchdown"
         self.assertIn(route_guard, source)
         self.assertEqual(source.count(scope), 1)
         self.assertIn(query, source[source.index(scope):source.index('#endif', source.index(scope))])
@@ -123,6 +123,44 @@ class SupervisorScopeTests(unittest.TestCase):
         )
         for index, mutation in enumerate(mutations):
             self.assertNotEqual(source, mutation, f"route mutation {index} did not apply")
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate(mutation)
+
+
+    def test_route_land_contact_cache_is_private_and_precedes_requests(self):
+        source = SOURCE.read_text()
+        sample = "const int gp_land_contact_sampled = command == CMD_LAND;"
+        before = "gp_land_contact_sampled && land_has_ground_contact(z, origin_z)"
+        fallback = "gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z)"
+        cutoff = "      land_touchdown = 1;\n      stop_motors(m1, m2, m3, m4);"
+        opening = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n    " + sample
+        self.assertEqual(source.count(opening), 1)
+        self.assertEqual(source.count(before), 1)
+        self.assertEqual(source.count(fallback), 1)
+        end = source.index("#endif\n", source.index(opening)) + len("#endif\n")
+        block = source[source.index(opening):end]
+        late = "      const int gp_contact_now = " + fallback + ";\n"
+        self.assertEqual(source.count(late), 1)
+        self.assertEqual(source.count("    const char *message;"), 1)
+        mutations = (
+            source.replace(sample, sample.replace("command == CMD_LAND", "1"), 1),
+            source.replace(before, before.replace("&&", "||"), 1),
+            source.replace(before, before.replace("origin_z", "target_z"), 1),
+            source.replace(fallback, "land_has_ground_contact(z, origin_z)", 1),
+            source.replace(fallback, fallback.replace("gp_land_contact_before_requests", "gp_land_contact_sampled"), 1),
+            source + "\nvoid extra(void) { land_has_ground_contact(z, origin_z); }\n",
+            source.replace(sample, sample + "\n    gp_land_contact_sampled = 0;", 1),
+            source.replace(sample, sample + "\n    escape(&gp_land_contact_sampled);", 1),
+            source.replace(block, "", 1).replace("    const char *message;",
+                                                    block + "    const char *message;", 1),
+            source.replace(block, block.replace(cutoff, "      land_touchdown = 1;"), 1),
+            source.replace(late, "", 1).replace(block, block.replace(
+                "#endif\n", late + "#endif\n"), 1),
+            source.replace(opening, opening.replace("GP_ROUTE_COMPOSITION", "GP_U_COMPOSITION"), 1),
+        )
+        self.assertEqual(block.count(cutoff), 1)
+        for index, mutation in enumerate(mutations):
+            self.assertNotEqual(source, mutation, f"cache mutation {index} did not apply")
             with self.subTest(index=index), self.assertRaises(ValueError):
                 validate(mutation)
 

@@ -53,6 +53,21 @@ class RouteVerticalProductTests(unittest.TestCase):
         self.assertNotIn("GP_CEILING_PREFLIGHT_V1", unchanged)
         self.assertNotIn("gp_route_upward_headroom(", unchanged)
         self.assertNotIn("gp_land_contact_since", unchanged)
+        for marker in ("gp_land_contact_since", "gp_land_contact_sampled",
+                       "gp_land_contact_before_requests", "gp_a6_recovery_speed",
+                       "gp_a7_recovery_speed"):
+            self.assertNotIn(marker, _project(SHARED.read_text(), False))
+            self.assertNotIn(marker, unchanged)
+        for marker in ("  double gp_land_contact_since = -1.0;",
+                       "  double gp_a6_recovery_speed = 0.0;",
+                       "  double gp_a7_recovery_speed = 0.0;",
+                       "const int gp_land_contact_sampled = command == CMD_LAND;",
+                       "land_touchdown = 0; /* Qualified RESET only. */",
+                       "land_touchdown = 0; /* New admitted TAKEOFF only. */",
+                       "if (active_id >= 1) gp_route_stop_land();",
+                       "gp_route_a6_envelope_contact(now)", "gp_route_a7_retreat(now)"):
+            for raw in (raw_flight, raw_u, SHARED.read_text(), flight):
+                self.assertEqual(raw.count(marker), 1)
         self.assertIn("land_touchdown && gp_land_contact_since >= 0.0", flight)
         self.assertIn("now - gp_land_contact_since >= STOP_WINDOW", flight)
         self.assertIn("if (!gp_contact_now) gp_land_contact_since = -1.0", flight)
@@ -183,6 +198,16 @@ class RouteVerticalProductTests(unittest.TestCase):
             source + "\nGP_CEILING_PREFLIGHT_V1 command=TAKEOFF",
             source + "\nGP_CEILING_PREFLIGHT_V1 command=OTHER",
             source + "\n  double gp_land_contact_since = -1.0;",
+            source.replace("  double gp_land_contact_since = -1.0;", "  double missing_contact = -1.0;", 1),
+            source.replace("gp_route_a6_envelope_contact(now)", "0", 1),
+            source.replace("gp_route_a7_retreat(now)", "0", 1),
+            source.replace("land_touchdown = 0; /* Qualified RESET only. */", "/* missing clear */", 1),
+            source.replace("land_touchdown = 0; /* New admitted TAKEOFF only. */", "/* missing clear */", 1),
+            source.replace("if (active_id >= 1 && now - stable_since >= STOP_WINDOW",
+                           "if (now - stable_since >= STOP_WINDOW", 1),
+            source.replace("gp_land_contact_sampled && land_has_ground_contact(z, origin_z)",
+                           "land_has_ground_contact(z, origin_z)", 1),
+            source.replace("if (active_id >= 1) gp_route_stop_land();", "/* missing cancellation */", 1),
             source + "\nGP_PRODUCT_SAMPLE t=",
             source.replace("gp_route_takeoff_begin(&gp_route_takeoff, z)", "missing_begin()", 1),
             source.replace('if (request.kind == REQUEST_TURN) {', 'if (false) {', 1),
