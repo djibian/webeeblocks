@@ -1,7 +1,7 @@
-"""Remaining route-only LAND/contact assembly and observational witness.
+"""Remaining route-only observational witness.
 
-TAKEOFF and the vertical preflights are selected in the shared native C.
-Keep the residual transformations strict and preserve the historical contracts.
+TAKEOFF, vertical preflights, LAND and recovery are selected in native C.
+Keep the final injection strict; preserve the historical safety contracts.
 """
 from __future__ import annotations
 
@@ -50,9 +50,8 @@ _PRODUCT_TRACE = """    if (getenv("WBB_GP_PRODUCT_TRACE") &&
 
 
 def compose_route_vertical_product(source: str) -> str:
-    """Compose the residual route LAND and trace additions exactly once."""
-    if ("  double gp_land_contact_since = -1.0;" in source or
-            "GP_PRODUCT_SAMPLE t=" in source):
+    """Compose the remaining observation exactly once."""
+    if "GP_PRODUCT_SAMPLE t=" in source:
         raise RuntimeError("duplicate route-only vertical control injection")
     definition = "static double gp_route_upward_headroom(double measured_vz, double requested_up) {"
     if source.count(definition) != 1 or source.count("gp_route_upward_headroom(") != 3:
@@ -72,6 +71,20 @@ def compose_route_vertical_product(source: str) -> str:
         "gp_u_deadline(now, gp_pose_confirmed)",
         "gp_u_reset_complete()",
         "const double corrected_u = 55.368085898",
+        "  double gp_land_contact_since = -1.0;",
+        "  double gp_a6_recovery_speed = 0.0;",
+        "  double gp_a7_recovery_speed = 0.0;",
+        "const int gp_land_contact_sampled = command == CMD_LAND;",
+        "const int gp_land_contact_before_requests = gp_land_contact_sampled && land_has_ground_contact(z, origin_z);",
+        "const int gp_contact_now = gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z);",
+        "land_touchdown = 0; /* Qualified RESET only. */",
+        "land_touchdown = 0; /* New admitted TAKEOFF only. */",
+        "if (active_id >= 1 && now - stable_since >= STOP_WINDOW",
+        "land_touchdown && gp_land_contact_since >= 0.0 && now - gp_land_contact_since >= STOP_WINDOW",
+        "if (active_id >= 1) gp_route_stop_land();",
+        "if (land_touchdown) {\n#else",
+        "gp_route_a6_envelope_contact(now)",
+        "gp_route_a7_retreat(now)",
     )
     for marker in required:
         if source.count(marker) != 1:
@@ -84,41 +97,6 @@ def compose_route_vertical_product(source: str) -> str:
                      "      if (request.kind == REQUEST_TURN) {"):
         if source.count(boundary) != 1:
             raise RuntimeError("native request boundary changed: " + boundary)
-    # Native H3 retest 42907396704 proved first touchdown and LAND_READY
-    # could coincide (t=88.352): pre-contact pose stability had already
-    # aged 1.120s. Require a FRESH continuous real-contact window. A bounced
-    # or transient contact resets that window, but the existing touchdown
-    # latch still keeps motors unpowered (irreversible safety).
-    source = _once(source, "  double gp_ground_since = -1.0;",
-                   "  double gp_ground_since = -1.0;\n"
-                   "  double gp_land_contact_since = -1.0;",
-                   "separate native contact window")
-    original_contact = (
-        "if (!land_touchdown && land_has_ground_contact(z, origin_z)) {"
-    )
-    native_contact = (
-        "const int gp_contact_now = land_has_ground_contact(z, origin_z);\n"
-        "      if (!gp_contact_now) gp_land_contact_since = -1.0;\n"
-        "      else if (gp_land_contact_since < 0.0) gp_land_contact_since = now;\n"
-        "      if (!land_touchdown && gp_contact_now) {"
-    )
-    source = _once(source, original_contact, native_contact,
-                   "native contact sample refresh on every LAND cycle")
-    # #956 H3: independent oracle observed native LAND ACK at t=87.744s
-    # before any actual contact (touchdown only at t=88.416s). Tighten only
-    # route-only LAND ACK: geometric ground stability cannot replace a
-    # real Supervisor contact latch. The existing safety LAND and reset
-    # policies remain unchanged; no oracle predicate is relaxed.
-    land_anchor = (
-        "if (now - stable_since >= STOP_WINDOW && gp_ground_sample &&\n"
-        "            gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {"
-    )
-    land_guarded = land_anchor.replace(
-        "            gp_ground_since >= 0.0",
-        "            land_touchdown && gp_land_contact_since >= 0.0 && "
-        "now - gp_land_contact_since >= STOP_WINDOW && gp_ground_since >= 0.0"
-    )
-    source = _once(source, land_anchor, land_guarded, "native contact-gated LAND")
     # Physical contact witness is emitted at the end of the actual control
     # cycle, including unpowered settling after a transient contact.
     phase_tail = """    } else {

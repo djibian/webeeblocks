@@ -152,11 +152,14 @@ class ReboundTraceOracleTest(unittest.TestCase):
                       b'#define WEBEEBLOCKS_GP_U_COMPOSITION 1\n')
             middle = b'#elif defined(WEBEEBLOCKS_GP_U_COMPOSITION)'
             self.assertTrue(source.startswith(prefix))
-            # Each expected chain must be unique; a second valid chain is
-            # not a duplicate #elif within the first chain.
+            # Each expected chain must be unique; a further valid chain is
+            # not a duplicate #elif within another chain.
             anchors = (
                 b'  const int range_step = 32; /* Preserve range acquisition. */\n' + middle,
                 b'      wb_gyro_get_sampling_period(gyro) == step &&\n' + middle,
+                b'          printf("GP_U_A7_RETREAT t=%.9f x=%.9f y=%.9f target_x=%.9f target_y=%.9f\\n",\n                 now, x, y, target_x, target_y);\n          fflush(stdout);\n        }\n      }\n' + middle,
+                b'      gp_land_contact_since = -1.0;\n' + middle,
+                b'            land_touchdown && gp_land_contact_since >= 0.0 && now - gp_land_contact_since >= STOP_WINDOW && gp_ground_since >= 0.0 && now - gp_ground_since >= STOP_WINDOW) {\n' + middle,
             )
             self.assertEqual(source.count(middle), len(anchors))
             guard_mutations = []

@@ -84,7 +84,7 @@ def project_generated(source: str, *, route: bool) -> str:
     return _project(source[len(prefix):], True, route)
 
 
-def _validate_private_land(source: str, expected_contacts: int) -> None:
+def _validate_private_land(source: str, expected_contacts: int, helper_sites: int = 2) -> None:
     used = set(API.findall(source))
     if used != ALLOWED:
         raise ValueError(f"unexpected Runtime v2 Supervisor API set: used={sorted(used)} allowed={sorted(ALLOWED)}")
@@ -105,7 +105,8 @@ def _validate_private_land(source: str, expected_contacts: int) -> None:
     land = re.search(r"\} else if \(command == CMD_LAND\) \{(?P<body>.*?)"
                      r"\} else if \(airborne\) \{", source, re.S)
     calls = re.findall(r"\bland_has_ground_contact\s*\(", source)
-    if (land is None or len(calls) != 2 or
+    if (land is None or len(calls) != helper_sites or
+            len(re.findall(r"\bland_has_ground_contact\b", source)) != helper_sites or
             "land_has_ground_contact(z, origin_z)" not in land.group("body")):
         raise ValueError("contact observation must remain private to LAND")
 
@@ -113,14 +114,57 @@ def _validate_private_land(source: str, expected_contacts: int) -> None:
 def validate(source: str) -> None:
     # Raw inventory is checked too: an inactive branch cannot conceal an API
     # or an extra contact site from the scope contract.
-    _validate_private_land(source, 2)
-    _validate_private_land(_project(source, False), 1)
-    _validate_gp(_project(source, True))
-    _validate_gp(_project(source, True, True))
+    _validate_private_land(source, 2, 4)
+    legacy = _project(source, False)
+    u = _project(source, True)
+    route = _project(source, True, True)
+    _validate_private_land(legacy, 1)
+    _validate_gp(u)
+    _validate_gp(route, route=True)
+    for name in ("gp_land_contact_sampled", "gp_land_contact_before_requests", "gp_contact_now"):
+        if (len(re.findall(r"\b" + name + r"\b", source)) != 3 or
+                re.search(r"\b" + name + r"\b", legacy) or
+                re.search(r"\b" + name + r"\b", u)):
+            raise ValueError("LAND contact cache must be exclusive to Route")
 
 
-def _validate_gp(gp: str) -> None:
-    _validate_private_land(gp, 2)
+def _validate_route_land(gp: str) -> None:
+    early = (
+        "    const int gp_land_contact_sampled = command == CMD_LAND;\n"
+        "    const int gp_land_contact_before_requests = gp_land_contact_sampled && land_has_ground_contact(z, origin_z);\n"
+        "    if (gp_land_contact_before_requests && !land_touchdown) {\n"
+        "      land_touchdown = 1;\n"
+        "      stop_motors(m1, m2, m3, m4);\n"
+        '      printf(PREFIX " TRACE LAND_TOUCHDOWN time=%.9f\\n", now);\n'
+        "      fflush(stdout);\n"
+        "    }\n"
+    )
+    late = (
+        "      const int gp_contact_now = gp_land_contact_sampled ? gp_land_contact_before_requests : land_has_ground_contact(z, origin_z);\n"
+        "      if (!gp_contact_now) gp_land_contact_since = -1.0;\n"
+        "      else if (gp_land_contact_since < 0.0) gp_land_contact_since = now;\n"
+        "      if (!land_touchdown && gp_contact_now) {"
+    )
+    if (gp.count(early) != 1 or gp.count(late) != 1 or
+            early + "    /* After genuine touchdown" not in gp):
+        raise ValueError("Route LAND contact cutoff or continuous sample changed")
+    land = re.search(r"\} else if \(command == CMD_LAND\) \{(?P<body>.*?)"
+                     r"\} else if \(airborne\) \{", gp, re.S)
+    if land is None or late not in land.group("body"):
+        raise ValueError("Route LAND fallback escaped LAND")
+    for marker in ("if (gp_u_deadline(now, gp_pose_confirmed))",
+                   "request_t request = parse_request(message);"):
+        if gp.count(marker) != 1 or gp.index(early) >= gp.index(marker):
+            raise ValueError("Route LAND contact cutoff must precede authority changes")
+    for name in ("gp_land_contact_sampled", "gp_land_contact_before_requests", "gp_contact_now"):
+        if len(re.findall(r"\b" + name + r"\b", gp)) != 3:
+            raise ValueError("Route LAND contact sample escaped its private consumers")
+
+
+def _validate_gp(gp: str, *, route: bool = False) -> None:
+    _validate_private_land(gp, 2, 3 if route else 2)
+    if route:
+        _validate_route_land(gp)
     contact = "wb_supervisor_node_get_contact_points"
     diagnostic = re.search(
         r"^    if \(command == CMD_LAND && land_touchdown\) \{\n"
