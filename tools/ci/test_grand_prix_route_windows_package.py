@@ -139,6 +139,11 @@ def verify(root):
     launcher = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
     if ("grand_prix_route_v2" not in launcher or
             "._gp_route_session_" not in launcher or
+            "Get-WebeeBlocksSessionBase" not in launcher or
+            "Assert-WebeeBlocksControllerResolution" not in launcher or
+            "$env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot" not in launcher or
+            "-PluginRoot $Session.SourceRoot -Port $Port" not in launcher or
+            "foreach ($item in Get-ChildItem -LiteralPath $PSScriptRoot -Force)" in launcher or
             "WEBEEBLOCKS_GP_FPS" not in launcher or
             "WEBEEBLOCKS_GP_INDEX" not in launcher or
             "FPS 20" not in launcher or

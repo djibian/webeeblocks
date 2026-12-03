@@ -23,6 +23,16 @@ if ($LASTEXITCODE -ne 0 -or "$version" -cnotmatch '^5\.1\.') {
 $version | Set-Content -LiteralPath (Join-Path $out 'powershell-version.txt') -Encoding UTF8
 Copy-Item -LiteralPath (Join-Path $root 'SOURCE_SHA') -Destination $out
 $manifest = Get-FileHash -LiteralPath (Join-Path $root 'MANIFEST.sha256') -Algorithm SHA256
+$sessionBase = Join-Path $env:LOCALAPPDATA 'WebeeBlocks\Sessions-R2025a'
+function Get-InstallInventory {
+  @(Get-ChildItem -LiteralPath $root -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
+    $_.FullName.Substring($root.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+  })
+}
+$before = Get-InstallInventory
+$initialSessions = @(if (Test-Path -LiteralPath $sessionBase) {
+  Get-ChildItem -LiteralPath $sessionBase -Force -Filter '._gp_route_session_*' | Select-Object -ExpandProperty FullName
+})
 function Invoke-Case {
   param([string]$Name,[string]$Exe,[string[]]$Arguments,[string]$Refusal='')
   $savedPreference = $ErrorActionPreference
@@ -42,6 +52,12 @@ function Invoke-Case {
   }
   if (@(Get-ChildItem -LiteralPath $root -Force -Filter '._gp_route_session_*').Count -ne 0) {
     throw "Native session staging leaked after $Name"
+  }
+  $currentSessions = @(if (Test-Path -LiteralPath $sessionBase) {
+    Get-ChildItem -LiteralPath $sessionBase -Force -Filter '._gp_route_session_*' | Select-Object -ExpandProperty FullName
+  })
+  if (@($currentSessions | Where-Object { $_ -notin $initialSessions }).Count -ne 0) {
+    throw "Local session staging leaked after $Name"
   }
   Write-Host "GP_PROGRESSION_PREFLIGHT_PASS $Name exit=$code"
 }
@@ -121,12 +137,21 @@ exit 0
   $env:WEBEEBLOCKS_GP_ACTIVITY='8'
   $env:WEBEEBLOCKS_GP_FPS='20'
   Invoke-Case -Name 'REFUSE-mismatched-activity-index' -Exe $ps51 -Arguments @('-NoProfile','-ExecutionPolicy','Bypass','-File',$launch,'-WebotsHome',$webotsRoot,'-ValidateOnly') -Refusal 'Association activit.*parcours incoh'
+  $oldExtra = $env:WEBOTS_EXTRA_PROJECT_PATH
+  try {
+    $env:WEBOTS_EXTRA_PROJECT_PATH = Join-Path $out 'competing project'
+    Invoke-Case -Name 'REFUSE-competing-project' -Exe $ps51 -Arguments @('-NoProfile','-ExecutionPolicy','Bypass','-File',$front,'-Activite','1','-Variante','1','-WebotsHome',$webotsRoot,'-ValidateOnly') -Refusal 'Projet supplementaire Webots concurrent'
+  } finally { $env:WEBOTS_EXTRA_PROJECT_PATH = $oldExtra }
+  $after = Get-InstallInventory
+  if (@(Compare-Object -ReferenceObject $before -DifferenceObject $after).Count -ne 0) {
+    throw 'Installation file inventory changed during launch preflights'
+  }
   if ((Get-FileHash -LiteralPath (Join-Path $root 'MANIFEST.sha256') -Algorithm SHA256).Hash -cne $manifest.Hash) {
     throw 'Package manifest changed during launch preflights'
   }
-  @{source_sha=(Get-Content -LiteralPath (Join-Path $root 'SOURCE_SHA') -Raw).Trim(); preflights=$tested; cmd=2; refusals=3; powershell=$version; gui='UNPROVEN'} |
+  @{source_sha=(Get-Content -LiteralPath (Join-Path $root 'SOURCE_SHA') -Raw).Trim(); preflights=$tested; cmd=2; refusals=4; powershell=$version; gui='UNPROVEN'} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding UTF8
-  Write-Host 'GP_PROGRESSION_WINDOWS_PREFLIGHT_PASS 35/35 CMD=2 REFUSALS=3'
+  Write-Host 'GP_PROGRESSION_WINDOWS_PREFLIGHT_PASS 35/35 CMD=2 REFUSALS=4'
 } finally {
   $env:WEBEEBLOCKS_GP_INDEX=$old[0]
   $env:WEBEEBLOCKS_GP_ACTIVITY=$old[1]

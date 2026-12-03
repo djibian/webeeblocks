@@ -224,19 +224,80 @@ def launch_script(text):
     end = text.index("function Get-WebeeBlocksContentType {")
     # Keep Webots' original window="grand_prix_route_v2" byte-for-byte. This is
     # mandatory for the #970 native identity attestation. Isolate the entire
-    # installed project (not a modified main-world or shared HTML) per launch.
+    # session data only, keeping native controllers and static assets permanent.
     replacement = r"""
+function Get-WebeeBlocksSessionBase {
+  if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    throw 'LOCALAPPDATA indisponible : impossible de creer une session locale.'
+  }
+  $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
+  $driveRoot = [IO.Path]::GetPathRoot($local)
+  if ($driveRoot.StartsWith('\\') -or ([IO.DriveInfo]::new($driveRoot)).DriveType -eq [IO.DriveType]::Network) {
+    throw 'LOCALAPPDATA doit etre sur un disque local.'
+  }
+  $base = $local
+  foreach ($name in @('WebeeBlocks','Sessions-R2025a')) {
+    $base = Join-Path $base $name
+    [IO.Directory]::CreateDirectory($base) | Out-Null
+    if ((Get-Item -LiteralPath $base -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw 'Dossier de sessions redirige : preparation refusee.'
+    }
+  }
+  return [IO.Path]::GetFullPath($base)
+}
+
+function Assert-WebeeBlocksControllerResolution {
+  # Extra projects have unordered priority in R2025a. Fail closed on a
+  # competing extra project, without changing preferences or security policy.
+  $package = [IO.Path]::GetFullPath($PSScriptRoot)
+  if ($package.Contains(';')) { throw 'Chemin installation incompatible avec WEBOTS_EXTRA_PROJECT_PATH.' }
+  $paths = @($env:WEBOTS_EXTRA_PROJECT_PATH)
+  $registry = 'HKCU:\Software\Cyberbotics'
+  if (Test-Path -LiteralPath $registry) {
+    # R2025a can import preferences of earlier Webots versions on first run.
+    foreach ($key in Get-ChildItem -LiteralPath $registry -ErrorAction Stop) {
+      if ($key.PSChildName -notlike 'Webots-*') { continue }
+      $general = Join-Path $key.PSPath 'General'
+      if (Test-Path -LiteralPath $general) {
+        $p = Get-ItemProperty -LiteralPath $general -ErrorAction Stop
+        if ($null -ne $p.PSObject.Properties['extraProjectPath']) {
+          $paths += [string]$p.extraProjectPath
+        }
+      }
+    }
+  }
+  foreach ($value in $paths) {
+    if ([string]::IsNullOrWhiteSpace($value)) { continue }
+    foreach ($extra in $value.Split(';')) {
+      if ([string]::IsNullOrWhiteSpace($extra)) { continue }
+      if (-not [IO.Path]::IsPathRooted($extra) -or
+          -not [IO.Path]::GetFullPath($extra).TrimEnd('\').Equals($package.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Projet supplementaire Webots concurrent : resolution des controleurs non garantie. Consultez votre administrateur.'
+      }
+    }
+  }
+  foreach ($name in @('grand_prix_route_flight','grand_prix_route_evaluator')) {
+    if (Test-Path -LiteralPath (Join-Path $package "controllers\$name\build")) {
+      throw 'Sortie de compilation inattendue dans le paquet distribue.'
+    }
+  }
+}
+
 function New-WebeeBlocksRobotWindowSession {
   param($RobotWindow, [string]$WorldText, [string]$PerspectivePath, [int]$RequestedFps)
+  Assert-WebeeBlocksControllerResolution
   $token = [Guid]::NewGuid().ToString('N').Substring(0, 12)
-  $staging = Join-Path $PSScriptRoot ("._gp_route_session_" + $PID + "_" + $token)
+  $staging = Join-Path (Get-WebeeBlocksSessionBase) ("._gp_route_session_" + $PID + "_" + $token)
   if (Test-Path -LiteralPath $staging) { throw 'Session deja existante.' }
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
-    foreach ($item in Get-ChildItem -LiteralPath $PSScriptRoot -Force) {
-      if ($item.Name -like '._gp_route_session_*') { continue }
-      Copy-Item -LiteralPath $item.FullName -Destination $staging -Recurse -Force
-    }
+    # Explicit data closure only. Never copy controllers, embedded Python,
+    # scripts or the entire distribution into the writable session.
+    New-Item -ItemType Directory -Path (Join-Path $staging 'worlds') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'protos') -Destination $staging -Recurse
+    $root = Join-Path $staging 'plugins\robot_windows\grand_prix_route_v2'
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    Copy-Item -LiteralPath $RobotWindow.Html -Destination $root
     # powershell.exe on Windows 10/11 is Windows PowerShell 5.1/.NET Framework,
     # whose System.IO.Path lacks GetRelativePath. Both inputs must stay in the
     # single canonical "worlds" folder: never accept an external file.
@@ -251,6 +312,8 @@ function New-WebeeBlocksRobotWindowSession {
     $sessionWorld = Join-Path $staging $relativeWorld
     $relativePerspective = Join-Path 'worlds' ([IO.Path]::GetFileName($PerspectivePath))
     $sessionPerspective = Join-Path $staging $relativePerspective
+    Copy-Item -LiteralPath $world -Destination $sessionWorld
+    Copy-Item -LiteralPath $PerspectivePath -Destination $sessionPerspective
     $contents = [IO.File]::ReadAllText($sessionWorld, [Text.Encoding]::UTF8)
     if ($contents -cne $WorldText -or
         [regex]::Matches($contents, 'window "grand_prix_route_v2"').Count -ne 1) {
@@ -304,6 +367,7 @@ function New-WebeeBlocksRobotWindowSession {
     return [PSCustomObject]@{
       Name = 'grand_prix_route_v2'
       Root = $root
+      SourceRoot = $RobotWindow.Root
       Html = $html
       World = $sessionWorld
       Perspective = $sessionPerspective
@@ -318,7 +382,7 @@ function New-WebeeBlocksRobotWindowSession {
 function Remove-WebeeBlocksRobotWindowSession {
   param($Session)
   if ($null -eq $Session) { return }
-  $parent = [IO.Path]::GetFullPath($PSScriptRoot)
+  $parent = Get-WebeeBlocksSessionBase
   $path = [IO.Path]::GetFullPath($Session.Staging)
   if ((Split-Path -Parent $path) -ne $parent -or
       (Split-Path -Leaf $path) -notmatch '^\._gp_route_session_[0-9]+_[0-9a-f]{12}$') {
@@ -357,7 +421,10 @@ if ($ValidateOnly) {
     if (-not (Test-Path -LiteralPath $testSession.World -PathType Leaf) -or
         -not (Test-Path -LiteralPath $testSession.Html -PathType Leaf) -or
         -not (Test-Path -LiteralPath $testSession.Perspective -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path $testSession.Staging 'runtime\python') -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'controllers')) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'runtime')) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'tools')) -or
+        -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime\python\webeeblocks-gp-python.exe') -PathType Leaf) -or
         -not ([IO.File]::ReadAllText($testSession.Html).Contains('http://127.0.0.1:'))) {
       throw 'Real isolated Windows session/HTML/Python preparation incomplete.'
     }
@@ -379,9 +446,13 @@ if ($ValidateOnly) {
     text = replace_once(text,
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective",
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)")
-    # The actual embedded interpreter must be in the isolated session root.
+    # Permanent static assets remain served from the verified install.
+    text = replace_once(text, "-PluginRoot $Session.Root -Port $Port",
+                        "-PluginRoot $Session.SourceRoot -Port $Port")
+    # The native engine resolves both controllers in the permanent project.
+    # This environment is inherited only by the launched process tree.
     text = replace_once(text, "  $webotsProcess = Start-Process -FilePath $webots",
-        "  $env:WEBEEBLOCKS_GP_PYTHON_DIR = Join-Path $session.Staging 'runtime\\python'\n"
+        "  $env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot\n"
         "  $webotsProcess = Start-Process -FilePath $webots")
     if ('New-WebeeBlocksRobotWindowSession' not in text or
             'grand_prix_route_v2' not in text or
