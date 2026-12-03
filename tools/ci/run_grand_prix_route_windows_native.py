@@ -66,10 +66,54 @@ int main() {
     print("MIN_GW_RANDOM_DEVICE_DIAGNOSTIC", json.dumps(observations), flush=True)
 
 
-def run_one(package, home, root, index):
+def installed_controller_processes(process, package, output, required=True):
+    """Observe actual native child executable paths, not just launch messages."""
+    command = (
+        "$ErrorActionPreference='Stop'; "
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+        f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={process.pid}' | "
+        "Where-Object { $_.Name -in @('grand_prix_route_flight.exe', "
+        "'webeeblocks-gp-python.exe') } | "
+        "Select-Object Name,ProcessId,ParentProcessId,ExecutablePath,CommandLine | "
+        "ConvertTo-Json -Compress"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, check=True, timeout=15)
+    rows = json.loads(result.stdout.decode("utf-8-sig").strip() or "[]")
+    if isinstance(rows, dict):
+        rows = [rows]
+    output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    if process.poll() is not None:
+        raise RuntimeError("Engine exited during controller identity observation")
+    expected = {
+        "grand_prix_route_flight.exe":
+            package / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe",
+        "webeeblocks-gp-python.exe":
+            package / "runtime/python/webeeblocks-gp-python.exe",
+    }
+    if not required:
+        if rows:
+            raise RuntimeError("Unexpected product controller without extra project path")
+        return
+    if len(rows) != len(expected) or {row["Name"] for row in rows} != set(expected):
+        raise RuntimeError("Both real internal controller processes must be observed")
+    for row in rows:
+        if (row["ParentProcessId"] != process.pid or not row["ExecutablePath"] or
+                not Path(row["ExecutablePath"]).samefile(expected[row["Name"]])):
+            raise RuntimeError("Native controller did not execute from permanent package")
+        if (row["Name"] == "webeeblocks-gp-python.exe" and
+                "grand_prix_route_evaluator.py" not in (row["CommandLine"] or "")):
+            raise RuntimeError("Native evaluator bootstrap command not observed")
+
+
+def run_one(package, home, root, index, *, split_project=None, missing_extra=False):
     folder = root / f"route-{index:02d}"
     folder.mkdir()
-    file = package / f"worlds/grand_prix_route_v2_{index:02d}_fps20.wbt"
+    project = split_project if split_project is not None else package
+    file = project / f"worlds/grand_prix_route_v2_{index:02d}_fps20.wbt"
+    if missing_extra and split_project is None:
+        raise ValueError("Missing-path control requires an isolated world project")
     engine = home / "msys64/mingw64/bin/webots-bin.exe"
     node = shutil.which("node")
     if not engine.is_file() or not node:
@@ -86,24 +130,51 @@ def run_one(package, home, root, index):
         PYTHONHOME=str(folder / "nonexistent"),
         PYTHONPATH=str(folder / "nonexistent"),
     )
+    if split_project is not None:
+        # Change only the additional project lookup between the two treatments.
+        # The evaluator interpreter is permanent in both, as in the actual launcher.
+        env.pop("WEBOTS_EXTRA_PROJECT_PATH", None)
+        if not missing_extra:
+            env["WEBOTS_EXTRA_PROJECT_PATH"] = str(package)
+        if (project / "controllers").exists() or (project / "runtime").exists():
+            raise RuntimeError("Split session unexpectedly contains executable closure")
     cmd = [str(engine), "--stdout", "--stderr", "--batch", "--mode=fast",
            "--no-rendering", f"--port={port}", str(file)]
     metadata = {"course":index,"world_sha256":hashlib.sha256(file.read_bytes()).hexdigest(),
                 "source_sha": (package/"SOURCE_SHA").read_text().strip(),
                 "command":cmd,"native":True,"gui":False}
+    if split_project is not None:
+        metadata.update(split_project=str(project), permanent_package=str(package),
+                        extra_project_path=env.get("WEBOTS_EXTRA_PROJECT_PATH"))
     (folder/"launch.json").write_text(json.dumps(metadata,indent=2)+"\n")
-    with captured_engine(cmd, package, env, folder/"webots.stdout.log",
+    with captured_engine(cmd, project, env, folder/"webots.stdout.log",
                          folder/"webots.stderr.log") as process:
         deadline=time.monotonic()+90
         while time.monotonic()<deadline:
             logs = read(folder/"webots.stdout.log")+"\n"+read(folder/"webots.stderr.log")
             if "WEBEEBLOCKS_RUNTIME_V2 READY" in logs:
+                if missing_extra:
+                    raise RuntimeError("Runtime unexpectedly admitted missing-path control")
                 break
             if process.poll() is not None:
                 raise RuntimeError(f"Webots terminated before Runtime READY: {process.returncode}")
             time.sleep(.1)
         else:
-            raise RuntimeError("Real native runtime READY missing")
+            if not missing_extra:
+                raise RuntimeError("Real native runtime READY missing")
+            if ("controller directory has not been found" not in logs.lower() or
+                    any(name not in logs for name in
+                        ("grand_prix_route_flight", "grand_prix_route_evaluator"))):
+                raise RuntimeError("No explicit native missing-controller lookup evidence")
+            installed_controller_processes(
+                process, package, folder/"controller-processes.json", required=False)
+            result = {"route": index, "missing_extra_refused": True,
+                      "ready": False, "native": True}
+            (folder/"result.json").write_text(json.dumps(result, indent=2)+"\n")
+            return result
+        if split_project is not None:
+            installed_controller_processes(
+                process, package, folder/"controller-processes.json")
         script=ROOT/"tools/ci/grand_prix_route_windows_node_probe.js"
         with (folder/"node.log").open("w",encoding="utf-8") as log:
             result=subprocess.run([node,str(script),str(port),
@@ -132,6 +203,49 @@ def run_one(package, home, root, index):
     return result
 
 
+def probe_split_resolution(package, home, output, index):
+    """Causal A/B on actual extracted package, not protected-ACL or GUI PASS.
+
+    The writable project contains the same world, perspective, PROTO assets
+    and Robot Window assets, but no controller directory, Python or tools.
+    Missing-path and extra-path treatments use disjoint fresh projects.
+    Existing positive native protocol checks remain unchanged.
+    """
+    folder = output / "split-native-resolution"
+    folder.mkdir()
+    def inventory():
+        return {p.relative_to(package).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in package.rglob("*") if p.is_file()}
+    before = inventory()
+    (folder/"install-before.json").write_text(json.dumps(before, sort_keys=True))
+    results = []
+    try:
+        for missing in (True, False):
+            case = folder / ("without-extra" if missing else "with-extra")
+            case.mkdir()
+            project = case / "Writable project with spaces"
+            (project / "worlds").mkdir(parents=True)
+            stem = f"grand_prix_route_v2_{index:02d}_fps20"
+            for name in (stem + ".wbt", "." + stem + ".wbproj"):
+                shutil.copyfile(package / "worlds" / name, project / "worlds" / name)
+            shutil.copytree(package / "protos", project / "protos")
+            window = Path("plugins/robot_windows/grand_prix_route_v2")
+            shutil.copytree(package / window, project / window)
+            results.append(run_one(package, home, case, index,
+                                   split_project=project, missing_extra=missing))
+            (folder/"results.json").write_text(json.dumps(results, indent=2)+"\n")
+    finally:
+        after = inventory()
+        changed = sorted(name for name in before.keys() | after.keys()
+                         if before.get(name) != after.get(name))
+        (folder/"install-after.json").write_text(json.dumps(after, sort_keys=True))
+        (folder/"install-changed.json").write_text(json.dumps(changed, indent=2)+"\n")
+        if changed:
+            raise RuntimeError("Permanent package changed during split experiment: " +
+                               ", ".join(changed))
+    print("GP_SPLIT_NATIVE_RESOLUTION_PASS (not ACL/GUI acceptance)", flush=True)
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--package",type=Path,required=True)
@@ -148,6 +262,7 @@ def main():
     probe_windows_entropy(home, output)
     results=[]
     try:
+        probe_split_resolution(package, home, output, 5)
         for index in (5,0,11):
             results.append(run_one(package,home,output,index))
             (output/"campaign.json").write_text(json.dumps({
