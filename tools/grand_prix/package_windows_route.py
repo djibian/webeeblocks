@@ -252,18 +252,25 @@ function Assert-WebeeBlocksControllerResolution {
   $package = [IO.Path]::GetFullPath($PSScriptRoot)
   if ($package.Contains(';')) { throw 'Chemin installation incompatible avec WEBOTS_EXTRA_PROJECT_PATH.' }
   $paths = @($env:WEBOTS_EXTRA_PROJECT_PATH)
-  $registry = 'HKCU:\Software\Cyberbotics'
-  if (Test-Path -LiteralPath $registry) {
-    # R2025a can import preferences of earlier Webots versions on first run.
-    foreach ($key in Get-ChildItem -LiteralPath $registry -ErrorAction Stop) {
-      if ($key.PSChildName -notlike 'Webots-*') { continue }
-      $general = Join-Path $key.PSPath 'General'
-      if (Test-Path -LiteralPath $general) {
-        $p = Get-ItemProperty -LiteralPath $general -ErrorAction Stop
-        if ($null -ne $p.PSObject.Properties['extraProjectPath']) {
-          $paths += [string]$p.extraProjectPath
-        }
-      }
+  # QSettings NativeFormat/UserScope falls back to organization-wide and
+  # system-scope settings. Include both Windows registry views and older
+  # Webots preferences, which R2025a may import. No preference is changed.
+  foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryHive]::LocalMachine)) {
+    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64,[Microsoft.Win32.RegistryView]::Registry32)) {
+      $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
+      try {
+        $organization = $baseKey.OpenSubKey('Software\Cyberbotics')
+        if ($null -eq $organization) { continue }
+        try {
+          $keys = @('General') + @($organization.GetSubKeyNames() | Where-Object { $_ -like 'Webots-*' } | ForEach-Object { "$_\General" })
+          foreach ($name in $keys) {
+            $general = $organization.OpenSubKey($name)
+            if ($null -eq $general) { continue }
+            try { $paths += [string]$general.GetValue('extraProjectPath','') }
+            finally { $general.Dispose() }
+          }
+        } finally { $organization.Dispose() }
+      } finally { $baseKey.Dispose() }
     }
   }
   foreach ($value in $paths) {
@@ -426,6 +433,26 @@ if ($ValidateOnly) {
         (Test-WebeeBlocksSessionHtml -Session $testSession -Html $otherHtml) -or
         (Test-WebeeBlocksSessionHtml -Session $otherSession -Html $html)) {
       throw 'Native Robot Window session identity isolation failed.'
+    }
+    # Exercise the actual HTTP service and compare bytes from the permanent
+    # installation, not merely rewritten strings. Retain the aborted-request
+    # recovery contract of the original classroom launcher.
+    foreach ($probe in @(
+      [PSCustomObject]@{Server=$testServer; Html=$html},
+      [PSCustomObject]@{Server=$otherServer; Html=$otherHtml}
+    )) {
+      $references = [regex]::Matches($probe.Html.Replace('<link rel="icon" href="data:,">',''), '(?:src|href)="([^"]+)"')
+      if ($references.Count -lt 10) { throw 'Robot Window dependencies incomplete.' }
+      foreach ($reference in $references) {
+        if (-not $reference.Groups[1].Value.StartsWith("http://127.0.0.1:$($probe.Server.Port)/",[StringComparison]::Ordinal)) {
+          throw 'Robot Window asset origin not bound to its session server.'
+        }
+      }
+      Assert-LocalServerRecoversFromAbortedRequest -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\main.css' -ExpectedContentType 'text/css'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\grand_prix_route_v2\setup.js' -ExpectedContentType 'application/javascript'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\vendor\media\sprites.svg' -ExpectedContentType 'image/svg+xml'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\webots\RobotWindow.js' -ExpectedContentType 'application/javascript'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly\webeeblocks\project_file_wwi_transport.js' -ExpectedContentType 'application/javascript'
     }
     $stagedWorldText = [IO.File]::ReadAllText($testSession.World, [Text.Encoding]::UTF8)
     if ($stagedWorldText -cnotmatch ('FPS ' + [regex]::Escape([string]$fpsText) + ' ') -or

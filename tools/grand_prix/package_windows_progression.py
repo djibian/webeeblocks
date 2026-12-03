@@ -447,7 +447,11 @@ def compose(source, output, include_a8=False):
     (output / "Lancer-Progression.ps1").write_text(all_frontend() if include_a8 else FRONTEND, encoding="utf-8-sig")
     (output / "Lancer-Progression.cmd").write_text(
         '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
-        'exit /b %ERRORLEVEL%\r\n', encoding="utf-8", newline="")
+        'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+        'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+        '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+        '  pause\r\n)\r\n'
+        'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
     activities = output / "Activites"
     shutil.rmtree(activities)
     activities.mkdir()

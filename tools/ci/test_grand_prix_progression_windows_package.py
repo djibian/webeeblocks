@@ -134,7 +134,12 @@ def verify(root, include_a8=False):
     if 'src="progression_profile.js"' in script:
         raise ValueError("Session launcher must not reload the shared catalogue")
     front = (root / "Lancer-Progression.ps1").read_text(encoding="utf-8-sig")
-    cmd = b'@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\nexit /b %ERRORLEVEL%\r\n'
+    cmd = (b'@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
+           b'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+           b'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+           b'  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+           b'  pause\r\n)\r\n'
+           b'exit /b %WBB_EXIT%\r\n')
     if front != (all_frontend() if include_a8 else FRONTEND) or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
         raise ValueError("Incorrect student Windows course chooser")
     if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
