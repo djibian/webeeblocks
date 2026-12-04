@@ -583,7 +583,7 @@ function Test-WebeeBlocksSessionHtml {
     return text
 
 
-def compose(classroom, evaluated, webots_home, webots_source, output):
+def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_only=False):
     sha = exact_sha()
     files = {"classroom": verified_files(classroom),
              "python_support": verified_files(evaluated)}
@@ -666,11 +666,21 @@ def compose(classroom, evaluated, webots_home, webots_source, output):
     }
     (output / "COMPOSITION.json").write_text(
         json.dumps(provenance, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return seal_route_tree(output, tree_only=tree_only)
+
+
+def seal_route_tree(output, *, tree_only=False):
+    """One deterministic manifest/ZIP seal for route and progression.
+
+    A support tree needs the exact verified manifest, not an unused ZIP.
+    """
     manifest = "\n".join(
         f"{digest(p)}  {p.relative_to(output).as_posix()}"
         for p in sorted(output.rglob("*")) if p.is_file() and p.name != "MANIFEST.sha256")
     (output / "MANIFEST.sha256").write_text(manifest + "\n", encoding="utf-8")
     verified_files(output)
+    if tree_only:
+        return output
     archive = output.with_suffix(".zip")
     if archive.exists():
         raise ValueError("ZIP target already exists")
@@ -699,10 +709,14 @@ def main():
     parser.add_argument("--webots-home", type=Path, required=True)
     parser.add_argument("--webots-source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tree-only", action="store_true", help="Verified support tree without redundant archive")
     options = parser.parse_args()
     path = compose(options.classroom, options.python_support,
-                   options.webots_home, options.webots_source, options.output)
-    print("GP_ROUTE_WINDOWS_ZIP", path, digest(path))
+                   options.webots_home, options.webots_source, options.output, tree_only=options.tree_only)
+    if options.tree_only:
+        print("GP_ROUTE_WINDOWS_SUPPORT_TREE", path, digest(path / "MANIFEST.sha256"))
+    else:
+        print("GP_ROUTE_WINDOWS_ZIP", path, digest(path))
 
 
 if __name__ == "__main__":
