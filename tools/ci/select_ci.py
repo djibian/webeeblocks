@@ -33,6 +33,7 @@ FORCE_FULL = (
     "tools/ci/run_grand_prix_progression_windows_native.py",
     "tools/ci/test_grand_prix_progression_windows_package.py",
     "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
+    "tools/ci/test_progression_native_launcher.py",
     "tools/ci/run_grand_prix_route_windows_native.py",
     "tools/ci/test_grand_prix_route_windows_package.py",
     "tools/ci/grand_prix_route_windows_node_probe.js",
