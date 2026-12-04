@@ -14,11 +14,114 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import urlsplit
+from urllib.request import build_opener, ProxyHandler
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.ci.test_grand_prix_progression_windows_package import verify
 from tools.ci.run_grand_prix_route_windows_native import run_one, probe_windows_entropy, probe_split_resolution
+from tools.ci.run_grand_prix_windows_native import captured_engine, engine_environment
+
+
+def restricted_public_startup(package, home, folder):
+    """Real public launcher and real Webots, with a CI-only browser witness.
+
+    Only the browser is substituted: the fixture records the real URL passed
+    by the launcher. No production flag or fallback changes engine startup.
+    Restricted is process-scoped to the test parent; the owned CI Job cleans
+    up the test processes. Neither this nor a native READY is a school PASS.
+    """
+    folder.mkdir()
+    with tempfile.TemporaryDirectory(prefix="WBB public start ") as temp:
+        fixture = Path(temp)
+        program_files = fixture / "Program Files"
+        browser = program_files / "Mozilla Firefox/firefox.exe"
+        browser.parent.mkdir(parents=True)
+        local = fixture / "Local AppData"
+        local.mkdir()
+        witness = fixture / "browser-url.txt"
+        source = fixture / "browser-witness.c"
+        source.write_text(r"""#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+int wmain(int argc, wchar_t **argv) {
+    const wchar_t *path = _wgetenv(L"WBB_CI_BROWSER_OBSERVATION");
+    if (!path || argc != 3 || wcscmp(argv[1], L"-new-window")) return 2;
+    FILE *f = _wfopen(path, L"w");
+    if (!f) return 3;
+    int count = fwprintf(f, L"%ls\n", argv[2]);
+    return fclose(f) || count < 0;
+}
+""", encoding="utf-8")
+        env = engine_environment(home, os.environ)
+        subprocess.run([str(home / "msys64/mingw64/bin/gcc.exe"), "-municode", "-static",
+                        str(source), "-o", str(browser)], check=True, env=env, timeout=60)
+        env.update(PROGRAMFILES=str(program_files), LOCALAPPDATA=str(local),
+                   WBB_CI_BROWSER_OBSERVATION=str(witness),
+                   WBB_CI_ENTRY=str(package / "Lancer-Progression.exe"),
+                   WBB_CI_WEBOTS_HOME=str(home))
+        env.pop("WEBOTS_EXTRA_PROJECT_PATH", None)
+        command = ("$ErrorActionPreference='Stop'; "
+                   "if ((Get-ExecutionPolicy) -ne 'Restricted') { throw 'Restricted not effective' }; "
+                   "Write-Output 'EFFECTIVE_RESTRICTED'; "
+                   "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Firefox "
+                   "-WebotsHome $env:WBB_CI_WEBOTS_HOME; exit $LASTEXITCODE")
+        args = [str(Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+                "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command]
+        source_sha = (package / "SOURCE_SHA").read_text().strip()
+        opener = build_opener(ProxyHandler({}))
+        with captured_engine(args, package, env, folder/"launcher.stdout.log",
+                             folder/"launcher.stderr.log") as process:
+            deadline = time.monotonic() + 100
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError("Restricted public launch exited before native startup observation")
+                journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
+                if len(journals) > 1:
+                    raise RuntimeError("Multiple startup journals from one public launch")
+                if witness.is_file() and len(journals) == 1:
+                    try:
+                        journal = json.loads(journals[0].read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        time.sleep(.1)
+                        continue
+                    if (journal.get("source_sha") != source_sha or journal.get("course_index") != 0
+                            or journal.get("fps") != 20):
+                        raise RuntimeError("Wrong launch provenance")
+                    samples = journal.get("samples", [])
+                    if any(s.get("phase") == "startup-observation" for s in samples):
+                        sample = next(s for s in samples if s.get("phase") == "startup-observation")
+                        if (not sample.get("native_ready_observed")
+                                or sample.get("flight") != "permanent-process-observed"
+                                or sample.get("evaluator") != "permanent-process-observed"
+                                or sample.get("simulation_progress") != "native-clock-progress-observed"):
+                            raise RuntimeError("Ordinary native startup not established: " + repr(sample))
+                        uri = witness.read_text(encoding="ascii").strip()
+                        parsed = urlsplit(uri)
+                        if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
+                                or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
+                                or parsed.query != "name=Crazyflie%20WebeeBlocks"):
+                            raise RuntimeError("Unexpected ordinary browser handoff URL")
+                        with opener.open(uri, timeout=5) as response:
+                            html = response.read().decode("utf-8")
+                        if "data-progression-activity=" not in html:
+                            raise RuntimeError("Actual Robot Window profile not observed")
+                        if b"EFFECTIVE_RESTRICTED" not in (folder/"launcher.stdout.log").read_bytes():
+                            raise RuntimeError("Effective Restricted witness absent")
+                        (folder/"startup.json").write_text(json.dumps(journal, indent=2)+"\n")
+                        (folder/"browser-url.txt").write_text(uri+"\n")
+                        (folder/"result.json").write_text(json.dumps({
+                            "source_sha": source_sha, "restricted": True, "native_startup": True,
+                            "browser": "CI URL witness only", "teacher_windows": "UNPROVEN",
+                            "cleanup": "owned CI Job, not normal GUI closure"
+                        }, indent=2)+"\n")
+                        break
+                time.sleep(.1)
+            else:
+                raise RuntimeError("No exact Restricted ordinary launch evidence")
+    print("GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser/teacher PASS)", flush=True)
 
 
 def protected_install_probe(package, home, output, index):
@@ -90,6 +193,8 @@ def protected_install_probe(package, home, output, index):
         # The protected case also exercises the exact console wrapper used
         # by the launcher (headless here), inherited output, and its real
         # webots-bin -> controllers ancestry.
+        if executable.suffix.lower() == ".exe":
+            restricted_public_startup(protected, home, folder / "restricted-public-startup")
         probe_split_resolution(protected, home, folder, index, use_wrapper=True)
         # Controlled negative: deny execute on the C executable only on the
         # disposable fixture. Keep all bytes and the lookup path identical.
