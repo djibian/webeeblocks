@@ -11,14 +11,13 @@ import re
 import shutil
 import subprocess
 import sys
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_route import (
-    PR970_SHA, configure_windows_route_fps, exact_sha, route_world,
+    PR970_SHA, configure_windows_route_fps, exact_sha, route_world, seal_route_tree,
 )
-from tools.grand_prix.package_windows_u import verified_files, digest, replace_once
+from tools.grand_prix.package_windows_u import digest, replace_once
 from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.progression_courses import progression_course
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
@@ -537,30 +536,7 @@ def compose(source, output, include_a8=False, webots_home=None):
             "les huit fichiers .wbb, les négatifs, STOP/RESET/LAND et le délai 210 s. "
             "Aucun PASS enseignant ni autorisation de publication.\n", encoding="utf-8")
     shutil.copyfile(acceptance, output / "ACCEPTATION-WINDOWS.md")
-    (output / "MANIFEST.sha256").unlink()
-    manifest = "\n".join(
-        f"{digest(p)}  {p.relative_to(output).as_posix()}"
-        for p in sorted(output.rglob("*"))
-        if p.is_file() and p.name != "MANIFEST.sha256")
-    (output / "MANIFEST.sha256").write_text(manifest + "\n", encoding="utf-8")
-    verified_files(output)
-    archive = output.with_suffix(".zip")
-    if archive.exists():
-        raise ValueError("ZIP target exists")
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
-                         compresslevel=9) as target:
-        for path in sorted(output.rglob("*")):
-            if path.is_file():
-                member = zipfile.ZipInfo(path.relative_to(output).as_posix(),
-                                         date_time=(1980, 1, 1, 0, 0, 0))
-                member.create_system = 3
-                member.external_attr = 0o100644 << 16
-                member.compress_type = zipfile.ZIP_DEFLATED
-                target.writestr(member, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED,
-                                compresslevel=9)
-    archive.with_suffix(".zip.sha256").write_text(
-        digest(archive) + "  " + archive.name + "\n", encoding="utf-8")
-    return archive
+    return seal_route_tree(output)
 
 
 def main():
