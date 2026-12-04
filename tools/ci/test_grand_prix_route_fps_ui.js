@@ -83,4 +83,23 @@ assert.equal(elements.gpFpsPanel.hidden,false,'popover opens');
 assert.equal(elements.gpFpsToggle.attributes['aria-expanded'],'true');
 elements.gpFpsToggle.fire('click');
 assert.equal(elements.gpFpsPanel.hidden,true,'popover closes');
+// The session page may be served by Webots at a different origin from
+// all packaged scripts. Execute real setup.js, not a copied URL algorithm.
+for (const src of [
+  'http://127.0.0.1:41234/plugins/robot_windows/grand_prix_route_v2/setup.js?rev=abc',
+  'http://127.0.0.1:41235/robot_windows/grand_prix_route_v2/setup.js',
+  null
+]) {
+  const page = {WebeeBlocksActivities:{BLOCK_CATALOG:{}}};
+  const Blockly = {inject:(element, options)=>options};
+  vm.runInNewContext(fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8'),{
+    window:page, Blockly, WebeeBlocksWwiBackend:function(){}, URL,
+    document:{currentScript:src ? {src,getAttribute:()=>null}:null}
+  });
+  const result=Blockly.inject(null,{sounds:false,media:'wrong/'});
+  assert.equal(result.media,src ?
+    src.split('/grand_prix_route_v2/')[0]+'/blockly_v2/vendor/media/' :
+    '../blockly_v2/vendor/media/');
+  assert.equal(result.sounds,false);
+}
 console.log('GP_ROUTE_FPS_WEB_UI_STATE_AND_NONCE_PASS');

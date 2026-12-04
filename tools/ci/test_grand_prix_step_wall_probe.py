@@ -109,6 +109,47 @@ class ServeNativeSafetyTests(unittest.TestCase):
             self.function()(robot, 'course')
         self.verify(robot)
 
+    def test_startup_clock_observes_native_progress_only_and_is_bounded(self):
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+        robot = self.Robot(count=500)
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, {'WEBEEBLOCKS_GP_STEP_WALL_PROBE': '',
+                                          'WEBEEBLOCKS_GP_STARTUP_CLOCK': '1'}):
+            with contextlib.redirect_stdout(output):
+                self.function()(robot, 'course')
+        self.verify(robot)
+        self.assertEqual(output.getvalue().splitlines(), [
+            'GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0',
+            'GP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=8',
+            'GP_ROUTE_STARTUP_CLOCK_V1 sample=2 time_ms=1000'])
+
+    def test_startup_clock_missing_progress_and_sink_failure_are_not_authority(self):
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'WEBEEBLOCKS_GP_STEP_WALL_PROBE': '',
+                                          'WEBEEBLOCKS_GP_STARTUP_CLOCK': '1'}):
+            robot = self.Robot()
+            output = io.StringIO()
+            with mock.patch.object(robot, 'getTime', return_value=0.0):
+                with contextlib.redirect_stdout(output):
+                    self.function()(robot, 'course')
+            self.verify(robot)
+            self.assertEqual(output.getvalue().splitlines(),
+                             ['GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0'])
+            robot = self.Robot()
+            with mock.patch('builtins.print', side_effect=OSError('sink failed')):
+                self.function()(robot, 'course')
+            self.verify(robot)
+            robot = self.Robot()
+            with mock.patch.object(robot, 'getTime', side_effect=OSError('clock failed')):
+                self.function()(robot, 'course')
+            self.verify(robot)
+
     def test_instrument_import_failure_falls_back_to_original_loop(self):
         import os
         import sys

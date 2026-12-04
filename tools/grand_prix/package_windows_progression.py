@@ -133,9 +133,67 @@ param(
   [int]$Activite = 0,
   [int]$Variante = 0,
   [string]$WebotsHome = $env:WEBOTS_HOME,
+  [ValidateSet('Chrome','Firefox')][string]$Navigateur,
   [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
+
+function Initialize-WebeeBlocksBrowser {
+  param([string]$Name)
+  $sessionId = (Get-Process -Id $PID).SessionId
+  $running = @(Get-Process -Name webots,webotsw,webots-bin -ErrorAction SilentlyContinue |
+    Where-Object { $_.SessionId -eq $sessionId })
+  if ($running.Count -ne 0) { throw 'Une instance Webots est deja ouverte dans votre session. Fermez-la.' }
+  if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'LOCALAPPDATA indisponible.' }
+  $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
+  $driveRoot = [IO.Path]::GetPathRoot($local)
+  if ($driveRoot.StartsWith('\\') -or ([IO.DriveInfo]::new($driveRoot)).DriveType -eq [IO.DriveType]::Network) {
+    throw 'LOCALAPPDATA doit etre sur un disque local.'
+  }
+  $relative = if ($Name -eq 'Chrome') { 'Google\Chrome\Application\chrome.exe' } else { 'Mozilla Firefox\firefox.exe' }
+  $locations = @($env:ProgramFiles, $local, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))
+  $exe = $null
+  foreach ($location in $locations) {
+    if ([string]::IsNullOrWhiteSpace($location)) { continue }
+    $candidate = Join-Path $location $relative
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $exe = $candidate; break }
+  }
+  if (-not $exe) { throw "$Name introuvable. Demandez a votre administrateur un navigateur autorise." }
+  $env:WEBEEBLOCKS_BROWSER = $Name
+  $env:WEBEEBLOCKS_BROWSER_EXE = $exe
+  $env:WEBEEBLOCKS_CHROME_PROFILE = $null
+  $env:WEBEEBLOCKS_CHROME_POLICY_PRESENT = '0'
+  if ($Name -eq 'Firefox') {
+    Write-Host 'Firefox : profil et politiques habituels, acces fichiers natif WWI apres READY.'
+    return
+  }
+  $profile = Join-Path $local 'WebeeBlocks\Chrome-R2025a'
+  $policyKeys = @(
+    'HKLM:\SOFTWARE\Policies\Google\Chrome',
+    'HKCU:\SOFTWARE\Policies\Google\Chrome',
+    'HKLM:\SOFTWARE\WOW6432Node\Policies\Google\Chrome',
+    'HKCU:\SOFTWARE\WOW6432Node\Policies\Google\Chrome'
+  )
+  foreach ($key in $policyKeys) {
+    if (-not (Test-Path -LiteralPath $key)) { continue }
+    $p = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+    if ($null -eq $p.PSObject.Properties['UserDataDir']) { continue }
+    $mandated = [string]$p.UserDataDir
+    $env:WEBEEBLOCKS_CHROME_POLICY_PRESENT = '1'
+    if ([string]::IsNullOrWhiteSpace($mandated) -or
+        -not [IO.Path]::IsPathRooted($mandated) -or
+        -not [IO.Path]::GetFullPath($mandated).TrimEnd('\').Equals($profile.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'Chrome : politique UserDataDir impose un autre profil. Consultez votre administrateur ou choisissez Firefox si autorise.'
+    }
+  }
+  [IO.Directory]::CreateDirectory($profile) | Out-Null
+  $probe = Join-Path $profile ('.webeeblocks-write-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+  try { [IO.File]::WriteAllText($probe, 'probe') }
+  finally { if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Force } }
+  $env:WEBEEBLOCKS_CHROME_PROFILE = $profile
+  Write-Host 'Chrome : profil local demande ; le profil effectivement applique reste soumis aux politiques du navigateur.'
+}
+
 $counts = @(1,1,1,3,5,5,7)
 $names = @(
   'Parcourir un circuit',
@@ -181,10 +239,15 @@ Write-Host ('Activité A{0}, parcours {1}/{2}. Enregistrez votre .wbb avant de q
 if ($ValidateOnly) {
   & (Join-Path $PSScriptRoot 'Launch-WebeeBlocks.ps1') -WebotsHome $WebotsHome -ValidateOnly
 } else {
-  # Reuse the normal Windows launcher: Chrome discovery, local profile and
-  # concurrent Webots guard. The chosen activity/index/FPS remain inherited.
+  if ([string]::IsNullOrWhiteSpace($Navigateur)) {
+    $choice = Read-Host 'Navigateur autorise : 1 Chrome, 2 Firefox (Entree = Chrome)'
+    if ([string]::IsNullOrWhiteSpace($choice)) { $choice = '1' }
+    if ($choice -cnotmatch '^[12]$') { throw 'Choix de navigateur invalide.' }
+    $Navigateur = if ($choice -eq '1') { 'Chrome' } else { 'Firefox' }
+  }
+  Initialize-WebeeBlocksBrowser -Name $Navigateur
   $env:WEBOTS_HOME = $WebotsHome
-  & (Join-Path $PSScriptRoot 'Launch-WebeeBlocks.cmd')
+  & (Join-Path $PSScriptRoot 'Launch-WebeeBlocks.ps1') -WebotsHome $WebotsHome
 }
 exit $LASTEXITCODE
 """
@@ -273,6 +336,49 @@ def progression_launcher(launcher, include_a8=False):
         # A8 uses the original setup.js default profile; never invent a lesson 8 profile.
         text = replace_once(text, "  $html = $html.Replace($tag, $replacement)",
             "  if ($lesson -ne '8') { $html = $html.Replace($tag, $replacement) }")
+    # Explicit browser selection stays in the host, never in the pupil project.
+    start = text.index("function Get-WebeeBlocksChromeLaunch {")
+    end = text.index("function Convert-RobotWindowChildUrls {", start)
+    browser = r"""
+function Get-WebeeBlocksBrowserLaunch {
+  $name = $env:WEBEEBLOCKS_BROWSER
+  $exe = $env:WEBEEBLOCKS_BROWSER_EXE
+  $profile = $env:WEBEEBLOCKS_CHROME_PROFILE
+  if ($name -cnotmatch '^(Chrome|Firefox)$' -or
+      [string]::IsNullOrWhiteSpace($exe) -or
+      -not (Test-Path -LiteralPath $exe -PathType Leaf) -or $exe.Contains('"')) {
+    throw 'Navigateur non prepare. Utilisez Lancer-Progression.cmd.'
+  }
+  if ($name -eq 'Chrome' -and ([string]::IsNullOrWhiteSpace($profile) -or
+      -not (Test-Path -LiteralPath $profile -PathType Container) -or $profile.Contains('"'))) {
+    throw 'Profil Chrome local non disponible.'
+  }
+  return [PSCustomObject]@{ Name=$name; Executable=$exe; Profile=$profile;
+    ChromePolicy=($env:WEBEEBLOCKS_CHROME_POLICY_PRESENT -eq '1') }
+}
+
+function Start-WebeeBlocksBrowserWindow {
+  param($Browser, [System.Uri]$Uri)
+  $uriArgument = '"' + $Uri.AbsoluteUri + '"'
+  if ($Browser.Name -eq 'Firefox') {
+    Start-Process -FilePath $Browser.Executable -ArgumentList @('-new-window', $uriArgument) | Out-Null
+    return
+  }
+  $arguments = @('--no-first-run', '--no-default-browser-check', '--new-window', $uriArgument)
+  if (-not $Browser.ChromePolicy) {
+    $arguments = @('--user-data-dir="' + $Browser.Profile + '"') + $arguments
+  }
+  Start-Process -FilePath $Browser.Executable -ArgumentList $arguments | Out-Null
+}
+
+"""
+    text = text[:start] + browser + text[end:]
+    text = replace_once(text, "$chrome = Get-WebeeBlocksChromeLaunch",
+                        "$browser = Get-WebeeBlocksBrowserLaunch")
+    text = replace_once(text, "Start-WebeeBlocksChromeWindow -Chrome $chrome",
+                        "Start-WebeeBlocksBrowserWindow -Browser $browser")
+    text = replace_once(text, "throw 'Activité absente ou invalide.'",
+                        "throw 'Activité absente ou invalide. Utilisez Lancer-Progression.cmd.'")
     return text
 
 
@@ -337,10 +443,15 @@ def compose(source, output, include_a8=False):
     launch.write_text(progression_launcher(launch, include_a8), encoding="utf-8-sig")
     (output / "Lancer-Grand-Prix.ps1").unlink()
     (output / "Lancer-Grand-Prix.cmd").unlink()
+    (output / "Launch-WebeeBlocks.cmd").unlink()
     (output / "Lancer-Progression.ps1").write_text(all_frontend() if include_a8 else FRONTEND, encoding="utf-8-sig")
     (output / "Lancer-Progression.cmd").write_text(
-        '@echo off\r\npowershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File "%~dp0Lancer-Progression.ps1" %*\r\n'
-        'exit /b %ERRORLEVEL%\r\n', encoding="utf-8", newline="")
+        '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
+        'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+        'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+        '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+        '  pause\r\n)\r\n'
+        'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
     activities = output / "Activites"
     shutil.rmtree(activities)
     activities.mkdir()
@@ -379,10 +490,18 @@ def compose(source, output, include_a8=False):
     if include_a8:
         (output / "README-WINDOWS.md").write_text(
             "# WebeeBlocks — progression A1–A8 (qualification uniquement)\n\n"
-            "Lancer-Progression.cmd : choisir explicitement A1 à A8, puis le parcours. "
+            "Lancer-Progression.cmd : choisir explicitement A1 à A8, puis le parcours et le navigateur autorisé. "
             "Les variantes A8 1 à 12 correspondent aux indices canoniques 0 à 11. "
             "Enregistrer le .wbb avant de quitter, puis relancer l'activité voulue. "
             "Ouvrir un projet ne sélectionne pas la scène. Le préflight de l'activité reste obligatoire.\n\n"
+            "Même ZIP portable ou administré : extraire dans un dossier local autorisé ; "
+            "si nécessaire l'administrateur déploie dans un emplacement protégé et autorise explicitement "
+            "les composants selon la politique de l'établissement. Aucun droit administrateur au quotidien. "
+            "Les sessions sont préparées dans LOCALAPPDATA, les contrôleurs et le code restent dans le paquet. "
+            "Ne pas modifier les ACL, stratégies PowerShell, antivirus ou politiques navigateur pour contourner un refus. "
+            "Chrome : profil local demandé, une politique UserDataDir incompatible est signalée. "
+            "Firefox : profil et politiques habituels, accès fichiers par le broker natif. "
+            "La qualification graphique et le fonctionnement avec les politiques réelles restent à établir.\n\n"
             "ACCEPTATION-WINDOWS.md couvre les 35 variantes A1–A8, "
             "les huit fichiers .wbb, les négatifs, STOP/RESET/LAND et le délai 210 s. "
             "Aucun PASS enseignant ni autorisation de publication.\n", encoding="utf-8")
