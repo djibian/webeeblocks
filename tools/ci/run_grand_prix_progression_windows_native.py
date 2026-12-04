@@ -111,85 +111,79 @@ def restricted_public_startup(package, home, folder):
                     winreg.SetValueEx(key, name, 0, value[1], value[0])
 
 
-def _restricted_public_case(package, home, folder, *, expect_welcome=False):
-    """Real public launcher and real Webots, with a CI-only browser witness.
+def observe_public_chrome(runtime_pid, browser, local, folder):
+    """Independent live Win32/CIM evidence, not the launcher's intended argv."""
+    query = (
+        "$ErrorActionPreference='Stop'; "
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+        f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={runtime_pid}' | "
+        "Where-Object { $_.Name -ieq 'chrome.exe' } | "
+        "Select-Object Name,ProcessId,ParentProcessId,ExecutablePath,CommandLine | "
+        "ConvertTo-Json -Compress")
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+                            capture_output=True, check=True, timeout=15)
+    rows = json.loads(result.stdout.decode("utf-8-sig").strip() or "[]")
+    if isinstance(rows, dict):
+        rows = [rows]
+    (folder/"public-browser-processes.json").write_text(json.dumps(rows, indent=2)+"\n", encoding="utf-8")
+    if len(rows) != 1 or rows[0]["ParentProcessId"] != runtime_pid:
+        raise RuntimeError("Unique live Chrome child of the public runtime not established")
+    row = rows[0]
+    if not row["ExecutablePath"] or not Path(row["ExecutablePath"]).samefile(browser) or not row["CommandLine"]:
+        raise RuntimeError("Actual installed Chrome image/command line not established")
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    kernel.LocalFree.argtypes = [wintypes.HANDLE]
+    kernel.LocalFree.restype = wintypes.HANDLE
+    count = ctypes.c_int()
+    pointer = shell.CommandLineToArgvW(row["CommandLine"], ctypes.byref(count))
+    if not pointer:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        argv = [pointer[i] for i in range(count.value)]
+    finally:
+        kernel.LocalFree(ctypes.cast(pointer, wintypes.HANDLE))
+    profile = local / "WebeeBlocks/Chrome-R2025a"
+    if (len(argv) != 6 or not Path(argv[0]).samefile(browser)
+            or not argv[1].startswith("--user-data-dir=")
+            or not Path(argv[1].split("=", 1)[1]).samefile(profile)
+            or argv[2:5] != ["--no-first-run", "--no-default-browser-check", "--new-window"]):
+        raise RuntimeError("Actual Chrome invocation did not use the exact fresh local profile and ordinary flags")
+    return argv[5]
 
-    Only the browser is substituted: the fixture records the real URL passed
-    by the launcher. No production flag or fallback changes engine startup.
-    Restricted is process-scoped to the test parent; the owned CI Job cleans
-    up the test processes. Neither this nor a native READY is a school PASS.
+
+def _restricted_public_case(package, home, folder, *, expect_welcome=False):
+    """Real public launcher, real Webots and installed Chrome.
+
+    Do not replace ProgramFiles or the browser executable: the previous stub
+    passed its self-test but was not observed on the real launch (47404140199).
+    A fresh LOCALAPPDATA profile isolates Chrome without altering browser policy
+    or adding test-only production flags. Observe the actual live process image,
+    parent and URL, then independently retrieve the exact session page.
+    This is not a GUI/Blockly readiness or school PASS. Restricted is scoped
+    to the test parent; the owned CI Job cleans up the test processes.
     """
     folder.mkdir()
     with tempfile.TemporaryDirectory(prefix="WBB public start ") as temp:
         fixture = Path(temp)
-        program_files = fixture / "Program Files"
-        browser = program_files / "Mozilla Firefox/firefox.exe"
-        browser.parent.mkdir(parents=True)
         local = fixture / "Local AppData"
         local.mkdir()
-        witness = browser.parent / "browser-url.txt"
-        source = fixture / "browser-witness.c"
-        source.write_text(r"""#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <stdio.h>
-#include <wchar.h>
-/* CI-only executable. Derive the observation path from our own image,
-   not from the CRT environment or the caller's current directory. */
-static int fail(const wchar_t *stage, int code) {
-    fwprintf(stderr, L"WBB_CI_BROWSER_FAIL %ls error=%lu argc/status=%d\n",
-             stage, (unsigned long)GetLastError(), code);
-    return code;
-}
-int wmain(int argc, wchar_t **argv) {
-    wchar_t path[32768], temp[32768];
-    char url[4096];
-    if (argc != 3 || wcscmp(argv[1], L"-new-window"))
-        return fail(L"arguments", 2);
-    DWORD length = GetModuleFileNameW(NULL, path, 32768);
-    if (!length || length >= 32768) return fail(L"image", 3);
-    wchar_t *slash = wcsrchr(path, L'\\');
-    if (!slash) return fail(L"directory", 4);
-    *slash = L'\0';
-    int n = swprintf(temp, 32768, L"%ls\\browser-url.tmp", path);
-    if (n < 0 || n >= 32768) return fail(L"temp path", 5);
-    n = swprintf(slash, 32768 - (slash - path), L"\\browser-url.txt");
-    if (n < 0 || n >= 32768 - (slash - path)) return fail(L"output path", 6);
-    length = 0;
-    for (const wchar_t *p = argv[2]; *p; ++p) {
-        if (*p > 127 || *p < 32 || length >= sizeof(url) - 1)
-            return fail(L"URL encoding", 7);
-        url[length++] = (char)*p;
-    }
-    url[length++] = '\n';
-    HANDLE out = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (out == INVALID_HANDLE_VALUE) return fail(L"create", 8);
-    DWORD written = 0;
-    BOOL ok = WriteFile(out, url, length, &written, NULL);
-    BOOL closed = CloseHandle(out);
-    if (!ok || written != length || !closed) return fail(L"write", 9);
-    if (!MoveFileExW(temp, path, MOVEFILE_WRITE_THROUGH)) return fail(L"publish", 10);
-    puts("WBB_CI_BROWSER_URL_OBSERVED");
-    return 0;
-}
-""", encoding="utf-8")
+        relative = Path("Google/Chrome/Application/chrome.exe")
+        browser = next((Path(p) / relative for p in (os.environ.get("ProgramFiles"),
+                        os.environ.get("ProgramFiles(x86)"))
+                        if p and (Path(p) / relative).is_file()), None)
+        if browser is None:
+            raise RuntimeError("Installed Chrome unavailable on hosted Windows runner")
+        (folder/"browser-expected.json").write_text(json.dumps({
+            "installed_image": str(browser), "isolated_local_profile": str(local / "WebeeBlocks/Chrome-R2025a"),
+            "source": "hosted runner installation, no executable substitution"
+        }, indent=2)+"\n", encoding="utf-8")
         native_env = engine_environment(home, os.environ)
-        subprocess.run([str(home / "msys64/mingw64/bin/gcc.exe"), "-municode", "-static",
-                        str(source), "-o", str(browser)], check=True, env=native_env, timeout=60)
-        # Discriminate a broken test double from a product browser failure.
-        # Its direct self-test is a different URL and is removed before the
-        # actual launch; it can never satisfy the real page/token oracle.
-        probe_url = "http://127.0.0.1:1/fixture-self-test"
-        probe = subprocess.run([str(browser), "-new-window", probe_url], cwd=package,
-                               env=native_env, capture_output=True, timeout=15)
-        (folder/"browser-self-test.stdout.log").write_bytes(probe.stdout)
-        (folder/"browser-self-test.stderr.log").write_bytes(probe.stderr)
-        if (probe.returncode or not witness.is_file() or
-                witness.read_text(encoding="ascii").strip() != probe_url):
-            raise RuntimeError("Browser witness cannot observe its own direct invocation")
-        witness.unlink()
         # Run 47379001078 failed before the launcher: PS5.1 could discover
         # Microsoft.PowerShell.Security but could not autoload it. Do not
-        # start the policy witness in the fake ProgramFiles/LocalAppData
+        # start the policy witness in the isolated LocalAppData
         # or inherit the PS7 module search path. Keep the system PS5.1
         # module closure, and apply the browser/native fixture only AFTER
         # independently establishing the effective Restricted policy.
@@ -201,7 +195,7 @@ int wmain(int argc, wchar_t **argv) {
             raise RuntimeError("System Windows PowerShell 5.1 policy witness unavailable")
         env.update(PSMODULEPATH=str(modules),
                    WBB_CI_SECURITY_MODULE=str(security),
-                   WBB_CI_PROGRAMFILES=str(program_files), WBB_CI_LOCALAPPDATA=str(local),
+                   WBB_CI_LOCALAPPDATA=str(local),
                    WBB_CI_NATIVE_PATH=native_env["PATH"],
                    WBB_CI_BROWSER_EXE=str(browser),
                    WBB_CI_ENTRY=str(package / "Lancer-Progression.exe"),
@@ -215,13 +209,12 @@ int wmain(int argc, wchar_t **argv) {
                    "-or (Microsoft.PowerShell.Security\\Get-ExecutionPolicy) -ne 'Restricted') "
                    "{ throw 'Restricted PS5.1 not effective' }; "
                    "Write-Output 'EFFECTIVE_RESTRICTED'; "
-                   "$env:ProgramFiles=$env:WBB_CI_PROGRAMFILES; "
                    "$env:LOCALAPPDATA=$env:WBB_CI_LOCALAPPDATA; "
                    "$env:PATH=$env:WBB_CI_NATIVE_PATH; "
                    "if (-not (Test-Path -LiteralPath $env:WBB_CI_BROWSER_EXE -PathType Leaf)) "
-                   "{ throw 'Browser witness absent in Restricted parent' }; "
+                   "{ throw 'Installed Chrome absent in Restricted parent' }; "
                    "Write-Output 'PUBLIC_ENTRY_INVOKING'; "
-                   "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Firefox "
+                   "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Chrome "
                    "-WebotsHome $env:WBB_CI_WEBOTS_HOME; exit $LASTEXITCODE")
         args = [str(ps51),
                 "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command]
@@ -243,7 +236,7 @@ int wmain(int argc, wchar_t **argv) {
                                 row["title"].startswith("Welcome to Webots R2025a")
                                 for row in observation["windows"]):
                             names = {row["name"].lower() for row in observation["process_tree"]["owned"]}
-                            if witness.exists() or "grand_prix_route_flight.exe" in names or names.issuperset(
+                            if "chrome.exe" in names or "grand_prix_route_flight.exe" in names or names.issuperset(
                                     {"webots-bin.exe", "webeeblocks-gp-python.exe"}) and sum(
                                     row["name"].lower() == "webeeblocks-gp-python.exe"
                                     for row in observation["process_tree"]["owned"]) > 1:
@@ -278,21 +271,6 @@ int wmain(int argc, wchar_t **argv) {
                                     or sample.get("evaluator") != "permanent-process-observed"
                                     or sample.get("simulation_progress") != "native-clock-progress-observed"):
                                 raise RuntimeError("Ordinary native startup not established: " + repr(sample))
-                            if not witness.is_file():
-                                raise RuntimeError("Native READY observed but browser URL witness absent: " +
-                                                   repr(sample))
-                            uri = witness.read_text(encoding="ascii").strip()
-                            parsed = urlsplit(uri)
-                            if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
-                                    or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
-                                    or parsed.query != "name=Crazyflie%20WebeeBlocks"):
-                                raise RuntimeError("Unexpected ordinary browser handoff URL")
-                            with opener.open(uri, timeout=5) as response:
-                                html = response.read().decode("utf-8")
-                            token = journals[0].stem.removeprefix("startup-")
-                            if (re.findall(r'data-progression-activity="([^"]+)"', html) != ["1"]
-                                    or html.count(f'<meta name="webeeblocks-session" content="{token}">') != 1):
-                                raise RuntimeError("Actual Robot Window profile/session not observed")
                             # Independent observation of the actual public chain,
                             # not merely the launcher's own journal. PS5.1 is
                             # the fixture parent only; no shell below that parent.
@@ -322,6 +300,20 @@ int wmain(int argc, wchar_t **argv) {
                                 SimpleNamespace(pid=wrapper_pid, poll=process.poll),
                                 package, folder/"public-controller-processes.json",
                                 wrapper_home=home)
+                            if sample.get("browser_process_created") is not True:
+                                raise RuntimeError("Browser launch not observed by product")
+                            uri = observe_public_chrome(runtime_pid, browser, local, folder)
+                            parsed = urlsplit(uri)
+                            if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
+                                    or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
+                                    or parsed.query != "name=Crazyflie%20WebeeBlocks"):
+                                raise RuntimeError("Unexpected ordinary browser handoff URL")
+                            with opener.open(uri, timeout=5) as response:
+                                html = response.read().decode("utf-8")
+                            token = journals[0].stem.removeprefix("startup-")
+                            if (re.findall(r'data-progression-activity="([^"]+)"', html) != ["1"]
+                                    or html.count(f'<meta name="webeeblocks-session" content="{token}">') != 1):
+                                raise RuntimeError("Actual Robot Window profile/session not observed")
                             stdout = (folder/"launcher.stdout.log").read_bytes()
                             if (b"EFFECTIVE_RESTRICTED" not in stdout or b"PUBLIC_ENTRY_INVOKING" not in stdout):
                                 raise RuntimeError("Effective Restricted/entry invocation witness absent")
@@ -329,7 +321,8 @@ int wmain(int argc, wchar_t **argv) {
                             (folder/"browser-url.txt").write_text(uri+"\n")
                             (folder/"result.json").write_text(json.dumps({
                                 "source_sha": source_sha, "restricted": True, "native_startup": True,
-                                "browser": "CI URL witness only", "teacher_windows": "UNPROVEN",
+                                "browser": "installed Chrome image, profile, actual command line and exact session page; GUI/Blockly READY UNPROVEN",
+                                "teacher_windows": "UNPROVEN",
                                 "cleanup": "owned CI Job, not normal GUI closure"
                             }, indent=2)+"\n")
                             break
@@ -350,10 +343,8 @@ int wmain(int argc, wchar_t **argv) {
                     log = session / name
                     if log.is_file():
                         shutil.copyfile(log, observations / (session.name.removeprefix(".") + "-" + name + ".log"))
-            if witness.is_file():
-                shutil.copyfile(witness, observations / "browser-url.txt")
     print("GP_RESTRICTED_FIRST_RUN_DIALOG_OBSERVED" if expect_welcome else
-          "GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser/teacher PASS)", flush=True)
+          "GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser GUI/teacher PASS)", flush=True)
 
 
 def protected_install_probe(package, home, output, index):
@@ -425,8 +416,8 @@ def protected_install_probe(package, home, output, index):
         # The protected case also exercises the exact console wrapper used
         # by the launcher (headless here), inherited output, and its real
         # webots-bin -> controllers ancestry.
-        if executable.suffix.lower() == ".exe":
-            restricted_public_startup(protected, home, folder / "restricted-public-startup")
+        # Obtain independent split/execute-denial evidence before GUI handoff,
+        # which has repeatedly blocked these otherwise reachable obligations.
         probe_split_resolution(protected, home, folder, index, use_wrapper=True)
         # Controlled negative: deny execute on the C executable only on the
         # disposable fixture. Keep all bytes and the lookup path identical.
@@ -441,6 +432,18 @@ def protected_install_probe(package, home, output, index):
                            use_wrapper=True, blocked_flight=True)
         if not negative.get("blocked_flight_refused") or negative.get("ready") is not False:
             raise RuntimeError("Controller execute-denial negative not established")
+        # Re-establish the write-only denial on this one fixture file before
+        # the ordinary public launch. No production ACL is changed. The actual
+        # write refusal and subsequent native execution are both still required.
+        if executable.suffix.lower() == ".exe":
+            subprocess.run(["icacls.exe", str(flight), "/remove:d", sid, "/Q"],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["icacls.exe", str(flight), "/deny", sid + ":(WD,AD,WEA,WA,DE,DC)", "/Q"],
+                           check=True, capture_output=True, timeout=30)
+            denied(flight, os.O_WRONLY)
+            (folder/"execution-denied"/"write-denial-restored.json").write_text(
+                json.dumps({"controller_write_open_denied": True, "execute_restored": "requires actual public startup"})+"\n")
+            restricted_public_startup(protected, home, folder / "restricted-public-startup")
         after = inventory()
         changed = sorted(name for name in before.keys() | after.keys()
                          if before.get(name) != after.get(name))
