@@ -6,10 +6,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 NATIVE = ROOT / "controllers/progression_sequence_3d"
 CORE = NATIVE / "sequence_core.h"
 SCENE = ROOT / "worlds/scenes/sequence-v1.wbo"
@@ -234,10 +236,26 @@ class NativeSequence3D(unittest.TestCase):
         self.assertIn("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY", source)
         # School-only generated broker supports A1 diagnoses; the shared
         # hash-locked physical broker and Grand Prix allowlist are untouched.
-        school = (ROOT / "tools/classroom/compose_a4_outcome_broker.py").read_text(encoding="utf8")
-        self.assertIn('oracle == "progression-sequence-3d-v1"', school)
+        # Observe the actual selected C++ profile rather than the location
+        # of its Python composition literals.
+        from tools.classroom.compose_a4_outcome_broker import compose_classroom_outcome_broker
+        from tools.grand_prix.route_broker_outcome_v2 import compose_route_outcome_broker
+        physical = (ROOT / "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp").read_text(
+            encoding="utf8")
+        school = compose_classroom_outcome_broker(physical)
+        route = compose_route_outcome_broker(physical)
+        oracle = 'oracle == "progression-sequence-3d-v1"'
+        self.assertIn(oracle, school)
+        sequence = re.search(r"const bool sequence\s*=([^;]+);", school)
+        self.assertIsNotNone(sequence, "missing school A1 reason branch")
+        self.assertIn(oracle, sequence.group(1))
         for reason in ("flight-not-observed", "wrong-pad", "landing-timeout"):
-            self.assertIn('reason == "' + reason + '"', school)
+            token = 'reason == "' + reason + '"'
+            self.assertIn(token, sequence.group(1))
+            self.assertNotIn(token, physical)
+            self.assertNotIn(token, route)
+        self.assertNotIn(oracle, physical)
+        self.assertNotIn(oracle, route)
         self.assertNotIn("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY",
                          (NATIVE / "progression_sequence_3d.py").read_text(encoding="utf8"))
         self.assertIn("wb_supervisor_node_get_position(craft)", source)
