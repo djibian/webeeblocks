@@ -276,6 +276,15 @@ def asset_server(root):
             super().setup()
         def log_message(self, *_):
             pass
+        def handle(self):
+            # Browsers may close/reset an incomplete request. The prior
+            # launcher treated this as a normal abort; do not print a
+            # misleading technical failure. Unexpected exceptions still
+            # propagate to the server's diagnostic handler.
+            try:
+                super().handle()
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                self.close_connection = True
         def do_GET(self):
             try:
                 url = urlsplit(self.path)
@@ -375,6 +384,9 @@ def preflight(root, activity, index, fps, course_id):
             sessions.append(session)
             ports.append(port)
             html = session.html.read_text(encoding="utf-8")
+            expected_profile = [] if activity == 8 else [str(activity)]
+            if re.findall(r'data-progression-activity="([^"]+)"', html) != expected_profile:
+                refuse("Profil pédagogique de session incohérent.")
             refs = re.findall(r'(?:src|href)="([^"]+)"', html.replace('<link rel="icon" href="data:,">', ""))
             if len(refs) < 10 or not all(url.startswith(f"http://127.0.0.1:{port}/") for url in refs):
                 refuse("Dépendances HTTP de session incomplètes.")

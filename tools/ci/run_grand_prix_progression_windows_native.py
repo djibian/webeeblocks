@@ -21,8 +21,13 @@ from urllib.request import build_opener, ProxyHandler
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.ci.test_grand_prix_progression_windows_package import verify
-from tools.ci.run_grand_prix_route_windows_native import run_one, probe_windows_entropy, probe_split_resolution
-from tools.ci.run_grand_prix_windows_native import captured_engine, engine_environment
+from types import SimpleNamespace
+from tools.ci.run_grand_prix_route_windows_native import (
+    run_one, probe_windows_entropy, probe_split_resolution, installed_controller_processes,
+)
+from tools.ci.run_grand_prix_windows_native import (
+    captured_engine, engine_environment, _windows_process_snapshot,
+)
 
 
 def restricted_public_startup(package, home, folder):
@@ -131,8 +136,39 @@ int wmain(int argc, wchar_t **argv) {
                                 raise RuntimeError("Unexpected ordinary browser handoff URL")
                             with opener.open(uri, timeout=5) as response:
                                 html = response.read().decode("utf-8")
-                            if "data-progression-activity=" not in html:
-                                raise RuntimeError("Actual Robot Window profile not observed")
+                            token = journals[0].stem.removeprefix("startup-")
+                            if (re.findall(r'data-progression-activity="([^"]+)"', html) != ["1"]
+                                    or html.count(f'<meta name="webeeblocks-session" content="{token}">') != 1):
+                                raise RuntimeError("Actual Robot Window profile/session not observed")
+                            # Independent observation of the actual public chain,
+                            # not merely the launcher's own journal. PS5.1 is
+                            # the fixture parent only; no shell below that parent.
+                            census = _windows_process_snapshot(process.pid)
+                            (folder/"public-process-tree.json").write_text(json.dumps(census, indent=2)+"\n")
+                            if not census.get("available") or not census.get("root_present"):
+                                raise RuntimeError("Independent public process observation unavailable")
+                            rows = census["owned"]
+                            if any(row["pid"] != process.pid and row["name"].lower() in
+                                   ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe")
+                                   for row in rows):
+                                raise RuntimeError("Unexpected shell below the Restricted fixture parent")
+                            def unique_child(parent, name):
+                                found = [row for row in rows if row["parent"] == parent
+                                         and row["name"].lower() == name]
+                                if len(found) != 1:
+                                    raise RuntimeError("Public launch process chain not established: " + name)
+                                return found[0]["pid"]
+                            entry_pid = unique_child(process.pid, "lancer-progression.exe")
+                            runtime_pid = unique_child(entry_pid, "webeeblocks-gp-python.exe")
+                            wrapper_pid = unique_child(runtime_pid, "webots.exe")
+                            # Existing independent oracle checks the official
+                            # engine and both permanent executable paths, including
+                            # the evaluator bootstrap command. The held test root
+                            # remains live during these observations.
+                            installed_controller_processes(
+                                SimpleNamespace(pid=wrapper_pid, poll=process.poll),
+                                package, folder/"public-controller-processes.json",
+                                wrapper_home=home)
                             stdout = (folder/"launcher.stdout.log").read_bytes()
                             if (b"EFFECTIVE_RESTRICTED" not in stdout or b"PUBLIC_ENTRY_INVOKING" not in stdout):
                                 raise RuntimeError("Effective Restricted/entry invocation witness absent")

@@ -203,7 +203,12 @@ The unified Grand Prix A1–A8 Windows teacher test uses
 `grand-prix-progression-windows-r2025a`, restricted to purpose `checkpoint`.
 It requires the `WebeeBlocks-Progression-A1-A8-Windows-R2025a` artifact built by full Runtime
 on the exact requested integrated delivery SHA, after archive verification,
-35 PowerShell 5.1 preflights and four native Windows smoke cases. Use the
+35 preflights through the shipped public entry point and four native Windows smoke cases.
+For the native launcher delivery, the entry point is `Lancer-Progression.exe`;
+CI also requires the effective Restricted fixture, real native public startup,
+and the protected-install and controller-refusal counterexamples. PowerShell
+is used only by the CI/administration evidence tools, not by daily product
+launch. Older artifacts retain their own historical procedures. Use the
 included `ACCEPTATION-WINDOWS.md` procedure; this checkpoint does not
 publish a release, grant real flight or replace the teacher verdict. The old
 `grand-prix-windows` profile remains bound to the historical U artifact.

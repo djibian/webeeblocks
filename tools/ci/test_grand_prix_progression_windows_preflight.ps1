@@ -39,6 +39,11 @@ function Invoke-Case {
     $code = $LASTEXITCODE
   } finally { $ErrorActionPreference = $savedPreference }
   $log | Set-Content -LiteralPath (Join-Path $out "$Name.log") -Encoding UTF8
+  # The explicit socket-reset counterexample is normal traffic. A raw
+  # traceback here is a launcher regression, not a pupil/flight failure.
+  if ($log -match 'Exception occurred during processing of request|Traceback \(most recent call last\)') {
+    throw "Unexpected launcher traceback in $Name"
+  }
   if ($Refusal) {
     if ($code -eq 0 -or $log -match $marker -or $log -notmatch $Refusal) {
       throw "Expected exact refusal in $Name (exit=$code)"
