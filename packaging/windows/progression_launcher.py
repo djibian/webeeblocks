@@ -686,6 +686,16 @@ def wait_robot_window(session, requested, process):
     refuse("La Robot Window Webots locale n'est pas devenue accessible à temps.")
 
 
+def drain_native(stream, target):
+    try:
+        with stream, target.open("wb") as output:
+            while chunk := stream.read1(65536):
+                output.write(chunk)
+                output.flush()
+    except OSError:
+        print("Capture native indisponible : diagnostic incomplet.", file=sys.stderr)
+
+
 def launch(root, source, activity, index, fps, course_id, webots, browser):
     assert_no_webots()
     with asset_server(root) as port:
@@ -699,10 +709,18 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
                        WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_INDEX=str(index),
                        WEBEEBLOCKS_GP_ACTIVITY=str(activity), WEBEEBLOCKS_GP_FPS=str(fps))
             requested = webots_port()
-            with journal.stdout.open("wb") as stdout, journal.stderr.open("wb") as stderr:
-                session.process = subprocess.Popen([str(webots), f"--port={requested}", "--mode=realtime",
-                    "--stdout", "--stderr", str(session.world)], cwd=session.path,
-                    stdout=stdout, stderr=stderr, env=env)
+            # R2025a RedirectIOToConsole preserves FILE_TYPE_PIPE, not disk
+            # handles. Drain both concurrently into the existing session logs.
+            session.process = subprocess.Popen([str(webots), f"--port={requested}", "--mode=realtime",
+                "--stdout", "--stderr", str(session.world)], cwd=session.path,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            drains = []
+            for stream, target in ((session.process.stdout, journal.stdout),
+                                   (session.process.stderr, journal.stderr)):
+                thread = threading.Thread(target=drain_native, args=(stream, target), daemon=True)
+                thread.start()
+                drains.append(thread)
+            try:
                 uri = wait_robot_window(session, requested, session.process)
                 subprocess.Popen([*browser, uri])
                 print("WebeeBlocks démarre. La simulation et Blockly vont s'initialiser automatiquement.")
@@ -712,9 +730,22 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
                     if samples and time.monotonic() - clock >= samples[0][0]:
                         journal.observe(session.process, samples.pop(0)[1])
                     time.sleep(0.015)
+                for thread in drains:
+                    thread.join(timeout=5)
                 journal.observe(session.process, "engine-exit")
                 if session.process.returncode:
                     refuse(f"Webots s'est terminé avec le code {session.process.returncode}.")
+            finally:
+                # A failed browser handoff must not stop or delete a live native
+                # session. Its bounded observations remain available to the teacher.
+                if session.process.poll() is None:
+                    print("Webots est encore actif : fermez-le avant de relancer.", file=sys.stderr)
+                    journal.observe(session.process, "launcher-failure")
+                    # Preserve the live session and its output/asset services until
+                    # the user closes Webots normally; do not terminate it here.
+                    session.process.wait()
+                    for thread in drains:
+                        thread.join(timeout=5)
         except BaseException:
             if journal is not None:
                 journal.observe(session.process, "launcher-failure")
