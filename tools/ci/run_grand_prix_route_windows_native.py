@@ -243,22 +243,40 @@ def run_one(package, home, root, index, *, split_project=None, missing_extra=Fal
                 process, package, folder/"controller-processes.json",
                 required=blocked_flight, wrapper_home=wrapper_home,
                 blocked_flight=blocked_flight)
-            # Apply the exact shipped launcher classification to the native
-            # log, not to an invented refusal string. The helper is injected
-            # verbatim into the package at composition.
-            def ps_literal(path):
-                return "'" + str(path).replace("'", "''") + "'"
-            helper = ROOT / "packaging/windows/route_startup_diagnostics.ps1"
-            command = (
-                "$ErrorActionPreference='Stop'; . " + ps_literal(helper) + "; "
-                "$native = (Get-Content -LiteralPath " +
-                ps_literal(folder/"webots.stdout.log") + " -Raw) + [Environment]::NewLine + "
-                "(Get-Content -LiteralPath " + ps_literal(folder/"webots.stderr.log") +
-                " -Raw); Get-WebeeBlocksStartupClassification $native 'grand_prix_route_flight' 'not-observed'")
-            classified = subprocess.run(
-                ["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
-                capture_output=True, check=True, timeout=20)
-            diagnostic = classified.stdout.decode("utf-8-sig").strip()
+            # Apply the exact shipped classification to the native refusal,
+            # never an invented test message. Historical route fixtures keep
+            # their historical classifier; the unified product uses Python.
+            launcher_source = package / "progression_launcher.py"
+            if launcher_source.is_file():
+                from importlib.util import spec_from_file_location, module_from_spec
+                if launcher_source.read_bytes() != (ROOT / "packaging/windows/progression_launcher.py").read_bytes():
+                    raise RuntimeError("Shipped native launcher classification source differs")
+                spec = spec_from_file_location("progression_launcher", ROOT / "packaging/windows/progression_launcher.py")
+                module = module_from_spec(spec)
+                previous = sys.dont_write_bytecode
+                try:
+                    sys.dont_write_bytecode = True
+                    spec.loader.exec_module(module)
+                finally:
+                    sys.dont_write_bytecode = previous
+                diagnostic = module.classify(logs, "grand_prix_route_flight", "not-observed")
+            else:
+                # Apply the exact shipped launcher classification to the native
+                # log, not to an invented refusal string. The helper is injected
+                # verbatim into the package at composition.
+                def ps_literal(path):
+                    return "'" + str(path).replace("'", "''") + "'"
+                helper = ROOT / "packaging/windows/route_startup_diagnostics.ps1"
+                command = (
+                    "$ErrorActionPreference='Stop'; . " + ps_literal(helper) + "; "
+                    "$native = (Get-Content -LiteralPath " +
+                    ps_literal(folder/"webots.stdout.log") + " -Raw) + [Environment]::NewLine + "
+                    "(Get-Content -LiteralPath " + ps_literal(folder/"webots.stderr.log") +
+                    " -Raw); Get-WebeeBlocksStartupClassification $native 'grand_prix_route_flight' 'not-observed'")
+                classified = subprocess.run(
+                    ["powershell.exe","-NoProfile","-NonInteractive","-Command",command],
+                    capture_output=True, check=True, timeout=20)
+                diagnostic = classified.stdout.decode("utf-8-sig").strip()
             expected_diagnostic = "lookup-failed" if missing_extra else "failed-to-start"
             if diagnostic != expected_diagnostic:
                 raise RuntimeError("Native startup failure classification mismatch: "+diagnostic)

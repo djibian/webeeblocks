@@ -5,19 +5,19 @@ This is Draft packaging evidence, not a Windows GUI/teacher PASS.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_route import (
-    PR970_SHA, configure_windows_route_fps, exact_sha, route_world,
+    PR970_SHA, configure_windows_route_fps, exact_sha, route_world, seal_route_tree,
 )
-from tools.grand_prix.package_windows_u import verified_files, digest, replace_once
+from tools.grand_prix.package_windows_u import digest, replace_once
 from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.progression_courses import progression_course
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
@@ -382,7 +382,27 @@ function Start-WebeeBlocksBrowserWindow {
     return text
 
 
-def compose(source, output, include_a8=False):
+def install_native_launcher(output, webots_home):
+    """Build the small entry point with the existing R2025a Windows toolchain."""
+    if webots_home is None:
+        raise ValueError("Exact Webots home required for unified native launcher")
+    home = Path(webots_home).resolve(strict=True)
+    if (home / "resources/version.txt").read_text(encoding="utf-8").strip() != "R2025a":
+        raise ValueError("Native launcher compiler must belong to R2025a")
+    compiler = home / "msys64/mingw64/bin/gcc.exe"
+    sources = ROOT / "packaging/windows"
+    target = output / "Lancer-Progression.exe"
+    env = dict(os.environ, PATH=str(compiler.parent) + os.pathsep + os.environ.get("PATH", ""))
+    subprocess.run([str(compiler), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-municode", "-static", "-Wl,--nxcompat,--dynamicbase",
+                    str(sources / "progression_launcher.c"), "-o", str(target)],
+                   check=True, env=env)
+    if not target.is_file() or target.read_bytes()[:2] != b"MZ":
+        raise ValueError("Native progression launcher missing")
+    shutil.copyfile(sources / "progression_launcher.py", output / "progression_launcher.py")
+
+
+def compose(source, output, include_a8=False, webots_home=None):
     """Copy verified Windows support into a new A1–A7 or unified A1–A8 tree."""
     require_approved_geometry()  # before copying files or creating any ZIP
     require_native_admission()  # never ship designed-but-unadmitted courses
@@ -439,19 +459,27 @@ def compose(source, output, include_a8=False):
     shipped_profiles = window.parent / "blockly/webeeblocks/grand_prix_progression.js"
     if shipped_profiles.read_bytes() != PROFILES.read_bytes():
         raise ValueError("A8 support progression catalogue differs from source")
-    launch = output / "Launch-WebeeBlocks.ps1"
-    launch.write_text(progression_launcher(launch, include_a8), encoding="utf-8-sig")
-    (output / "Lancer-Grand-Prix.ps1").unlink()
-    (output / "Lancer-Grand-Prix.cmd").unlink()
-    (output / "Launch-WebeeBlocks.cmd").unlink()
-    (output / "Lancer-Progression.ps1").write_text(all_frontend() if include_a8 else FRONTEND, encoding="utf-8-sig")
-    (output / "Lancer-Progression.cmd").write_text(
-        '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
-        'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
-        'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
-        '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
-        '  pause\r\n)\r\n'
-        'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
+    if include_a8:
+        # The unified product has a single native entry point. Historical
+        # A8/A1–A7 packaging remains a regression fixture, never daily code.
+        for name in ("Launch-WebeeBlocks.ps1", "Lancer-Grand-Prix.ps1",
+                     "Lancer-Grand-Prix.cmd", "Launch-WebeeBlocks.cmd"):
+            (output / name).unlink()
+        install_native_launcher(output, webots_home)
+    else:
+        launch = output / "Launch-WebeeBlocks.ps1"
+        launch.write_text(progression_launcher(launch, include_a8), encoding="utf-8-sig")
+        (output / "Lancer-Grand-Prix.ps1").unlink()
+        (output / "Lancer-Grand-Prix.cmd").unlink()
+        (output / "Launch-WebeeBlocks.cmd").unlink()
+        (output / "Lancer-Progression.ps1").write_text(all_frontend() if include_a8 else FRONTEND, encoding="utf-8-sig")
+        (output / "Lancer-Progression.cmd").write_text(
+            '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
+            'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+            'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+            '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+            '  pause\r\n)\r\n'
+            'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
     activities = output / "Activites"
     shutil.rmtree(activities)
     activities.mkdir()
@@ -490,7 +518,7 @@ def compose(source, output, include_a8=False):
     if include_a8:
         (output / "README-WINDOWS.md").write_text(
             "# WebeeBlocks — progression A1–A8 (qualification uniquement)\n\n"
-            "Lancer-Progression.cmd : choisir explicitement A1 à A8, puis le parcours et le navigateur autorisé. "
+            "Lancer-Progression.exe : choisir explicitement A1 à A8, puis le parcours et le navigateur autorisé. "
             "Les variantes A8 1 à 12 correspondent aux indices canoniques 0 à 11. "
             "Enregistrer le .wbb avant de quitter, puis relancer l'activité voulue. "
             "Ouvrir un projet ne sélectionne pas la scène. Le préflight de l'activité reste obligatoire.\n\n"
@@ -498,6 +526,8 @@ def compose(source, output, include_a8=False):
             "si nécessaire l'administrateur déploie dans un emplacement protégé et autorise explicitement "
             "les composants selon la politique de l'établissement. Aucun droit administrateur au quotidien. "
             "Les sessions sont préparées dans LOCALAPPDATA, les contrôleurs et le code restent dans le paquet. "
+            "Le lancement quotidien ne requiert ni PowerShell ni installation de Python. "
+            "Enregistrer les projets .wbb hors du dossier du paquet, dont le manifeste est vérifié au démarrage. "
             "Ne pas modifier les ACL, stratégies PowerShell, antivirus ou politiques navigateur pour contourner un refus. "
             "Chrome : profil local demandé, une politique UserDataDir incompatible est signalée. "
             "Firefox : profil et politiques habituels, accès fichiers par le broker natif. "
@@ -506,30 +536,7 @@ def compose(source, output, include_a8=False):
             "les huit fichiers .wbb, les négatifs, STOP/RESET/LAND et le délai 210 s. "
             "Aucun PASS enseignant ni autorisation de publication.\n", encoding="utf-8")
     shutil.copyfile(acceptance, output / "ACCEPTATION-WINDOWS.md")
-    (output / "MANIFEST.sha256").unlink()
-    manifest = "\n".join(
-        f"{digest(p)}  {p.relative_to(output).as_posix()}"
-        for p in sorted(output.rglob("*"))
-        if p.is_file() and p.name != "MANIFEST.sha256")
-    (output / "MANIFEST.sha256").write_text(manifest + "\n", encoding="utf-8")
-    verified_files(output)
-    archive = output.with_suffix(".zip")
-    if archive.exists():
-        raise ValueError("ZIP target exists")
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
-                         compresslevel=9) as target:
-        for path in sorted(output.rglob("*")):
-            if path.is_file():
-                member = zipfile.ZipInfo(path.relative_to(output).as_posix(),
-                                         date_time=(1980, 1, 1, 0, 0, 0))
-                member.create_system = 3
-                member.external_attr = 0o100644 << 16
-                member.compress_type = zipfile.ZIP_DEFLATED
-                target.writestr(member, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED,
-                                compresslevel=9)
-    archive.with_suffix(".zip.sha256").write_text(
-        digest(archive) + "  " + archive.name + "\n", encoding="utf-8")
-    return archive
+    return seal_route_tree(output)
 
 
 def main():
@@ -537,8 +544,9 @@ def main():
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--include-a8", action="store_true", help="Unify all 35 exact native variants")
+    parser.add_argument("--webots-home", type=Path, default=os.environ.get("WEBOTS_HOME"))
     args = parser.parse_args()
-    archive = compose(args.source, args.output, args.include_a8)
+    archive = compose(args.source, args.output, args.include_a8, args.webots_home)
     print("GP_PROGRESSION_WINDOWS_DRAFT_ZIP", archive, digest(archive))
 
 

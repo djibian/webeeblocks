@@ -1,7 +1,7 @@
 """Independent extracted ZIP verification for the new Grand Prix A1–A7 lessons.
 
 Inspect source SHA, exact 23 native world bytes, per-lesson blank starters,
-Windows profile binding and both native/PowerShell launcher contracts.
+Windows profile binding and the native or historical launcher contract.
 This cannot prove graphical usability, STOP buttons or teacher acceptance.
 """
 import argparse
@@ -123,31 +123,62 @@ def verify(root, include_a8=False):
             html.index(profile_tag) > html.index(setup_tag) or
             'data-progression-activity' in html):
         raise ValueError("Host profile must be injected per Windows session, not global")
-    script = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
-    for contract in (
-            ("^(?:[0-9]|[12][0-9]|3[0-4])$" if include_a8 else "^(?:[0-9]|1[0-9]|2[0-2])$"), "data-progression-activity",
-            'setup.js?rev=20261126-portable-open', "grand_prix_progression.js", "Association activité/parcours incohérente.",
-            "WEBEEBLOCKS_GP_ACTIVITY", "GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK",
-            "RequestedFps -lt 1", "RequestedFps -gt 60"):
-        if contract not in script:
-            raise ValueError("Session launcher lost a required preflight: " + contract)
-    if 'src="progression_profile.js"' in script:
-        raise ValueError("Session launcher must not reload the shared catalogue")
-    front = (root / "Lancer-Progression.ps1").read_text(encoding="utf-8-sig")
-    cmd = (b'@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
-           b'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
-           b'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
-           b'  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
-           b'  pause\r\n)\r\n'
-           b'exit /b %WBB_EXIT%\r\n')
-    if front != (all_frontend() if include_a8 else FRONTEND) or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
-        raise ValueError("Incorrect student Windows course chooser")
-    if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
-        raise ValueError("A8-only entry point leaked into progression selector")
-    if include_a8 and any(anchor not in script for anchor in (
-            "@(0,1,2,3,6,11,16,23)", "@(1,1,1,3,5,5,7,12)",
-            "if ($lesson -ne '8') { $html = $html.Replace($tag, $replacement) }")):
-        raise ValueError("Unified selector lost explicit A8 mapping or profile boundary")
+    if include_a8:
+        launcher = root / "Lancer-Progression.exe"
+        script = root / "progression_launcher.py"
+        if (not launcher.is_file() or launcher.read_bytes()[:2] != b"MZ" or
+                script.read_bytes() != (ROOT / "packaging/windows/progression_launcher.py").read_bytes()):
+            raise ValueError("Exact native progression entry point/source absent")
+        if any((root / name).exists() for name in (
+                "Lancer-Progression.cmd", "Lancer-Progression.ps1", "Launch-WebeeBlocks.ps1",
+                "Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
+            raise ValueError("Legacy launcher leaked into the unified product")
+        if any(p.suffix.lower() in (".ps1", ".cmd", ".bat", ".vbs") for p in root.iterdir()):
+            raise ValueError("Unexpected root script entry point")
+        from importlib.util import spec_from_file_location, module_from_spec
+        spec = spec_from_file_location("progression_launcher", ROOT / "packaging/windows/progression_launcher.py")
+        module = module_from_spec(spec)
+        # Import reviewable source only; never execute arbitrary extracted code.
+        previous = sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode = True
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = previous
+        if module.COUNTS != ALL_COUNTS:
+            raise ValueError("Unified launcher selection inventory mismatch")
+        if module.verify_package(root)[0] != source:
+            raise ValueError("Unified launcher manifest/provenance check mismatch")
+        for activity, count in enumerate(ALL_COUNTS, 1):
+            for variant in range(1, count + 1):
+                selected = module.selection(activity, variant)
+                module.canonical_world(root, selected, ids[selected])
+    else:
+        script = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
+        for contract in (
+                ("^(?:[0-9]|[12][0-9]|3[0-4])$" if include_a8 else "^(?:[0-9]|1[0-9]|2[0-2])$"), "data-progression-activity",
+                'setup.js?rev=20261126-portable-open', "grand_prix_progression.js", "Association activité/parcours incohérente.",
+                "WEBEEBLOCKS_GP_ACTIVITY", "GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK",
+                "RequestedFps -lt 1", "RequestedFps -gt 60"):
+            if contract not in script:
+                raise ValueError("Session launcher lost a required preflight: " + contract)
+        if 'src="progression_profile.js"' in script:
+            raise ValueError("Session launcher must not reload the shared catalogue")
+        front = (root / "Lancer-Progression.ps1").read_text(encoding="utf-8-sig")
+        cmd = (b'@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
+               b'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+               b'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+               b'  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+               b'  pause\r\n)\r\n'
+               b'exit /b %WBB_EXIT%\r\n')
+        if front != (all_frontend() if include_a8 else FRONTEND) or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
+            raise ValueError("Incorrect student Windows course chooser")
+        if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
+            raise ValueError("A8-only entry point leaked into progression selector")
+        if include_a8 and any(anchor not in script for anchor in (
+                "@(0,1,2,3,6,11,16,23)", "@(1,1,1,3,5,5,7,12)",
+                "if ($lesson -ne '8') { $html = $html.Replace($tag, $replacement) }")):
+            raise ValueError("Unified selector lost explicit A8 mapping or profile boundary")
     if (root / "plugins/robot_windows/blockly_v2/vendor/VERSION").read_text().strip() != "13.2.1":
         raise ValueError("Shipped Blockly version changed")
     return {"source_sha": source, "courses": index, "profiles": len(counts),

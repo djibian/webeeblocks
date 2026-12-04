@@ -1,0 +1,184 @@
+"""Counterexamples for the exact native launcher orchestration (not GUI evidence)."""
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+from urllib.error import HTTPError
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "progression_launcher", ROOT / "packaging/windows/progression_launcher.py")
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+
+
+class LauncherTests(unittest.TestCase):
+    def test_selection_and_mismatch(self):
+        indices = [launcher.selection(a, v) for a, count in enumerate(launcher.COUNTS, 1)
+                   for v in range(1, count + 1)]
+        self.assertEqual(indices, list(range(35)))
+        for args in ((1, 2), (8, 13), (0, 1), (9, 1), (1, 1, 0), (1, 1, 61), (8, 1, 20, 0)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                launcher.selection(*args)
+
+    def test_diagnostics_do_not_invent_policy_or_progress(self):
+        cases = (
+            ("WARNING: grand_prix_route_flight: failed to start: executable", "not-observed", "failed-to-start"),
+            ("WARNING: 'grand_prix_route_flight' controller crashed.", "not-observed", "crashed"),
+            ("INFO: 'grand_prix_route_flight' controller exited successfully.", "engine-exited", "exited-successfully"),
+            ("WARNING: 'grand_prix_route_flight' controller exited with status: 1.", "not-observed", "exited-with-status"),
+            ("WARNING: grand_prix_route_flight controller directory has not been found", "not-observed", "lookup-failed"),
+            ("WARNING: grand_prix_route_flight: Could not find the controller directory.", "not-observed", "lookup-failed"),
+            ('WARNING: Crazyflie "Crazyflie WebeeBlocks": The controller directory has not been found, searched the following locations:', "not-observed", "not-observed"),
+            ("WARNING: grand_prix_route_evaluator: failed to start: python", "not-observed", "not-observed"),
+            ("", "observation-unavailable", "observation-unavailable"),
+            ("WEBEEBLOCKS_RUNTIME_V2 READY", "permanent-process-observed", "permanent-process-observed"),
+        )
+        for native, observation, expected in cases:
+            with self.subTest(native=native):
+                self.assertEqual(launcher.classify(native, "grand_prix_route_flight", observation), expected)
+        clock = launcher.StartupClock()
+        self.assertEqual(clock.progress(False, "startup-observation"), "not-established")
+        clock.update("GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0")
+        self.assertEqual(clock.progress(True, "startup-observation"),
+                         "baseline-observed-no-completed-progress-sample")
+        self.assertEqual(clock.progress(False, "startup-observation"), "not-established")
+        clock.update("GP_ROUTE_STARTUP_CLOCK_V1 sample=0 time_ms=0\nGP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=8")
+        self.assertEqual(clock.progress(True, "startup-observation"), "native-clock-progress-observed")
+        clock.update("GP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=16")
+        self.assertEqual(clock.progress(True, "startup-observation"), "clock-observation-invalid")
+
+    def test_census_checks_actual_path_and_parent(self):
+        process = Mock(pid=20)
+        process.poll.return_value = None
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rows = [(21, 20, "webots-bin.exe"), (22, 21, "grand_prix_route_flight.exe"),
+                    (23, 21, "webeeblocks-gp-python.exe"), (24, 99, "grand_prix_route_flight.exe")]
+            with patch.object(launcher, "process_snapshot", return_value=rows), \
+                    patch.object(launcher, "executable_path", side_effect=lambda pid:
+                                 str(root / launcher.CONTROLLERS["flight"][1]) if pid == 22 else str(root / "foreign.exe")):
+                self.assertEqual(launcher.controller_census(root, process),
+                                 {"flight": "permanent-process-observed", "evaluator": "unexpected-executable-path"})
+            with patch.object(launcher, "process_snapshot", return_value=rows[:1]):
+                self.assertEqual(launcher.controller_census(root, process),
+                                 {"flight": "not-observed", "evaluator": "not-observed"})
+
+    def test_browser_selection_and_policy_refusal(self):
+        with tempfile.TemporaryDirectory(prefix="WBB browser fixture ") as temp:
+            local = Path(temp)
+            chrome = local / "Google/Chrome/Application/chrome.exe"
+            firefox = local / "Mozilla Firefox/firefox.exe"
+            for exe in (chrome, firefox):
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+            profile = local / "WebeeBlocks/Chrome-R2025a"
+            with patch.dict(os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": ""}), \
+                    patch.object(launcher, "local_base", return_value=local), \
+                    patch.object(launcher, "registry_values", return_value=[(1, 1)]):
+                with patch.object(launcher, "registry_value", return_value=(False, None)):
+                    args = launcher.browser_arguments("Chrome")
+                    self.assertEqual(args[0], str(chrome))
+                    self.assertIn("--user-data-dir=" + str(profile), args)
+                    self.assertEqual(launcher.browser_arguments("Firefox"), [str(firefox), "-new-window"])
+                    self.assertEqual(list(profile.iterdir()), [])
+                with patch.object(launcher, "registry_value", return_value=(True, str(profile))):
+                    self.assertFalse(any(arg.startswith("--user-data-dir=")
+                                         for arg in launcher.browser_arguments("Chrome")))
+                with patch.object(launcher, "registry_value", return_value=(True, str(local / "foreign"))):
+                    with self.assertRaisesRegex(ValueError, "UserDataDir"):
+                        launcher.browser_arguments("Chrome")
+                    self.assertEqual(launcher.browser_arguments("Firefox"), [str(firefox), "-new-window"])
+
+    def test_http_scope_and_abort_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            css = root / "plugins/robot_windows/blockly_v2/main.css"
+            css.parent.mkdir(parents=True)
+            css.write_bytes(b"test bytes")
+            (root / "SOURCE_SHA").write_bytes(b"outside serving scope")
+            with launcher.asset_server(root) as port:
+                url = f"http://127.0.0.1:{port}/"
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+                    client.sendall(b"GET /incomplete")
+                with launcher.OPENER.open(url + "plugins/robot_windows/blockly_v2/main.css", timeout=5) as reply:
+                    self.assertEqual(reply.read(), b"test bytes")
+                    self.assertEqual(reply.headers["Connection"], "close")
+                for target in ("SOURCE_SHA", "plugins/robot_windows/%2e%2e/%2e%2e/SOURCE_SHA"):
+                    with self.assertRaises(HTTPError) as error:
+                        launcher.OPENER.open(url + target, timeout=5)
+                    self.assertEqual(error.exception.code, 404)
+
+    def test_package_integrity_refuses_extra_or_changed_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = "a" * 40
+            (root / "SOURCE_SHA").write_text(source, encoding="utf-8")
+            (root / "COURSES.json").write_text(json.dumps(dict(profile="progression-grand-prix-a1-a8-v1",
+                variant_counts=list(launcher.COUNTS), course_ids=list(map(str, range(35))),
+                physics_step_ms=8, fps_default=20)), encoding="utf-8")
+            (root / "COMPOSITION.json").write_text(json.dumps(dict(source_sha=source, webots="R2025a",
+                delivery="progression-a1-a8", scene_policy="classroom-static-v1")), encoding="utf-8")
+            manifest = "".join(f"{launcher.sha256(p)}  {p.name}\n" for p in sorted(root.iterdir()))
+            (root / "MANIFEST.sha256").write_text(manifest, encoding="utf-8")
+            self.assertEqual(launcher.verify_package(root)[0], source)
+            (root / "extra").touch()
+            with self.assertRaises(ValueError):
+                launcher.verify_package(root)
+            (root / "extra").unlink()
+            (root / "SOURCE_SHA").write_text("b" * 40, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                launcher.verify_package(root)
+
+    def test_native_launch_uses_exact_world_env_and_browser_handoff(self):
+        # Like the former stub handoff, this is orchestration evidence only.
+        # Neither the real native flight oracle nor the browser is simulated as PASS.
+        with tempfile.TemporaryDirectory(prefix="WBB native handoff ") as temp:
+            root = Path(temp)
+            webots = root / "Webots/msys64/mingw64/bin/webots.exe"
+            session = Mock()
+            session.path = root
+            session.world = root / "selected.wbt"
+            process = Mock(pid=1, returncode=0)
+            process.poll.return_value = 0
+            journal = Mock()
+            journal.stdout = root / "out"
+            journal.stderr = root / "err"
+            with patch.object(launcher, "assert_no_webots"), \
+                    patch.object(launcher, "asset_server", new_callable=unittest.mock.MagicMock) as server, \
+                    patch.object(launcher, "Session", return_value=session) as session_type, \
+                    patch.object(launcher, "Journal", return_value=journal), \
+                    patch.object(launcher, "webots_port", return_value=12345), \
+                    patch.object(launcher, "wait_robot_window", return_value="http://127.0.0.1:12345/test"), \
+                    patch.object(launcher.subprocess, "Popen", side_effect=[process, Mock()]) as popen:
+                server.return_value.__enter__.return_value = 12346
+                for activity, index, browser in ((1, 0, "Chrome"), (8, 34, "Firefox")):
+                    process.stdout = io.BufferedReader(io.BytesIO(b"native stdout\n"))
+                    process.stderr = io.BufferedReader(io.BytesIO(b"native stderr\n"))
+                    popen.reset_mock(side_effect=True)
+                    popen.side_effect = [process, Mock()]
+                    launcher.launch(root, "a"*40, activity, index, 20, "course", webots, [browser])
+                    session_type.assert_called_with(root, activity, index, 20, "course", 12346)
+                    engine, browser_call = popen.call_args_list
+                    self.assertEqual(engine.args[0], [str(webots), "--port=12345", "--mode=realtime",
+                                     "--stdout", "--stderr", str(session.world)])
+                    self.assertEqual(engine.kwargs["cwd"], root)
+                    self.assertEqual(engine.kwargs["stdout"], launcher.subprocess.PIPE)
+                    self.assertEqual(engine.kwargs["stderr"], launcher.subprocess.PIPE)
+                    self.assertEqual(journal.stdout.read_bytes(), b"native stdout\n")
+                    self.assertEqual(journal.stderr.read_bytes(), b"native stderr\n")
+                    self.assertEqual(engine.kwargs["env"]["WEBOTS_EXTRA_PROJECT_PATH"], str(root))
+                    self.assertEqual(engine.kwargs["env"]["WEBEEBLOCKS_GP_PYTHON_DIR"], str(root / "runtime/python"))
+                    self.assertEqual(browser_call.args[0], [browser, "http://127.0.0.1:12345/test"])
+                    self.assertEqual(browser_call.kwargs["executable"], browser)
+                    self.assertIsNotNone(journal.browser_process)
+                    session.close.assert_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

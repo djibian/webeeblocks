@@ -33,6 +33,7 @@ FORCE_FULL = (
     "tools/ci/run_grand_prix_progression_windows_native.py",
     "tools/ci/test_grand_prix_progression_windows_package.py",
     "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
+    "tools/ci/test_progression_native_launcher.py",
     "tools/ci/run_grand_prix_route_windows_native.py",
     "tools/ci/test_grand_prix_route_windows_package.py",
     "tools/ci/grand_prix_route_windows_node_probe.js",
@@ -273,7 +274,15 @@ def main() -> int:
         draft_paths = (git_changed_paths(args.base, args.head)
                        if args.event == "pull_request" and args.base and args.head
                        else [])
-        if "tools/grand_prix/evaluator_publisher_v2.py" in draft_paths:
+        if any(path in draft_paths for path in (
+                "packaging/windows/progression_launcher.c",
+                "packaging/windows/progression_launcher.py",
+                "tools/ci/test_progression_native_launcher.py")):
+            # Owner #1165 requires Windows native evidence before Ready.
+            # Reuse the full Runtime owner without publishing a decision Gate.
+            selection = Selection(True, False, True,
+                "draft native Windows launcher qualification", tuple(sorted(set(draft_paths))))
+        elif "tools/grand_prix/evaluator_publisher_v2.py" in draft_paths:
             selection = Selection(True, True, False,
                 "draft Grand Prix native evaluator qualification", tuple(sorted(set(draft_paths))))
         else:

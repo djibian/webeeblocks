@@ -71,8 +71,8 @@ class WorkflowTests(unittest.TestCase):
         for required in (
                 "fetch-depth: 0",
                 "build_windows_route_controller.ps1",
-                "tools/grand_prix/package_windows_route.py",
-                "tools/grand_prix/package_windows_progression.py --include-a8",
+                "tools/grand_prix/package_windows_route.py --tree-only",
+                "tools/grand_prix/package_windows_progression.py --include-a8 --webots-home",
                 "tools/ci/test_grand_prix_progression_windows_package.py --include-a8",
                 "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
                 "tools/ci/run_grand_prix_progression_windows_native.py --include-a8",
@@ -82,7 +82,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(required, release)
         self.assertLess(release.index("Falsify installed Grand Prix project closure"),
                         release.index("Build and independently verify unified"))
-        self.assertLess(release.index("Falsify all 35 Windows PowerShell 5.1"),
+        self.assertLess(release.index("Falsify all 35 Windows native"),
                         release.index("Smoke exact extracted A1 A6 A7 A8"))
         self.assertLess(release.index("Smoke exact extracted A1 A6 A7 A8"),
                         release.index("Upload verified unified Grand Prix"))
@@ -816,8 +816,8 @@ class WorkflowTests(unittest.TestCase):
         release = suite.split("\n  runtime-v2-windows-release:\n", 1)[1].split("\n  grand-prix-prototype:\n", 1)[0]
         self.assertIn("ref: ${{ inputs.target_sha || github.sha }}", release)
         for before, after in (
-                ("Build and independently verify unified Grand Prix", "Falsify all 35 Windows PowerShell 5.1"),
-                ("Falsify all 35 Windows PowerShell 5.1", "Smoke exact extracted A1 A6 A7 A8"),
+                ("Build and independently verify unified Grand Prix", "Falsify all 35 Windows native"),
+                ("Falsify all 35 Windows native", "Smoke exact extracted A1 A6 A7 A8"),
                 ("Smoke exact extracted A1 A6 A7 A8", "Upload verified unified Grand Prix")):
             self.assertLess(release.index(before), release.index(after))
         upload = release.split("      - name: Upload verified unified Grand Prix", 1)[1]
