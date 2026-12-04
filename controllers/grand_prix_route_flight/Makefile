@@ -8,6 +8,7 @@ GP_DEADLINE_SOURCE = ../grand_prix_u_flight/grand_prix_u_deadline.cpp
 endif
 GP_PREPARE_SCRIPT = ../../tools/grand_prix/prepare_route_runtime.py
 GP_PREPARE_DEPENDENCIES = ../../tools/grand_prix/route_windows_epoch.py \
+                         ../../tools/grand_prix/route_broker_outcome_v2.py \
                          ../grand_prix_u_flight/grand_prix_u_deadline.cpp
 GP_EXTRA_CFLAGS = -DWEBEEBLOCKS_GP_ROUTE_MODE -I../grand_prix_u_flight
 include ../grand_prix_u_flight/Makefile
