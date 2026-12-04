@@ -329,6 +329,16 @@ def native_main(args):
         report['error'] = type(exc).__name__ + ': ' + str(exc)
         report['fallback_used'] = True
         if child is not None:
+            # Preserve a direct exit observed after the last loop poll but
+            # before fallback can terminate the child. Never report a cleanup
+            # exit as an independently observed native exit.
+            if 'native_exit_code' not in report:
+                try:
+                    code = child.poll()
+                    if code is not None:
+                        report['native_exit_code'] = code
+                except Exception as observation_exc:
+                    report['native_exit_observation_error'] = repr(observation_exc)
             try:
                 stop_groups([child])  # #793: TERM then KILL, NEVER normal success.
             except Exception as cleanup_exc:

@@ -189,6 +189,62 @@ class RetirementGuards(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         verify_native_report(root, mode)
 
+    def test_failure_after_poll_preserves_only_precleanup_exit(self):
+        from types import SimpleNamespace
+        import progression_native_retirement as retirement
+        for mode in ('memory', 'autonomous'):
+            for code in (0, 7, -6, -11, None, OSError('poll unavailable')):
+                with self.subTest(mode=mode, code=code), tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    home = root/'webots'
+                    (home/'bin').mkdir(parents=True)
+                    (home/'resources').mkdir()
+                    (home/'bin/webots-bin').touch()
+                    (home/'resources/version.txt').write_text('R2025a\n')
+                    world = root/'world.wbt'
+                    world.touch()
+                    write_events(root/'browser-events.jsonl', [
+                        {'event': 'ERROR', 'detail': {'message': 'native failure'}}])
+                    child = mock.Mock(pid=4242)
+                    child.poll.side_effect = [None, code]
+                    before = process_inventory((1, 10), (7, 20))
+
+                    def cleanup(children):
+                        self.assertEqual(children, [child])
+                        self.assertEqual(child.poll.call_count, 2)
+                        # Do not mistake a status observed after cleanup for a
+                        # precleanup exit, even if the child has now terminated.
+                        child.poll.side_effect = None
+                        child.poll.return_value = -15
+                        child.returncode = -15
+
+                    with mock.patch.dict('os.environ', {'WEBOTS_HOME': str(home)}), \
+                         mock.patch.object(retirement, 'cgroup_processes', return_value=before), \
+                         mock.patch.object(retirement.subprocess, 'Popen', return_value=child), \
+                         mock.patch.object(retirement, 'stop_groups', side_effect=cleanup) as stop:
+                        with self.assertRaisesRegex(RuntimeError, 'browser reported an error'):
+                            retirement.native_main(SimpleNamespace(
+                                kind=mode, artifacts=str(root), world=str(world)))
+                    stop.assert_called_once_with([child])
+                    self.assertEqual(child.poll.call_count, 2)
+                    report = json.loads((root/'normal-quit.json').read_text())
+                    if type(code) is int:
+                        self.assertEqual(report['native_exit_code'], code)
+                    else:
+                        self.assertNotIn('native_exit_code', report)
+                    self.assertEqual('native_exit_observation_error' in report,
+                                     isinstance(code, OSError))
+                    self.assertIn('browser reported an error', report['error'])
+                    self.assertFalse(report['normal_success'])
+                    self.assertFalse(report['browser_complete'])
+                    self.assertTrue(report['fallback_used'])
+                    self.assertFalse((root/'normal-quit.request').exists())
+                    incident = record_completion(root, docker_returncode=1)
+                    self.assertEqual(incident['native_report']['native_exit_code_reported'],
+                                     code if type(code) is int else 'unknown')
+                    with self.assertRaises(RuntimeError):
+                        verify_native_report(root, mode)
+
     def test_original_runners_do_not_synthesize_zero_after_complete(self):
         scripts = ('run_progression_memory_overwrite.py',
                    'run_progression_autonomous_mission.py')
