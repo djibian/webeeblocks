@@ -175,6 +175,8 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(engine.kwargs["env"]["WEBOTS_EXTRA_PROJECT_PATH"], str(root))
                     self.assertEqual(engine.kwargs["env"]["WEBEEBLOCKS_GP_PYTHON_DIR"], str(root / "runtime/python"))
                     self.assertEqual(browser_call.args[0], [browser, "http://127.0.0.1:12345/test"])
+                    self.assertEqual(browser_call.kwargs["executable"], browser)
+                    self.assertIsNotNone(journal.browser_process)
                     session.close.assert_called()
 
 

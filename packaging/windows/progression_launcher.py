@@ -579,6 +579,7 @@ class Journal:
         self.clock = StartupClock()
         self.seen = set()
         self.samples = []
+        self.browser_process = None
 
     def observe(self, process, phase):
         # Observation only; a diagnostic failure never changes native state.
@@ -604,6 +605,8 @@ class Journal:
                 simulation_progress=self.clock.progress(readable, phase),
                 native_startup_clock_ms=[dict(sample=seq, time_ms=ms)
                                          for seq, ms in sorted(self.clock.samples.items())],
+                browser_process_created=self.browser_process is not None,
+                browser_process_exit_code=(self.browser_process.poll() if self.browser_process is not None else None),
                 browser_ready="not-observed-by-launcher"))
             self.path.write_text(json.dumps(dict(source_sha=self.source, course_index=self.index,
                 fps=self.fps, samples=self.samples), indent=2) + "\n", encoding="utf-8")
@@ -736,7 +739,10 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
                 drains.append(thread)
             try:
                 uri = wait_robot_window(session, requested, session.process)
-                subprocess.Popen([*browser, uri])
+                # Popen success is not a browser READY witness. Retain the
+                # process handle for bounded diagnostics (a browser can hand
+                # off to an existing instance and exit normally).
+                journal.browser_process = subprocess.Popen([*browser, uri], executable=browser[0])
                 print("WebeeBlocks démarre. La simulation et Blockly vont s'initialiser automatiquement.")
                 clock = time.monotonic()
                 samples = [(5, "startup-sample"), (35, "startup-observation")]

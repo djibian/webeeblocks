@@ -127,23 +127,66 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False):
         browser.parent.mkdir(parents=True)
         local = fixture / "Local AppData"
         local.mkdir()
-        witness = fixture / "browser-url.txt"
+        witness = browser.parent / "browser-url.txt"
         source = fixture / "browser-witness.c"
-        source.write_text(r"""#include <stdio.h>
-#include <stdlib.h>
+        source.write_text(r"""#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
 #include <wchar.h>
+/* CI-only executable. Derive the observation path from our own image,
+   not from the CRT environment or the caller's current directory. */
+static int fail(const wchar_t *stage, int code) {
+    fwprintf(stderr, L"WBB_CI_BROWSER_FAIL %ls error=%lu argc/status=%d\n",
+             stage, (unsigned long)GetLastError(), code);
+    return code;
+}
 int wmain(int argc, wchar_t **argv) {
-    const wchar_t *path = _wgetenv(L"WBB_CI_BROWSER_OBSERVATION");
-    if (!path || argc != 3 || wcscmp(argv[1], L"-new-window")) return 2;
-    FILE *f = _wfopen(path, L"w");
-    if (!f) return 3;
-    int count = fwprintf(f, L"%ls\n", argv[2]);
-    return fclose(f) || count < 0;
+    wchar_t path[32768], temp[32768];
+    char url[4096];
+    if (argc != 3 || wcscmp(argv[1], L"-new-window"))
+        return fail(L"arguments", 2);
+    DWORD length = GetModuleFileNameW(NULL, path, 32768);
+    if (!length || length >= 32768) return fail(L"image", 3);
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (!slash) return fail(L"directory", 4);
+    *slash = L'\0';
+    int n = swprintf(temp, 32768, L"%ls\\browser-url.tmp", path);
+    if (n < 0 || n >= 32768) return fail(L"temp path", 5);
+    n = swprintf(slash, 32768 - (slash - path), L"\\browser-url.txt");
+    if (n < 0 || n >= 32768 - (slash - path)) return fail(L"output path", 6);
+    length = 0;
+    for (const wchar_t *p = argv[2]; *p; ++p) {
+        if (*p > 127 || *p < 32 || length >= sizeof(url) - 1)
+            return fail(L"URL encoding", 7);
+        url[length++] = (char)*p;
+    }
+    url[length++] = '\n';
+    HANDLE out = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) return fail(L"create", 8);
+    DWORD written = 0;
+    BOOL ok = WriteFile(out, url, length, &written, NULL);
+    BOOL closed = CloseHandle(out);
+    if (!ok || written != length || !closed) return fail(L"write", 9);
+    if (!MoveFileExW(temp, path, MOVEFILE_WRITE_THROUGH)) return fail(L"publish", 10);
+    puts("WBB_CI_BROWSER_URL_OBSERVED");
+    return 0;
 }
 """, encoding="utf-8")
         native_env = engine_environment(home, os.environ)
         subprocess.run([str(home / "msys64/mingw64/bin/gcc.exe"), "-municode", "-static",
                         str(source), "-o", str(browser)], check=True, env=native_env, timeout=60)
+        # Discriminate a broken test double from a product browser failure.
+        # Its direct self-test is a different URL and is removed before the
+        # actual launch; it can never satisfy the real page/token oracle.
+        probe_url = "http://127.0.0.1:1/fixture-self-test"
+        probe = subprocess.run([str(browser), "-new-window", probe_url], cwd=package,
+                               env=native_env, capture_output=True, timeout=15)
+        (folder/"browser-self-test.stdout.log").write_bytes(probe.stdout)
+        (folder/"browser-self-test.stderr.log").write_bytes(probe.stderr)
+        if (probe.returncode or not witness.is_file() or
+                witness.read_text(encoding="ascii").strip() != probe_url):
+            raise RuntimeError("Browser witness cannot observe its own direct invocation")
+        witness.unlink()
         # Run 47379001078 failed before the launcher: PS5.1 could discover
         # Microsoft.PowerShell.Security but could not autoload it. Do not
         # start the policy witness in the fake ProgramFiles/LocalAppData
@@ -160,7 +203,7 @@ int wmain(int argc, wchar_t **argv) {
                    WBB_CI_SECURITY_MODULE=str(security),
                    WBB_CI_PROGRAMFILES=str(program_files), WBB_CI_LOCALAPPDATA=str(local),
                    WBB_CI_NATIVE_PATH=native_env["PATH"],
-                   WBB_CI_BROWSER_OBSERVATION=str(witness),
+                   WBB_CI_BROWSER_EXE=str(browser),
                    WBB_CI_ENTRY=str(package / "Lancer-Progression.exe"),
                    WBB_CI_WEBOTS_HOME=str(home))
         env.pop("WEBOTS_EXTRA_PROJECT_PATH", None)
@@ -175,6 +218,8 @@ int wmain(int argc, wchar_t **argv) {
                    "$env:ProgramFiles=$env:WBB_CI_PROGRAMFILES; "
                    "$env:LOCALAPPDATA=$env:WBB_CI_LOCALAPPDATA; "
                    "$env:PATH=$env:WBB_CI_NATIVE_PATH; "
+                   "if (-not (Test-Path -LiteralPath $env:WBB_CI_BROWSER_EXE -PathType Leaf)) "
+                   "{ throw 'Browser witness absent in Restricted parent' }; "
                    "Write-Output 'PUBLIC_ENTRY_INVOKING'; "
                    "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Firefox "
                    "-WebotsHome $env:WBB_CI_WEBOTS_HOME; exit $LASTEXITCODE")
@@ -214,7 +259,7 @@ int wmain(int argc, wchar_t **argv) {
                     journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
                     if len(journals) > 1:
                         raise RuntimeError("Multiple startup journals from one public launch")
-                    if witness.is_file() and len(journals) == 1:
+                    if len(journals) == 1:
                         try:
                             journal = json.loads(journals[0].read_text(encoding="utf-8"))
                         except (OSError, ValueError):
@@ -233,6 +278,9 @@ int wmain(int argc, wchar_t **argv) {
                                     or sample.get("evaluator") != "permanent-process-observed"
                                     or sample.get("simulation_progress") != "native-clock-progress-observed"):
                                 raise RuntimeError("Ordinary native startup not established: " + repr(sample))
+                            if not witness.is_file():
+                                raise RuntimeError("Native READY observed but browser URL witness absent: " +
+                                                   repr(sample))
                             uri = witness.read_text(encoding="ascii").strip()
                             parsed = urlsplit(uri)
                             if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
