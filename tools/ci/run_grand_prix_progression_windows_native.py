@@ -5,6 +5,8 @@ flight, RESET, negative-oracle expectations or Webots clock. A red outcome is
 evidence to diagnose, never a reason to skip a physical/safety assertion.
 """
 import argparse
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import os
@@ -30,7 +32,86 @@ from tools.ci.run_grand_prix_windows_native import (
 )
 
 
+def engine_windows(root_pid):
+    """CI-only observation of visible windows owned by the exact engine tree."""
+    census = _windows_process_snapshot(root_pid)
+    if not census.get("available") or not census.get("root_present"):
+        raise RuntimeError("Cannot establish process tree for GUI observation")
+    engines = {row["pid"] for row in census["owned"]
+               if row["name"].lower() == "webots-bin.exe"}
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    windows = []
+    @callback_type
+    def visit(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in engines and user32.IsWindowVisible(hwnd):
+            title, cls = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            user32.GetClassNameW(hwnd, cls, len(cls))
+            windows.append({"pid": pid.value, "title": title.value, "class": cls.value})
+        return True
+    if not user32.EnumWindows(visit, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {"process_tree": census, "windows": windows}
+
+
 def restricted_public_startup(package, home, folder):
+    """Use only the disposable hosted runner's preferences, never school policy.
+
+    R2025a WbGuiApplication::setup runs WbNewVersionDialog before world load
+    if the theme/telemetry preference is missing. Prior --batch tests don't
+    exercise that dialog. Observe the missing-telemetry treatment when present;
+    then exercise the exact public launch with a prepared non-telemetry profile.
+    No production setting, Webots argument, oracle or deadline is changed.
+    """
+    import winreg
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("GUI preference fixture requires a disposable GitHub-hosted runner")
+    folder.mkdir()
+    path = r"Software\Cyberbotics\Webots-R2025a\General"
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        def read(name):
+            try:
+                return winreg.QueryValueEx(key, name)
+            except FileNotFoundError:
+                return None
+        original = {name: read(name) for name in ("theme", "telemetry", "checkWebotsUpdateOnStartup")}
+        (folder/"fixture-preferences-before.json").write_text(json.dumps({
+            name: {"present": value is not None, "value": value[0] if value else None}
+            for name, value in original.items()
+        }, indent=2)+"\n")
+        # No external update lookup during this isolated experiment. Same
+        # setting in both treatments; do not touch any Windows/Chrome policy.
+        try:
+            winreg.SetValueEx(key, "checkWebotsUpdateOnStartup", 0, winreg.REG_SZ, "false")
+            if original["telemetry"] is None:
+                _restricted_public_case(package, home, folder/"first-run-dialog", expect_welcome=True)
+            # Explicit prepared CI profile, never a choice on behalf of pupils.
+            if read("theme") is None:
+                winreg.SetValueEx(key, "theme", 0, winreg.REG_SZ, "webots_classic.qss")
+            winreg.SetValueEx(key, "telemetry", 0, winreg.REG_SZ, "false")
+            _restricted_public_case(package, home, folder/"prepared-profile")
+        finally:
+            # Restore just the three preferences affected by this experiment;
+            # never reset the registry tree or modify machine policy.
+            for name, value in original.items():
+                if value is None:
+                    if read(name) is not None:
+                        winreg.DeleteValue(key, name)
+                else:
+                    winreg.SetValueEx(key, name, 0, value[1], value[0])
+
+
+def _restricted_public_case(package, home, folder, *, expect_welcome=False):
     """Real public launcher and real Webots, with a CI-only browser witness.
 
     Only the browser is substituted: the fixture records the real URL passed
@@ -105,9 +186,31 @@ int wmain(int argc, wchar_t **argv) {
             with captured_engine(args, package, env, folder/"launcher.stdout.log",
                                  folder/"launcher.stderr.log") as process:
                 deadline = time.monotonic() + 100
+                next_windows = 0.0
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Restricted public launch exited before native startup observation")
+                    if time.monotonic() >= next_windows:
+                        observation = engine_windows(process.pid)
+                        (folder/"engine-windows.json").write_text(json.dumps(observation, indent=2)+"\n")
+                        next_windows = time.monotonic() + 2
+                        if expect_welcome and any(
+                                row["title"].startswith("Welcome to Webots R2025a")
+                                for row in observation["windows"]):
+                            names = {row["name"].lower() for row in observation["process_tree"]["owned"]}
+                            if witness.exists() or "grand_prix_route_flight.exe" in names or names.issuperset(
+                                    {"webots-bin.exe", "webeeblocks-gp-python.exe"}) and sum(
+                                    row["name"].lower() == "webeeblocks-gp-python.exe"
+                                    for row in observation["process_tree"]["owned"]) > 1:
+                                raise RuntimeError("First-run dialog did not precede native controller/browser startup")
+                            stdout = (folder/"launcher.stdout.log").read_bytes()
+                            if b"EFFECTIVE_RESTRICTED" not in stdout or b"PUBLIC_ENTRY_INVOKING" not in stdout:
+                                raise RuntimeError("First-run dialog lacks Restricted public provenance")
+                            (folder/"first-run-dialog.json").write_text(json.dumps({
+                                "source_sha": source_sha, "observed": "Welcome to Webots R2025a",
+                                "native_controllers": "not-observed", "browser": "not-invoked"
+                            }, indent=2)+"\n")
+                            break
                     journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
                     if len(journals) > 1:
                         raise RuntimeError("Multiple startup journals from one public launch")
@@ -122,6 +225,8 @@ int wmain(int argc, wchar_t **argv) {
                             raise RuntimeError("Wrong launch provenance")
                         samples = journal.get("samples", [])
                         if any(s.get("phase") == "startup-observation" for s in samples):
+                            if expect_welcome:
+                                raise RuntimeError("First-run dialog expected but ordinary startup completed")
                             sample = next(s for s in samples if s.get("phase") == "startup-observation")
                             if (not sample.get("native_ready_observed")
                                     or sample.get("flight") != "permanent-process-observed"
@@ -182,7 +287,8 @@ int wmain(int argc, wchar_t **argv) {
                             break
                     time.sleep(.1)
                 else:
-                    raise RuntimeError("No exact Restricted ordinary launch evidence")
+                    raise RuntimeError("No exact Restricted first-run dialog evidence" if expect_welcome else
+                                       "No exact Restricted ordinary launch evidence")
         finally:
             # Preserve the actual failing observation before the temporary
             # profile/session is deleted by fixture cleanup. No pupil data
@@ -195,10 +301,11 @@ int wmain(int argc, wchar_t **argv) {
                 for name in ("native-stdout.tmp", "native-stderr.tmp"):
                     log = session / name
                     if log.is_file():
-                        shutil.copyfile(log, observations / (session.name + "-" + name + ".log"))
+                        shutil.copyfile(log, observations / (session.name.removeprefix(".") + "-" + name + ".log"))
             if witness.is_file():
                 shutil.copyfile(witness, observations / "browser-url.txt")
-    print("GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser/teacher PASS)", flush=True)
+    print("GP_RESTRICTED_FIRST_RUN_DIALOG_OBSERVED" if expect_welcome else
+          "GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser/teacher PASS)", flush=True)
 
 
 def protected_install_probe(package, home, output, index):

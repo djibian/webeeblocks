@@ -721,6 +721,8 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
                        WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_INDEX=str(index),
                        WEBEEBLOCKS_GP_ACTIVITY=str(activity), WEBEEBLOCKS_GP_FPS=str(fps))
             requested = webots_port()
+            print("Si Webots affiche son écran de bienvenue, choisissez vos préférences. "
+                  "En cas de délai dépassé, fermez Webots puis relancez.", flush=True)
             # R2025a RedirectIOToConsole preserves FILE_TYPE_PIPE, not disk
             # handles. Drain both concurrently into the existing session logs.
             session.process = subprocess.Popen([str(webots), f"--port={requested}", "--mode=realtime",
@@ -747,6 +749,11 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
                 journal.observe(session.process, "engine-exit")
                 if session.process.returncode:
                     refuse(f"Webots s'est terminé avec le code {session.process.returncode}.")
+            except BaseException as exc:
+                # The failure must be visible while the engine is still
+                # open; waiting for normal closure must not hide the cause.
+                print(f"Démarrage interrompu : {exc}", file=sys.stderr, flush=True)
+                raise
             finally:
                 # A failed browser handoff must not stop or delete a live native
                 # session. Its bounded observations remain available to the teacher.

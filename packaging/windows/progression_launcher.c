@@ -38,7 +38,7 @@ int wmain(int argc, wchar_t **argv) {
     if (quoted) goto failure;
     command = calloc(LIMIT, sizeof(wchar_t));
     if (!command) goto failure;
-    int count = swprintf(command, LIMIT, L"\"%ls\" -I -B -X utf8 \"%ls\"%ls", python, script, tail);
+    int count = swprintf(command, LIMIT, L"\"%ls\" -I -B -u -X utf8 \"%ls\"%ls", python, script, tail);
     if (count < 0 || count >= LIMIT) goto failure;
 
     STARTUPINFOW startup = {0};
