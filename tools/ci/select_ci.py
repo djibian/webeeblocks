@@ -41,6 +41,10 @@ FORCE_FULL = (
     "tools/build_windows_classroom_release.ps1",
     "packaging/windows/**",
     "plugins/robot_windows/blockly_v2/webots/**",
+    # Blockly 13.2.1 copies these historical assets into the shipped vendor.
+    # Keep both the old Webots owner and the full Windows package owner.
+    "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
+    "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
     "tools/prepare_runtime_v2.*",
     # These U controller/evaluator inputs feed Runtime's native Grand Prix
     # probe and its full-only Windows release/composition job. Webots alone
