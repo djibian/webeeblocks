@@ -23,7 +23,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import unquote, urlsplit
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 from uuid import uuid4
 
 COUNTS = (1, 1, 1, 3, 5, 5, 7, 12)
@@ -46,7 +46,12 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
         ".svg": "image/svg+xml", ".ico": "image/x-icon"}
-OPENER = build_opener(ProxyHandler({}))
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+OPENER = build_opener(ProxyHandler({}), NoRedirect())
 
 
 def refuse(message):
@@ -157,9 +162,9 @@ def local_base():
     value = os.environ.get("LOCALAPPDATA")
     if not value:
         refuse("LOCALAPPDATA indisponible.")
-    local = Path(os.path.abspath(value))
+    local = Path(value)
     if (not local.is_absolute() or local.anchor.startswith("\\\\")
-            or ctypes.windll.kernel32.GetDriveTypeW(local.anchor) != 3):
+            or ctypes.windll.kernel32.GetDriveTypeW(local.anchor) not in (2, 3)):
         refuse("LOCALAPPDATA doit être sur un disque local.")
     if not local.is_dir() or reparse(local):
         refuse("LOCALAPPDATA indisponible ou redirigé.")
@@ -639,6 +644,12 @@ def find_webots(home):
     for candidate in candidates:
         if not candidate.is_file():
             continue
+        candidate = candidate.resolve()
+        if len(candidate.parents) < 4:
+            continue
+        version_file = candidate.parents[3] / "resources/version.txt"
+        if not version_file.is_file() or version_file.read_text(encoding="utf-8").strip() != "R2025a":
+            continue
         result = subprocess.run([str(candidate), "--version"], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, check=False)
         if result.returncode == 0 and b"R2025a" in result.stdout:
@@ -683,7 +694,7 @@ def launch(root, source, activity, index, fps, course_id, webots, browser):
         try:
             journal = Journal(root, session, source, index, fps)
             print(f"Diagnostic local : {journal.path}")
-            env = dict(os.environ, WEBOTS_EXTRA_PROJECT_PATH=str(root),
+            env = dict(os.environ, WEBOTS_HOME=str(webots.parents[3]), WEBOTS_EXTRA_PROJECT_PATH=str(root),
                        WEBEEBLOCKS_GP_PYTHON_DIR=str(root / "runtime/python"),
                        WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_INDEX=str(index),
                        WEBEEBLOCKS_GP_ACTIVITY=str(activity), WEBEEBLOCKS_GP_FPS=str(fps))
