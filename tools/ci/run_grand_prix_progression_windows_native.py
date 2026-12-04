@@ -74,9 +74,10 @@ def protected_install_probe(package, home, output, index):
             "world_write_open_denied": True, "python_write_open_denied": True,
             "standard_user": "UNPROVEN", "gui": "UNPROVEN"
         }, indent=2) + "\n")
-        # Same public entry point and real PS 5.1 preparation, no Bypass.
-        cmd = protected / "Lancer-Progression.cmd"
-        args = [str(cmd), "-Activite", "1", "-Variante", "1",
+        # Same public entry point and real native preparation. The historical
+        # A1–A7 fixture retains its original entry point.
+        executable = protected / ("Lancer-Progression.exe" if (protected / "Lancer-Progression.exe").is_file() else "Lancer-Progression.cmd")
+        args = [str(executable), "-Activite", "1", "-Variante", "1",
                 "-WebotsHome", str(home), "-ValidateOnly"]
         result = subprocess.run(args, cwd=protected, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=90)
