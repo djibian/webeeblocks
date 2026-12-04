@@ -441,13 +441,48 @@ def serve_native(robot, identifier):
     # establish anti-tamper security or authorize any physical Crazyflie flight.
     # Keep this entrypoint self-contained for native timing fallbacks that
     # execute its function body in isolation during CI.
+    import os
+    # A small startup-only readout for the Windows launcher. It observes
+    # native simulation time, never scene authority, admission or outcome.
+    # No extra step, command or wall-clock timeout. At most three lines.
+    # The engineering timing probe remains a separate mode.
+    startup_enabled = (
+        os.environ.get('WEBEEBLOCKS_GP_STARTUP_CLOCK') == '1' and
+        os.environ.get('WEBEEBLOCKS_GP_STEP_WALL_PROBE') != '1')
+    startup_samples = []
+
+    def observe_startup():
+        nonlocal startup_enabled
+        if not startup_enabled:
+            return
+        try:
+            seconds = robot.getTime()
+            ms = round(seconds * 1000)
+            if ms < 0 or ms % 8 or abs(seconds * 1000 - ms) > 1e-5:
+                raise ValueError('invalid native startup clock')
+            if startup_samples and ms < startup_samples[-1]:
+                raise ValueError('startup clock discontinuity')
+            if (not startup_samples or
+                    (len(startup_samples) == 1 and ms > startup_samples[0]) or
+                    (len(startup_samples) == 2 and
+                     ms > startup_samples[-1] and ms - startup_samples[0] >= 1000)):
+                print(f'GP_ROUTE_STARTUP_CLOCK_V1 sample={len(startup_samples)} time_ms={ms}',
+                      flush=True)
+                startup_samples.append(ms)
+                if len(startup_samples) == 3:
+                    startup_enabled = False
+        except Exception:
+            # Missing/failed observation is not a native failure or a PASS.
+            startup_enabled = False
+
+    observe_startup()
     evaluator = NativeRouteEvaluator(robot, identifier,
                                      scene_policy='classroom-static-v1')
-    # The ordinary mission path remains completely unchanged.
-    import os
     if os.environ.get('WEBEEBLOCKS_GP_STEP_WALL_PROBE') != '1':
         while robot.step(8) != -1:
             evaluator.tick()
+            if startup_enabled:
+                observe_startup()
         return
 
     import sys

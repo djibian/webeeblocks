@@ -90,7 +90,7 @@ ne pas modifier le paquet pendant l'opération.
 $counts = @(1,1,1,3,5,5,7)
 for ($a = 1; $a -le 7; $a++) {
   for ($v = 1; $v -le $counts[$a-1]; $v++) {
-    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File '.\Lancer-Progression.ps1' -Activite $a -Variante $v -WebotsHome $env:WEBOTS_HOME -ValidateOnly
+    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File '.\Lancer-Progression.ps1' -Activite $a -Variante $v -WebotsHome $env:WEBOTS_HOME -ValidateOnly
     if ($LASTEXITCODE -ne 0) { throw "PREFLIGHT ÉCHOUÉ A$a/V$v" }
     Write-Host "PRÉFLIGHT SEUL OK : A$a/V$v"
   }

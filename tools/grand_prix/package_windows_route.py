@@ -223,20 +223,88 @@ def launch_script(text):
     start = text.index("function New-WebeeBlocksRobotWindowSession {")
     end = text.index("function Get-WebeeBlocksContentType {")
     # Keep Webots' original window="grand_prix_route_v2" byte-for-byte. This is
-    # mandatory for the #970 native identity attestation. Isolate the entire
-    # installed project (not a modified main-world or shared HTML) per launch.
+    # mandatory for the #970 native identity attestation. Isolate only
+    # session data, keeping native controllers and static assets permanent.
     replacement = r"""
+function Get-WebeeBlocksSessionBase {
+  if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    throw 'LOCALAPPDATA indisponible : impossible de creer une session locale.'
+  }
+  $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
+  $driveRoot = [IO.Path]::GetPathRoot($local)
+  if ($driveRoot.StartsWith('\\') -or ([IO.DriveInfo]::new($driveRoot)).DriveType -eq [IO.DriveType]::Network) {
+    throw 'LOCALAPPDATA doit etre sur un disque local.'
+  }
+  $base = $local
+  foreach ($name in @('WebeeBlocks','Sessions-R2025a')) {
+    $base = Join-Path $base $name
+    [IO.Directory]::CreateDirectory($base) | Out-Null
+    if ((Get-Item -LiteralPath $base -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw 'Dossier de sessions redirige : preparation refusee.'
+    }
+  }
+  return [IO.Path]::GetFullPath($base)
+}
+
+function Assert-WebeeBlocksControllerResolution {
+  # Extra projects have unordered priority in R2025a. Fail closed on a
+  # competing extra project, without changing preferences or security policy.
+  $package = [IO.Path]::GetFullPath($PSScriptRoot)
+  if ($package.Contains(';')) { throw 'Chemin installation incompatible avec WEBOTS_EXTRA_PROJECT_PATH.' }
+  $paths = @($env:WEBOTS_EXTRA_PROJECT_PATH)
+  # QSettings NativeFormat/UserScope falls back to organization-wide and
+  # system-scope settings. Include both Windows registry views and older
+  # Webots preferences, which R2025a may import. No preference is changed.
+  foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryHive]::LocalMachine)) {
+    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64,[Microsoft.Win32.RegistryView]::Registry32)) {
+      $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
+      try {
+        $organization = $baseKey.OpenSubKey('Software\Cyberbotics')
+        if ($null -eq $organization) { continue }
+        try {
+          $keys = @('General') + @($organization.GetSubKeyNames() | Where-Object { $_ -like 'Webots-*' } | ForEach-Object { "$_\General" })
+          foreach ($name in $keys) {
+            $general = $organization.OpenSubKey($name)
+            if ($null -eq $general) { continue }
+            try { $paths += [string]$general.GetValue('extraProjectPath','') }
+            finally { $general.Dispose() }
+          }
+        } finally { $organization.Dispose() }
+      } finally { $baseKey.Dispose() }
+    }
+  }
+  foreach ($value in $paths) {
+    if ([string]::IsNullOrWhiteSpace($value)) { continue }
+    foreach ($extra in $value.Split(';')) {
+      if ([string]::IsNullOrWhiteSpace($extra)) { continue }
+      if (-not [IO.Path]::IsPathRooted($extra) -or
+          -not [IO.Path]::GetFullPath($extra).TrimEnd('\').Equals($package.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Projet supplementaire Webots concurrent : resolution des controleurs non garantie. Consultez votre administrateur.'
+      }
+    }
+  }
+  foreach ($name in @('grand_prix_route_flight','grand_prix_route_evaluator')) {
+    if (Test-Path -LiteralPath (Join-Path $package "controllers\$name\build")) {
+      throw 'Sortie de compilation inattendue dans le paquet distribue.'
+    }
+  }
+}
+
 function New-WebeeBlocksRobotWindowSession {
   param($RobotWindow, [string]$WorldText, [string]$PerspectivePath, [int]$RequestedFps)
+  Assert-WebeeBlocksControllerResolution
   $token = [Guid]::NewGuid().ToString('N').Substring(0, 12)
-  $staging = Join-Path $PSScriptRoot ("._gp_route_session_" + $PID + "_" + $token)
+  $staging = Join-Path (Get-WebeeBlocksSessionBase) ("._gp_route_session_" + $PID + "_" + $token)
   if (Test-Path -LiteralPath $staging) { throw 'Session deja existante.' }
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
-    foreach ($item in Get-ChildItem -LiteralPath $PSScriptRoot -Force) {
-      if ($item.Name -like '._gp_route_session_*') { continue }
-      Copy-Item -LiteralPath $item.FullName -Destination $staging -Recurse -Force
-    }
+    # Explicit data closure only. Never copy controllers, embedded Python,
+    # scripts or the entire distribution into the writable session.
+    New-Item -ItemType Directory -Path (Join-Path $staging 'worlds') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'protos') -Destination $staging -Recurse
+    $root = Join-Path $staging 'plugins\robot_windows\grand_prix_route_v2'
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $root 'grand_prix_route_v2.html'), [IO.File]::ReadAllBytes($RobotWindow.Html))
     # powershell.exe on Windows 10/11 is Windows PowerShell 5.1/.NET Framework,
     # whose System.IO.Path lacks GetRelativePath. Both inputs must stay in the
     # single canonical "worlds" folder: never accept an external file.
@@ -251,6 +319,8 @@ function New-WebeeBlocksRobotWindowSession {
     $sessionWorld = Join-Path $staging $relativeWorld
     $relativePerspective = Join-Path 'worlds' ([IO.Path]::GetFileName($PerspectivePath))
     $sessionPerspective = Join-Path $staging $relativePerspective
+    [IO.File]::WriteAllBytes($sessionWorld, [IO.File]::ReadAllBytes($world))
+    [IO.File]::WriteAllBytes($sessionPerspective, [IO.File]::ReadAllBytes($PerspectivePath))
     $contents = [IO.File]::ReadAllText($sessionWorld, [Text.Encoding]::UTF8)
     if ($contents -cne $WorldText -or
         [regex]::Matches($contents, 'window "grand_prix_route_v2"').Count -ne 1) {
@@ -303,7 +373,9 @@ function New-WebeeBlocksRobotWindowSession {
     }
     return [PSCustomObject]@{
       Name = 'grand_prix_route_v2'
+      Token = $token
       Root = $root
+      SourceRoot = $RobotWindow.Root
       Html = $html
       World = $sessionWorld
       Perspective = $sessionPerspective
@@ -318,7 +390,7 @@ function New-WebeeBlocksRobotWindowSession {
 function Remove-WebeeBlocksRobotWindowSession {
   param($Session)
   if ($null -eq $Session) { return }
-  $parent = [IO.Path]::GetFullPath($PSScriptRoot)
+  $parent = Get-WebeeBlocksSessionBase
   $path = [IO.Path]::GetFullPath($Session.Staging)
   if ((Split-Path -Parent $path) -ne $parent -or
       (Split-Path -Leaf $path) -notmatch '^\._gp_route_session_[0-9]+_[0-9a-f]{12}$') {
@@ -345,10 +417,43 @@ if ($ValidateOnly) {
   }
   $testServer = $null
   $testSession = $null
+  $otherSession = $null
+  $otherServer = $null
   try {
     $testServer = Start-WebeeBlocksLocalServer -Root $PSScriptRoot
     $testSession = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)
-    Set-WebeeBlocksSessionHtml -Session $testSession -Port $testServer.Port | Out-Null
+    $html = Set-WebeeBlocksSessionHtml -Session $testSession -Port $testServer.Port
+    $otherServer = Start-WebeeBlocksLocalServer -Root $PSScriptRoot
+    $otherSession = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)
+    $otherHtml = Set-WebeeBlocksSessionHtml -Session $otherSession -Port $otherServer.Port
+    if ($testSession.Staging -eq $otherSession.Staging -or $testSession.Token -eq $otherSession.Token -or
+        $testServer.Port -eq $otherServer.Port -or
+        -not (Test-WebeeBlocksSessionHtml -Session $testSession -Html $html) -or
+        -not (Test-WebeeBlocksSessionHtml -Session $otherSession -Html $otherHtml) -or
+        (Test-WebeeBlocksSessionHtml -Session $testSession -Html $otherHtml) -or
+        (Test-WebeeBlocksSessionHtml -Session $otherSession -Html $html)) {
+      throw 'Native Robot Window session identity isolation failed.'
+    }
+    # Exercise the actual HTTP service and compare bytes from the permanent
+    # installation, not merely rewritten strings. Retain the aborted-request
+    # recovery contract of the original classroom launcher.
+    foreach ($probe in @(
+      [PSCustomObject]@{Server=$testServer; Html=$html},
+      [PSCustomObject]@{Server=$otherServer; Html=$otherHtml}
+    )) {
+      $references = [regex]::Matches($probe.Html.Replace('<link rel="icon" href="data:,">',''), '(?:src|href)="([^"]+)"')
+      if ($references.Count -lt 10) { throw 'Robot Window dependencies incomplete.' }
+      foreach ($reference in $references) {
+        if (-not $reference.Groups[1].Value.StartsWith("http://127.0.0.1:$($probe.Server.Port)/",[StringComparison]::Ordinal)) {
+          throw 'Robot Window asset origin not bound to its session server.'
+        }
+      }
+      Assert-LocalServerRecoversFromAbortedRequest -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\main.css' -ExpectedContentType 'text/css'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\grand_prix_route_v2\setup.js' -ExpectedContentType 'application/javascript'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\vendor\media\sprites.svg' -ExpectedContentType 'image/svg+xml'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly_v2\webots\RobotWindow.js' -ExpectedContentType 'application/javascript'
+      Assert-LocalServerFile -Server $probe.Server -RelativePath 'plugins\robot_windows\blockly\webeeblocks\project_file_wwi_transport.js' -ExpectedContentType 'application/javascript'
+    }
     $stagedWorldText = [IO.File]::ReadAllText($testSession.World, [Text.Encoding]::UTF8)
     if ($stagedWorldText -cnotmatch ('FPS ' + [regex]::Escape([string]$fpsText) + ' ') -or
         [IO.Path]::GetFileName($testSession.World) -cnotmatch ('_fps' + [regex]::Escape([string]$fpsText) + '\.wbt$')) {
@@ -357,16 +462,22 @@ if ($ValidateOnly) {
     if (-not (Test-Path -LiteralPath $testSession.World -PathType Leaf) -or
         -not (Test-Path -LiteralPath $testSession.Html -PathType Leaf) -or
         -not (Test-Path -LiteralPath $testSession.Perspective -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path $testSession.Staging 'runtime\python') -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'controllers')) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'runtime')) -or
+        (Test-Path -LiteralPath (Join-Path $testSession.Staging 'tools')) -or
+        -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'runtime\python\webeeblocks-gp-python.exe') -PathType Leaf) -or
         -not ([IO.File]::ReadAllText($testSession.Html).Contains('http://127.0.0.1:'))) {
       throw 'Real isolated Windows session/HTML/Python preparation incomplete.'
     }
   }
   finally {
+    Stop-WebeeBlocksLocalServer -Server $otherServer
     Stop-WebeeBlocksLocalServer -Server $testServer
+    Remove-WebeeBlocksRobotWindowSession -Session $otherSession
     Remove-WebeeBlocksRobotWindowSession -Session $testSession
   }
-  if ($null -eq $testSession -or (Test-Path -LiteralPath $testSession.Staging)) {
+  if ($null -eq $testSession -or $null -eq $otherSession -or
+      (Test-Path -LiteralPath $testSession.Staging) -or (Test-Path -LiteralPath $otherSession.Staging)) {
     throw 'Native Windows session cleanup failed.'
   }
   Write-Host 'GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK (not GUI/READY)'
@@ -375,14 +486,95 @@ if ($ValidateOnly) {
 
 """
     text = text[:start] + replacement + text[end:]
+    # Keep diagnostic code separate from the packaging string transformations.
+    # This is injected verbatim into the existing internal launcher.
+    diagnostic = (ROOT / "packaging/windows/route_startup_diagnostics.ps1").read_text(encoding="utf-8")
+    text = replace_once(text, "if ($ValidateOnly) {\n  # This must execute",
+                        diagnostic + "\nif ($ValidateOnly) {\n  Test-WebeeBlocksStartupClassification\n  # This must execute")
     # The ordinary GUI path must use the same bounded preflight staging.
     text = replace_once(text,
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective",
         "  $session = New-WebeeBlocksRobotWindowSession -RobotWindow $robotWindow -WorldText $worldText -PerspectivePath $worldPerspective -RequestedFps ([int]$fpsText)")
-    # The actual embedded interpreter must be in the isolated session root.
+    text = replace_once(text, "-WorkingDirectory $PSScriptRoot -PassThru",
+                        "-WorkingDirectory $session.Staging -PassThru")
+    # A stable native window name is mandatory. Distinguish the actual HTTP
+    # page by a per-session HTML witness, never by a world/controller rewrite.
+    anchor = "function Wait-WebeeBlocksRobotWindow {"
+    witness = r"""
+function Test-WebeeBlocksSessionHtml {
+  param($Session, [string]$Html)
+  $marker = '<meta name="webeeblocks-session" content="' + $Session.Token + '">'
+  return ([regex]::Matches($Html, [regex]::Escape($marker)).Count -eq 1)
+}
+
+"""
+    text = replace_once(text, anchor, witness + anchor)
+    text = replace_once(text,
+        "$rewritten = $rewritten.Replace('<head>', '<head><link rel=\"icon\" href=\"data:,\">')",
+        "$marker = '<meta name=\"webeeblocks-session\" content=\"' + $Session.Token + '\">'\n"
+        "  $rewritten = $rewritten.Replace('<head>', '<head>' + $marker + '<link rel=\"icon\" href=\"data:,\">')")
+    text = replace_once(text,
+        "          return [PSCustomObject]@{ Uri = $uri; Port = $port }",
+        "          $reader = [IO.StreamReader]::new($response.GetResponseStream())\n"
+        "          try { $html = $reader.ReadToEnd() } finally { $reader.Dispose() }\n"
+        "          if (Test-WebeeBlocksSessionHtml -Session $Session -Html $html) {\n"
+        "            return [PSCustomObject]@{ Uri = $uri; Port = $port }\n"
+        "          }")
+    # Permanent static assets remain served from the verified install.
+    text = replace_once(text, "-PluginRoot $Session.Root -Port $Port",
+                        "-PluginRoot $Session.SourceRoot -Port $Port")
+    # The native engine resolves both controllers in the permanent project.
+    # This environment is inherited only by the launched process tree.
     text = replace_once(text, "  $webotsProcess = Start-Process -FilePath $webots",
-        "  $env:WEBEEBLOCKS_GP_PYTHON_DIR = Join-Path $session.Staging 'runtime\\python'\n"
+        "  $env:WEBOTS_EXTRA_PROJECT_PATH = $PSScriptRoot\n"
+        "  $env:WEBEEBLOCKS_GP_STARTUP_CLOCK = '1'\n"
         "  $webotsProcess = Start-Process -FilePath $webots")
+    # The console wrapper starts the same installed R2025a engine and carries
+    # its actual output handles. Never launch either controller as a test from
+    # the product, and never retry or change the native READY deadline.
+    text = replace_once(text, "$webotsProcess = $null\ntry {",
+                        "$webotsProcess = $null\n$startupJournal = $null\ntry {")
+    text = replace_once(text, "  Set-WebeeBlocksSessionHtml -Session $session -Port $server.Port | Out-Null",
+        "  Set-WebeeBlocksSessionHtml -Session $session -Port $server.Port | Out-Null\n"
+        "  $startupJournal = New-WebeeBlocksStartupJournal -Session $session\n"
+        "  Write-Host \"Diagnostic local : $($startupJournal.Path)\"")
+    text = replace_once(text, '  $webotsProcess = Start-Process -FilePath $webots -ArgumentList @("--port=$requestedPort", \'--mode=realtime\', $worldArgument) -WorkingDirectory $session.Staging -PassThru',
+        '  $consoleWebots = Join-Path (Split-Path -Parent $webots) "webots.exe"\n'
+        '  if (-not (Test-Path -LiteralPath $consoleWebots -PathType Leaf)) { throw "Console Webots R2025a absente." }\n'
+        '  $webotsProcess = Start-Process -FilePath $consoleWebots -ArgumentList @("--port=$requestedPort", \'--mode=realtime\', \'--stdout\', \'--stderr\', $worldArgument) -WorkingDirectory $session.Staging -NoNewWindow -RedirectStandardOutput $startupJournal.Stdout -RedirectStandardError $startupJournal.Stderr -PassThru')
+    text = replace_once(text, "  while (-not $webotsProcess.WaitForExit(15)) {",
+        "  $startupClock = [Diagnostics.Stopwatch]::StartNew()\n"
+        "  $startupSampled = $false\n"
+        "  $startupCompleted = $false\n"
+        "  while (-not $webotsProcess.WaitForExit(15)) {\n"
+        "    if (-not $startupSampled -and $startupClock.Elapsed.TotalSeconds -ge 5) {\n"
+        "      $startupSampled = $true\n"
+        "      Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'startup-sample'\n"
+        "    }\n"
+        "    if (-not $startupCompleted -and $startupClock.Elapsed.TotalSeconds -ge 35) {\n"
+        "      $startupCompleted = $true\n"
+        "      Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'startup-observation'\n"
+        "    }")
+    text = replace_once(text, "  if ($webotsProcess.ExitCode -ne 0) {",
+        "  Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'engine-exit'\n"
+        "  if ($webotsProcess.ExitCode -ne 0) {")
+    text = replace_once(text, "}\nfinally {\n  Stop-WebeeBlocksLocalServer -Server $server",
+        "}\ncatch {\n"
+        "  if ($null -ne $startupJournal) {\n"
+        "    Write-WebeeBlocksStartupObservation $startupJournal $webotsProcess 'launcher-failure'\n"
+        "  }\n"
+        "  throw\n"
+        "}\nfinally {\n  Stop-WebeeBlocksLocalServer -Server $server")
+    # A launcher failure must not delete an active Webots project's files.
+    # No automatic retry or killing an unrelated process; keep the exact local
+    # session for diagnosis if the process is still alive.
+    text = replace_once(text,
+        "  Remove-WebeeBlocksRobotWindowSession -Session $session\n}",
+        "  if ($null -ne $webotsProcess -and -not $webotsProcess.HasExited) {\n"
+        "    Write-Warning 'Webots est encore actif : fermez-le. Session locale conservee pour diagnostic.'\n"
+        "  } else {\n"
+        "    Remove-WebeeBlocksRobotWindowSession -Session $session\n"
+        "  }\n}")
     if ('New-WebeeBlocksRobotWindowSession' not in text or
             'grand_prix_route_v2' not in text or
             'GetRelativePath(' in text or
