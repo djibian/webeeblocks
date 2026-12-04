@@ -55,72 +55,113 @@ int wmain(int argc, wchar_t **argv) {
     return fclose(f) || count < 0;
 }
 """, encoding="utf-8")
-        env = engine_environment(home, os.environ)
+        native_env = engine_environment(home, os.environ)
         subprocess.run([str(home / "msys64/mingw64/bin/gcc.exe"), "-municode", "-static",
-                        str(source), "-o", str(browser)], check=True, env=env, timeout=60)
-        env.update(PROGRAMFILES=str(program_files), LOCALAPPDATA=str(local),
+                        str(source), "-o", str(browser)], check=True, env=native_env, timeout=60)
+        # Run 47379001078 failed before the launcher: PS5.1 could discover
+        # Microsoft.PowerShell.Security but could not autoload it. Do not
+        # start the policy witness in the fake ProgramFiles/LocalAppData
+        # or inherit the PS7 module search path. Keep the system PS5.1
+        # module closure, and apply the browser/native fixture only AFTER
+        # independently establishing the effective Restricted policy.
+        env = {key.upper(): value for key, value in os.environ.items()}
+        ps51 = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        modules = ps51.parent / "Modules"
+        security = modules / "Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
+        if not ps51.is_file() or not security.is_file():
+            raise RuntimeError("System Windows PowerShell 5.1 policy witness unavailable")
+        env.update(PSMODULEPATH=str(modules),
+                   WBB_CI_SECURITY_MODULE=str(security),
+                   WBB_CI_PROGRAMFILES=str(program_files), WBB_CI_LOCALAPPDATA=str(local),
+                   WBB_CI_NATIVE_PATH=native_env["PATH"],
                    WBB_CI_BROWSER_OBSERVATION=str(witness),
                    WBB_CI_ENTRY=str(package / "Lancer-Progression.exe"),
                    WBB_CI_WEBOTS_HOME=str(home))
         env.pop("WEBOTS_EXTRA_PROJECT_PATH", None)
+        env.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
+        env["QT_ENABLE_HIGHDPI_SCALING"] = native_env["QT_ENABLE_HIGHDPI_SCALING"]
         command = ("$ErrorActionPreference='Stop'; "
-                   "if ((Get-ExecutionPolicy) -ne 'Restricted') { throw 'Restricted not effective' }; "
+                   "Import-Module -Name $env:WBB_CI_SECURITY_MODULE -ErrorAction Stop; "
+                   "if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1 "
+                   "-or (Microsoft.PowerShell.Security\\Get-ExecutionPolicy) -ne 'Restricted') "
+                   "{ throw 'Restricted PS5.1 not effective' }; "
                    "Write-Output 'EFFECTIVE_RESTRICTED'; "
+                   "$env:ProgramFiles=$env:WBB_CI_PROGRAMFILES; "
+                   "$env:LOCALAPPDATA=$env:WBB_CI_LOCALAPPDATA; "
+                   "$env:PATH=$env:WBB_CI_NATIVE_PATH; "
+                   "Write-Output 'PUBLIC_ENTRY_INVOKING'; "
                    "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Firefox "
                    "-WebotsHome $env:WBB_CI_WEBOTS_HOME; exit $LASTEXITCODE")
-        args = [str(Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+        args = [str(ps51),
                 "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command]
         source_sha = (package / "SOURCE_SHA").read_text().strip()
         opener = build_opener(ProxyHandler({}))
-        with captured_engine(args, package, env, folder/"launcher.stdout.log",
-                             folder/"launcher.stderr.log") as process:
-            deadline = time.monotonic() + 100
-            while time.monotonic() < deadline:
-                if process.poll() is not None:
-                    raise RuntimeError("Restricted public launch exited before native startup observation")
-                journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
-                if len(journals) > 1:
-                    raise RuntimeError("Multiple startup journals from one public launch")
-                if witness.is_file() and len(journals) == 1:
-                    try:
-                        journal = json.loads(journals[0].read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        time.sleep(.1)
-                        continue
-                    if (journal.get("source_sha") != source_sha or journal.get("course_index") != 0
-                            or journal.get("fps") != 20):
-                        raise RuntimeError("Wrong launch provenance")
-                    samples = journal.get("samples", [])
-                    if any(s.get("phase") == "startup-observation" for s in samples):
-                        sample = next(s for s in samples if s.get("phase") == "startup-observation")
-                        if (not sample.get("native_ready_observed")
-                                or sample.get("flight") != "permanent-process-observed"
-                                or sample.get("evaluator") != "permanent-process-observed"
-                                or sample.get("simulation_progress") != "native-clock-progress-observed"):
-                            raise RuntimeError("Ordinary native startup not established: " + repr(sample))
-                        uri = witness.read_text(encoding="ascii").strip()
-                        parsed = urlsplit(uri)
-                        if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
-                                or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
-                                or parsed.query != "name=Crazyflie%20WebeeBlocks"):
-                            raise RuntimeError("Unexpected ordinary browser handoff URL")
-                        with opener.open(uri, timeout=5) as response:
-                            html = response.read().decode("utf-8")
-                        if "data-progression-activity=" not in html:
-                            raise RuntimeError("Actual Robot Window profile not observed")
-                        if b"EFFECTIVE_RESTRICTED" not in (folder/"launcher.stdout.log").read_bytes():
-                            raise RuntimeError("Effective Restricted witness absent")
-                        (folder/"startup.json").write_text(json.dumps(journal, indent=2)+"\n")
-                        (folder/"browser-url.txt").write_text(uri+"\n")
-                        (folder/"result.json").write_text(json.dumps({
-                            "source_sha": source_sha, "restricted": True, "native_startup": True,
-                            "browser": "CI URL witness only", "teacher_windows": "UNPROVEN",
-                            "cleanup": "owned CI Job, not normal GUI closure"
-                        }, indent=2)+"\n")
-                        break
-                time.sleep(.1)
-            else:
-                raise RuntimeError("No exact Restricted ordinary launch evidence")
+        try:
+            with captured_engine(args, package, env, folder/"launcher.stdout.log",
+                                 folder/"launcher.stderr.log") as process:
+                deadline = time.monotonic() + 100
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        raise RuntimeError("Restricted public launch exited before native startup observation")
+                    journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
+                    if len(journals) > 1:
+                        raise RuntimeError("Multiple startup journals from one public launch")
+                    if witness.is_file() and len(journals) == 1:
+                        try:
+                            journal = json.loads(journals[0].read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            time.sleep(.1)
+                            continue
+                        if (journal.get("source_sha") != source_sha or journal.get("course_index") != 0
+                                or journal.get("fps") != 20):
+                            raise RuntimeError("Wrong launch provenance")
+                        samples = journal.get("samples", [])
+                        if any(s.get("phase") == "startup-observation" for s in samples):
+                            sample = next(s for s in samples if s.get("phase") == "startup-observation")
+                            if (not sample.get("native_ready_observed")
+                                    or sample.get("flight") != "permanent-process-observed"
+                                    or sample.get("evaluator") != "permanent-process-observed"
+                                    or sample.get("simulation_progress") != "native-clock-progress-observed"):
+                                raise RuntimeError("Ordinary native startup not established: " + repr(sample))
+                            uri = witness.read_text(encoding="ascii").strip()
+                            parsed = urlsplit(uri)
+                            if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
+                                    or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
+                                    or parsed.query != "name=Crazyflie%20WebeeBlocks"):
+                                raise RuntimeError("Unexpected ordinary browser handoff URL")
+                            with opener.open(uri, timeout=5) as response:
+                                html = response.read().decode("utf-8")
+                            if "data-progression-activity=" not in html:
+                                raise RuntimeError("Actual Robot Window profile not observed")
+                            stdout = (folder/"launcher.stdout.log").read_bytes()
+                            if (b"EFFECTIVE_RESTRICTED" not in stdout or b"PUBLIC_ENTRY_INVOKING" not in stdout):
+                                raise RuntimeError("Effective Restricted/entry invocation witness absent")
+                            (folder/"startup.json").write_text(json.dumps(journal, indent=2)+"\n")
+                            (folder/"browser-url.txt").write_text(uri+"\n")
+                            (folder/"result.json").write_text(json.dumps({
+                                "source_sha": source_sha, "restricted": True, "native_startup": True,
+                                "browser": "CI URL witness only", "teacher_windows": "UNPROVEN",
+                                "cleanup": "owned CI Job, not normal GUI closure"
+                            }, indent=2)+"\n")
+                            break
+                    time.sleep(.1)
+                else:
+                    raise RuntimeError("No exact Restricted ordinary launch evidence")
+        finally:
+            # Preserve the actual failing observation before the temporary
+            # profile/session is deleted by fixture cleanup. No pupil data
+            # exist in this isolated CI-only fixture.
+            observations = folder / "fixture-observations"
+            observations.mkdir()
+            for journal in (local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"):
+                shutil.copyfile(journal, observations / journal.name)
+            for session in (local / "WebeeBlocks/Sessions-R2025a").glob("._gp_route_session_*"):
+                for name in ("native-stdout.tmp", "native-stderr.tmp"):
+                    log = session / name
+                    if log.is_file():
+                        shutil.copyfile(log, observations / (session.name + "-" + name + ".log"))
+            if witness.is_file():
+                shutil.copyfile(witness, observations / "browser-url.txt")
     print("GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser/teacher PASS)", flush=True)
 
 
