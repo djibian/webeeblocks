@@ -399,3 +399,366 @@ def preflight(root, activity, index, fps, course_id):
     if any(s.path.exists() for s in sessions):
         refuse("Native Windows session cleanup failed.")
     print("GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK (not GUI/READY)")
+
+
+def process_snapshot():
+    """Toolhelp process names and parent IDs, not command lines or user data."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateToolhelp32Snapshot(2, 0)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(entry)
+        if not kernel.Process32FirstW(handle, ctypes.byref(entry)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        rows = []
+        while True:
+            rows.append((entry.th32ProcessID, entry.th32ParentProcessID, entry.szExeFile.lower()))
+            if not kernel.Process32NextW(handle, ctypes.byref(entry)):
+                if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                    raise ctypes.WinError(ctypes.get_last_error())
+                return rows
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def windows_session_id(pid):
+    session = wintypes.DWORD()
+    if not ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+        raise ctypes.WinError()
+    return session.value
+
+
+def assert_no_webots():
+    own = windows_session_id(os.getpid())
+    for pid, _, name in process_snapshot():
+        if name in ("webots.exe", "webotsw.exe", "webots-bin.exe"):
+            if windows_session_id(pid) == own:
+                refuse("Une instance Webots est déjà ouverte dans votre session. Fermez-la.")
+
+
+def executable_path(pid):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                                 wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def controller_census(root, process):
+    answer = dict.fromkeys(CONTROLLERS, "observation-unavailable")
+    if process is None:
+        return answer
+    if process.poll() is not None:
+        return dict.fromkeys(CONTROLLERS, "engine-exited")
+    try:
+        rows = process_snapshot()
+        engines = [pid for pid, parent, name in rows if parent == process.pid and name == "webots-bin.exe"]
+        if len(engines) != 1:
+            return dict.fromkeys(CONTROLLERS, "engine-not-observed")
+        for key, (name, relative, _) in CONTROLLERS.items():
+            found = [pid for pid, parent, exe in rows if parent == engines[0] and exe == name]
+            if not found:
+                answer[key] = "not-observed"
+            elif len(found) != 1 or not (observed := executable_path(found[0])):
+                answer[key] = "identity-unavailable"
+            elif same_path(observed, root / relative):
+                answer[key] = "permanent-process-observed"
+            else:
+                answer[key] = "unexpected-executable-path"
+    except OSError:
+        pass
+    return answer
+
+
+def classify(native, name, observation):
+    escaped = re.escape(name)
+    for pattern, category in (
+        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*failed to start:|^[^\r\n]*failed to start:[^\r\n]*{escaped}", "failed-to-start"),
+        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller crashed", "crashed"),
+        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller exited with status", "exited-with-status"),
+        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller exited successfully", "exited-successfully"),
+        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*(controller directory has not been found|could not find the controller directory)|^[^\r\n]*(controller directory has not been found|could not find the controller directory)[^\r\n]*{escaped}", "lookup-failed"),
+    ):
+        if re.search(pattern, native):
+            return category
+    return observation
+
+
+class StartupClock:
+    def __init__(self):
+        self.samples = {}
+        self.invalid = False
+        self.timing = False
+
+    def update(self, native):
+        self.timing |= bool(re.search(r"(?m)\bGP_ROUTE_CONTROL_TIMING physics_ms=8\b", native))
+        for seq, ms in re.findall(r"(?m)\bGP_ROUTE_STARTUP_CLOCK_V1 sample=([0-2]) time_ms=(0|[1-9][0-9]{0,9})\s*$", native):
+            seq, ms = int(seq), int(ms)
+            if ms % 8 or seq in self.samples and self.samples[seq] != ms:
+                self.invalid = True
+                continue
+            self.samples[seq] = ms
+        s = self.samples
+        if ((0 in s and 1 in s and s[1] <= s[0])
+                or (1 in s and 2 in s and s[2] <= s[1])
+                or (0 in s and 2 in s and s[2] - s[0] < 1000)):
+            self.invalid = True
+
+    def progress(self, readable, phase):
+        if self.invalid:
+            return "clock-observation-invalid"
+        if 0 in self.samples and 1 in self.samples:
+            return "native-clock-progress-observed"
+        if readable and 0 in self.samples and phase == "startup-observation":
+            return "baseline-observed-no-completed-progress-sample"
+        if self.timing:
+            return "initialization-marker-reached"
+        return "not-established"
+
+
+def startup_tail(path):
+    with path.open("rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, size - 65536))
+        return stream.read(65536).decode("utf-8", errors="replace")
+
+
+class Journal:
+    def __init__(self, root, session, source, index, fps):
+        self.root = root
+        folder = private_dir(private_dir(local_base(), "WebeeBlocks"), "Startup-R2025a")
+        self.path = folder / f"startup-{session.token}.json"
+        self.stdout = session.path / "native-stdout.tmp"
+        self.stderr = session.path / "native-stderr.tmp"
+        self.source = source
+        self.index = index
+        self.fps = fps
+        self.ready = False
+        self.clock = StartupClock()
+        self.seen = set()
+        self.samples = []
+
+    def observe(self, process, phase):
+        # Observation only; a diagnostic failure never changes native state.
+        try:
+            native, readable = "", True
+            try:
+                native = startup_tail(self.stdout) + "\n" + startup_tail(self.stderr)
+            except OSError:
+                readable = False
+            self.ready |= bool(re.search(r"(?m)\bWEBEEBLOCKS_RUNTIME_V2 READY\s*$", native))
+            self.clock.update(native)
+            census = controller_census(self.root, process)
+            categories = {}
+            for key, (_, _, name) in CONTROLLERS.items():
+                categories[key] = classify(native, name, census[key])
+                if categories[key] == "not-observed" and key in self.seen:
+                    categories[key] = "previously-observed-now-absent"
+                if census[key] == "permanent-process-observed":
+                    self.seen.add(key)
+            self.samples.append(dict(utc=datetime.now(timezone.utc).isoformat(), phase=phase,
+                **categories, native_log_readable=readable, native_ready_observed=self.ready,
+                startup_timing_marker_observed=self.clock.timing,
+                simulation_progress=self.clock.progress(readable, phase),
+                native_startup_clock_ms=[dict(sample=seq, time_ms=ms)
+                                         for seq, ms in sorted(self.clock.samples.items())],
+                browser_ready="not-observed-by-launcher"))
+            self.path.write_text(json.dumps(dict(source_sha=self.source, course_index=self.index,
+                fps=self.fps, samples=self.samples), indent=2) + "\n", encoding="utf-8")
+            if phase == "startup-observation" and not self.ready:
+                print(f"READY natif non observé : pilote={categories['flight']} ; "
+                      f"évaluateur={categories['evaluator']}. Cause non établie. Consultez le journal local.")
+        except Exception:
+            print("Journal de démarrage indisponible : aucune conclusion technique.", file=sys.stderr)
+
+
+def browser_arguments(name):
+    if name not in ("Chrome", "Firefox"):
+        refuse("Navigateur invalide.")
+    local = local_base()
+    relative = ("Google/Chrome/Application/chrome.exe" if name == "Chrome"
+                else "Mozilla Firefox/firefox.exe")
+    candidates = [os.environ.get("ProgramFiles"), str(local), os.environ.get("ProgramFiles(x86)")]
+    exe = next((Path(p) / relative for p in candidates if p and (Path(p) / relative).is_file()), None)
+    if exe is None:
+        refuse(f"{name} introuvable. Demandez à votre administrateur un navigateur autorisé.")
+    if name == "Firefox":
+        return [str(exe), "-new-window"]
+    profile = local / "WebeeBlocks" / "Chrome-R2025a"
+    policy_present = False
+    for hive, access in registry_values():
+        for key in (r"SOFTWARE\Policies\Google\Chrome", r"SOFTWARE\WOW6432Node\Policies\Google\Chrome"):
+            present, mandated = registry_value(hive, access, key, "UserDataDir")
+            if present:
+                policy_present = True
+                if not isinstance(mandated, str) or not Path(mandated).is_absolute() or not same_path(mandated, profile):
+                    refuse("Chrome : politique UserDataDir impose un autre profil. Consultez votre administrateur ou choisissez Firefox si autorisé.")
+    profile = private_dir(private_dir(local, "WebeeBlocks"), "Chrome-R2025a")
+    with tempfile.NamedTemporaryFile(dir=profile, prefix=".webeeblocks-write-", suffix=".tmp") as probe:
+        probe.write(b"probe")
+        probe.flush()
+    args = [str(exe), "--no-first-run", "--no-default-browser-check", "--new-window"]
+    if not policy_present:
+        args.insert(1, "--user-data-dir=" + str(profile))
+    return args
+
+
+def find_webots(home):
+    homes = [home]
+    if os.environ.get("ProgramFiles"):
+        homes.append(str(Path(os.environ["ProgramFiles"]) / "Webots"))
+    candidates = [Path(p) / "msys64/mingw64/bin/webots.exe" for p in homes if p]
+    for name in ("webotsw.exe", "webots.exe"):
+        if (path := shutil.which(name)):
+            candidates.append(Path(path).with_name("webots.exe"))
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        result = subprocess.run([str(candidate), "--version"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, check=False)
+        if result.returncode == 0 and b"R2025a" in result.stdout:
+            return candidate.resolve()
+    refuse("Webots R2025a est introuvable. Installez exactement R2025a ou définissez WEBOTS_HOME.")
+
+
+def webots_port():
+    for _ in range(20):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            if 0 < port <= 65525:
+                return port
+    refuse("Aucun port Webots local utilisable.")
+
+
+def wait_robot_window(session, requested, process):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        for port in range(requested, requested + 11):
+            uri = f"http://127.0.0.1:{port}/robot_windows/{WINDOW}/{HTML}?name=Crazyflie%20WebeeBlocks"
+            try:
+                with OPENER.open(uri, timeout=0.3) as response:
+                    if response.status == 200 and has_token(response.read().decode("utf-8"), session.token):
+                        if process.poll() is not None:
+                            refuse("Webots terminé avant la Robot Window.")
+                        return uri
+            except (OSError, UnicodeError):
+                pass
+        if process.poll() is not None:
+            refuse(f"Webots terminé avant la Robot Window (code {process.returncode}).")
+        time.sleep(0.1)
+    refuse("La Robot Window Webots locale n'est pas devenue accessible à temps.")
+
+
+def launch(root, source, activity, index, fps, course_id, webots, browser):
+    assert_no_webots()
+    with asset_server(root) as port:
+        session = Session(root, activity, index, fps, course_id, port)
+        journal = None
+        try:
+            journal = Journal(root, session, source, index, fps)
+            print(f"Diagnostic local : {journal.path}")
+            env = dict(os.environ, WEBOTS_EXTRA_PROJECT_PATH=str(root),
+                       WEBEEBLOCKS_GP_PYTHON_DIR=str(root / "runtime/python"),
+                       WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_INDEX=str(index),
+                       WEBEEBLOCKS_GP_ACTIVITY=str(activity), WEBEEBLOCKS_GP_FPS=str(fps))
+            requested = webots_port()
+            with journal.stdout.open("wb") as stdout, journal.stderr.open("wb") as stderr:
+                session.process = subprocess.Popen([str(webots), f"--port={requested}", "--mode=realtime",
+                    "--stdout", "--stderr", str(session.world)], cwd=session.path,
+                    stdout=stdout, stderr=stderr, env=env)
+                uri = wait_robot_window(session, requested, session.process)
+                subprocess.Popen([*browser, uri])
+                print("WebeeBlocks démarre. La simulation et Blockly vont s'initialiser automatiquement.")
+                clock = time.monotonic()
+                samples = [(5, "startup-sample"), (35, "startup-observation")]
+                while session.process.poll() is None:
+                    if samples and time.monotonic() - clock >= samples[0][0]:
+                        journal.observe(session.process, samples.pop(0)[1])
+                    time.sleep(0.015)
+                journal.observe(session.process, "engine-exit")
+                if session.process.returncode:
+                    refuse(f"Webots s'est terminé avec le code {session.process.returncode}.")
+        except BaseException:
+            if journal is not None:
+                journal.observe(session.process, "launcher-failure")
+            raise
+        finally:
+            session.close()
+
+
+def main(argv=None):
+    if os.name != "nt":
+        refuse("Ce lanceur est réservé à Windows.")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-Activite", "--activity", type=int, default=0)
+    parser.add_argument("-Variante", "--variant", type=int, default=0)
+    parser.add_argument("-WebotsHome", "--webots-home", default=os.environ.get("WEBOTS_HOME"))
+    parser.add_argument("-Navigateur", "--browser", choices=("Chrome", "Firefox"))
+    parser.add_argument("-ValidateOnly", "--validate-only", action="store_true")
+    parser.add_argument("--fps", type=int, default=20)
+    # Optional redundant index is only an assertion, never a scene selector.
+    parser.add_argument("--index", type=int)
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parent
+    source, courses = verify_package(root)
+    activity = args.activity
+    if activity == 0:
+        print("WebeeBlocks — choisir une activité")
+        for i, (name, count) in enumerate(zip(NAMES, COUNTS), 1):
+            print(f"A{i} — {name} ({count} parcours)")
+        activity = int(input("Activité (1 à 8) : "))
+    if not 1 <= activity <= 8:
+        refuse("Activité invalide (1 à 8).")
+    variant = args.variant
+    if variant == 0:
+        variant = 1 if COUNTS[activity - 1] == 1 else int(input(
+            f"Parcours A{activity} (1 à {COUNTS[activity-1]}, Entrée = 1) : ").strip() or "1")
+    index = selection(activity, variant, args.fps, args.index)
+    assert_controller_resolution(root)
+    webots = find_webots(args.webots_home)
+    course_id = courses["course_ids"][index]
+    if args.validate_only:
+        preflight(root, activity, index, args.fps, course_id)
+    else:
+        name = args.browser
+        if name is None:
+            choice = input("Navigateur autorisé : 1 Chrome, 2 Firefox (Entrée = Chrome) : ").strip() or "1"
+            if choice not in ("1", "2"):
+                refuse("Choix de navigateur invalide.")
+            name = "Chrome" if choice == "1" else "Firefox"
+        launch(root, source, activity, index, args.fps, course_id, webots, browser_arguments(name))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, EOFError, KeyboardInterrupt) as exc:
+        print(f"Démarrage refusé ou interrompu : {exc}", file=sys.stderr)
+        sys.exit(1)
