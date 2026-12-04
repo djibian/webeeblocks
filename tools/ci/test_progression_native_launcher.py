@@ -1,5 +1,6 @@
 """Counterexamples for the exact native launcher orchestration (not GUI evidence)."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -157,6 +158,8 @@ class LauncherTests(unittest.TestCase):
                     patch.object(launcher.subprocess, "Popen", side_effect=[process, Mock()]) as popen:
                 server.return_value.__enter__.return_value = 12346
                 for activity, index, browser in ((1, 0, "Chrome"), (8, 34, "Firefox")):
+                    process.stdout = io.BufferedReader(io.BytesIO(b"native stdout\n"))
+                    process.stderr = io.BufferedReader(io.BytesIO(b"native stderr\n"))
                     popen.reset_mock(side_effect=True)
                     popen.side_effect = [process, Mock()]
                     launcher.launch(root, "a"*40, activity, index, 20, "course", webots, [browser])
@@ -165,6 +168,10 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(engine.args[0], [str(webots), "--port=12345", "--mode=realtime",
                                      "--stdout", "--stderr", str(session.world)])
                     self.assertEqual(engine.kwargs["cwd"], root)
+                    self.assertEqual(engine.kwargs["stdout"], launcher.subprocess.PIPE)
+                    self.assertEqual(engine.kwargs["stderr"], launcher.subprocess.PIPE)
+                    self.assertEqual(journal.stdout.read_bytes(), b"native stdout\n")
+                    self.assertEqual(journal.stderr.read_bytes(), b"native stderr\n")
                     self.assertEqual(engine.kwargs["env"]["WEBOTS_EXTRA_PROJECT_PATH"], str(root))
                     self.assertEqual(engine.kwargs["env"]["WEBEEBLOCKS_GP_PYTHON_DIR"], str(root / "runtime/python"))
                     self.assertEqual(browser_call.args[0], [browser, "http://127.0.0.1:12345/test"])
