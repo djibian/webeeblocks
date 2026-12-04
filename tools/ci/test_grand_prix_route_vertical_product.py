@@ -85,6 +85,74 @@ def validate_native_route_contract(source: str) -> None:
 
 
 class RouteVerticalProductTests(unittest.TestCase):
+    def test_broker_generation_tracks_profile_specific_inputs(self):
+        # Exercise the real Make dependency graph, not a textual search for an
+        # edge. Only timestamps matter here: the SDK include and generated
+        # files are fixtures; no recipe, native build or flight is executed.
+        import os
+        import subprocess
+
+        profiles = {
+            "grand_prix_route_flight": ("runtime_u.c", "file_broker_u.cpp"),
+            "grand_prix_u_flight": ("runtime_u.c", "file_broker_u.cpp"),
+            "crazyflie_classroom_v2": ("file_broker_classroom.cpp",),
+        }
+        route_module = "tools/grand_prix/route_broker_outcome_v2.py"
+        school_module = "tools/classroom/compose_a4_outcome_broker.py"
+        shared_broker = "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp"
+        route_epoch = "tools/grand_prix/route_windows_epoch.py"
+        inputs = (
+            route_module, school_module, shared_broker, route_epoch,
+            "tools/grand_prix/prepare_route_runtime.py",
+            "tools/grand_prix/prepare_u_runtime.py",
+            "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c",
+            "controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp",
+            "webots/resources/Makefile.include",
+        )
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES")}
+        with TemporaryDirectory(prefix="wb-broker-deps-") as tmp:
+            root = Path(tmp)
+            for name in inputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
+                os.utime(path, (1000000000, 1000000000))
+            for profile, targets in profiles.items():
+                directory = root / "controllers" / profile
+                (directory / "build").mkdir(parents=True, exist_ok=True)
+                (directory / "Makefile").write_bytes(
+                    (ROOT / "controllers" / profile / "Makefile").read_bytes())
+                for target in targets:
+                    path = directory / "build" / target
+                    path.write_bytes(b"")
+                    os.utime(path, (1000000100, 1000000100))
+
+            def check(changed, stale_profiles):
+                if changed is not None:
+                    os.utime(root / changed, (1000000200, 1000000200))
+                for system in ("Linux", "Windows_NT"):
+                    for profile, targets in profiles.items():
+                        for target in targets:
+                            with self.subTest(changed=changed, system=system,
+                                              profile=profile, target=target):
+                                result = subprocess.run(
+                                    ["make", "-rR", "-q", "OS=" + system,
+                                     "WEBOTS_HOME_PATH=../../webots", "build/" + target],
+                                    cwd=root / "controllers" / profile, env=env,
+                                    capture_output=True, text=True, timeout=15)
+                                self.assertEqual(result.returncode,
+                                                 int(profile in stale_profiles),
+                                                 result.stdout + result.stderr)
+                if changed is not None:
+                    os.utime(root / changed, (1000000000, 1000000000))
+
+            check(None, ())
+            check(route_module, ("grand_prix_route_flight", "crazyflie_classroom_v2"))
+            check(school_module, ("crazyflie_classroom_v2",))
+            check(route_epoch, ("grand_prix_route_flight",))
+            check(shared_broker, tuple(profiles))
+
     def test_only_route_generated_composition(self):
         original_sha = hashlib.sha256(SHARED.read_bytes()).hexdigest()
         with TemporaryDirectory() as temp:
