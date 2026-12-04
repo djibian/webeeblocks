@@ -22,8 +22,9 @@ int wmain(int argc, wchar_t **argv) {
     wchar_t *slash = wcsrchr(root, L'\\');
     if (!slash) goto failure;
     *slash = L'\0';
-    if (swprintf(python, LIMIT, L"%ls\\runtime\\python\\webeeblocks-gp-python.exe", root) < 0 ||
-        swprintf(script, LIMIT, L"%ls\\progression_launcher.py", root) < 0) goto failure;
+    int python_len = swprintf(python, LIMIT, L"%ls\\runtime\\python\\webeeblocks-gp-python.exe", root);
+    int script_len = swprintf(script, LIMIT, L"%ls\\progression_launcher.py", root);
+    if (python_len < 0 || python_len >= LIMIT || script_len < 0 || script_len >= LIMIT) goto failure;
 
     /* Keep the caller's exact Windows argument quoting. The first token is
        the executable name (special argv[0] rules); its tail is unchanged. */
@@ -43,6 +44,10 @@ int wmain(int argc, wchar_t **argv) {
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION process = {0};
     startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     /* Inherit the existing console/redirected streams; the child's exact
        exit status is the launcher exit status. No command interpreter. */
     if (!CreateProcessW(python, command, NULL, NULL, TRUE, 0, NULL, root, &startup, &process)) {
