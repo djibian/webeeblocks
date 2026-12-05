@@ -2,6 +2,7 @@
 """Adversarial tests for the strictly non-decision CI metrics analyzer."""
 
 import importlib.util
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import TestCase, main
@@ -27,10 +28,25 @@ def run(*, result="success", ident=42):
 
 
 def full_jobs():
-    return [job("CI Gate"), job("Select suites"),
-            job("Runtime suite / runtime-v2-core"),
-            job("Webots suite / webots-smoke"),
-            *[job(name) for name in audit.SHARDS]]
+    # Build the fixture independently from the canonical workflow inventory,
+    # including the two matrix expansions and reusable native campaign names.
+    workflows = SCRIPT.parents[2] / ".github" / "workflows"
+    def ids(name):
+        text = (workflows / name).read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", text, re.MULTILINE)
+
+    runtime = ids("ci-runtime.yml")
+    webots = ids("ci-webots.yml")
+    names = {"CI Gate", "Select suites",
+             *(f"Runtime suite / {name}" for name in runtime
+               if name not in ("runtime-v2-progression", "grand-prix-progression-late-native")),
+             *(f"Webots suite / {name}" for name in webots),
+             *(f"Runtime suite / Grand Prix A{n} complete native campaign / Native R2025a A{n}"
+               for n in (6, 7, 8))}
+    first = ["CI Gate", "Select suites", "Runtime suite / runtime-v2-core",
+             "Webots suite / webots-smoke"]
+    shards = [f"Runtime suite / runtime-v2-progression (shard {n})" for n in range(7)]
+    return [job(name) for name in first + sorted(names.difference(first)) + shards]
 
 
 class MetricsTests(TestCase):
@@ -38,7 +54,10 @@ class MetricsTests(TestCase):
         r = audit.summarize_run(run(), full_jobs())
         self.assertTrue(r["full_success"])
         self.assertTrue(r["seven_shards_proven"])
-        self.assertEqual(r["runner_minutes_estimate"], 55)
+        self.assertEqual(len(full_jobs()), 54)
+        self.assertEqual({j["name"] for j in full_jobs()}, audit.FULL_JOB_PROFILE)
+        self.assertTrue(r["known_complete_inventory"])
+        self.assertEqual(r["runner_minutes_estimate"], 270)
         self.assertEqual(r["wall_minutes"], 25)
         self.assertEqual(r["gate_elapsed_minutes"], 10)
         self.assertTrue(r["timing_complete"])
@@ -69,7 +88,7 @@ class MetricsTests(TestCase):
     def test_old_unsharded_green_not_pooled(self):
         old = audit.summarize_run(run(), [job("CI Gate"), job("Runtime suite / runtime-v2-core"),
                                               job("Webots suite / webots-smoke")])
-        self.assertTrue(old["full_success"])
+        self.assertFalse(old["full_success"])  # unknown historical inventory, still reported
         self.assertFalse(old["seven_shards_proven"])
         new = audit.summarize_run(run(ident=43), full_jobs())
         result, text = audit.build_report("example/repo", [old, new], {}, days=21,
@@ -78,27 +97,140 @@ class MetricsTests(TestCase):
         self.assertIn("Full evidence", text)
 
     def test_comparison_cohort_requires_same_event_and_exact_jobs(self):
-        # Every run has the seven shards and a true successful CI Gate, but
-        # comparing 11 selected jobs with 12 conflates coverage and speed.
+        # Even with all seven shards and a true Gate, an unknown job
+        # inventory cannot establish the complete measurement profile.
         base = audit.summarize_run(run(ident=51), full_jobs())
         extra = audit.summarize_run(run(ident=52), full_jobs() +
                                     [job("Webots suite / additional-native-case")])
         identical = audit.summarize_run(run(ident=53), full_jobs())
         scheduled = audit.summarize_run(dict(run(ident=54), event="schedule"), full_jobs())
         self.assertTrue(all(r["full_success"] and r["seven_shards_proven"]
-                            for r in (base, extra, identical, scheduled)))
+                            for r in (base, identical, scheduled)))
+        self.assertTrue(extra["seven_shards_proven"])
+        self.assertFalse(extra["full_success"])
+        self.assertFalse(extra["known_complete_inventory"])
         data, text = audit.build_report(
             "example/repo", [base, extra, identical, scheduled], {},
             days=21, now=datetime(2026, 10, 23, tzinfo=timezone.utc))
-        self.assertEqual(data["eligible_before_cohort_filter"], 4)
+        self.assertEqual(data["eligible_before_cohort_filter"], 3)
         self.assertEqual(data["full_successful_sharded_runs"], 2)
         self.assertEqual(data["cohort_reference_run_id"], 51)
         self.assertEqual(data["cohort_event"], "pull_request")
         self.assertEqual(data["cohort_job_count"], len(full_jobs()))
-        self.assertEqual(data["runner_median_minutes_estimate"], 55)
+        self.assertEqual(data["runner_median_minutes_estimate"], 270)
         self.assertEqual([r["cohort_comparable"] for r in data["runs"]],
                          [True, False, True, False])
-        self.assertIn("same-workload sharded runs: 2 (of 4 eligible", text)
+        self.assertIn("same-workload sharded runs: 2 (of 3 eligible", text)
+
+    def test_r1a_authorized_skip_profile_and_timing_cohort(self):
+        names = [
+            "Webots suite / encoders-historical",
+            "Webots suite / gyro-gps-historical",
+            "Webots suite / light-sensor-historical",
+        ]
+        retained = [
+            "Runtime suite / runtime-v2-windows-release",
+            "Webots suite / historical-blockly-ui",
+            "Webots suite / sensor-probing-historical",
+            "Webots suite / robot-window-roundtrip",
+        ]
+        baseline = full_jobs()
+        reduced = [dict(j, conclusion="skipped", started_at=None, completed_at=None)
+                   if j["name"] in names else j.copy() for j in baseline]
+        old = audit.summarize_run(run(ident=50), baseline)
+        new = audit.summarize_run(run(ident=51), reduced)
+        next_run = audit.summarize_run(run(ident=52), reduced)
+        self.assertTrue(old["full_success"])
+        self.assertTrue(new["full_success"])
+        self.assertFalse(new["all_jobs_success"])
+        self.assertEqual(new["skipped_jobs"], sorted(names))
+        self.assertEqual(new["job_set"], old["job_set"])
+        self.assertEqual(old["runner_minutes_estimate"], 270)
+        self.assertEqual(new["runner_minutes_estimate"], 255)
+        self.assertTrue(new["timing_complete"])
+        self.assertTrue(all(name not in new["jobs"] for name in names))
+        data, report = audit.build_report("example/repo", [next_run, new, old], {},
+            days=21, now=datetime(2026, 12, 5, tzinfo=timezone.utc))
+        self.assertEqual(data["eligible_before_cohort_filter"], 3)
+        self.assertEqual(data["full_successful_sharded_runs"], 2)
+        self.assertEqual(data["qualification"]["evidence"]["run_ids"], [52, 51])
+        self.assertEqual(data["cohort_skipped_jobs"], sorted(names))
+        self.assertIn("skipped jobs:", report)
+
+        def altered(original_name, **changes):
+            return [dict(j, **changes) if j["name"] == original_name else j.copy()
+                    for j in reduced]
+
+        negatives = [
+            ("partial skip", run(), altered(names[0], conclusion="success")),
+            ("extra skip", run(), altered("Webots suite / webots-smoke", conclusion="skipped")),
+            ("failed retained", run(), altered("Runtime suite / runtime-v2-core", conclusion="failure")),
+            ("pending skip", run(), altered(names[0], status="queued")),
+            ("missing skip", run(), [j for j in reduced if j["name"] != names[0]]),
+            ("missing retained", run(), [j for j in reduced if j["name"] != retained[0]]),
+            ("missing shard", run(), [j for j in reduced if j["name"] != audit.SHARDS[0]]),
+            ("duplicate name", run(), reduced + [reduced[0]]),
+            ("scheduled skip", dict(run(), event="schedule"), reduced),
+            ("manual skip", dict(run(), event="workflow_dispatch"), reduced),
+            ("draft gate", run(), altered("CI Gate", name="CI Gate (Draft)")),
+            ("failed gate", run(), altered("CI Gate", conclusion="failure")),
+            ("failed run", run(result="failure"), reduced),
+        ]
+        for label, record, jobs in negatives:
+            with self.subTest(label=label):
+                self.assertFalse(audit.summarize_run(record, jobs)["full_success"])
+
+    def test_complete_inventory_rejects_every_single_missing_job_in_both_profiles(self):
+        full = full_jobs()
+        reduced = [dict(j, conclusion="skipped", started_at=None, completed_at=None)
+                   if j["name"] in audit.R1A_PR_SKIPS else j.copy() for j in full]
+        for label, jobs in (("all-success", full), ("R1a", reduced)):
+            self.assertTrue(audit.summarize_run(run(), jobs)["full_success"])
+            for index, missing in enumerate(jobs):
+                with self.subTest(profile=label, missing=missing["name"]):
+                    amputated = jobs[:index] + jobs[index + 1:]
+                    result = audit.summarize_run(run(), amputated)
+                    self.assertFalse(result["known_complete_inventory"])
+                    self.assertFalse(result["full_success"])
+                    # A count-only check is also insufficient.
+                    substituted = amputated + [job("unknown / replacement")]
+                    self.assertEqual(len(substituted), len(jobs))
+                    self.assertFalse(audit.summarize_run(run(), substituted)["full_success"])
+            duplicate = jobs + [jobs[0].copy()]
+            self.assertFalse(audit.summarize_run(run(), duplicate)["full_success"])
+
+    def test_identically_amputated_campaigns_cannot_qualify_timing(self):
+        full = full_jobs()
+        reduced = [dict(j, conclusion="skipped") if j["name"] in audit.R1A_PR_SKIPS
+                   else j.copy() for j in full]
+        cases = [
+            ("old missing core", [j for j in full if j["name"] != "Runtime suite / runtime-v2-core"]),
+            ("R1a missing core", [j for j in reduced if j["name"] != "Runtime suite / runtime-v2-core"]),
+            ("R1a missing A8", [j for j in reduced if j["name"] !=
+                "Runtime suite / Grand Prix A8 complete native campaign / Native R2025a A8"]),
+            ("R1a skipped rows removed", [j for j in reduced if j["conclusion"] != "skipped"]),
+        ]
+        for label, jobs in cases:
+            with self.subTest(label=label):
+                records = [audit.summarize_run(run(ident=n), jobs) for n in (51, 52)]
+                self.assertTrue(all(r["seven_shards_proven"] for r in records))
+                self.assertTrue(all(r["timing_complete"] for r in records))
+                data, _ = audit.build_report("example/repo", records, {}, days=21,
+                    now=datetime(2026, 12, 5, tzinfo=timezone.utc))
+                self.assertEqual(data["qualification"]["verdict"], "INSUFFICIENT_EVIDENCE")
+                self.assertEqual(data["qualification"]["evidence"]["run_ids"], [])
+                self.assertEqual(data["eligible_before_cohort_filter"], 0)
+
+    def test_non_pr_full_inventory_retains_all_success_requirement(self):
+        full = full_jobs()
+        reduced = [dict(j, conclusion="skipped") if j["name"] in audit.R1A_PR_SKIPS
+                   else j.copy() for j in full]
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                record = dict(run(), event=event)
+                self.assertTrue(audit.summarize_run(record, full)["full_success"])
+                self.assertFalse(audit.summarize_run(record, reduced)["full_success"])
+        self.assertFalse(audit.summarize_run(dict(run(), event="push"), full)["full_success"])
 
     def test_cancelled_not_success_and_no_blind_retry_proposal(self):
         candidate = audit.summarize_run(run(result="cancelled"), full_jobs())
@@ -108,7 +240,7 @@ class MetricsTests(TestCase):
     def test_historical_only_proposal_no_deletion(self):
         variants = []
         for idx in range(3):
-            jobs = full_jobs() + [job("Webots suite / encoders-historical")]
+            jobs = full_jobs()
             variants.append(audit.summarize_run(run(ident=idx), jobs))
         p = audit.discover(variants, {"ci-webots.yml": {"explicit_docker_pull": 20}})
         self.assertTrue(any(x["kind"] == "historical_audit" for x in p))
