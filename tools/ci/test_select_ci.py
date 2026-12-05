@@ -27,6 +27,26 @@ class SelectCiTests(unittest.TestCase):
                 self.assertTrue(selection.webots)
                 self.assertTrue(selection.full)
 
+    def test_shared_historical_sprites_select_full_product_owner(self) -> None:
+        # The old SVG/PNG feed the modern generated vendor and the full-only
+        # Windows release. Do not select Webots alone for a single-asset edit.
+        for path in (
+            "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
+            "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
+        ):
+            with self.subTest(path=path):
+                selection = select([path])
+                self.assertTrue(selection.runtime)
+                self.assertTrue(selection.webots)
+                self.assertTrue(selection.full)
+        # No wildcard expansion to the unrelated historical generator.
+        historical = select([
+            "plugins/robot_windows/blockly/google-blockly-31ee4ea/generators/python/camera.js"
+        ])
+        self.assertFalse(historical.runtime)
+        self.assertTrue(historical.webots)
+        self.assertFalse(historical.full)
+
     def test_native_pause_wwi_inputs_keep_the_runtime_owner(self) -> None:
         for path in (
             "controllers/ci_webots_pause_wwi/ci_webots_pause_wwi.py",
