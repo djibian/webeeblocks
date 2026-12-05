@@ -9,19 +9,35 @@ merge changes. The workflow has no `push` or `pull_request` trigger and is **not
 a required `CI Gate` check.
 
 The analyzer uses a bounded 21-day sample (max 60 completed canonical `ci.yml`
-runs, paginated GitHub job reads), only comparing runs with both suite job sets,
-every job successful, the actual `CI Gate` successful, and all seven native
-progression shard jobs successful. For **quantitative comparisons only**,
-the newest eligible run anchors a cohort with the **same event type and exact
-set of selected job names**: runs with extra or missing jobs cannot be pooled
+runs, paginated GitHub job reads). It only compares runs with the **complete
+known inventory of 54 distinct job display names**, the actual `CI Gate`
+successful, all seven native progression shards successful, and all applicable
+jobs completed successfully. The inventory is bound to the canonical workflow
+topology at `f8fe61f5` and cross-checked against complete job lists from
+runs [47444356950](https://github.com/djibian/webeeblocks/actions/runs/47444356950),
+[47499884567](https://github.com/djibian/webeeblocks/actions/runs/47499884567) and
+[47517998213](https://github.com/djibian/webeeblocks/actions/runs/47517998213).
+Unknown, amputated, extra or duplicate-name inventories are excluded even
+when two runs have identical names and a green Gate. New topology versions
+need an explicitly established profile; older unknown inventories remain
+visible as observations, not qualified timings. After [#1178](https://github.com/djibian/webeeblocks/pull/1178),
+the advisory analyzer also recognizes the exact PR-only workload with
+`encoders-historical`, `gyro-gps-historical` and `light-sensor-historical`
+explicitly skipped, all other jobs successful and every one of the 54 entries
+present. Non-PR runs require all 54 successful. A missing skipped entry cannot
+be treated as an older all-success run. This is a measurement profile, not a
+gate or proof of complete coverage. For **quantitative comparisons only**, the newest
+eligible run anchors a cohort with the **same event type, exact job names and
+exact skipped-job set**: runs with extra or missing jobs or different skips cannot be pooled
 into runner-minute or duration medians, even if all their own jobs passed. The
 report records this cohort's reference run, event, job count, and how many runs
 were eligible before filtering. Results report **actual CI Gate finish latency**
 (run_started_at to completed canonical Gate job), the retained **legacy
 updated_at span** (not Gate latency), and the **sum of occupied job minutes**; they are *not* GitHub billing and do not show
 that all affected oracles were selected correctly. Older unsharded runs,
-partial/skipped runs and differing job-set runs are listed separately but **not
-pooled** into optimized medians. Each observation includes its run id / SHA and reports its exact
+partial runs, unexpected skips and differing job/skip-set runs are listed separately but **not
+pooled** into optimized medians. Expected skipped jobs occupy no runner minutes;
+actual executed jobs with missing timing remain unknown. Each observation includes its run id / SHA and reports its exact
 conclusion. Failed or canceled runs never become PASS, nor trigger blind reruns.
 
 The report identifies (1) recurring >12-minute jobs as **long-job observations**
@@ -34,11 +50,11 @@ that they are obsolete. Full-product semantic coverage cannot be inferred from
 job counts or GitHub's `success` alone (as proved by the CI selector finding
 behind #669 and #672).
 
-## Evidence guardrails (V2)
+## Evidence guardrails (V3)
 
 The advisory report adds a four-field `qualification`: `verdict`, `evidence`,
 `reason`, and `candidate`. `INSUFFICIENT_EVIDENCE` denotes fewer than two
-distinct, complete same-trigger/job-set successful campaigns with valid Gate
+distinct, complete same-trigger/job/skip-set successful campaigns with valid Gate
 and job timing. Two observations are a logical minimum for repetition, not a
 statistical confidence or profitability threshold. `NO_ACTION` means that no
 targeted investigation is justified **within the measured, narrow scope**,
