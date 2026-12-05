@@ -106,7 +106,7 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         self.assertIn('"motorized_flight": False', runner)
         self.assertIn('"pupil_program_tested": False', runner)
         self.assertIn('"status=achieved" in data', runner)
-        workflow = (ROOT / ".github/workflows/ci-progression-a7-draft.yml").read_text(
+        workflow = (ROOT / ".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         self.assertIn("run_classroom_mini_gp_native_observer.py", workflow)
         self.assertIn("test -s progression_mini_grand_prix_v1", workflow)
@@ -192,7 +192,7 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         self.assertIn("data.count(FATAL) != 1", runner)
         self.assertIn('"WB_MINI_NATIVE_READY" in data', runner)
         self.assertIn('"WB_MINI_NATIVE_RESULT" in data', runner)
-        workflow = (ROOT / ".github/workflows/ci-progression-a7-draft.yml").read_text(
+        workflow = (ROOT / ".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         self.assertIn("python3 tools/ci/run_classroom_mini_gp_wrong_timestep.py", workflow)
 
@@ -237,7 +237,7 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
                      ("Z","CLOSED_PANEL"),("R",None)):
             with self.subTest(invalid=args),self.assertRaises(ValueError):
                 low.compose(*args)
-        wf=(ROOT/".github/workflows/ci-progression-a7-draft.yml").read_text(
+        wf=(ROOT/".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         self.assertIn("run_classroom_mini_gp_low_contact.py",wf)
         self.assertIn("ci-artifacts/progression-mini-gp-low-contact/",wf)
