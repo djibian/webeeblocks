@@ -25,6 +25,7 @@ EXPECTED = {
     "ci-progression-a4-draft.yml": {"a4-native-draft-only"},
     # Independent A7 diagnostics remain Draft-only, without CI Gate authority.
     "ci-progression-a7-draft.yml": {"a7-draft-source-only"},
+    "ci-progression-a7-native.yml": {"native"},  # workflow_call only, same obligations
     # Independent Draft-only Windows evidence; no CI Gate or release authority.
     "grand-prix-variable-windows.yml": {"windows-variable-route-experimental"},
     "ci-runtime.yml": {
@@ -237,19 +238,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(job_ids(source), {"a7-draft-source-only"})
         self.assertIn("  pull_request:\n", source)
         self.assertIn("  types: [opened, synchronize, reopened]\n", source)
-        self.assertNotIn("\n  push:", source)
+        self.assertIn("      - '.github/workflows/ci-progression-a7-native.yml'", source)
         self.assertIn("  contents: read\n", source)
-        self.assertIn("if: github.event.pull_request.draft == true", source)
-        self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", source)
-        self.assertIn("persist-credentials: false", source)
-        self.assertIn("tools.ci.test_progression_mini_grand_prix_oracle", source)
-        self.assertIn("tools.ci.test_progression_mini_grand_prix_scene", source)
-        self.assertIn("cyberbotics/webots:R2025a-ubuntu22.04", source)
-        self.assertIn("if-no-files-found: warn", source)
-        self.assertNotIn("continue-on-error:", source)
-        self.assertNotIn("name: CI Gate\n", source)
-        self.assertNotIn("pull-requests: write", source)
-        self.assertNotIn("issues: write", source)
+        caller = source.split("\n  a7-draft-source-only:\n", 1)[1]
+        self.assertEqual(caller, """    name: A7 compiled C oracle, scenes and native Webots geometry (not CI Gate)
+    if: github.event.pull_request.draft == true
+    uses: ./.github/workflows/ci-progression-a7-native.yml
+    with:
+      target_sha: ${{ github.event.pull_request.head.sha }}
+      diagnostic: true
+""")
+        for forbidden in ("\n  push:", "\n  schedule:", "\n  workflow_call:",
+                          "\n  workflow_dispatch:", "continue-on-error:",
+                          "name: CI Gate\n", "pull-requests: write", "issues: write"):
+            self.assertNotIn(forbidden, source)
 
     def test_inventory_rejects_extra_or_missing_workflows(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -426,25 +428,54 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn(forbidden, a1)
 
     def test_activity7_public_native_ready_is_required_and_not_skipped(self):
-        runtime=(WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        a7=runtime.split("\n  progression-mini-gp-native:\n",1)[1].split(
-            "\n  runtime-v2-core:\n",1)[0]
-        self.assertIn("name: progression-mini-gp-native",a7)
-        self.assertIn("timeout-minutes: 28",a7)
-        self.assertIn("ref: ${{ inputs.target_sha || github.sha }}",a7)
-        self.assertIn("tools.ci.test_progression_mini_grand_prix_oracle",a7)
-        self.assertIn("tools.ci.test_progression_mini_grand_prix_pupil",a7)
-        self.assertIn("python3 tools/ci/run_classroom_mini_gp_low_contact.py",a7)
-        self.assertIn("python3 tools/ci/run_classroom_mini_gp_foreign_scene.py",a7)
-        self.assertIn("python3 tools/ci/run_classroom_mini_gp_scene_selector.py",a7)
-        self.assertIn("python3 tools/ci/run_classroom_mini_gp_pupil.py",a7)
-        self.assertIn("cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",a7)
-        self.assertIn("if-no-files-found: error",a7)
-        for bypass in ("continue-on-error", "if: false",
-                       "if: github.event.pull_request.draft == true",
-                       "|| true", "allow-failure"):
-            self.assertNotIn(bypass,a7)
-        self.assertNotIn("name: CI Gate",a7)
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        caller = runtime.split("\n  progression-mini-gp-native:\n", 1)[1].split(
+            "\n  runtime-v2-core:\n", 1)[0]
+        self.assertEqual(caller, """    name: progression-mini-gp-native
+    # Required in the canonical Runtime suite; no diagnostic exemption.
+    uses: ./.github/workflows/ci-progression-a7-native.yml
+    with:
+      target_sha: ${{ inputs.target_sha || github.sha }}
+      diagnostic: false
+""")
+        a7 = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
+        triggers = a7.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\\w+):", triggers, re.M), ["workflow_call"])
+        self.assertEqual(job_ids(a7), {"native"})
+        self.assertIn("permissions:\n  contents: read\n\njobs:", a7)
+        for required in (
+            "runs-on: ubuntu-22.04", "timeout-minutes: 28",
+            "ref: ${{ inputs.target_sha }}", "persist-credentials: false",
+            '[[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]',
+            '[[ "$EVENT_NAME" == "pull_request" && "$PR_DRAFT" == "true" ]]',
+            '[[ "$DIAGNOSTIC" == "false" ]]',
+            'test "$(git rev-parse HEAD)" = "$TARGET_SHA"',
+            "cyberbotics/webots:R2025a-ubuntu22.04",
+            "cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",
+            "if: always()", "uses: actions/upload-artifact@v4",
+            "name: ${{ inputs.diagnostic && 'a7-draft-native-geometry-and-observer-negative' || 'progression-mini-gp-native-evidence' }}",
+            "if-no-files-found: ${{ inputs.diagnostic && 'warn' || 'error' }}",
+        ):
+            self.assertIn(required, a7)
+        self.assertEqual(a7.count("uses: actions/checkout@v4"), 1)
+        self.assertEqual(re.findall(r"(?m)^ +if: (.+)$", a7), ["always()"])
+        for bypass in ("continue-on-error", "if: false", "|| true", "allow-failure",
+                       "name: CI Gate", "pull-requests: write", "issues: write",
+                       "contents: write"):
+            self.assertNotIn(bypass, a7)
+        for module in ("scene", "oracle", "native", "selector", "pupil"):
+            self.assertIn("tools.ci.test_progression_mini_grand_prix_" + module, a7)
+        self.assertIn("tools.ci.test_progression_mini_gp_product_ui", a7)
+        runners = ("geometry", "native_observer", "wrong_timestep", "low_contact",
+                   "foreign_scene", "ground_start", "scene_selector", "pupil", "product_ui")
+        for runner in runners:
+            self.assertEqual(a7.count("python3 tools/ci/run_classroom_mini_gp_" + runner + ".py"), 1)
+        for evidence in ("geometry", "native-observer", "foreign-scene", "wrong-timestep",
+                         "low-contact", "ground-start", "scene-selector", "blockly", "product-ui"):
+            self.assertIn("ci-artifacts/progression-mini-gp-" + evidence + "/", a7)
+        self.assertLess(a7.index('[[ "$TARGET_SHA" =~'), a7.index("uses: actions/checkout@v4"))
+        self.assertLess(a7.index('test "$(git rev-parse HEAD)" = "$TARGET_SHA"'),
+                        a7.index("python3 -m unittest -v"))
 
     def test_job_sets(self):
         for name, expected in EXPECTED.items():

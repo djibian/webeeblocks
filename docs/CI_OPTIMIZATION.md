@@ -10,13 +10,19 @@ a required `CI Gate` check.
 
 The analyzer uses a bounded 21-day sample (max 60 completed canonical `ci.yml`
 runs, paginated GitHub job reads). It only compares runs with the **complete
-known inventory of 54 distinct job display names**, the actual `CI Gate`
+known 54-job inventory of distinct job display names**, the actual `CI Gate`
 successful, all seven native progression shards successful, and all applicable
 jobs completed successfully. The inventory is bound to the canonical workflow
 topology at `f8fe61f5` and cross-checked against complete job lists from
 runs [47444356950](https://github.com/djibian/webeeblocks/actions/runs/47444356950),
 [47499884567](https://github.com/djibian/webeeblocks/actions/runs/47499884567) and
 [47517998213](https://github.com/djibian/webeeblocks/actions/runs/47517998213).
+The shared A7 reusable body has a second exact 54-name profile, replacing
+`Runtime suite / progression-mini-gp-native` with
+`Runtime suite / progression-mini-gp-native / native` only. Both profiles remain
+separate cohorts; the shared name follows the caller/child naming convention
+already used by the late native campaigns. Its observed Actions name must be
+confirmed in exact Ready CI before integration.
 Unknown, amputated, extra or duplicate-name inventories are excluded even
 when two runs have identical names and a green Gate. New topology versions
 need an explicitly established profile; older unknown inventories remain
