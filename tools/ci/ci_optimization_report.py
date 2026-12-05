@@ -255,7 +255,10 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
 
 
 def inventory(root: Path) -> dict:
-    paths = (root / ".github/workflows/ci-runtime.yml", root / ".github/workflows/ci-webots.yml")
+    # Include the extracted A7 body once, as part of the Runtime workload.
+    paths = tuple(root / ".github/workflows" / name for name in (
+        "ci-runtime.yml", "ci-webots.yml", "ci-progression-a7-native.yml",
+    ))
     result: dict[str, dict] = {}
     for path in paths:
         text = path.read_text(encoding="utf-8")

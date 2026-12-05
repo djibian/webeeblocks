@@ -88,6 +88,13 @@ class MetricsTests(TestCase):
         both = new + [j for j in old if j["name"] == "Runtime suite / progression-mini-gp-native"]
         self.assertFalse(audit.summarize_run(run(), both)["full_success"])
 
+    def test_inventory_includes_extracted_a7_body_once(self):
+        counts = audit.inventory(SCRIPT.parents[2])
+        self.assertEqual(set(counts), {"ci-runtime.yml", "ci-webots.yml",
+                                       "ci-progression-a7-native.yml"})
+        self.assertEqual(counts["ci-progression-a7-native.yml"]["apt_get_update"], 1)
+        self.assertEqual(counts["ci-progression-a7-native.yml"]["runtime_asset_preparation_refs"], 1)
+
     def test_false_green_selector_skips_runtime(self):
         jobs = [job("CI Gate"), job("Select suites"), job("Webots suite / webots-smoke"),
                 job("Runtime suite", conclusion="skipped")]

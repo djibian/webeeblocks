@@ -440,7 +440,7 @@ class WorkflowTests(unittest.TestCase):
 """)
         a7 = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
         triggers = a7.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(re.findall(r"^  (\\w+):", triggers, re.M), ["workflow_call"])
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_call"])
         self.assertEqual(job_ids(a7), {"native"})
         self.assertIn("permissions:\n  contents: read\n\njobs:", a7)
         for required in (
@@ -476,6 +476,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(a7.index('[[ "$TARGET_SHA" =~'), a7.index("uses: actions/checkout@v4"))
         self.assertLess(a7.index('test "$(git rev-parse HEAD)" = "$TARGET_SHA"'),
                         a7.index("python3 -m unittest -v"))
+
+    def test_a7_shared_input_guard_fails_closed(self):
+        source = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
+        guard = source.split("      - name: Require exact candidate and legitimate diagnostic context\n", 1)[1]
+        guard = guard.split("        run: |\n", 1)[1].split("      - uses: actions/checkout@v4", 1)[0]
+        script = "\n".join(line[10:] for line in guard.splitlines())
+        historical_sha = "5ba3016bfbebaf977735d206dbf6d1eabc55fbc5"
+        cases = [
+            (historical_sha, "false", "issue_comment", "", True),
+            ("a" * 40, "false", "pull_request", "false", True),
+            ("a" * 40, "false", "pull_request", "true", True),
+            ("a" * 40, "true", "pull_request", "true", True),
+            ("a" * 40, "true", "pull_request", "false", False),
+            ("a" * 40, "true", "schedule", "", False),
+            ("a" * 40, "true", "issue_comment", "", False),
+            ("a" * 40, "", "pull_request", "true", False),
+            ("main", "false", "pull_request", "false", False),
+            ("a" * 39, "false", "pull_request", "false", False),
+        ]
+        for sha, diagnostic, event, draft, expected in cases:
+            with self.subTest(sha=sha, diagnostic=diagnostic, event=event, draft=draft):
+                result = subprocess.run(["bash", "-c", script], env={
+                    "TARGET_SHA": sha, "DIAGNOSTIC": diagnostic,
+                    "EVENT_NAME": event, "PR_DRAFT": draft,
+                }, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode == 0, expected)
 
     def test_job_sets(self):
         for name, expected in EXPECTED.items():

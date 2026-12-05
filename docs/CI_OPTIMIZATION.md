@@ -22,7 +22,8 @@ The shared A7 reusable body has a second exact 54-name profile, replacing
 `Runtime suite / progression-mini-gp-native / native` only. Both profiles remain
 separate cohorts; the shared name follows the caller/child naming convention
 already used by the late native campaigns. Its observed Actions name must be
-confirmed in exact Ready CI before integration.
+confirmed in exact Ready CI before integration. The static setup inventory
+includes the shared body once, as part of Runtime.
 Unknown, amputated, extra or duplicate-name inventories are excluded even
 when two runs have identical names and a green Gate. New topology versions
 need an explicitly established profile; older unknown inventories remain
