@@ -27,11 +27,61 @@ HISTORICAL_NAMES = ("historical", "webots-smoke")
 R1A_PR_SKIPS = frozenset(f"Webots suite / {name}" for name in (
     "encoders-historical", "gyro-gps-historical", "light-sensor-historical",
 ))
-R1A_RETAINED = (
-    "Select suites", "Runtime suite / runtime-v2-windows-release",
-    "Webots suite / historical-blockly-ui", "Webots suite / sensor-probing-historical",
-    "Webots suite / robot-window-roundtrip", "Webots suite / webots-smoke",
-)
+# Known complete display-name inventory of the 54-job canonical CI profile,
+# established against the workflows at f8fe61f5 and full API job lists from
+# runs 47444356950, 47499884567 and 47517998213. It is an advisory workload
+# signature, not an integration gate. Unknown inventories are not comparable.
+FULL_JOB_PROFILE = frozenset((
+    "CI Gate", "Select suites", *SHARDS,
+    *(f"Runtime suite / {name}" for name in (
+        "clean-checkout-runtime-v2",
+        "grand-prix-progression-a1-native",
+        "grand-prix-progression-a2-native",
+        "grand-prix-progression-a3-native",
+        "grand-prix-progression-a4-native",
+        "grand-prix-progression-a5-native",
+        "grand-prix-prototype",
+        "grand-prix-route-evaluator",
+        "grand-prix-u-geometry",
+        "grand-prix-v2-native-matrix",
+        "progression-mini-gp-native",
+        "reset-contract-fast",
+        "reset-replay-webots",
+        "runtime-v2-core",
+        "runtime-v2-observability",
+        "runtime-v2-project-files",
+        "runtime-v2-webots",
+        "runtime-v2-windows-assets",
+        "runtime-v2-windows-release",
+        "student-ui",
+    )),
+    *(f"Runtime suite / Grand Prix A{n} complete native campaign / Native R2025a A{n}"
+      for n in (6, 7, 8)),
+    *(f"Webots suite / {name}" for name in (
+        "c-world-z-research",
+        "crazyflie-ab-matrix",
+        "crazyflie-b-edges",
+        "crazyflie-blockly-l",
+        "crazyflie-l-course",
+        "crazyflie-primitive-matrix",
+        "crazyflie-runtime-wwi",
+        "crazyflie-square",
+        "crazyflie-square-position",
+        "encoders-historical",
+        "first-collision-obstacle",
+        "gyro-gps-historical",
+        "historical-blockly-ui",
+        "light-sensor-historical",
+        "parametric-blockly-obstacle",
+        "robot-window-roundtrip",
+        "s3-surface-offset-build",
+        "sensor-probing-historical",
+        "stop-vs-chain",
+        "strategy-timing",
+        "timed-challenge-ux",
+        "webots-smoke",
+    )),
+))
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 
@@ -143,31 +193,27 @@ def fetch_runs(api: str, repo: str, token: str, *, days: int, limit: int, now: d
 def summarize_run(run: dict, jobs: list[dict]) -> dict:
     names = {j.get("name"): j for j in jobs}
     gate = names.get("CI Gate")
-    selected_runtime = any(str(n).startswith("Runtime suite / ") for n in names)
-    selected_webots = any(str(n).startswith("Webots suite / ") for n in names)
     all_success = bool(jobs) and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in jobs)
-    # The presence of both complete suite job sets matters; a selected suite
-    # skipped because of a selector bug must not become a 'full' observation.
     has_shards = all(name in names and names[name].get("conclusion") == "success" for name in SHARDS)
-    any_shards = any(name in names for name in SHARDS)
     skipped = sorted(str(j.get("name")) for j in jobs if j.get("conclusion") == "skipped")
     unique_names = len(names) == len(jobs) and all(
         isinstance(j.get("name"), str) and j["name"] for j in jobs)
-    # A full R1a PR still lists the three skipped jobs. Do not mix this
-    # workload with the former all-success campaign, or accept other skips.
+    complete_inventory = unique_names and names.keys() == FULL_JOB_PROFILE
+    # Require the entire known inventory in BOTH regimes. Missing skipped rows
+    # cannot masquerade as an older all-success run, and two identically
+    # truncated observations cannot become a qualified timing cohort.
     r1a_profile = (
         run.get("event") == "pull_request"
-        and unique_names and skipped == sorted(R1A_PR_SKIPS)
-        and has_shards and all(name in names for name in R1A_RETAINED)
+        and skipped == sorted(R1A_PR_SKIPS)
         and all(j.get("status") == "completed" and j.get("conclusion") ==
                 ("skipped" if j.get("name") in R1A_PR_SKIPS else "success")
                 for j in jobs)
     )
     full_success = (run.get("status") == "completed" and run.get("conclusion") == "success"
                     and gate is not None and gate.get("conclusion") == "success"
-                    and selected_runtime and selected_webots and unique_names
-                    and (all_success or r1a_profile)
-                    and (not any_shards or has_shards))
+                    and run.get("event") in {"pull_request", "schedule", "workflow_dispatch"}
+                    and complete_inventory and has_shards
+                    and (all_success or r1a_profile))
     job_minutes = []
     active = {}
     executed_jobs = [job for job in jobs if job.get("conclusion") != "skipped"]
@@ -192,6 +238,7 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
         "timing_complete": gate_elapsed is not None and runner_minutes is not None,
         "job_count": len(jobs), "job_set": sorted(str(j.get("name")) for j in jobs),
         "all_jobs_success": all_success,
+        "known_complete_inventory": complete_inventory,
         "skipped_jobs": skipped,
         "full_success": full_success, "seven_shards_proven": has_shards,
         "gate": gate.get("conclusion") if gate else None,
