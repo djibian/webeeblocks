@@ -22,6 +22,16 @@ from urllib.request import Request, urlopen
 WORKFLOW = "ci.yml"
 SHARDS = tuple(f"Runtime suite / runtime-v2-progression (shard {n})" for n in range(7))
 HISTORICAL_NAMES = ("historical", "webots-smoke")
+# #1176 owner decision 7426588210, integrated by #1178. This describes
+# observed workload for advisory timing only, never CI admission.
+R1A_PR_SKIPS = frozenset(f"Webots suite / {name}" for name in (
+    "encoders-historical", "gyro-gps-historical", "light-sensor-historical",
+))
+R1A_RETAINED = (
+    "Select suites", "Runtime suite / runtime-v2-windows-release",
+    "Webots suite / historical-blockly-ui", "Webots suite / sensor-probing-historical",
+    "Webots suite / robot-window-roundtrip", "Webots suite / webots-smoke",
+)
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 
@@ -140,20 +150,35 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
     # skipped because of a selector bug must not become a 'full' observation.
     has_shards = all(name in names and names[name].get("conclusion") == "success" for name in SHARDS)
     any_shards = any(name in names for name in SHARDS)
+    skipped = sorted(str(j.get("name")) for j in jobs if j.get("conclusion") == "skipped")
+    unique_names = len(names) == len(jobs) and all(
+        isinstance(j.get("name"), str) and j["name"] for j in jobs)
+    # A full R1a PR still lists the three skipped jobs. Do not mix this
+    # workload with the former all-success campaign, or accept other skips.
+    r1a_profile = (
+        run.get("event") == "pull_request"
+        and unique_names and skipped == sorted(R1A_PR_SKIPS)
+        and has_shards and all(name in names for name in R1A_RETAINED)
+        and all(j.get("status") == "completed" and j.get("conclusion") ==
+                ("skipped" if j.get("name") in R1A_PR_SKIPS else "success")
+                for j in jobs)
+    )
     full_success = (run.get("status") == "completed" and run.get("conclusion") == "success"
                     and gate is not None and gate.get("conclusion") == "success"
-                    and selected_runtime and selected_webots and all_success
+                    and selected_runtime and selected_webots and unique_names
+                    and (all_success or r1a_profile)
                     and (not any_shards or has_shards))
     job_minutes = []
     active = {}
-    for job in jobs:
+    executed_jobs = [job for job in jobs if job.get("conclusion") != "skipped"]
+    for job in executed_jobs:
         duration = minutes(job.get("started_at"), job.get("completed_at"))
         if duration is not None:
             job_minutes.append(duration)
             if job.get("name"):
                 active[job["name"]] = round(duration, 3)
     # Missing timing cannot become a fabricated smaller total.
-    runner_minutes = round(sum(job_minutes), 3) if len(job_minutes) == len(jobs) else None
+    runner_minutes = round(sum(job_minutes), 3) if len(job_minutes) == len(executed_jobs) else None
     gate_elapsed = (minutes(run.get("run_started_at"), gate.get("completed_at"))
                     if gate is not None and gate.get("status") == "completed" else None)
     return {
@@ -167,6 +192,7 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
         "timing_complete": gate_elapsed is not None and runner_minutes is not None,
         "job_count": len(jobs), "job_set": sorted(str(j.get("name")) for j in jobs),
         "all_jobs_success": all_success,
+        "skipped_jobs": skipped,
         "full_success": full_success, "seven_shards_proven": has_shards,
         "gate": gate.get("conclusion") if gate else None,
         "jobs": active, "setup": observed_setup(jobs),
@@ -244,7 +270,8 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
     anchor = next((r for r in eligible if r["timing_complete"]), None)
     complete = ([r for r in eligible
                  if r["timing_complete"] and r["event"] == anchor["event"]
-                 and r["job_set"] == anchor["job_set"]][:12]
+                 and r["job_set"] == anchor["job_set"]
+                 and r["skipped_jobs"] == anchor["skipped_jobs"]][:12]
                 if anchor else [])
     comparable_ids = {r["id"] for r in complete}
     def median(key: str) -> float | None:
@@ -278,20 +305,21 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
         "evidence": {"run_ids": [r["id"] for r in complete],
                      "reference_run_id": anchor["id"] if anchor else None,
                      "eligible_before_filter": len(eligible),
-                     "scope": "same trigger/job names and complete timing; workloads not proven identical"},
+                     "scope": "same trigger/job names/skips and complete timing; workloads not proven identical"},
         "reason": reason,
         "candidate": ({"kind": "reliability", "job": recurring["candidate"],
                        "failed_runs": recurring["failed_runs"]}
                       if verdict == "EXPERIMENT_CANDIDATE" else None),
     }
     data = {
-        "schema": "webeeblocks-ci-optimization-v2", "generated_at": now.isoformat(),
+        "schema": "webeeblocks-ci-optimization-v3", "generated_at": now.isoformat(),
         "repository": repo, "window_days": days, "inspected_runs": len(runs),
         "full_successful_sharded_runs": len(complete),
         "eligible_before_cohort_filter": len(eligible),
         "cohort_reference_run_id": anchor["id"] if anchor else None,
         "cohort_event": anchor["event"] if anchor else None,
         "cohort_job_count": len(anchor["job_set"]) if anchor else None,
+        "cohort_skipped_jobs": anchor["skipped_jobs"] if anchor else None,
         "coverage_disclaimer": "Gate/job metadata is NOT proof of test coverage or product correctness.",
         "wall_median_minutes": median("wall_minutes"),
         "gate_median_minutes": median("gate_elapsed_minutes"),
@@ -305,9 +333,10 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
     lines = [f"# CI optimization — {repo}", "", f"Generated UTC: {now.isoformat()}",
              f"Window: {days} days; completed canonical CI runs inspected: {len(runs)}.",
              f"Comparable successful same-workload sharded runs: {len(complete)} "
-             f"(of {len(eligible)} eligible; same event and exact job set; at most 12).",
+             f"(of {len(eligible)} eligible; same event, exact job set and skips; at most 12).",
              f"Reference run: {anchor['id'] if anchor else 'none'}; "
-             f"job count: {len(anchor['job_set']) if anchor else 'n/a'}.", "",
+             f"job count (including skipped): {len(anchor['job_set']) if anchor else 'n/a'}; "
+             f"skipped jobs: {', '.join(anchor['skipped_jobs']) or 'none' if anchor else 'n/a'}.", "",
              "**Advisory only.** This report does not change CI Gate, selection, safety oracles or repository contents.",
              "A green Gate and job list cannot alone prove that the selector ran every affected oracle.", "",
              f"Median run-start to actual CI Gate finish (min): **{data['gate_median_minutes']}**; "
@@ -344,7 +373,7 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
               "it does not prove selection of every scientifically applicable oracle.",
               "*Sum of job occupied minutes, **not** invoiced GitHub usage.",
               "This is a bounded sample, not an exhaustive history or a causal before/after experiment.",
-              "Same event and job names do not prove identical workloads, changed source, cache state or runner conditions.", "",
+              "Same event, job names and skips do not prove identical workloads, changed source, cache state or runner conditions.", "",
               "## CI setup inventory", "", "~~~json", json.dumps(counts, indent=2, sort_keys=True), "~~~", ""]
     return data, "\n".join(lines)
 

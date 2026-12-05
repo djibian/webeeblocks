@@ -100,6 +100,64 @@ class MetricsTests(TestCase):
                          [True, False, True, False])
         self.assertIn("same-workload sharded runs: 2 (of 4 eligible", text)
 
+    def test_r1a_authorized_skip_profile_and_timing_cohort(self):
+        names = [
+            "Webots suite / encoders-historical",
+            "Webots suite / gyro-gps-historical",
+            "Webots suite / light-sensor-historical",
+        ]
+        retained = [
+            "Runtime suite / runtime-v2-windows-release",
+            "Webots suite / historical-blockly-ui",
+            "Webots suite / sensor-probing-historical",
+            "Webots suite / robot-window-roundtrip",
+        ]
+        baseline = full_jobs() + [job(name) for name in retained + names]
+        reduced = [dict(j, conclusion="skipped", started_at=None, completed_at=None)
+                   if j["name"] in names else j.copy() for j in baseline]
+        old = audit.summarize_run(run(ident=50), baseline)
+        new = audit.summarize_run(run(ident=51), reduced)
+        next_run = audit.summarize_run(run(ident=52), reduced)
+        self.assertTrue(old["full_success"])
+        self.assertTrue(new["full_success"])
+        self.assertFalse(new["all_jobs_success"])
+        self.assertEqual(new["skipped_jobs"], sorted(names))
+        self.assertEqual(new["job_set"], old["job_set"])
+        self.assertEqual(new["runner_minutes_estimate"],
+                         old["runner_minutes_estimate"] - 15)
+        self.assertTrue(new["timing_complete"])
+        self.assertTrue(all(name not in new["jobs"] for name in names))
+        data, report = audit.build_report("example/repo", [next_run, new, old], {},
+            days=21, now=datetime(2026, 12, 5, tzinfo=timezone.utc))
+        self.assertEqual(data["eligible_before_cohort_filter"], 3)
+        self.assertEqual(data["full_successful_sharded_runs"], 2)
+        self.assertEqual(data["qualification"]["evidence"]["run_ids"], [52, 51])
+        self.assertEqual(data["cohort_skipped_jobs"], sorted(names))
+        self.assertIn("skipped jobs:", report)
+
+        def altered(original_name, **changes):
+            return [dict(j, **changes) if j["name"] == original_name else j.copy()
+                    for j in reduced]
+
+        negatives = [
+            ("partial skip", run(), altered(names[0], conclusion="success")),
+            ("extra skip", run(), altered("Webots suite / webots-smoke", conclusion="skipped")),
+            ("failed retained", run(), altered("Runtime suite / runtime-v2-core", conclusion="failure")),
+            ("pending skip", run(), altered(names[0], status="queued")),
+            ("missing skip", run(), [j for j in reduced if j["name"] != names[0]]),
+            ("missing retained", run(), [j for j in reduced if j["name"] != retained[0]]),
+            ("missing shard", run(), [j for j in reduced if j["name"] != audit.SHARDS[0]]),
+            ("duplicate name", run(), reduced + [reduced[0]]),
+            ("scheduled skip", dict(run(), event="schedule"), reduced),
+            ("manual skip", dict(run(), event="workflow_dispatch"), reduced),
+            ("draft gate", run(), altered("CI Gate", name="CI Gate (Draft)")),
+            ("failed gate", run(), altered("CI Gate", conclusion="failure")),
+            ("failed run", run(result="failure"), reduced),
+        ]
+        for label, record, jobs in negatives:
+            with self.subTest(label=label):
+                self.assertFalse(audit.summarize_run(record, jobs)["full_success"])
+
     def test_cancelled_not_success_and_no_blind_retry_proposal(self):
         candidate = audit.summarize_run(run(result="cancelled"), full_jobs())
         self.assertFalse(candidate["full_success"])
