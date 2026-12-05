@@ -47,6 +47,25 @@ class SelectCiTests(unittest.TestCase):
         self.assertTrue(historical.webots)
         self.assertFalse(historical.full)
 
+    def test_generated_blockly_vendor_inputs_select_installed_windows_owner(self) -> None:
+        # The release rebuilds the exact vendor before packaging it. A change
+        # of any individual generator input must not skip the full-only job.
+        for path in (
+            "plugins/robot_windows/blockly_v2/package.json",
+            "plugins/robot_windows/blockly_v2/package-lock.json",
+            "plugins/robot_windows/blockly_v2/prepare_blockly_vendor.js",
+        ):
+            with self.subTest(path=path):
+                selection = select([path])
+                self.assertTrue(selection.runtime)
+                self.assertTrue(selection.webots)
+                self.assertTrue(selection.full)
+        # Keep the existing ordinary Runtime scope; no directory-wide promotion.
+        selection = select(["plugins/robot_windows/blockly_v2/project_ui.js"])
+        self.assertTrue(selection.runtime)
+        self.assertFalse(selection.webots)
+        self.assertFalse(selection.full)
+
     def test_native_pause_wwi_inputs_keep_the_runtime_owner(self) -> None:
         for path in (
             "controllers/ci_webots_pause_wwi/ci_webots_pause_wwi.py",
