@@ -1618,7 +1618,8 @@ jobs:
       - name: Exercise real Blockly Save Submit Restore buttons
         run: python3 tools/ci/run_blockly_ui_sidecar_diagnostic.py
   encoders-historical:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # #1176: Pioneer is historical; keep full non-PR maintenance/checkpoint evidence.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     # Cold checkout, verified OCI pull and native sidecar build are outside the
     # separately enforced 30s Webots trial. See #747.
@@ -1757,7 +1758,8 @@ jobs:
           path: ci-artifacts/
           if-no-files-found: error
   gyro-gps-historical:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # #1176: Pioneer is historical; keep full non-PR maintenance/checkpoint evidence.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
 
@@ -1894,7 +1896,8 @@ jobs:
           path: ci-artifacts/
           if-no-files-found: error
   light-sensor-historical:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # #1176: Pioneer is historical; keep full non-PR maintenance/checkpoint evidence.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     # Cold checkout, verified OCI pull and native sidecar build are outside the
     # separately enforced 30s Webots trial. See #747.

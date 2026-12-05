@@ -983,6 +983,26 @@ class WorkflowTests(unittest.TestCase):
             5,
         )
 
+    def test_pioneer_native_jobs_are_non_pr_only(self) -> None:
+        # #1176: retire only the three obsolete Pioneer native runs from PR
+        # qualification. Preserve their complete historical benches for scheduled,
+        # manual and human-checkpoint runs, including older target SHAs.
+        suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
+        jobs = suite.split("\njobs:\n", 1)[1]
+        conditions = dict(re.findall(
+            r"^  ([A-Za-z0-9_-]+):\n(?:    #[^\n]*\n)*    if: ([^\n]+)$",
+            jobs, re.MULTILINE))
+        non_pr = "github.event_name != 'pull_request'"
+        old_ready = (non_pr + " || github.event.action == 'ready_for_review' || "
+                     "github.event.pull_request.draft == false")
+        self.assertEqual(
+            {name for name, condition in conditions.items() if condition == non_pr},
+            {"encoders-historical", "gyro-gps-historical", "light-sensor-historical"},
+        )
+        for name in ("historical-blockly-ui", "sensor-probing-historical",
+                     "robot-window-roundtrip", "webots-smoke"):
+            self.assertEqual(conditions.get(name), old_ready, name)
+
     def test_historical_pioneer_audio_closure_and_native_offline_oracles(self) -> None:
         """#747: no optional wheel-audio HTTP fetch, without changing physics."""
         workflow = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
