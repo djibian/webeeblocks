@@ -285,6 +285,21 @@ def _write_cleanup_diagnostic(path, evidence):
                     encoding='utf-8')
 
 
+def _observe_cleanup_identities(process, evidence, phase, rows):
+    """Additional forensic observations; never substitute for the CIM/Job veto."""
+    # Portable fake processes do not need to implement Win32 diagnostics.
+    observer = getattr(type(process), 'observe_cleanup_identities', None)
+    if observer is None:
+        return
+    record = {'started_ns': time.monotonic_ns(), 'rows': []}
+    evidence.setdefault('native_identity_observations', {})[phase] = record
+    try:
+        by_pid = {row['pid']: row for row in rows}
+        observer(process, list(by_pid.values()), record['rows'])
+    finally:
+        record['finished_ns'] = time.monotonic_ns()
+
+
 def _retire_windows_job(process, evidence):
     """Retire the exact owned Job, never a reconstructed PID tree."""
     # Recheck after the pre-stop census: do not relabel a spontaneous exit
@@ -295,10 +310,13 @@ def _retire_windows_job(process, evidence):
         raise RuntimeError(f'Owned Windows PID {process.pid} exited before Job termination: process={status!r}')
     deadline = time.monotonic() + 20
     evidence['job_termination'] = 'attempted'
+    evidence['job_terminate_enter_ns'] = time.monotonic_ns()
     process.terminate_job()
+    evidence['job_terminate_return_ns'] = time.monotonic_ns()
     evidence['job_termination'] = 'succeeded'
     status = process.wait(timeout=max(0, deadline - time.monotonic()))
     evidence['wait_returncode'] = status
+    evidence['root_wait_return_ns'] = time.monotonic_ns()
     if status != 1:
         raise RuntimeError(f'Owned Windows PID {process.pid} unexpected exit after Job termination: process={status!r}')
     while True:
@@ -307,6 +325,7 @@ def _retire_windows_job(process, evidence):
             raise ValueError('Invalid Webots job process count')
         evidence['job_termination_last_active_processes'] = active
         if active == 0:
+            evidence['job_zero_observed_ns'] = time.monotonic_ns()
             return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -345,8 +364,12 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
         if already_exited:
             evidence['root_exit_at_stop'] = 0
     failures = []
+    diagnostic_failures = []
     try:
         if not already_exited and diagnostic_path is not None:
+            _attempt_cleanup(diagnostic_failures, _observe_cleanup_identities,
+                             process, evidence, 'before_retire',
+                             evidence['before'].get('owned', []))
             _retire_windows_job(process, evidence)
         elif not already_exited:
             try:
@@ -392,10 +415,19 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
     if diagnostic_path is not None:
         _attempt_cleanup(failures, _attest_windows_cleanup, process, evidence,
                          no_prior_error=not failures)
+        # Observe *after* the original veto, including on failure. A later
+        # signaled handle or missing PID must not erase the earlier evidence.
+        after = evidence.get('after', {})
+        _attempt_cleanup(diagnostic_failures, _observe_cleanup_identities,
+                         process, evidence, 'after_attestation',
+                         after.get('owned', []) + after.get('watched', []))
+        failures.extend(diagnostic_failures)
         if failures:
             evidence.setdefault('exception', _error_detail(failures[0])[:750])
-            secondary = [*getattr(failures[0], '__notes__', ()),
-                         *map(_error_detail, failures[1:])]
+            secondary = list(getattr(failures[0], '__notes__', ()))
+            for error in failures[1:]:
+                secondary.append(_error_detail(error))
+                secondary.extend(getattr(error, '__notes__', ()))
             if secondary:
                 evidence['secondary_errors'] = secondary
         _attempt_cleanup(failures, _write_cleanup_diagnostic, diagnostic_path, evidence)
@@ -403,6 +435,8 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
         primary, *secondary = failures
         for error in secondary:
             primary.add_note(_error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
         raise primary
 
 
@@ -412,7 +446,9 @@ def _attest_windows_cleanup(process, evidence, *, no_prior_error):
     prior_root = next((p for p in before.get('owned', [])
                        if p['pid'] == process.pid), None) if (
                            before.get('available') and before.get('root_present') is not False) else None
+    evidence['after_cim_enter_ns'] = time.monotonic_ns()
     after = _windows_process_snapshot(process.pid, watched, prior_root=prior_root)
+    evidence['after_cim_return_ns'] = time.monotonic_ns()
     evidence['after'] = after
     if before.get('available') and after.get('available'):
         old = {(p['pid'], p['created']) for p in before['owned']
@@ -471,6 +507,7 @@ def _attest_windows_cleanup(process, evidence, *, no_prior_error):
     except (AttributeError, OSError, ValueError) as error:
         evidence['job_accounting_error'] = str(error)[:512]
     evidence['job_active_processes'] = active
+    evidence['final_job_query_return_ns'] = time.monotonic_ns()
     survivor_veto = bool(survivors) and no_prior_error
     untracked_veto = bool(untracked) and no_prior_error
     observation_veto = bool(gaps) and no_prior_error
@@ -582,6 +619,12 @@ if sys.platform == 'win32':
     _create_process = _win32('CreateProcessW', w.BOOL, w.LPCWSTR, w.LPWSTR, c.c_void_p,
                             c.c_void_p, w.BOOL, w.DWORD, c.c_void_p, w.LPCWSTR,
                             c.POINTER(_StartupInfoEx), c.POINTER(_ProcessInformation))
+
+    _is_process_in_job = _win32('IsProcessInJob', w.BOOL, w.HANDLE, w.HANDLE,
+                                c.POINTER(w.BOOL))
+    _get_process_times = _win32('GetProcessTimes', w.BOOL, w.HANDLE,
+                                c.POINTER(w.FILETIME), c.POINTER(w.FILETIME),
+                                c.POINTER(w.FILETIME), c.POINTER(w.FILETIME))
 
     _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
     _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
@@ -695,6 +738,87 @@ if sys.platform == 'win32':
             _check(_query_job(self._job, _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
                               c.byref(accounting), c.sizeof(accounting), None), 'Query Webots job accounting')
             return accounting.ActiveProcesses
+
+        def observe_cleanup_identities(self, rows, records):
+            """Read-only, bounded observations using transient process handles.
+
+            No termination rights, no blocking wait, no retained handle across
+            Job retirement. PID reuse is detectable via Win32 creation FILETIME;
+            a vanished or inaccessible process remains unknown.
+            """
+            if len(rows) > 64:
+                raise ValueError('Native cleanup observation exceeds tree bound')
+            if self._job_close_state != 'owned' or self._job is None:
+                raise RuntimeError('Native cleanup observation needs owned Job')
+            for row in rows:
+                record = {'pid': row['pid'], 'cim_created': row['created'],
+                          'started_ns': time.monotonic_ns(),
+                          'close_state': 'not-acquired'}
+                records.append(record)
+                handle = None
+                failures = []
+                # Protect acquisition and one close from SIGINT. This nested
+                # guard restores the owner's original forwarding handler.
+                guard = _Win32CloseSigintGuard()
+                try:
+                    guard.arm()
+                    try:
+                        # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION.
+                        handle = _winapi.OpenProcess(0x101000, False, row['pid'])
+                        created, exited, kernel, user = (w.FILETIME() for _ in range(4))
+                        _check(_get_process_times(handle, c.byref(created), c.byref(exited),
+                                                  c.byref(kernel), c.byref(user)),
+                               'GetProcessTimes')
+                        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                        record['creation_filetime'] = ticks
+                        cim_ms = _cim_creation_millis(row['created'])
+                        record['creation_matches_cim_ms'] = (
+                            None if cim_ms is None else
+                            ticks // 10000 - 11644473600000 == cim_ms)
+                        member = w.BOOL()
+                        _check(_is_process_in_job(handle, self._job, c.byref(member)),
+                               'IsProcessInJob')
+                        record['in_private_job'] = bool(member.value)
+                        record['membership_observed_ns'] = time.monotonic_ns()
+                        wait = _winapi.WaitForSingleObject(handle, 0)
+                        record['wait_result'] = wait
+                        record['wait_observed_ns'] = time.monotonic_ns()
+                    except OSError as error:
+                        record['error'] = _error_detail(error)[:512]
+                    except BaseException as error:
+                        failures.append(error)
+                    finally:
+                        if handle is not None:
+                            # Record the outcome before replaying deferred SIGINT.
+                            # An uncertain CloseHandle must never be attempted again.
+                            record['close_state'] = 'in-call'
+                            try:
+                                _winapi.CloseHandle(handle)
+                            except BaseException as error:
+                                record['close_state'] = 'uncertain'
+                                record['close_error'] = _error_detail(error)[:512]
+                                failures.append(error)
+                            else:
+                                record['close_state'] = 'closed'
+                except BaseException as error:
+                    failures.append(error)
+                finally:
+                    try:
+                        guard.restore()
+                    except BaseException as error:
+                        record['guard_restore_error'] = _error_detail(error)[:512]
+                        if getattr(error, '__notes__', ()):
+                            record['guard_restore_notes'] = list(error.__notes__)
+                        failures.append(error)
+                    finally:
+                        record['finished_ns'] = time.monotonic_ns()
+                if failures:
+                    primary, *secondary = failures
+                    for error in secondary:
+                        primary.add_note(_error_detail(error))
+                        for note in getattr(error, '__notes__', ()):
+                            primary.add_note(note)
+                    raise primary
 
         def _close_once(self, attribute, state_attribute):
             state = getattr(self, state_attribute)
