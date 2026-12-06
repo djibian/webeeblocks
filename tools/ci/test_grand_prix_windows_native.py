@@ -1024,6 +1024,185 @@ time.sleep(60)
                 for handle in handles:
                     _winapi.CloseHandle(handle)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'requires native Win32 Job/CIM')
+    def test_native_job_cim_retention_contrast(self):
+        """Diagnostic experiment, not a new cleanup authority or a Webots PASS."""
+        import _winapi
+        code = """
+from pathlib import Path
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path('child.tmp').write_text(str(child.pid), encoding='ascii')
+Path('child.tmp').replace('child.pid')
+time.sleep(60)
+"""
+        for mode in ('transient', 'retained-passive', 'retained-sampled'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                trace = {'mode': mode, 'samples': [], 'close_state': 'not-acquired'}
+                handle = None
+                process = None
+                pid = None
+                original_census = harness._windows_process_snapshot
+
+                def guarded(action):
+                    # No retry of an uncertain native effect; preserve close
+                    # and deferred SIGINT/restoration failures separately.
+                    guard = harness._Win32CloseSigintGuard()
+                    failures = []
+                    try:
+                        guard.arm()
+                        action()
+                    except BaseException as error:
+                        failures.append(error)
+                    finally:
+                        harness._attempt_cleanup(failures, guard.restore)
+                    if failures:
+                        primary, *secondary = failures
+                        for error in secondary:
+                            primary.add_note(harness._error_detail(error))
+                            for note in getattr(error, '__notes__', ()):
+                                primary.add_note(note)
+                        raise primary
+
+                def acquire():
+                    nonlocal handle
+                    handle = _winapi.OpenProcess(0x101000, False, pid)
+                    trace['close_state'] = 'owned'
+
+                def close():
+                    nonlocal handle
+                    if handle is None:
+                        return
+                    def release():
+                        nonlocal handle
+                        owned, handle = handle, None
+                        trace['close_enter_ns'] = time.monotonic_ns()
+                        trace['close_state'] = 'in-call'
+                        try:
+                            _winapi.CloseHandle(owned)
+                        except BaseException as error:
+                            trace['close_state'] = 'uncertain'
+                            trace['close_error'] = harness._error_detail(error)
+                            raise
+                        else:
+                            trace['close_state'] = 'closed'
+                        finally:
+                            trace['close_return_ns'] = time.monotonic_ns()
+                    guarded(release)
+
+                def sample(phase, *, job=True):
+                    row = {'phase': phase, 'enter_ns': time.monotonic_ns()}
+                    trace['samples'].append(row)
+                    try:
+                        # Wait first: bound the actual signal observation,
+                        # not just the completion of the later API calls.
+                        row['wait_result'] = _winapi.WaitForSingleObject(handle, 0)
+                        row['wait_return_ns'] = time.monotonic_ns()
+                        c, w = harness.c, harness.w
+                        created, exited, kernel, user = (w.FILETIME() for _ in range(4))
+                        harness._check(harness._get_process_times(
+                            handle, c.byref(created), c.byref(exited),
+                            c.byref(kernel), c.byref(user)), 'probe GetProcessTimes')
+                        row['creation_filetime'] = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                        row['exit_filetime'] = (exited.dwHighDateTime << 32) | exited.dwLowDateTime
+                        if job:
+                            member = w.BOOL()
+                            harness._check(harness._is_process_in_job(
+                                handle, process._job, c.byref(member)), 'probe IsProcessInJob')
+                            row['in_private_job'] = bool(member.value)
+                    except BaseException as error:
+                        row['error'] = harness._error_detail(error)
+                        raise
+                    finally:
+                        row['return_ns'] = time.monotonic_ns()
+                    return row
+
+                def census(root, watched=(), **kwargs):
+                    # Do not replace, filter, repeat or delay the real census
+                    # intentionally. Only the sampled arm adds native reads.
+                    if watched and mode == 'retained-sampled':
+                        sample('before-final-cim')
+                    result = original_census(root, watched, **kwargs)
+                    if watched and mode == 'retained-sampled':
+                        sample('after-final-cim')
+                    return result
+
+                try:
+                    with mock.patch.object(harness, '_windows_process_snapshot', side_effect=census):
+                        with captured_engine([sys.executable, '-c', code], directory,
+                                             os.environ.copy(), directory / 'stdout',
+                                             directory / 'stderr') as process:
+                            pidfile = directory / 'child.pid'
+                            deadline = time.monotonic() + 10
+                            while not pidfile.exists() and time.monotonic() < deadline:
+                                time.sleep(.02)
+                            self.assertTrue(pidfile.is_file())
+                            pid = int(pidfile.read_text(encoding='ascii'))
+                            trace['pid'] = pid
+                            self.assertEqual(process.active_job_processes(), 2)
+                            guarded(acquire)
+                            before = sample('before-retire')
+                            self.assertEqual(before['wait_result'], _winapi.WAIT_TIMEOUT)
+                            self.assertTrue(before['in_private_job'])
+                            self.assertGreater(before['creation_filetime'], 0)
+                            if mode == 'transient':
+                                close()
+                            if mode == 'retained-sampled':
+                                real_count = process.active_job_processes
+
+                                def count():
+                                    active = real_count()
+                                    if active == 0 and not any(
+                                            row['phase'] == 'first-job-zero'
+                                            for row in trace['samples']):
+                                        trace['first_job_zero_return_ns'] = time.monotonic_ns()
+                                        sample('first-job-zero')
+                                    return active
+                                process.active_job_processes = count
+                    if handle is not None:
+                        # Passive mode has no extra native observations until
+                        # the original attestation and owner close are over.
+                        after = sample('after-owner-close', job=False)
+                        self.assertEqual(after['wait_result'], _winapi.WAIT_OBJECT_0)
+                    evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
+                    native = next(row for row in evidence['native_identity_observations']['before_retire']['rows']
+                                  if row['pid'] == pid)
+                    self.assertEqual(native['creation_filetime'], before['creation_filetime'])
+                    self.assertTrue(native['creation_matches_cim_ms'])
+                    self.assertEqual(native['wait_result'], _winapi.WAIT_TIMEOUT)
+                    self.assertTrue(native['in_private_job'])
+                    self.assertEqual(native['close_state'], 'closed')
+                    for row in trace['samples']:
+                        self.assertEqual(row['creation_filetime'], before['creation_filetime'])
+                        self.assertIn(row['wait_result'], (_winapi.WAIT_TIMEOUT, _winapi.WAIT_OBJECT_0))
+                    if mode == 'retained-sampled':
+                        self.assertEqual([row['phase'] for row in trace['samples']],
+                                         ['before-retire', 'first-job-zero', 'before-final-cim',
+                                          'after-final-cim', 'after-owner-close'])
+                    self.assertEqual(evidence['job_active_processes'], 0)
+                    self.assertEqual(evidence['cleanup_observation_gaps'], [])
+                    self.assertEqual(evidence['still_present_same_pid_and_creation'], [])
+                finally:
+                    # Even a veto remains a failing test. Preserve the native
+                    # evidence in job logs without suppressing its exception.
+                    failures = []
+                    harness._attempt_cleanup(failures, close)
+                    diagnostic = directory / 'webots-process-cleanup.json'
+                    if diagnostic.exists():
+                        trace['cleanup'] = json.loads(diagnostic.read_text(encoding='utf-8'))
+                    trace['probe_errors'] = [harness._error_detail(error) for error in failures]
+                    print('JOB_CIM_RETENTION_CONTRAST ' + json.dumps(trace, sort_keys=True), flush=True)
+                    if failures:
+                        primary = sys.exception()
+                        if primary is not None:
+                            for error in failures:
+                                primary.add_note(harness._error_detail(error))
+                        else:
+                            raise failures[0]
+                self.assertEqual(trace['close_state'], 'closed')
+
     def test_offline_world_uses_exact_webots_floor_plane_not_box(self):
         # Upstream R2025a Floor.proto has a locked Solid/Plane collider.
         # An offline 5-cm Box substitutes a different contact dynamics.
