@@ -1,7 +1,8 @@
 """Run the extracted Windows U assembly in real Webots, without a GUI claim.
 
-This is test tooling, not a pupil launcher. No package byte, world, controller,
-oracle or timeout is changed. Retain native traces and the exact ordinary AST.
+This is test tooling, not a pupil launcher. Use a private installed copy for the
+TCP witness, with the perspective's automatic Robot Window opening removed.
+Retain the exact world, controllers, oracles, timeouts and ordinary AST.
 """
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -16,12 +17,14 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.layout_u import generate
+from tools.grand_prix.package_windows_u import verified_files
 from tools.ci.test_grand_prix_windows_project import verify
 
 
@@ -967,9 +970,38 @@ def captured_engine(command, cwd, env, stdout_path, stderr_path):
         raise primary
 
 
+def stage_u_perspective(perspective, evidence_directory):
+    original = perspective.read_bytes()
+    lines = original.splitlines(keepends=True)
+    # R2025a reads the first whitespace-delimited token of each project line.
+    # Refuse a missing or ambiguous anchor rather than starting the browser.
+    entries = [line for line in lines
+               if line.decode('utf-8').split(maxsplit=1)[:1] == ['robotWindow:']]
+    if (len(entries) != 1 or
+            entries[0].rstrip(b'\r\n') != b'robotWindow: Crazyflie WebeeBlocks'):
+        raise ValueError('Canonical U Robot Window perspective anchor changed')
+    native = b''.join(line for line in lines if line != entries[0])
+    perspective.write_bytes(native)
+    (evidence_directory / 'perspective-original.txt').write_bytes(original)
+    (evidence_directory / 'perspective-native.txt').write_bytes(native)
+
+
+def attest_u_without_edge(cleanup):
+    # An unexpected Edge launch vetoes the new topology even if Edge retired
+    # cleanly. The original process cleanup verdict has already run unchanged.
+    for phase in ('before', 'after'):
+        snapshot = cleanup[phase]
+        if snapshot['available'] is not True:
+            raise RuntimeError(f'U Edge observation unavailable in {phase} cleanup census')
+        if any(row['name'].casefold() == 'msedge.exe' for row in snapshot['owned']):
+            raise RuntimeError(f'Unexpected Edge in U {phase} cleanup census')
+
+
 def trial(package, home, output, seed):
     directory = output / f'seed-{seed}'
     directory.mkdir()
+    world = package / f'worlds/grand_prix_u_seed{seed}.wbt'
+    stage_u_perspective(world.with_name(f'.{world.stem}.wbproj'), directory)
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
@@ -987,10 +1019,12 @@ def trial(package, home, output, seed):
     env['PYTHONPATH'] = env['PYTHONHOME']
     engine = str(home / 'msys64/mingw64/bin/webots-bin.exe')
     command = [engine, '--stdout', '--stderr', '--batch', '--mode=fast',
-               '--no-rendering', f'--port={port}',
-               str(package / f'worlds/grand_prix_u_seed{seed}.wbt')]
+               '--no-rendering', f'--port={port}', str(world)]
     metadata = dict(command=command, cwd=str(package), path=env['PATH'],
                     source_sha=(package / 'SOURCE_SHA').read_text().strip(),
+                    world_sha256=hashlib.sha256(world.read_bytes()).hexdigest(),
+                    installed_manifest_sha256=hashlib.sha256(
+                        (package / 'MANIFEST.sha256').read_bytes()).hexdigest(),
                     node_executable=node_exe, webots_exit=None, node_exit=None,
                     mesa_gl_version=env.get('MESA_GL_VERSION_OVERRIDE'),
                     software_gl=env.get('LIBGL_ALWAYS_SOFTWARE'))
@@ -1038,6 +1072,7 @@ def trial(package, home, output, seed):
             # an intentional Job termination as a spontaneous crash on retry.
             (directory / 'launch.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     result = validate(directory, seed)
+    attest_u_without_edge(json.loads(read(directory / 'webots-process-cleanup.json')))
     (directory / 'result.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     return result
 
@@ -1058,14 +1093,21 @@ def main():
         raise ValueError('Wrong installed source SHA')
     verify(package)
     output.mkdir(parents=True, exist_ok=False)
-    results = []
     try:
-        for seed in (0, 1, 4):
-            result = trial(package, home, output, seed)
-            if results and result['ast_sha256'] != results[0]['ast_sha256']:
-                raise ValueError('Student AST changed between installed configurations')
-            results.append(result)
-            (output / 'campaign.json').write_text(json.dumps({'source_sha': sha, 'results': results}, indent=2) + '\n', encoding='utf-8')
+        with tempfile.TemporaryDirectory(prefix='WebeeBlocks U ') as scratch:
+            project = Path(scratch) / 'Installed project'
+            shutil.copytree(package, project)
+            manifest = 'MANIFEST.sha256'
+            if (project / manifest).read_bytes() != (package / manifest).read_bytes():
+                raise ValueError('Native U copy has a different installed manifest')
+            verified_files(project)
+            results = []
+            for seed in (0, 1, 4):
+                result = trial(project, home, output, seed)
+                if results and result['ast_sha256'] != results[0]['ast_sha256']:
+                    raise ValueError('Student AST changed between installed configurations')
+                results.append(result)
+                (output / 'campaign.json').write_text(json.dumps({'source_sha': sha, 'results': results}, indent=2) + '\n', encoding='utf-8')
         print('PASS real Windows R2025a installed assembly, same Blockly AST across 1/2/3 H; GUI workflow/pedagogical acceptance not established')
     finally:
         files = {p.relative_to(output).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
