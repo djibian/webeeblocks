@@ -20,6 +20,51 @@ from tools.grand_prix.package_windows_u import local_world
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_u_perspective_removes_only_the_canonical_auto_open(self):
+        canonical = (harness.ROOT / 'worlds/.crazyflie_runtime_v2.wbproj').read_bytes()
+        canonical = canonical.replace(b'\r\n', b'\n')
+        entry = b'robotWindow: Crazyflie WebeeBlocks'
+        for original in (canonical, canonical.replace(b'\n', b'\r\n'), canonical.rstrip(b'\n')):
+            expected = original[:original.index(entry)]
+            with self.subTest(original=original[-47:]), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                shipped = root / 'shipped.wbproj'
+                shipped.write_bytes(original)
+                perspective = root / 'private.wbproj'
+                perspective.write_bytes(shipped.read_bytes())
+                harness.stage_u_perspective(perspective, root)
+                self.assertEqual(perspective.read_bytes(), expected)
+                self.assertEqual((root / 'perspective-native.txt').read_bytes(), expected)
+                self.assertEqual((root / 'perspective-original.txt').read_bytes(), original)
+                self.assertEqual(shipped.read_bytes(), original)
+
+    def test_u_perspective_refuses_missing_altered_and_duplicate_auto_open(self):
+        canonical = b'robotWindow: Crazyflie WebeeBlocks\n'
+        for original in (b'centralWidgetVisible: 1\n',
+                         b'robotWindow: Another robot\n',
+                         canonical + b' \trobotWindow: Another robot\n'):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                perspective = root / 'private.wbproj'
+                perspective.write_bytes(original)
+                with self.assertRaisesRegex(ValueError, 'perspective anchor changed'):
+                    harness.stage_u_perspective(perspective, root)
+                self.assertEqual(perspective.read_bytes(), original)
+                self.assertFalse((root / 'perspective-native.txt').exists())
+
+    def test_u_unexpected_edge_veto_in_either_cleanup_census(self):
+        census = dict(available=True, owned=[dict(name='webots-bin.exe')])
+        harness.attest_u_without_edge(dict(before=census, after=census))
+        for phase in ('before', 'after'):
+            with self.subTest(phase=phase):
+                cleanup = dict(before=census, after=census)
+                cleanup[phase] = dict(available=True, owned=[dict(name='MSEdge.EXE')])
+                with self.assertRaisesRegex(RuntimeError, f'Unexpected Edge in U {phase}'):
+                    harness.attest_u_without_edge(cleanup)
+                cleanup[phase] = dict(available=False, owned=[])
+                with self.assertRaisesRegex(RuntimeError, 'observation unavailable'):
+                    harness.attest_u_without_edge(cleanup)
+
     def test_forensic_native_observation_cannot_override_cim_survivor(self):
         class ObservedProcess(mock.Mock):
             def observe_cleanup_identities(self, rows, records):
