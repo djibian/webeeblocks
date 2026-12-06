@@ -46,7 +46,8 @@ class BlindNativeControls(unittest.TestCase):
         self.assertIn("aria-live=\"polite\"",html)
         school=(ROOT/"controllers/crazyflie_classroom_v2/Makefile").read_text()
         self.assertTrue(school.startswith(".DEFAULT_GOAL := release\n"))
-        workflow=(ROOT/".github/workflows/ci-progression-a4-draft.yml").read_text()
+        from tools.ci.test_workflow_contract import a4_projected_steps
+        workflow=a4_projected_steps(True)
         self.assertIn("make clean; make; test -s crazyflie_classroom_v2",workflow)
         self.assertIn("WebeeBlocksRuntimeOutcome.classifyMission(refused,evaluation)",js)
         self.assertIn("target.textContent=display.state",js)
@@ -68,9 +69,9 @@ class BlindNativeControls(unittest.TestCase):
         self.assertIn("A4_BLIND_HTML_LOADED",html)
 
     def test_draft_and_canonical_runtime_protect_both_native_witnesses(self):
-        for workflow in ('.github/workflows/ci-progression-a4-draft.yml',
-                         '.github/workflows/ci-runtime.yml'):
-            content=(ROOT/workflow).read_text(encoding='utf-8')
+        from tools.ci.test_workflow_contract import a4_projected_steps
+        for diagnostic in (True, False):
+            content=a4_projected_steps(diagnostic)
             self.assertIn('python3 tools/ci/run_classroom_decision_h_pupil.py',content)
             self.assertIn('python3 tools/ci/run_classroom_decision_h_blind.py',content)
             self.assertIn('A4_PUPIL_EXIT=$pupil_status A4_BLIND_EXIT=$blind_status',content)

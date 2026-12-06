@@ -87,6 +87,9 @@ FULL_JOB_PROFILE = frozenset((
 # across these topologies and never admit a missing or extra nested job.
 A7_SHARED_JOB_PROFILE = (FULL_JOB_PROFILE - {"Runtime suite / progression-mini-gp-native"}
                          | {"Runtime suite / progression-mini-gp-native / native"})
+# A4 shares a workflow definition while preserving the Runtime core job id.
+A4_SHARED_JOB_PROFILE = (A7_SHARED_JOB_PROFILE - {"Runtime suite / runtime-v2-core"}
+                         | {"Runtime suite / runtime-v2-core / runtime-v2-core"})
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 
@@ -204,7 +207,7 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
     unique_names = len(names) == len(jobs) and all(
         isinstance(j.get("name"), str) and j["name"] for j in jobs)
     complete_inventory = unique_names and any(
-        names.keys() == profile for profile in (FULL_JOB_PROFILE, A7_SHARED_JOB_PROFILE))
+        names.keys() == profile for profile in (FULL_JOB_PROFILE, A7_SHARED_JOB_PROFILE, A4_SHARED_JOB_PROFILE))
     # Require the entire known inventory in BOTH regimes. Missing skipped rows
     # cannot masquerade as an older all-success run, and two identically
     # truncated observations cannot become a qualified timing cohort.
@@ -258,6 +261,7 @@ def inventory(root: Path) -> dict:
     # Include the extracted A7 body once, as part of the Runtime workload.
     paths = tuple(root / ".github/workflows" / name for name in (
         "ci-runtime.yml", "ci-webots.yml", "ci-progression-a7-native.yml",
+        "ci-progression-a4-core.yml",
     ))
     result: dict[str, dict] = {}
     for path in paths:

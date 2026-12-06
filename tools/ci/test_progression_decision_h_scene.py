@@ -151,8 +151,8 @@ class DecisionHSceneTests(unittest.TestCase):
                 "decision_core.h").read_text(encoding="utf-8")
         runner = (ROOT / "tools/ci/run_classroom_decision_h_native_start.py").read_text(
             encoding="utf-8")
-        workflow = (ROOT / ".github/workflows/ci-progression-a4-draft.yml").read_text(
-            encoding="utf-8")
+        from tools.ci.test_workflow_contract import a4_projected_steps
+        workflow = a4_projected_steps(True)
         # 32-ms samples can prove a 250-ms landing dwell under the 48-ms
         # continuity bound. At 64 ms READY would admit an unwinnable scene.
         self.assertIn("#define WB_DH_MAX_OBSERVATION_GAP_SEC 0.048", core)
