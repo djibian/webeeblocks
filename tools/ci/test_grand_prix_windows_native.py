@@ -19,7 +19,114 @@ from tools.grand_prix.layout_u import generate
 from tools.grand_prix.package_windows_u import local_world
 
 
+def _retention_error(error):
+    return {'detail': harness._error_detail(error),
+            'notes': list(getattr(error, '__notes__', ()))}
+
+
+def _retention_guarded(trace, phase, action):
+    """Preserve native effect and SIGINT restoration outcomes independently."""
+    record = {'phase': phase, 'started_ns': time.monotonic_ns()}
+    trace.setdefault('guarded_effects', []).append(record)
+    failures = []
+    guard = None
+    try:
+        try:
+            guard = harness._Win32CloseSigintGuard()
+            guard.arm()
+        except BaseException as error:
+            record['guard_error'] = _retention_error(error)
+            failures.append(error)
+        else:
+            try:
+                action()
+            except BaseException as error:
+                record['action_error'] = _retention_error(error)
+                failures.append(error)
+    finally:
+        if guard is not None:
+            try:
+                guard.restore()
+            except BaseException as error:
+                record['restore_error'] = _retention_error(error)
+                failures.append(error)
+        record['finished_ns'] = time.monotonic_ns()
+    if failures:
+        primary, *secondary = failures
+        for error in secondary:
+            primary.add_note(harness._error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
+        raise primary
+
+
+def _retention_finish(trace, primary, failures):
+    """Keep the original veto primary; serialize each error and its notes."""
+    distinct = []
+    for error in failures:
+        if error is not primary and not any(error is prior for prior in distinct):
+            distinct.append(error)
+    trace['primary_error'] = _retention_error(primary) if primary is not None else None
+    trace['probe_errors'] = [_retention_error(error) for error in distinct]
+    if primary is None and distinct:
+        primary, *distinct = distinct
+        trace['primary_error'] = _retention_error(primary)
+        trace['probe_errors'] = [_retention_error(error) for error in distinct]
+    if primary is not None:
+        for error in distinct:
+            primary.add_note(harness._error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
+    return primary
+
+
 class EvidenceTests(unittest.TestCase):
+    def test_retention_probe_close_uncertain_and_deferred_sigint_preserve_veto(self):
+        # Actual Python SIGINT guard; simulated close exception, not Win32
+        # evidence. The exact same aggregation is used by the native probe.
+        trace = {'close_state': 'owned'}
+        calls = []
+        veto = RuntimeError('same-identity descendants survived')
+        previous = signal.getsignal(signal.SIGINT)
+        try:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            def close():
+                calls.append('close')
+                trace['close_state'] = 'uncertain'
+                signal.raise_signal(signal.SIGINT)
+                raise OSError('close outcome unknown')
+            with self.assertRaises(OSError) as captured:
+                _retention_guarded(trace, 'close', close)
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            self.assertIs(_retention_finish(trace, veto, [captured.exception]), veto)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertEqual(calls, ['close'])
+        self.assertEqual(trace['close_state'], 'uncertain')
+        result = json.loads(json.dumps(trace))
+        guard = result['guarded_effects'][0]
+        self.assertEqual(guard['phase'], 'close')
+        self.assertIn('close outcome unknown', guard['action_error']['detail'])
+        self.assertIn('KeyboardInterrupt', guard['restore_error']['detail'])
+        self.assertIn('same-identity descendants survived', result['primary_error']['detail'])
+        self.assertTrue(any('KeyboardInterrupt' in n for n in result['probe_errors'][0]['notes']))
+        self.assertTrue(any('KeyboardInterrupt' in n for n in veto.__notes__))
+
+    def test_retention_probe_acquisition_unavailable_remains_unknown(self):
+        trace = {'close_state': 'not-acquired'}
+        action = mock.Mock(side_effect=OSError('OpenProcess denied'))
+        with self.assertRaises(OSError) as captured:
+            _retention_guarded(trace, 'acquire', action)
+        action.assert_called_once_with()
+        error = captured.exception
+        self.assertIs(_retention_finish(trace, None, [error]), error)
+        self.assertEqual(trace['close_state'], 'not-acquired')
+        self.assertIn('OpenProcess denied', trace['primary_error']['detail'])
+        self.assertEqual(trace['guarded_effects'][0]['phase'], 'acquire')
+        self.assertIn('OpenProcess denied',
+                      trace['guarded_effects'][0]['action_error']['detail'])
+        self.assertEqual(trace['probe_errors'], [])
+
     def test_forensic_native_observation_cannot_override_cim_survivor(self):
         class ObservedProcess(mock.Mock):
             def observe_cleanup_identities(self, rows, records):
@@ -1047,26 +1154,6 @@ time.sleep(60)
                 original_census = harness._windows_process_snapshot
                 observation_failures = []
 
-                def guarded(action):
-                    # No retry of an uncertain native effect; preserve close
-                    # and deferred SIGINT/restoration failures separately.
-                    guard = harness._Win32CloseSigintGuard()
-                    failures = []
-                    try:
-                        guard.arm()
-                        action()
-                    except BaseException as error:
-                        failures.append(error)
-                    finally:
-                        harness._attempt_cleanup(failures, guard.restore)
-                    if failures:
-                        primary, *secondary = failures
-                        for error in secondary:
-                            primary.add_note(harness._error_detail(error))
-                            for note in getattr(error, '__notes__', ()):
-                                primary.add_note(note)
-                        raise primary
-
                 def acquire():
                     nonlocal handle
                     handle = _winapi.OpenProcess(0x101000, False, pid)
@@ -1091,7 +1178,7 @@ time.sleep(60)
                             trace['close_state'] = 'closed'
                         finally:
                             trace['close_return_ns'] = time.monotonic_ns()
-                    guarded(release)
+                    _retention_guarded(trace, 'close', release)
 
                 def sample(phase, *, job=True):
                     row = {'phase': phase, 'enter_ns': time.monotonic_ns()}
@@ -1114,7 +1201,7 @@ time.sleep(60)
                                 handle, process._job, c.byref(member)), 'probe IsProcessInJob')
                             row['in_private_job'] = bool(member.value)
                     except BaseException as error:
-                        row['error'] = harness._error_detail(error)
+                        row['error'] = _retention_error(error)
                         raise
                     finally:
                         row['return_ns'] = time.monotonic_ns()
@@ -1143,7 +1230,7 @@ time.sleep(60)
                             pid = int(pidfile.read_text(encoding='ascii'))
                             trace['pid'] = pid
                             self.assertEqual(process.active_job_processes(), 2)
-                            guarded(acquire)
+                            _retention_guarded(trace, 'acquire', acquire)
                             before = sample('before-retire')
                             self.assertEqual(before['wait_result'], _winapi.WAIT_TIMEOUT)
                             self.assertTrue(before['in_private_job'])
@@ -1197,16 +1284,14 @@ time.sleep(60)
                     harness._attempt_cleanup(failures, close)
                     diagnostic = directory / 'webots-process-cleanup.json'
                     if diagnostic.exists():
-                        trace['cleanup'] = json.loads(diagnostic.read_text(encoding='utf-8'))
-                    trace['probe_errors'] = [harness._error_detail(error) for error in failures]
+                        def read_cleanup():
+                            trace['cleanup'] = json.loads(diagnostic.read_text(encoding='utf-8'))
+                        harness._attempt_cleanup(failures, read_cleanup)
+                    original_primary = sys.exception()
+                    primary = _retention_finish(trace, original_primary, failures)
                     print('JOB_CIM_RETENTION_CONTRAST ' + json.dumps(trace, sort_keys=True), flush=True)
-                    if failures:
-                        primary = sys.exception()
-                        if primary is not None:
-                            for error in failures:
-                                primary.add_note(harness._error_detail(error))
-                        else:
-                            raise failures[0]
+                    if original_primary is None and primary is not None:
+                        raise primary
                 self.assertEqual(trace['close_state'], 'closed')
 
     def test_offline_world_uses_exact_webots_floor_plane_not_box(self):
