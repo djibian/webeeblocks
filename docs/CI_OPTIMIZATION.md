@@ -64,6 +64,27 @@ that they are obsolete. Full-product semantic coverage cannot be inferred from
 job counts or GitHub's `success` alone (as proved by the CI selector finding
 behind #669 and #672).
 
+## Draft U observations (non-decision)
+
+The same bounded sample also reports the named **Falsify simulation-only
+Grand Prix Draft prototype** step in the canonical Select suites job. The
+historical Draft marker is the actual `CI Gate (Draft)` job, not the current
+PR state. Unique Select/Gate identities must match the run id, attempt and
+exact HEAD. Missing or duplicate steps, ambiguous identity, unsettled steps
+and invalid timing are unknown, not zero. A completed skipped step records
+zero observed time. Ready and non-PR runs are not classified as Draft U.
+Runs lacking the historical Draft marker remain unclassified.
+
+The JSON per-run `draft_u` observation and the separate Markdown table
+preserve the step conclusion, seconds, job id and any timing limitation.
+A cancelled or failed step records only elapsed work, not a complete campaign.
+The seconds include host tests/preparation, not just native execution, and
+are not billing. No aggregate speedup, saved time or dependency closure is
+inferred; changed paths must be reconstructed independently for the exact
+historical candidate. These observations do not enter Ready timing cohorts,
+reliability proposals or qualification decisions. No execution, trigger or
+authority is changed.
+
 ## Evidence guardrails (V3)
 
 The advisory report adds a four-field `qualification`: `verdict`, `evidence`,
