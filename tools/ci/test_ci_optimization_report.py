@@ -81,12 +81,63 @@ class DraftUObservationTests(TestCase):
                 self.assertEqual(record["draft_u"], dict(job_id=100, conclusion=conclusion,
                     seconds=0 if conclusion == "skipped" else 240.0, reason=None))
 
+    def test_valid_skipped_intervals_are_zero(self):
+        for start, end in (
+            (None, None),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:20Z"),
+            ("2026-10-23T10:00:00Z", "2026-10-23T11:00:00+01:00"),
+            ("2026-10-23T10:05:00Z", "2026-10-23T10:05:00Z"),
+        ):
+            with self.subTest(start=start, end=end):
+                r, jobs = self.fixture("skipped")
+                jobs[0]["steps"][0].update(started_at=start, completed_at=end)
+                self.assertEqual(audit.observed_draft_u(r, jobs),
+                    dict(job_id=100, conclusion="skipped", seconds=0, reason=None))
+
     def test_skipped_with_contradictory_interval_is_unknown(self):
-        r, jobs = self.fixture("skipped")
-        jobs[0]["steps"][0]["completed_at"] = "2026-10-23T10:01:20Z"
-        self.assertIsNone(audit.observed_draft_u(r, jobs)["seconds"])
-        jobs[0]["steps"][0].update(started_at=None, completed_at=None)
-        self.assertEqual(audit.observed_draft_u(r, jobs)["seconds"], 0)
+        for start, end in (
+            ("2026-10-23T10:00:20", "2026-10-23T10:00:20"),
+            ("2026-10-23T09:00:00Z", "2026-10-23T09:00:00Z"),
+            ("2026-10-23T10:06:00Z", "2026-10-23T10:06:00Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:01:20Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:20.000001Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:19Z"),
+            (None, "2026-10-23T10:00:20Z"),
+            ("2026-10-23T10:00:20Z", None),
+            ("bad", "bad"),
+            (123, 123),
+        ):
+            with self.subTest(start=start, end=end):
+                r, jobs = self.fixture("skipped")
+                jobs[0]["steps"][0].update(started_at=start, completed_at=end)
+                result = audit.observed_draft_u(r, jobs)
+                self.assertIsNone(result["seconds"])
+                self.assertTrue(result["reason"])
+
+    def test_dated_steps_share_job_bound_validation(self):
+        for conclusion in ("success", "failure", "cancelled", "timed_out", "skipped"):
+            for change in (
+                dict(started_at=None), dict(completed_at=None),
+                dict(started_at="bad"), dict(completed_at="bad"),
+                dict(started_at=123), dict(completed_at=123),
+                dict(started_at="2026-10-23T10:00:00"),
+                dict(completed_at="2026-10-23T10:05:00"),
+                dict(started_at="2026-10-23T10:00:21Z"),
+                dict(completed_at="2026-10-23T10:00:19Z"),
+            ):
+                with self.subTest(conclusion=conclusion, change=change):
+                    r, jobs = self.fixture(conclusion)
+                    jobs[0].update(change)
+                    result = audit.observed_draft_u(r, jobs)
+                    self.assertIsNone(result["seconds"])
+                    self.assertTrue(result["reason"])
+            for key in ("started_at", "completed_at"):
+                with self.subTest(conclusion=conclusion, missing=key):
+                    r, jobs = self.fixture(conclusion)
+                    jobs[0].pop(key)
+                    result = audit.observed_draft_u(r, jobs)
+                    self.assertIsNone(result["seconds"])
+                    self.assertTrue(result["reason"])
 
     def test_ready_and_non_pr_not_classified_by_step_name(self):
         r, jobs = self.fixture()

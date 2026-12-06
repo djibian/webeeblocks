@@ -72,7 +72,10 @@ historical Draft marker is the actual `CI Gate (Draft)` job, not the current
 PR state. Unique Select/Gate identities must match the run id, attempt and
 exact HEAD. Missing or duplicate steps, ambiguous identity, unsettled steps
 and invalid timing are unknown, not zero. A completed skipped step records
-zero observed time. Ready and non-PR runs are not classified as Draft U.
+zero observed time only with both timestamps absent or with equal instants
+within the job bounds. Every dated step requires four valid timezone-aware
+job/step timestamps in chronological order. Ready and non-PR runs are not
+classified as Draft U.
 Runs lacking the historical Draft marker remain unclassified.
 
 The JSON per-run `draft_u` observation and the separate Markdown table

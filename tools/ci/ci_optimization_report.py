@@ -238,19 +238,14 @@ def observed_draft_u(run: dict, jobs: list[dict]) -> dict | None:
     result["conclusion"] = step.get("conclusion")
     if step.get("status") != "completed":
         return unknown("step not completed")
-    if result["conclusion"] == "skipped":
-        # Explicit skip with no interval is zero observed work. Contradictory
-        # timestamps must not turn a measured interval into an apparent zero.
-        step_times = (step.get("started_at"), step.get("completed_at"))
-        if step_times == (None, None):
-            return {**result, "seconds": 0}
-        if (not all(isinstance(t, str) for t in step_times) or
-                minutes(*step_times) != 0):
-            return unknown("incoherent skipped step timing")
-        return {**result, "seconds": 0}
-    if (not isinstance(result["conclusion"], str) or
-            result["conclusion"] not in {"success", "failure", "cancelled", "timed_out"}):
+    conclusion = result["conclusion"]
+    if (not isinstance(conclusion, str) or
+            conclusion not in {"success", "failure", "cancelled", "timed_out", "skipped"}):
         return unknown("unrecognized step conclusion")
+    # Explicit skip with no interval is zero observed work. Every dated
+    # observation, including a skip, must satisfy the same job/step bounds.
+    if conclusion == "skipped" and (step.get("started_at"), step.get("completed_at")) == (None, None):
+        return {**result, "seconds": 0}
     times = (job.get("started_at"), step.get("started_at"),
              step.get("completed_at"), job.get("completed_at"))
     try:
@@ -263,6 +258,12 @@ def observed_draft_u(run: dict, jobs: list[dict]) -> dict | None:
             raise ValueError("step outside job")
     except (TypeError, ValueError):
         return unknown("missing, malformed or incoherent step timing")
+    if conclusion == "skipped":
+        # Compare instants before rounding: even a sub-millisecond interval
+        # contradicts an explicit skip.
+        if step_start != step_end:
+            return unknown("incoherent skipped step timing")
+        return {**result, "seconds": 0}
     return {**result, "seconds": round((step_end - step_start).total_seconds(), 3)}
 
 
@@ -496,7 +497,7 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
               "Only runs with the actual Draft Gate job are identified here; current PR state is not used.",
               "Seconds measure the named step, including its host tests and preparation, not billing or native flight time.",
               "Cancelled/failed observations are partial work, not completed campaigns or avoidable costs.",
-              "Skipped is zero observed step time; unknown is not zero. Missing Draft Gate identity is not classified.",
+              "A valid skip is zero observed step time; unknown is not zero. Missing Draft Gate identity is not classified.",
               "", "| Run / attempt | HEAD | Select job | Step result | Seconds | Timing limitation |",
               "|---|---|---:|---|---:|---|"]
     for r in runs:
