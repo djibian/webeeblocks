@@ -12,8 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 OBSERVER = ROOT / "controllers/progression_decision_h_v1/progression_decision_h_v1.c"
 PROBE = ROOT / "controllers/progression_decision_h_range_probe/progression_decision_h_range_probe.c"
 RUNNER = ROOT / "tools/ci/run_classroom_decision_h_low_contact.py"
-DRAFT = ROOT / ".github/workflows/ci-progression-a4-draft.yml"
-CANONICAL = ROOT / ".github/workflows/ci-runtime.yml"
 
 
 class A4LowContactTests(unittest.TestCase):
@@ -83,9 +81,10 @@ class A4LowContactTests(unittest.TestCase):
         self.assertNotIn("wb_motor_set_", probe)
 
     def test_draft_and_ready_native_gates_both_execute_contact_witness(self):
-        for path in (DRAFT, CANONICAL):
-            with self.subTest(path=path.name):
-                text = path.read_text(encoding="utf-8")
+        from tools.ci.test_workflow_contract import a4_projected_steps
+        for diagnostic in (True, False):
+            with self.subTest(diagnostic=diagnostic):
+                text = a4_projected_steps(diagnostic)
                 self.assertIn("python3 tools/ci/run_classroom_decision_h_low_contact.py", text)
                 self.assertIn("python3 -m unittest tools.ci.test_progression_decision_h_low_contact", text)
                 self.assertIn("ci-artifacts/progression-decision-h-low-contact/", text)

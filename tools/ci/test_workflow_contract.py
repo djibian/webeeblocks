@@ -23,6 +23,7 @@ EXPECTED = {
     "ci-progression-a2-draft.yml": {"a2-grounded-flight-draft"},
     # Independent Draft-only A4 real R2025a witness; neither merge nor release authority.
     "ci-progression-a4-draft.yml": {"a4-native-draft-only"},
+    "ci-progression-a4-core.yml": {"runtime-v2-core"},  # workflow_call only
     # Independent A7 diagnostics remain Draft-only, without CI Gate authority.
     "ci-progression-a7-draft.yml": {"a7-draft-source-only"},
     "ci-progression-a7-native.yml": {"native"},  # workflow_call only, same obligations
@@ -63,6 +64,25 @@ def workflow_files() -> list[Path]:
         path for path in WORKFLOWS.iterdir()
         if path.is_file() and path.suffix in {".yml", ".yaml"}
     )
+
+
+def a4_projected_steps(diagnostic: bool) -> str:
+    """Resolve the two literal profiles of the shared A4 workflow for assertions."""
+    source = (WORKFLOWS / "ci-progression-a4-core.yml").read_text(encoding="utf-8")
+    result = []
+    for step in re.split(r"(?m)(?=^      - )", source.split("\n    steps:\n", 1)[1]):
+        if not step.startswith("      - "):
+            continue
+        guard = re.search(r"(?m)^        if: inputs\.diagnostic == (true|false)\n", step)
+        if guard:
+            if (guard[1] == "true") != diagnostic:
+                continue
+            step = step[:guard.start()] + step[guard.end():]
+        step = re.sub(r"\$\{\{ inputs\.diagnostic && '([^']*)' \|\| '([^']*)' \}\}",
+                      lambda m: m[1] if diagnostic else m[2], step)
+        result.append(step)
+    return "".join(result)
+
 
 class WorkflowTests(unittest.TestCase):
     def test_unified_progression_delivery_uses_existing_canonical_owner(self):
@@ -211,8 +231,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("  paths:\n", workflow)
         self.assertIn("  contents: read\n", workflow)
         self.assertIn("if: github.event.pull_request.draft == true", workflow)
+        self.assertIn("      - '.github/workflows/ci-progression-a4-core.yml'", workflow)
+        self.assertIn("uses: ./.github/workflows/ci-progression-a4-core.yml", workflow)
+        self.assertIn("target_sha: ${{ github.event.pull_request.head.sha }}", workflow)
+        self.assertIn("diagnostic: true", workflow)
+        projected = a4_projected_steps(True)
         for required in (
-            "ref: ${{ github.event.pull_request.head.sha }}",
+            "ref: ${{ inputs.target_sha }}",
             "tools.ci.test_progression_decision_h_scene",
             "tools.ci.test_progression_decision_h_oracle",
             "cyberbotics/webots:R2025a-ubuntu22.04",
@@ -224,7 +249,7 @@ class WorkflowTests(unittest.TestCase):
             "if: always()",
             "ci-artifacts/progression-decision-h-native-start/",
         ):
-            self.assertIn(required, workflow)
+            self.assertIn(required, projected)
         for forbidden in (
             "\n  push:", "\n  schedule:", "\n  workflow_call:",
             "continue-on-error: true", "contents: write", "checks: write",
@@ -503,15 +528,127 @@ class WorkflowTests(unittest.TestCase):
                 }, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode == 0, expected)
 
+
+    def test_a4_shared_body_exact_profile_routing_and_order(self):
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        caller = runtime.split("\n  runtime-v2-core:\n", 1)[1].split("\n  # Seven bounded", 1)[0]
+        self.assertEqual(caller, """    name: runtime-v2-core
+    uses: ./.github/workflows/ci-progression-a4-core.yml
+    with:
+      target_sha: ${{ inputs.target_sha || github.sha }}
+      diagnostic: false
+""")
+        source = (WORKFLOWS / "ci-progression-a4-core.yml").read_text(encoding="utf-8")
+        triggers = source.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_call"])
+        self.assertEqual(job_ids(source), {"runtime-v2-core"})
+        self.assertIn("permissions:\n  contents: read", source)
+        self.assertIn("timeout-minutes: ${{ inputs.diagnostic && 18 || 360 }}", source)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$TARGET_SHA"', source)
+        self.assertIn('test "$GITHUB_JOB" = runtime-v2-core', source)
+        # The same guard is exercised by the ten Bash cases below.
+        a7 = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
+        def guard(text):
+            return text.split("      - name: Require exact candidate and legitimate diagnostic context\n", 1)[1].split("      - uses: actions/checkout@v4", 1)[0]
+        self.assertEqual(guard(source), guard(a7))
+        for forbidden in ("continue-on-error", "if: false", "allow-failure", "name: CI Gate", "contents: write"):
+            self.assertNotIn(forbidden, source)
+        self.assertEqual(source.count("uses: actions/checkout@v4"), 1)
+        self.assertEqual(source.count("uses: actions/upload-artifact@v4"), 6)
+        self.assertEqual(source.count("if: always()"), 6)
+        draft_order = [
+            "name: Require exact candidate and legitimate diagnostic context",
+            "uses: actions/checkout@v4",
+            "name: Verify exact candidate and preserve Runtime job identity",
+            "uses: actions/setup-node@v4",
+            "name: Prepare pinned Blockly 13.2.1 assets for real A4 pupil",
+            "name: Refute A4 public variant toggle during pending native verdict",
+            "name: Execute source geometry and compiled C mission adversaries",
+            "name: Falsify exact A4 reason transport in compiled native school broker",
+            "name: Falsify A4 school scene selector and existing school contracts",
+            "name: Validate real Blockly A4 pupil fixture JS/Python and its fail-closed protocol",
+            "name: Build school-only C++ selector against actual Webots R2025a SDK",
+            "name: Build the separate observer with actual Webots R2025a headers",
+            "name: Require real scene A/B READY and malformed H refusal",
+            "name: Compile independent A4 real-scene selector probe",
+            "name: Prove live A-B-A imported scenes and native evaluator restarts",
+            "name: Build isolated native front-range probe against R2025a headers",
+            "name: Read actual A/B front range at identical physical decision pose",
+            "name: Observe A4 near-floor obstacle-side contacts independently on A/B",
+            "name: Execute same actual Blockly project on A then B in R2025a",
+            "name: Retain actual low-floor physical obstacle contacts A4",
+            "name: Preserve A4 same .wbb native pupil flight evidence",
+            "name: Preserve native blind-path rejection evidence",
+            "name: Retain exact native witnesses including failures",
+            "name: Preserve native A-B-A scene selector results",
+            "name: Retain measured A/B front-distance logs including failures",
+        ]
+        runtime_order = [
+            "name: Require exact candidate and legitimate diagnostic context",
+            "uses: actions/checkout@v4",
+            "name: Verify exact candidate and preserve Runtime job identity",
+            "uses: actions/setup-node@v4",
+            "name: Reject malformed WWI native evidence before logging",
+            "name: Falsify Activity 4 geometric scenes and isolated C oracle",
+            "name: Compile independent A4 Webots observer against actual R2025a headers",
+            "name: Build actual A4 school scene controller before native pupil witnesses",
+            "name: Attest A4 native scene startup A/B and reject mutated H",
+            "name: Build isolated native front-range probe against R2025a headers",
+            "name: Read actual A/B front range at identical physical decision pose",
+            "name: Refute A4 low-floor collisions with genuine native obstacle contacts A/B",
+            "name: Compile independent A4 real-scene selector probe",
+            "name: Prove live A-B-A imported scenes and native evaluator restarts",
+            "name: Prepare pinned Blockly 13.2.1 assets for real A4 pupil",
+            "name: Execute same actual Blockly project on A then B in R2025a",
+            "name: Preserve A4 native low-contact physical proof",
+            "name: Preserve A4 same .wbb native pupil flight evidence",
+            "name: Preserve A4 native blind-path refusal evidence",
+            "name: Preserve A4 R2025a startup/refusal transcripts",
+            "name: Preserve A4 live scene selector A-B-A witness",
+            "name: Preserve real A/B Multi-ranger observations",
+            "name: Prepare product Blockly 13.2.1 assets",
+            "name: Check product JavaScript syntax",
+            "name: Reject malformed AST before backend actions",
+            "name: Exercise reactive semantics through product Blockly and Runtime v2 core",
+        ]
+        draft_artifacts = [
+            "a4-draft-r2025a-low-native-contact",
+            "a4-draft-r2025a-same-wbb-pupil",
+            "a4-draft-r2025a-blind-path-adversaries",
+            "a4-draft-r2025a-startup-evidence",
+            "a4-draft-r2025a-live-selector",
+            "a4-draft-r2025a-real-range",
+        ]
+        runtime_artifacts = [
+            "progression-decision-h-low-contact",
+            "progression-decision-h-same-wbb-pupil",
+            "progression-decision-h-native-blind",
+            "progression-decision-h-native-start",
+            "progression-decision-h-native-selector",
+            "progression-decision-h-native-range",
+        ]
+        for diagnostic, expected, artifacts in ((True, draft_order, draft_artifacts),
+                                                (False, runtime_order, runtime_artifacts)):
+            with self.subTest(diagnostic=diagnostic):
+                steps = a4_projected_steps(diagnostic)
+                self.assertEqual(re.findall(r"(?m)^      - (.+)$", steps), expected)
+                self.assertEqual(re.findall(r"(?m)^          name: (.+)$", steps), artifacts)
+                self.assertEqual(steps.count("if-no-files-found: error"), 0 if diagnostic else 1)
+                self.assertEqual(steps.count("if-no-files-found: warn"), 6 if diagnostic else 5)
+                for runner in ("native_start", "range", "low_contact", "scene_selector", "pupil", "blind"):
+                    self.assertEqual(steps.count("python3 tools/ci/run_classroom_decision_h_" + runner + ".py"), 1)
+                for evidence in ("native-start", "range", "low-contact", "scene-selector", "blockly", "blind"):
+                    self.assertIn("ci-artifacts/progression-decision-h-" + evidence + "/", steps)
+                self.assertIn('test "$pupil_status" -eq 0', steps)
+                self.assertIn('test "$blind_status" -eq 0', steps)
+
     def test_job_sets(self):
         for name, expected in EXPECTED.items():
             self.assertEqual(job_ids((WORKFLOWS / name).read_text(encoding="utf-8")), expected, name)
 
     def test_native_progression_sharding_preserves_required_gate(self):
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        core = runtime.split("\n  runtime-v2-core:\n", 1)[1].split(
-            "\n  runtime-v2-progression:\n", 1
-        )[0]
+        core = a4_projected_steps(False)
         shards = runtime.split("\n  runtime-v2-progression:\n", 1)[1].split(
             "\n  runtime-v2-windows-assets:\n", 1
         )[0]

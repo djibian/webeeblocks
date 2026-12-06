@@ -24,6 +24,13 @@ separate cohorts; the shared name follows the caller/child naming convention
 already used by the late native campaigns. Its observed Actions name must be
 confirmed in exact Ready CI before integration. The static setup inventory
 includes the shared body once, as part of Runtime.
+The A4 shared qualification adds a third exact 54-name profile, replacing
+`Runtime suite / runtime-v2-core` with
+`Runtime suite / runtime-v2-core / runtime-v2-core` in the A7 shared profile.
+The inner job id remains `runtime-v2-core`; actual Ready metadata and the
+existing sharding identity assertion must confirm this topology. The static
+inventory counts the shared workflow once, including diagnostic-only source
+steps; static line and setup-site counts are not measured execution costs.
 Unknown, amputated, extra or duplicate-name inventories are excluded even
 when two runs have identical names and a green Gate. New topology versions
 need an explicitly established profile; older unknown inventories remain
