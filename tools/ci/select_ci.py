@@ -45,6 +45,11 @@ FORCE_FULL = (
     # Keep both the old Webots owner and the full Windows package owner.
     "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
     "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
+    # These inputs generate the modern vendor in the installed Windows ZIP.
+    # The partial Runtime assets job is not the native release composition.
+    "plugins/robot_windows/blockly_v2/package.json",
+    "plugins/robot_windows/blockly_v2/package-lock.json",
+    "plugins/robot_windows/blockly_v2/prepare_blockly_vendor.js",
     "tools/prepare_runtime_v2.*",
     # These U controller/evaluator inputs feed Runtime's native Grand Prix
     # probe and its full-only Windows release/composition job. Webots alone
