@@ -20,6 +20,39 @@ from tools.grand_prix.package_windows_u import local_world
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_forensic_native_observation_cannot_override_cim_survivor(self):
+        class ObservedProcess(mock.Mock):
+            def observe_cleanup_identities(self, rows, records):
+                for row in rows:
+                    records.append(dict(pid=row['pid'], in_private_job=True,
+                                        wait_result=0))
+        root = dict(pid=2232, parent=50, created='root', name='webots')
+        child = dict(pid=4520, parent=2232, created='child', name='msedge.exe')
+        before = dict(available=True, root_present=True, owned=[root, child])
+        after = dict(available=True, root_present=False, owned=[child], watched=[child])
+        process = ObservedProcess(pid=2232)
+        process.poll.return_value = None
+        process.wait.return_value = 1
+        process.active_job_processes.return_value = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            diagnostic = Path(tmp) / 'cleanup.json'
+            with mock.patch.object(harness, '_windows_process_snapshot',
+                                   side_effect=[before, after]):
+                with self.assertRaisesRegex(RuntimeError, 'same-identity descendants survived'):
+                    stop(process, diagnostic_path=diagnostic)
+            record = json.loads(diagnostic.read_text(encoding='utf-8'))
+        observations = record['native_identity_observations']
+        self.assertEqual([x['pid'] for x in observations['before_retire']['rows']],
+                         [2232, 4520])
+        self.assertEqual(observations['after_attestation']['rows'],
+                         [dict(pid=4520, in_private_job=True, wait_result=0)])
+        self.assertLessEqual(observations['before_retire']['finished_ns'],
+                             record['job_terminate_enter_ns'])
+        self.assertLessEqual(record['final_job_query_return_ns'],
+                             observations['after_attestation']['started_ns'])
+        self.assertEqual(record['job_active_processes'], 0)
+        process.terminate_job.assert_called_once_with()
+
     def test_owned_pid_preexited_crash_refused_without_taskkill(self):
         for code in (1, -1073741819):
             with self.subTest(code=code):
@@ -932,6 +965,13 @@ time.sleep(60)
                     process.close_job = close_after_attestation
                 evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
                 self.assertEqual(evidence['job_termination'], 'succeeded')
+                observations = evidence['native_identity_observations']['before_retire']['rows']
+                by_pid = {row['pid']: row for row in observations}
+                for pid in (process.pid, int(pidfile.read_text(encoding='ascii'))):
+                    row = by_pid[pid]
+                    self.assertTrue(row['in_private_job'])
+                    self.assertEqual(row['wait_result'], _winapi.WAIT_TIMEOUT)
+                    self.assertGreater(row['creation_filetime'], 0)
                 self.assertEqual(evidence['job_active_processes'], 0)
                 self.assertEqual(evidence['wait_returncode'], 1)
                 self.assertEqual(evidence['cleanup_observation_gaps'], [])
