@@ -58,6 +58,152 @@ def full_jobs(*, legacy=False, shared_a4=False):
     return [job(name) for name in first + sorted(names.difference(first)) + shards]
 
 
+class DraftUObservationTests(TestCase):
+    def fixture(self, conclusion="success"):
+        r = run(result="cancelled" if conclusion == "cancelled" else "success")
+        gate = job("CI Gate (Draft)", conclusion="failure" if conclusion == "cancelled" else "success")
+        select = job("Select suites")
+        for ident, j in enumerate((select, gate), 100):
+            j.update(id=ident, run_id=r["id"], run_attempt=r["run_attempt"], head_sha=r["head_sha"])
+        select["steps"] = [dict(name="Falsify simulation-only Grand Prix Draft prototype",
+                                status="completed", conclusion=conclusion,
+                                started_at="2026-10-23T10:00:20Z",
+                                completed_at=("2026-10-23T10:00:20Z" if conclusion == "skipped"
+                                              else "2026-10-23T10:04:20Z"))]
+        return r, [select, gate]
+
+    def test_completed_cancelled_failed_and_skipped_remain_distinct(self):
+        for conclusion in ("success", "cancelled", "failure", "timed_out", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                r, jobs = self.fixture(conclusion)
+                record = audit.summarize_run(r, jobs)
+                self.assertFalse(record["full_success"])
+                self.assertEqual(record["draft_u"], dict(job_id=100, conclusion=conclusion,
+                    seconds=0 if conclusion == "skipped" else 240.0, reason=None))
+
+    def test_valid_skipped_intervals_are_zero(self):
+        for start, end in (
+            (None, None),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:20Z"),
+            ("2026-10-23T10:00:00Z", "2026-10-23T11:00:00+01:00"),
+            ("2026-10-23T10:05:00Z", "2026-10-23T10:05:00Z"),
+        ):
+            with self.subTest(start=start, end=end):
+                r, jobs = self.fixture("skipped")
+                jobs[0]["steps"][0].update(started_at=start, completed_at=end)
+                self.assertEqual(audit.observed_draft_u(r, jobs),
+                    dict(job_id=100, conclusion="skipped", seconds=0, reason=None))
+
+    def test_skipped_with_contradictory_interval_is_unknown(self):
+        for start, end in (
+            ("2026-10-23T10:00:20", "2026-10-23T10:00:20"),
+            ("2026-10-23T09:00:00Z", "2026-10-23T09:00:00Z"),
+            ("2026-10-23T10:06:00Z", "2026-10-23T10:06:00Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:01:20Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:20.000001Z"),
+            ("2026-10-23T10:00:20Z", "2026-10-23T10:00:19Z"),
+            (None, "2026-10-23T10:00:20Z"),
+            ("2026-10-23T10:00:20Z", None),
+            ("bad", "bad"),
+            (123, 123),
+        ):
+            with self.subTest(start=start, end=end):
+                r, jobs = self.fixture("skipped")
+                jobs[0]["steps"][0].update(started_at=start, completed_at=end)
+                result = audit.observed_draft_u(r, jobs)
+                self.assertIsNone(result["seconds"])
+                self.assertTrue(result["reason"])
+
+    def test_dated_steps_share_job_bound_validation(self):
+        for conclusion in ("success", "failure", "cancelled", "timed_out", "skipped"):
+            for change in (
+                dict(started_at=None), dict(completed_at=None),
+                dict(started_at="bad"), dict(completed_at="bad"),
+                dict(started_at=123), dict(completed_at=123),
+                dict(started_at="2026-10-23T10:00:00"),
+                dict(completed_at="2026-10-23T10:05:00"),
+                dict(started_at="2026-10-23T10:00:21Z"),
+                dict(completed_at="2026-10-23T10:00:19Z"),
+            ):
+                with self.subTest(conclusion=conclusion, change=change):
+                    r, jobs = self.fixture(conclusion)
+                    jobs[0].update(change)
+                    result = audit.observed_draft_u(r, jobs)
+                    self.assertIsNone(result["seconds"])
+                    self.assertTrue(result["reason"])
+            for key in ("started_at", "completed_at"):
+                with self.subTest(conclusion=conclusion, missing=key):
+                    r, jobs = self.fixture(conclusion)
+                    jobs[0].pop(key)
+                    result = audit.observed_draft_u(r, jobs)
+                    self.assertIsNone(result["seconds"])
+                    self.assertTrue(result["reason"])
+
+    def test_ready_and_non_pr_not_classified_by_step_name(self):
+        r, jobs = self.fixture()
+        jobs[1]["name"] = "CI Gate"
+        self.assertIsNone(audit.observed_draft_u(r, jobs))
+        r, jobs = self.fixture()
+        self.assertIsNone(audit.observed_draft_u(dict(r, event="schedule"), jobs))
+        self.assertIsNone(audit.observed_draft_u(r, jobs[:1]))
+
+    def test_ambiguous_or_unbound_metadata_has_no_measured_time(self):
+        for fault in ("duplicate_select", "duplicate_gate", "ready_gate", "wrong_attempt",
+                      "wrong_head", "wrong_run", "missing_job_id", "missing_step", "duplicate_step"):
+            with self.subTest(fault=fault):
+                r, jobs = self.fixture()
+                if fault == "duplicate_select":
+                    jobs.append(dict(jobs[0]))
+                elif fault == "duplicate_gate":
+                    jobs.append(dict(jobs[1]))
+                elif fault == "ready_gate":
+                    jobs.append(job("CI Gate"))
+                elif fault == "wrong_attempt":
+                    jobs[0]["run_attempt"] = 2
+                elif fault == "wrong_head":
+                    jobs[0]["head_sha"] = "a" * 40
+                elif fault == "wrong_run":
+                    jobs[1]["run_id"] = 43
+                elif fault == "missing_job_id":
+                    jobs[0].pop("id")
+                elif fault == "missing_step":
+                    jobs[0]["steps"] = []
+                else:
+                    jobs[0]["steps"] *= 2
+                result = audit.observed_draft_u(r, jobs)
+                self.assertIsNone(result["seconds"])
+                self.assertTrue(result["reason"])
+
+    def test_invalid_timing_and_unsettled_step_are_unknown(self):
+        for change in (dict(started_at=None), dict(started_at=123),
+                       dict(started_at="bad"), dict(started_at="2026-10-23T10:00:20"),
+                       dict(completed_at="2026-10-23T10:00:00Z"),
+                       dict(started_at="2026-10-23T09:59:59Z"),
+                       dict(completed_at="2026-10-23T10:05:01Z"),
+                       dict(status="in_progress"), dict(conclusion=None)):
+            with self.subTest(change=change):
+                r, jobs = self.fixture()
+                jobs[0]["steps"][0].update(change)
+                result = audit.observed_draft_u(r, jobs)
+                self.assertIsNone(result["seconds"])
+                self.assertTrue(result["reason"])
+
+    def test_draft_observation_is_separate_from_ready_metrics_and_verdict(self):
+        r, jobs = self.fixture("cancelled")
+        record = audit.summarize_run(r, jobs)
+        ready = [audit.summarize_run(run(ident=n), full_jobs()) for n in (101, 102)]
+        now = datetime(2026, 10, 23, tzinfo=timezone.utc)
+        before, _ = audit.build_report("example/repo", ready, {}, days=21, now=now)
+        data, report = audit.build_report("example/repo", [record] + ready, {}, days=21, now=now)
+        for key in ("qualification", "runner_median_minutes_estimate", "gate_median_minutes", "candidates"):
+            self.assertEqual(data[key], before[key])
+        self.assertEqual(data["runs"][0]["draft_u"], record["draft_u"])
+        self.assertFalse(data["runs"][0]["cohort_comparable"])
+        self.assertIn("Draft U step observations (non-decision)", report)
+        self.assertIn("| cancelled | 240.0 |", report)
+        self.assertIn("not completed campaigns or avoidable costs", report)
+
+
 class MetricsTests(TestCase):
     def test_strict_complete_candidate(self):
         r = audit.summarize_run(run(), full_jobs())

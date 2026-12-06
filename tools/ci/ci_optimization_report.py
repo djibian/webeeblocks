@@ -198,6 +198,75 @@ def fetch_runs(api: str, repo: str, token: str, *, days: int, limit: int, now: d
     return found
 
 
+def observed_draft_u(run: dict, jobs: list[dict]) -> dict | None:
+    """Observe the named Draft-only step, never a qualification or a speedup.
+
+    Historical Draft identity comes from the actual Gate name, not the current
+    PR state. A cancelled campaign is not equivalent to a completed campaign.
+    """
+    gates = [j for j in jobs if j.get("name") == "CI Gate (Draft)"]
+    if run.get("event") != "pull_request" or not gates:
+        return None
+    result = {"job_id": None, "conclusion": None, "seconds": None, "reason": None}
+
+    def unknown(reason):
+        return {**result, "reason": reason}
+
+    selects = [j for j in jobs if j.get("name") == "Select suites"]
+    if (len(gates) != 1 or len(selects) != 1 or
+            any(j.get("name") == "CI Gate" for j in jobs)):
+        return unknown("ambiguous Draft job identity")
+    job = selects[0]
+    if (run.get("status") != "completed" or
+            type(run.get("id")) is not int or type(run.get("run_attempt")) is not int or
+            not isinstance(run.get("head_sha"), str) or
+            len(run["head_sha"]) != 40 or
+            any(c not in "0123456789abcdef" for c in run["head_sha"]) or
+            any(j.get("run_id") != run["id"] or
+                j.get("run_attempt") != run["run_attempt"] or
+                j.get("head_sha") != run["head_sha"] or
+                j.get("status") != "completed" or
+                type(j.get("id")) is not int
+                for j in (job, gates[0])) or job["id"] == gates[0]["id"]):
+        return unknown("unproven run/attempt/HEAD identity")
+    result["job_id"] = job["id"]
+    steps = [s for s in job.get("steps") or ()
+             if s.get("name") == "Falsify simulation-only Grand Prix Draft prototype"]
+    if len(steps) != 1:
+        return unknown("missing or duplicate Draft U step")
+    step = steps[0]
+    result["conclusion"] = step.get("conclusion")
+    if step.get("status") != "completed":
+        return unknown("step not completed")
+    conclusion = result["conclusion"]
+    if (not isinstance(conclusion, str) or
+            conclusion not in {"success", "failure", "cancelled", "timed_out", "skipped"}):
+        return unknown("unrecognized step conclusion")
+    # Explicit skip with no interval is zero observed work. Every dated
+    # observation, including a skip, must satisfy the same job/step bounds.
+    if conclusion == "skipped" and (step.get("started_at"), step.get("completed_at")) == (None, None):
+        return {**result, "seconds": 0}
+    times = (job.get("started_at"), step.get("started_at"),
+             step.get("completed_at"), job.get("completed_at"))
+    try:
+        if not all(isinstance(t, str) for t in times):
+            raise ValueError("missing timestamp")
+        start, step_start, step_end, end = map(timestamp, times)
+        if not all(t.utcoffset() is not None for t in (start, step_start, step_end, end)):
+            raise ValueError("timestamp without timezone")
+        if not start <= step_start <= step_end <= end:
+            raise ValueError("step outside job")
+    except (TypeError, ValueError):
+        return unknown("missing, malformed or incoherent step timing")
+    if conclusion == "skipped":
+        # Compare instants before rounding: even a sub-millisecond interval
+        # contradicts an explicit skip.
+        if step_start != step_end:
+            return unknown("incoherent skipped step timing")
+        return {**result, "seconds": 0}
+    return {**result, "seconds": round((step_end - step_start).total_seconds(), 3)}
+
+
 def summarize_run(run: dict, jobs: list[dict]) -> dict:
     names = {j.get("name"): j for j in jobs}
     gate = names.get("CI Gate")
@@ -252,6 +321,7 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
         "full_success": full_success, "seven_shards_proven": has_shards,
         "gate": gate.get("conclusion") if gate else None,
         "jobs": active, "setup": observed_setup(jobs),
+        "draft_u": observed_draft_u(run, jobs),
         "non_success": [{"name": j.get("name"), "result": j.get("conclusion")}
                         for j in jobs if j.get("conclusion") != "success"],
     }
@@ -421,6 +491,22 @@ def build_report(repo: str, runs: list[dict], counts: dict, *, days: int, now: d
         lines.append("No candidates meet the current reporting rules.")
     for item in data["candidates"]:
         lines.append(f"- **{item['kind']}** — {item.get('candidate', 'relevant CI area')}: {item['proposal']}")
+    # Keep Draft observations separate from Ready cohorts and reliability decisions.
+    # No total/median or potential savings from this bounded, mixed-outcome sample.
+    lines += ["", "## Draft U step observations (non-decision)", "",
+              "Only runs with the actual Draft Gate job are identified here; current PR state is not used.",
+              "Seconds measure the named step, including its host tests and preparation, not billing or native flight time.",
+              "Cancelled/failed observations are partial work, not completed campaigns or avoidable costs.",
+              "A valid skip is zero observed step time; unknown is not zero. Missing Draft Gate identity is not classified.",
+              "", "| Run / attempt | HEAD | Select job | Step result | Seconds | Timing limitation |",
+              "|---|---|---:|---|---:|---|"]
+    for r in runs:
+        observation = r.get("draft_u")
+        if observation is not None:
+            lines.append(f"| [{r['id']}]({r['url']}) / {r['run_attempt']} | "
+                         f"`{r['head_sha']}` | {observation['job_id']} | "
+                         f"{observation['conclusion']} | {observation['seconds']} | "
+                         f"{observation['reason'] or '—'} |")
     lines += ["", "## Provenance (latest inspected runs)", "",
               "| Run | Event | Result | Full evidence | Gate min | Legacy updated span min | Runner min* | Pull steps | Pull runner min* |", "|---|---|---|---|---:|---:|---:|---:|---:|"]
     for r in runs[:25]:
