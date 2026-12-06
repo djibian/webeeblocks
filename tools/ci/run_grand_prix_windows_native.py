@@ -424,8 +424,10 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
         failures.extend(diagnostic_failures)
         if failures:
             evidence.setdefault('exception', _error_detail(failures[0])[:750])
-            secondary = [*getattr(failures[0], '__notes__', ()),
-                         *map(_error_detail, failures[1:])]
+            secondary = list(getattr(failures[0], '__notes__', ()))
+            for error in failures[1:]:
+                secondary.append(_error_detail(error))
+                secondary.extend(getattr(error, '__notes__', ()))
             if secondary:
                 evidence['secondary_errors'] = secondary
         _attempt_cleanup(failures, _write_cleanup_diagnostic, diagnostic_path, evidence)
@@ -433,6 +435,8 @@ def stop(process, diagnostic_path=None, launch_snapshot=None):
         primary, *secondary = failures
         for error in secondary:
             primary.add_note(_error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
         raise primary
 
 
@@ -748,9 +752,11 @@ if sys.platform == 'win32':
                 raise RuntimeError('Native cleanup observation needs owned Job')
             for row in rows:
                 record = {'pid': row['pid'], 'cim_created': row['created'],
-                          'started_ns': time.monotonic_ns()}
+                          'started_ns': time.monotonic_ns(),
+                          'close_state': 'not-acquired'}
                 records.append(record)
                 handle = None
+                failures = []
                 # Protect acquisition and one close from SIGINT. This nested
                 # guard restores the owner's original forwarding handler.
                 guard = _Win32CloseSigintGuard()
@@ -779,16 +785,40 @@ if sys.platform == 'win32':
                         record['wait_observed_ns'] = time.monotonic_ns()
                     except OSError as error:
                         record['error'] = _error_detail(error)[:512]
+                    except BaseException as error:
+                        failures.append(error)
                     finally:
                         if handle is not None:
-                            # A close failure is not an observational unknown:
-                            # propagate it; never retry a potentially closed handle.
-                            _winapi.CloseHandle(handle)
+                            # Record the outcome before replaying deferred SIGINT.
+                            # An uncertain CloseHandle must never be attempted again.
+                            record['close_state'] = 'in-call'
+                            try:
+                                _winapi.CloseHandle(handle)
+                            except BaseException as error:
+                                record['close_state'] = 'uncertain'
+                                record['close_error'] = _error_detail(error)[:512]
+                                failures.append(error)
+                            else:
+                                record['close_state'] = 'closed'
+                except BaseException as error:
+                    failures.append(error)
                 finally:
                     try:
                         guard.restore()
+                    except BaseException as error:
+                        record['guard_restore_error'] = _error_detail(error)[:512]
+                        if getattr(error, '__notes__', ()):
+                            record['guard_restore_notes'] = list(error.__notes__)
+                        failures.append(error)
                     finally:
                         record['finished_ns'] = time.monotonic_ns()
+                if failures:
+                    primary, *secondary = failures
+                    for error in secondary:
+                        primary.add_note(_error_detail(error))
+                        for note in getattr(error, '__notes__', ()):
+                            primary.add_note(note)
+                    raise primary
 
         def _close_once(self, attribute, state_attribute):
             state = getattr(self, state_attribute)

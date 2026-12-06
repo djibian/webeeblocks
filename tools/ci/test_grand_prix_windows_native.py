@@ -53,6 +53,46 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(record['job_active_processes'], 0)
         process.terminate_job.assert_called_once_with()
 
+    def test_forensic_uncertain_close_and_interrupt_do_not_replace_cim_veto(self):
+        class ObservedProcess(mock.Mock):
+            def observe_cleanup_identities(self, rows, records):
+                for row in rows:
+                    records.append(dict(pid=row['pid'], creation_matches_cim_ms=False,
+                                        in_private_job=True, wait_result=0))
+                if rows and rows[0]['pid'] == 4520:
+                    records[0].update(close_state='uncertain',
+                                      close_error='OSError: close outcome unknown',
+                                      guard_restore_error='KeyboardInterrupt: ')
+                    error = OSError('close outcome unknown')
+                    error.add_note('KeyboardInterrupt: ')
+                    raise error
+
+        root = dict(pid=2232, parent=50, created='root', name='webots')
+        child = dict(pid=4520, parent=2232, created='child', name='msedge.exe')
+        for created in ('child', None):
+            with self.subTest(created=created), tempfile.TemporaryDirectory() as tmp:
+                before = dict(available=True, root_present=True, owned=[root, child])
+                after = dict(available=True, root_present=False, owned=[],
+                             watched=[dict(child, created=created)])
+                process = ObservedProcess(pid=2232)
+                process.poll.return_value = None
+                process.wait.return_value = 1
+                process.active_job_processes.return_value = 0
+                diagnostic = Path(tmp) / 'cleanup.json'
+                with mock.patch.object(harness, '_windows_process_snapshot',
+                                       side_effect=[before, after]):
+                    with self.assertRaisesRegex(RuntimeError, 'same-identity descendants survived'
+                                                if created else 'observation unavailable'):
+                        stop(process, diagnostic_path=diagnostic)
+                record = json.loads(diagnostic.read_text(encoding='utf-8'))
+                row = record['native_identity_observations']['after_attestation']['rows'][0]
+                self.assertFalse(row['creation_matches_cim_ms'])
+                self.assertEqual(row['close_state'], 'uncertain')
+                self.assertIn('OSError: close outcome unknown', record['secondary_errors'])
+                self.assertIn('KeyboardInterrupt: ', record['secondary_errors'])
+                self.assertEqual(record['job_active_processes'], 0)
+                process.terminate_job.assert_called_once_with()
+
     def test_owned_pid_preexited_crash_refused_without_taskkill(self):
         for code in (1, -1073741819):
             with self.subTest(code=code):
@@ -972,6 +1012,7 @@ time.sleep(60)
                     self.assertTrue(row['in_private_job'])
                     self.assertEqual(row['wait_result'], _winapi.WAIT_TIMEOUT)
                     self.assertGreater(row['creation_filetime'], 0)
+                    self.assertEqual(row['close_state'], 'closed')
                 self.assertEqual(evidence['job_active_processes'], 0)
                 self.assertEqual(evidence['wait_returncode'], 1)
                 self.assertEqual(evidence['cleanup_observation_gaps'], [])
@@ -1192,6 +1233,99 @@ time.sleep(60)
                             process._close_sigint.restore()
                     for handle in handles:
                         real_close(handle)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'requires Win32 observation handles')
+    def test_native_observation_close_outcome_survives_deferred_sigint(self):
+        import _winapi
+
+        real_open, real_close = _winapi.OpenProcess, _winapi.CloseHandle
+        previous = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            for case in ('acquire-sigint', 'before-close-sigint', 'uncertain',
+                         'uncertain-sigint', 'open-unavailable'):
+                with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                    directory = Path(tmp)
+                    observations, closes = [], []
+                    process = None
+
+                    def census(pid, watched=(), **kwargs):
+                        root = dict(pid=pid, parent=50, created='/Date(0)/', name='python.exe')
+                        if watched:
+                            return dict(available=True, root_present=False, owned=[], watched=[])
+                        return dict(available=True, root_present=True, owned=[root])
+
+                    def open_observation(access, inherit, pid):
+                        self.assertEqual((access, inherit, pid), (0x101000, False, process.pid))
+                        if case == 'open-unavailable':
+                            raise OSError('observation unavailable')
+                        handle = real_open(access, inherit, pid)
+                        observations.append(handle)
+                        if case == 'acquire-sigint':
+                            signal.raise_signal(signal.SIGINT)
+                        return handle
+
+                    def close_observation(handle):
+                        if handle in observations:
+                            closes.append(handle)
+                            if case in ('before-close-sigint', 'uncertain-sigint'):
+                                signal.raise_signal(signal.SIGINT)
+                            # Inject an exception *after* actual closure. The
+                            # harness cannot know the outcome; a retry is unsafe.
+                            real_close(handle)
+                            if case.startswith('uncertain'):
+                                raise OSError('injected observation close outcome unknown')
+                            return
+                        return real_close(handle)
+
+                    expected = (OSError if case.startswith('uncertain') else
+                                KeyboardInterrupt if case.endswith('sigint') else None)
+                    with mock.patch.object(harness, '_windows_process_snapshot',
+                                           side_effect=census), mock.patch.object(
+                            _winapi, 'OpenProcess', side_effect=open_observation), mock.patch.object(
+                            _winapi, 'CloseHandle', side_effect=close_observation):
+                        def exercise():
+                            nonlocal process
+                            with captured_engine(
+                                    [sys.executable, '-c', 'import time; time.sleep(60)'],
+                                    directory, os.environ.copy(), directory / 'stdout',
+                                    directory / 'stderr') as process:
+                                pass
+
+                        if expected is None:
+                            exercise()
+                        else:
+                            with self.assertRaises(expected):
+                                exercise()
+                    record = json.loads((directory / 'webots-process-cleanup.json').read_text())
+                    row = record['native_identity_observations']['before_retire']['rows'][0]
+                    self.assertEqual(closes, observations)
+                    self.assertEqual(len(closes), 0 if case == 'open-unavailable' else 1)
+                    self.assertEqual(row['close_state'],
+                                     'uncertain' if case.startswith('uncertain') else
+                                     'not-acquired' if case == 'open-unavailable' else 'closed')
+                    if case.startswith('uncertain'):
+                        self.assertIn('injected observation close outcome unknown', row['close_error'])
+                        self.assertIn('injected observation close outcome unknown',
+                                      record['primary_exception'])
+                    if case.endswith('sigint'):
+                        self.assertIn('KeyboardInterrupt', row['guard_restore_error'])
+                        if case == 'uncertain-sigint':
+                            self.assertTrue(any('KeyboardInterrupt' in note
+                                                for note in record['secondary_errors']))
+                    if case == 'open-unavailable':
+                        self.assertIn('observation unavailable', row['error'])
+                        self.assertNotIn('creation_filetime', row)
+                    else:
+                        self.assertFalse(row['creation_matches_cim_ms'])
+                    self.assertLessEqual(row['finished_ns'], record['job_terminate_enter_ns'])
+                    self.assertEqual(record['job_active_processes'], 0)
+                    self.assertEqual(process._job_close_state, 'closed')
+                    self.assertEqual(process._process_close_state, 'closed')
+                    self.assertTrue(process._close_sigint._restored)
+                    self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
     @unittest.skipUnless(sys.platform == 'win32', 'requires Win32 native close failures')
     def test_native_failed_close_is_uncertain_and_never_retried(self):
