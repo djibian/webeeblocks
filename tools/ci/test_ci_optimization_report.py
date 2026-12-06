@@ -27,7 +27,7 @@ def run(*, result="success", ident=42):
             "run_started_at": "2026-10-23T09:55:00Z", "updated_at": "2026-10-23T10:20:00Z"}
 
 
-def full_jobs(*, legacy=False):
+def full_jobs(*, legacy=False, shared_a4=False):
     # Build the fixture independently from the canonical workflow inventory,
     # including the two matrix expansions and reusable native campaign names.
     workflows = SCRIPT.parents[2] / ".github" / "workflows"
@@ -47,7 +47,12 @@ def full_jobs(*, legacy=False):
              *(f"Webots suite / {name}" for name in webots),
              *(f"Runtime suite / Grand Prix A{n} complete native campaign / Native R2025a A{n}"
                for n in (6, 7, 8))}
-    first = ["CI Gate", "Select suites", "Runtime suite / runtime-v2-core",
+    core = "Runtime suite / runtime-v2-core"
+    if shared_a4:
+        names.remove(core)
+        core += " / " + ids("ci-progression-a4-core.yml")[0]
+        names.add(core)
+    first = ["CI Gate", "Select suites", core,
              "Webots suite / webots-smoke"]
     shards = [f"Runtime suite / runtime-v2-progression (shard {n})" for n in range(7)]
     return [job(name) for name in first + sorted(names.difference(first)) + shards]
@@ -88,10 +93,30 @@ class MetricsTests(TestCase):
         both = new + [j for j in old if j["name"] == "Runtime suite / progression-mini-gp-native"]
         self.assertFalse(audit.summarize_run(run(), both)["full_success"])
 
+
+    def test_a4_topology_is_exact_and_separate(self):
+        old = full_jobs()
+        new = full_jobs(shared_a4=True)
+        self.assertEqual(len(new), 54)
+        self.assertEqual({j["name"] for j in new}, audit.A4_SHARED_JOB_PROFILE)
+        for skipped in (False, True):
+            observed = [dict(j, conclusion="skipped") if skipped and
+                        j["name"] in audit.R1A_PR_SKIPS else j.copy() for j in new]
+            self.assertTrue(audit.summarize_run(run(), observed)["full_success"])
+            for index in range(len(observed)):
+                self.assertFalse(audit.summarize_run(run(), observed[:index] + observed[index + 1:])["full_success"])
+        records = [audit.summarize_run(run(ident=n), jobs)
+                   for n, jobs in ((61, new), (62, new), (63, old))]
+        data, _ = audit.build_report("example/repo", records, {}, days=21,
+            now=datetime(2026, 12, 6, tzinfo=timezone.utc))
+        self.assertEqual(data["qualification"]["evidence"]["run_ids"], [61, 62])
+        mixed = new + [j for j in old if j["name"] == "Runtime suite / runtime-v2-core"]
+        self.assertFalse(audit.summarize_run(run(), mixed)["full_success"])
+
     def test_inventory_includes_extracted_a7_body_once(self):
         counts = audit.inventory(SCRIPT.parents[2])
         self.assertEqual(set(counts), {"ci-runtime.yml", "ci-webots.yml",
-                                       "ci-progression-a7-native.yml"})
+                                       "ci-progression-a7-native.yml", "ci-progression-a4-core.yml"})
         self.assertEqual(counts["ci-progression-a7-native.yml"]["apt_get_update"], 1)
         self.assertEqual(counts["ci-progression-a7-native.yml"]["runtime_asset_preparation_refs"], 1)
 
