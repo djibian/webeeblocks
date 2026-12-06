@@ -19,7 +19,56 @@ from tools.grand_prix.layout_u import generate
 from tools.grand_prix.package_windows_u import local_world
 
 
+from tools.ci.run_grand_prix_windows_native import _retention_error, _retention_guarded, _retention_finish
+
+
 class EvidenceTests(unittest.TestCase):
+    def test_retention_probe_close_uncertain_and_deferred_sigint_preserve_veto(self):
+        # Actual Python SIGINT guard; simulated close exception, not Win32
+        # evidence. The exact same aggregation is used by the native probe.
+        trace = {'close_state': 'owned'}
+        calls = []
+        veto = RuntimeError('same-identity descendants survived')
+        previous = signal.getsignal(signal.SIGINT)
+        try:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            def close():
+                calls.append('close')
+                trace['close_state'] = 'uncertain'
+                signal.raise_signal(signal.SIGINT)
+                raise OSError('close outcome unknown')
+            with self.assertRaises(OSError) as captured:
+                _retention_guarded(trace, 'close', close)
+            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+            self.assertIs(_retention_finish(trace, veto, [captured.exception]), veto)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertEqual(calls, ['close'])
+        self.assertEqual(trace['close_state'], 'uncertain')
+        result = json.loads(json.dumps(trace))
+        guard = result['guarded_effects'][0]
+        self.assertEqual(guard['phase'], 'close')
+        self.assertIn('close outcome unknown', guard['action_error']['detail'])
+        self.assertIn('KeyboardInterrupt', guard['restore_error']['detail'])
+        self.assertIn('same-identity descendants survived', result['primary_error']['detail'])
+        self.assertTrue(any('KeyboardInterrupt' in n for n in result['probe_errors'][0]['notes']))
+        self.assertTrue(any('KeyboardInterrupt' in n for n in veto.__notes__))
+
+    def test_retention_probe_acquisition_unavailable_remains_unknown(self):
+        trace = {'close_state': 'not-acquired'}
+        action = mock.Mock(side_effect=OSError('OpenProcess denied'))
+        with self.assertRaises(OSError) as captured:
+            _retention_guarded(trace, 'acquire', action)
+        action.assert_called_once_with()
+        error = captured.exception
+        self.assertIs(_retention_finish(trace, None, [error]), error)
+        self.assertEqual(trace['close_state'], 'not-acquired')
+        self.assertIn('OpenProcess denied', trace['primary_error']['detail'])
+        self.assertEqual(trace['guarded_effects'][0]['phase'], 'acquire')
+        self.assertIn('OpenProcess denied',
+                      trace['guarded_effects'][0]['action_error']['detail'])
+        self.assertEqual(trace['probe_errors'], [])
+
     def test_forensic_native_observation_cannot_override_cim_survivor(self):
         class ObservedProcess(mock.Mock):
             def observe_cleanup_identities(self, rows, records):

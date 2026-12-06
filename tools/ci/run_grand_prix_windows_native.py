@@ -1042,6 +1042,248 @@ def trial(package, home, output, seed):
     return result
 
 
+def _retention_error(error):
+    return {'detail': _error_detail(error),
+            'notes': list(getattr(error, '__notes__', ()))}
+
+
+def _retention_guarded(trace, phase, action):
+    """Preserve native effect and SIGINT restoration outcomes independently."""
+    record = {'phase': phase, 'started_ns': time.monotonic_ns()}
+    trace.setdefault('guarded_effects', []).append(record)
+    failures = []
+    guard = None
+    try:
+        try:
+            guard = _Win32CloseSigintGuard()
+            guard.arm()
+        except BaseException as error:
+            record['guard_error'] = _retention_error(error)
+            failures.append(error)
+        else:
+            try:
+                action()
+            except BaseException as error:
+                record['action_error'] = _retention_error(error)
+                failures.append(error)
+    finally:
+        if guard is not None:
+            try:
+                guard.restore()
+            except BaseException as error:
+                record['restore_error'] = _retention_error(error)
+                failures.append(error)
+        record['finished_ns'] = time.monotonic_ns()
+    if failures:
+        primary, *secondary = failures
+        for error in secondary:
+            primary.add_note(_error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
+        raise primary
+
+
+def _retention_finish(trace, primary, failures):
+    """Keep the original veto primary; serialize each error and its notes."""
+    distinct = []
+    for error in failures:
+        if error is not primary and not any(error is prior for prior in distinct):
+            distinct.append(error)
+    trace['primary_error'] = _retention_error(primary) if primary is not None else None
+    trace['probe_errors'] = [_retention_error(error) for error in distinct]
+    if primary is None and distinct:
+        primary, *distinct = distinct
+        trace['primary_error'] = _retention_error(primary)
+        trace['probe_errors'] = [_retention_error(error) for error in distinct]
+    if primary is not None:
+        for error in distinct:
+            primary.add_note(_error_detail(error))
+            for note in getattr(error, '__notes__', ()):
+                primary.add_note(note)
+    return primary
+
+
+
+def _edge_retention_trial(package, home, output, seed):
+    """Diagnostic-only single sampled handle on the real installed seed 0.
+
+    Original Job/CIM calls and vetoes remain authoritative. No extra census,
+    poll, sleep, termination or retry. This is not a product repair.
+    """
+    import _winapi
+    from unittest import mock
+
+    trace = {'schema': 'edge-retention-probe-v1', 'seed': seed,
+             'mode': 'retained-sampled', 'samples': [], 'close_state': 'not-acquired'}
+    failures = []
+    handle = None
+    target = None
+    process = None
+    identity = None
+    real_observe = _observe_cleanup_identities
+    real_census = _windows_process_snapshot
+
+    def acquire():
+        nonlocal handle
+        handle = _winapi.OpenProcess(0x101000, False, target['pid'])
+        trace['close_state'] = 'owned'
+
+    def close():
+        nonlocal handle
+        if handle is None:
+            return
+
+        def release():
+            nonlocal handle
+            owned, handle = handle, None
+            trace['close_enter_ns'] = time.monotonic_ns()
+            trace['close_state'] = 'in-call'
+            try:
+                _winapi.CloseHandle(owned)
+            except BaseException as error:
+                trace['close_state'] = 'uncertain'
+                trace['close_error'] = _retention_error(error)
+                raise
+            else:
+                trace['close_state'] = 'closed'
+            finally:
+                trace['close_return_ns'] = time.monotonic_ns()
+        _retention_guarded(trace, 'close', release)
+
+    def sample(phase, *, job=True):
+        row = {'phase': phase, 'enter_ns': time.monotonic_ns()}
+        trace['samples'].append(row)
+        try:
+            row['wait_result'] = _winapi.WaitForSingleObject(handle, 0)
+            row['wait_return_ns'] = time.monotonic_ns()
+            created, exited, kernel, user = (w.FILETIME() for _ in range(4))
+            _check(_get_process_times(handle, c.byref(created), c.byref(exited),
+                                      c.byref(kernel), c.byref(user)), 'Edge GetProcessTimes')
+            row['creation_filetime'] = (created.dwHighDateTime << 32) | created.dwLowDateTime
+            row['exit_filetime'] = (exited.dwHighDateTime << 32) | exited.dwLowDateTime
+            if row['wait_result'] not in (_winapi.WAIT_TIMEOUT, _winapi.WAIT_OBJECT_0):
+                raise RuntimeError('Unexpected Edge wait result')
+            if identity is not None and row['creation_filetime'] != identity:
+                raise RuntimeError('Edge handle identity mismatch')
+            if job:
+                member = w.BOOL()
+                _check(_is_process_in_job(handle, process._job, c.byref(member)),
+                       'Edge IsProcessInJob')
+                row['in_private_job'] = bool(member.value)
+                row['membership_return_ns'] = time.monotonic_ns()
+        except BaseException as error:
+            row['error'] = _retention_error(error)
+            raise
+        finally:
+            row['return_ns'] = time.monotonic_ns()
+        return row
+
+    def prepare(owner, evidence, rows):
+        nonlocal process, target, identity
+        process = owner
+        trace['root_pid'] = owner.pid
+        candidates = [row for row in rows
+                      if row['parent'] == owner.pid and row['name'].lower() == 'msedge.exe']
+        trace['direct_edge_candidates'] = candidates
+        # Choose before seeing any post-retirement result; no fallback to
+        # another PID after a failed acquisition or identity check.
+        if not candidates or any(_cim_creation_millis(row['created']) is None
+                                 for row in candidates):
+            raise RuntimeError('Direct Edge identity unavailable')
+        target = min(candidates, key=lambda row: (_cim_creation_millis(row['created']), row['pid']))
+        trace['target'] = target
+        native = next((row for row in evidence['native_identity_observations']['before_retire']['rows']
+                       if row['pid'] == target['pid']), None)
+        trace['transient_observation'] = native
+        if (native is None or native.get('creation_matches_cim_ms') is not True
+                or native.get('close_state') != 'closed'
+                or native.get('wait_result') != _winapi.WAIT_TIMEOUT
+                or type(native.get('in_private_job')) is not bool
+                or not native.get('creation_filetime')):
+            raise RuntimeError('Original transient Edge identity unproven')
+        identity = native['creation_filetime']
+        _retention_guarded(trace, 'acquire', acquire)
+        before = sample('before-retire')
+        if (before['wait_result'] != _winapi.WAIT_TIMEOUT
+                or before['in_private_job'] != native['in_private_job']):
+            raise RuntimeError('Live Edge identity/membership not concordant before retirement')
+        trace['identity_attested'] = True
+        real_count = owner.active_job_processes
+        real_close_job = owner.close_job
+
+        def count():
+            active = real_count()
+            if active == 0 and 'first_job_zero_return_ns' not in trace:
+                trace['first_job_zero_return_ns'] = time.monotonic_ns()
+                _attempt_cleanup(failures, sample, 'first-job-zero')
+            return active
+
+        def close_job():
+            try:
+                _attempt_cleanup(failures, sample, 'before-job-close')
+            finally:
+                real_close_job()
+
+        owner.active_job_processes = count
+        owner.close_job = close_job
+
+    def observe(owner, evidence, phase, rows):
+        real_observe(owner, evidence, phase, rows)
+        if phase == 'before_retire':
+            _attempt_cleanup(failures, prepare, owner, evidence, rows)
+
+    def census(root, watched=(), **kwargs):
+        sampled = (process is not None and root == process.pid and watched
+                   and trace.get('identity_attested') is True)
+        if sampled:
+            _attempt_cleanup(failures, sample, 'before-final-cim')
+            trace['cim_call_enter_ns'] = time.monotonic_ns()
+        try:
+            result = real_census(root, watched, **kwargs)
+        finally:
+            if sampled:
+                trace['cim_call_return_ns'] = time.monotonic_ns()
+                _attempt_cleanup(failures, sample, 'after-final-cim')
+        if sampled:
+            trace['target_final_cim_rows'] = [row for row in result.get('watched', [])
+                                              if row['pid'] == target['pid']]
+            trace['final_cim_available'] = result.get('available')
+        return result
+
+    directory = output / f'seed-{seed}'
+    try:
+        with mock.patch(__name__ + '._observe_cleanup_identities', side_effect=observe), \
+                mock.patch(__name__ + '._windows_process_snapshot', side_effect=census):
+            return trial(package, home, output, seed)
+    finally:
+        original_primary = sys.exception()
+        try:
+            if process is not None:
+                trace['owner_close_states'] = {
+                    'job': process._job_close_state, 'process': process._process_close_state}
+                if (handle is not None and process._job_close_state == 'closed'
+                        and process._process_close_state == 'closed'):
+                    _attempt_cleanup(failures, sample, 'after-owner-close', job=False)
+        finally:
+            _attempt_cleanup(failures, close)
+        if not trace.get('identity_attested'):
+            failures.append(RuntimeError('No attested direct Edge target'))
+        phases = [row['phase'] for row in trace['samples']]
+        if phases != ['before-retire', 'first-job-zero', 'before-final-cim',
+                      'after-final-cim', 'before-job-close', 'after-owner-close']:
+            failures.append(RuntimeError('Edge sampling boundaries incomplete'))
+        if trace['close_state'] != 'closed':
+            failures.append(RuntimeError('Edge retained handle closure unproven'))
+
+        def read_cleanup():
+            trace['cleanup'] = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
+        _attempt_cleanup(failures, read_cleanup)
+        primary = _retention_finish(trace, original_primary, failures)
+        print('EDGE_JOB_CIM_CONTRAST ' + json.dumps(trace, sort_keys=True), flush=True)
+        if original_primary is None and primary is not None:
+            raise primary
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--package', required=True, type=Path)
@@ -1061,7 +1303,8 @@ def main():
     results = []
     try:
         for seed in (0, 1, 4):
-            result = trial(package, home, output, seed)
+            result = (_edge_retention_trial(package, home, output, seed) if seed == 0
+                      else trial(package, home, output, seed))
             if results and result['ast_sha256'] != results[0]['ast_sha256']:
                 raise ValueError('Student AST changed between installed configurations')
             results.append(result)
