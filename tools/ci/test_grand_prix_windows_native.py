@@ -57,7 +57,8 @@ class EvidenceTests(unittest.TestCase):
         class ObservedProcess(mock.Mock):
             def observe_cleanup_identities(self, rows, records):
                 for row in rows:
-                    records.append(dict(pid=row['pid'], creation_matches_cim_ms=False,
+                    records.append(dict(pid=row['pid'], creation_matches_cim_ms=(
+                                        None if row['created'] is None else False),
                                         in_private_job=True, wait_result=0))
                 if rows and rows[0]['pid'] == 4520:
                     records[0].update(close_state='uncertain',
@@ -86,7 +87,7 @@ class EvidenceTests(unittest.TestCase):
                         stop(process, diagnostic_path=diagnostic)
                 record = json.loads(diagnostic.read_text(encoding='utf-8'))
                 row = record['native_identity_observations']['after_attestation']['rows'][0]
-                self.assertFalse(row['creation_matches_cim_ms'])
+                self.assertIs(row['creation_matches_cim_ms'], False if created else None)
                 self.assertEqual(row['close_state'], 'uncertain')
                 self.assertIn('OSError: close outcome unknown', record['secondary_errors'])
                 self.assertIn('KeyboardInterrupt: ', record['secondary_errors'])
@@ -1239,11 +1240,12 @@ time.sleep(60)
         import _winapi
 
         real_open, real_close = _winapi.OpenProcess, _winapi.CloseHandle
+        real_signal = signal.signal
         previous = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             for case in ('acquire-sigint', 'before-close-sigint', 'uncertain',
-                         'uncertain-sigint', 'open-unavailable'):
+                         'uncertain-sigint', 'uncertain-restore-sigint', 'open-unavailable'):
                 with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                     directory = Path(tmp)
                     observations, closes = [], []
@@ -1268,7 +1270,8 @@ time.sleep(60)
                     def close_observation(handle):
                         if handle in observations:
                             closes.append(handle)
-                            if case in ('before-close-sigint', 'uncertain-sigint'):
+                            if case in ('before-close-sigint', 'uncertain-sigint',
+                                        'uncertain-restore-sigint'):
                                 signal.raise_signal(signal.SIGINT)
                             # Inject an exception *after* actual closure. The
                             # harness cannot know the outcome; a retry is unsafe.
@@ -1278,12 +1281,19 @@ time.sleep(60)
                             return
                         return real_close(handle)
 
+                    def restore_handler(signum, handler):
+                        if (case == 'uncertain-restore-sigint' and process is not None
+                                and closes and handler == process._close_sigint._receive):
+                            raise OSError('injected observation guard restore failure')
+                        return real_signal(signum, handler)
+
                     expected = (OSError if case.startswith('uncertain') else
                                 KeyboardInterrupt if case.endswith('sigint') else None)
                     with mock.patch.object(harness, '_windows_process_snapshot',
                                            side_effect=census), mock.patch.object(
                             _winapi, 'OpenProcess', side_effect=open_observation), mock.patch.object(
-                            _winapi, 'CloseHandle', side_effect=close_observation):
+                            _winapi, 'CloseHandle', side_effect=close_observation), mock.patch.object(
+                            signal, 'signal', side_effect=restore_handler):
                         def exercise():
                             nonlocal process
                             with captured_engine(
@@ -1308,11 +1318,18 @@ time.sleep(60)
                         self.assertIn('injected observation close outcome unknown', row['close_error'])
                         self.assertIn('injected observation close outcome unknown',
                                       record['primary_exception'])
-                    if case.endswith('sigint'):
+                    if case == 'uncertain-restore-sigint':
+                        self.assertIn('injected observation guard restore failure',
+                                      row['guard_restore_error'])
+                        self.assertTrue(any('KeyboardInterrupt' in note
+                                            for note in row['guard_restore_notes']))
+                        self.assertTrue(any('injected observation guard restore failure' in note
+                                            for note in record['secondary_errors']))
+                    elif case.endswith('sigint'):
                         self.assertIn('KeyboardInterrupt', row['guard_restore_error'])
-                        if case == 'uncertain-sigint':
-                            self.assertTrue(any('KeyboardInterrupt' in note
-                                                for note in record['secondary_errors']))
+                    if case.startswith('uncertain') and case.endswith('sigint'):
+                        self.assertTrue(any('KeyboardInterrupt' in note
+                                            for note in record['secondary_errors']))
                     if case == 'open-unavailable':
                         self.assertIn('observation unavailable', row['error'])
                         self.assertNotIn('creation_filetime', row)
