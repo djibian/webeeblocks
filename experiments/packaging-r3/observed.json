@@ -1,0 +1,32 @@
+{
+  "a8_world_generations_direct": 12,
+  "a8_world_generations_reference": 24,
+  "files_without_manifest": 262,
+  "final_only_resealed_negatives": 6,
+  "historical_a8_support_paths": 211,
+  "input_negatives": 4,
+  "legacy_a8_false_accept_paths": [
+    "plugins/robot_windows/grand_prix_route_v2/fps_settings.js"
+  ],
+  "legacy_a8_rejections": 25,
+  "local_zip_sha256": "bf294cc9555ec6edd548a17a87c5a5bc1baf414d3d367a850f2f6f9108840e33",
+  "manifest_sha256": "ab07f4a0bf2cd587fb0f5579e6c49ebbe380f0db6268cb2c983b9f3cf3dc8e4d",
+  "paths": 263,
+  "shared_resealed_negatives": 26,
+  "windows_head": "b4aee9e1ecf949cdcac08886390034dd800da5f1",
+  "windows_reference_coverage": {
+    "fps_extremes": 2,
+    "native_archive_entries": 341,
+    "native_routes": [
+      0,
+      15,
+      22,
+      34
+    ],
+    "preflight_refusals": 6,
+    "preflights": 35,
+    "restricted": 2
+  },
+  "windows_zip_container_byte_parity": true,
+  "windows_zip_sha256": "bf294cc9555ec6edd548a17a87c5a5bc1baf414d3d367a850f2f6f9108840e33"
+}
