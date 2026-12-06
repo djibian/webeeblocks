@@ -1045,6 +1045,7 @@ time.sleep(60)
                 process = None
                 pid = None
                 original_census = harness._windows_process_snapshot
+                observation_failures = []
 
                 def guarded(action):
                     # No retry of an uncertain native effect; preserve close
@@ -1123,10 +1124,10 @@ time.sleep(60)
                     # Do not replace, filter, repeat or delay the real census
                     # intentionally. Only the sampled arm adds native reads.
                     if watched and mode == 'retained-sampled':
-                        sample('before-final-cim')
+                        harness._attempt_cleanup(observation_failures, sample, 'before-final-cim')
                     result = original_census(root, watched, **kwargs)
                     if watched and mode == 'retained-sampled':
-                        sample('after-final-cim')
+                        harness._attempt_cleanup(observation_failures, sample, 'after-final-cim')
                     return result
 
                 try:
@@ -1158,7 +1159,7 @@ time.sleep(60)
                                             row['phase'] == 'first-job-zero'
                                             for row in trace['samples']):
                                         trace['first_job_zero_return_ns'] = time.monotonic_ns()
-                                        sample('first-job-zero')
+                                        harness._attempt_cleanup(observation_failures, sample, 'first-job-zero')
                                     return active
                                 process.active_job_processes = count
                     if handle is not None:
@@ -1166,6 +1167,8 @@ time.sleep(60)
                         # the original attestation and owner close are over.
                         after = sample('after-owner-close', job=False)
                         self.assertEqual(after['wait_result'], _winapi.WAIT_OBJECT_0)
+                    if observation_failures:
+                        raise observation_failures[0]
                     evidence = json.loads((directory / 'webots-process-cleanup.json').read_text(encoding='utf-8'))
                     native = next(row for row in evidence['native_identity_observations']['before_retire']['rows']
                                   if row['pid'] == pid)
@@ -1187,7 +1190,10 @@ time.sleep(60)
                 finally:
                     # Even a veto remains a failing test. Preserve the native
                     # evidence in job logs without suppressing its exception.
-                    failures = []
+                    failures = list(observation_failures)
+                    if handle is not None and not any(row['phase'] == 'after-owner-close'
+                                                       for row in trace['samples']):
+                        harness._attempt_cleanup(failures, sample, 'after-owner-close', job=False)
                     harness._attempt_cleanup(failures, close)
                     diagnostic = directory / 'webots-process-cleanup.json'
                     if diagnostic.exists():
