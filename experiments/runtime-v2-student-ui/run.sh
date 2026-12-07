@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT=/workspace
 OUT="$ROOT/ci-artifacts/runtime-v2-student-ui"
-FIXTURE="$ROOT/controllers/Blockly_Programs/CrazyflieReactiveV2.xml"
+FIXTURE="$ROOT/tools/ci/fixtures/CrazyflieReactiveV2.xml"
 EXPECTED_AST="$ROOT/experiments/runtime-v2-student-ui/expected_ast.json"
 mkdir -p "$OUT" /root/.config/Cyberbotics
 python3 /workspace/tools/test_prepare_webots_apt.py

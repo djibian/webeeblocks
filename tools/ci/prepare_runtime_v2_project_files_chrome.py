@@ -5,7 +5,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 html_path = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
-fixture = (ROOT / 'controllers/Blockly_Programs/CrazyflieReactiveV2.xml').read_text(encoding='utf-8')
+fixture = (ROOT / 'tools/ci/fixtures/CrazyflieReactiveV2.xml').read_text(encoding='utf-8')
 simple_run = '''<xml xmlns="https://developers.google.com/blockly/xml">
   <block type="webeeblocks_v2_takeoff" id="ci_project_takeoff" x="40" y="40">
     <value name="HEIGHT"><shadow type="math_number"><field name="NUM">0.5</field></shadow></value>
