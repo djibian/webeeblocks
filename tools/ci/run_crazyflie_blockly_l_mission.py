@@ -292,7 +292,6 @@ def main() -> int:
     ast = result.get("ast")
     try:
         mission = mission_from_ast(ast)
-        verify_projection_negatives(ast)
     except (ValueError, RuntimeError) as exc:
         print(f"FAIL: bounded L mission projection: {exc}", file=sys.stderr)
         return 1
@@ -300,6 +299,7 @@ def main() -> int:
         print(f"FAIL: semantic mission differs from L oracle: {mission!r}", file=sys.stderr)
         return 1
 
+    verify_projection_negatives(ast)
     (ARTIFACT_DIR / "ast.json").write_text(json.dumps(ast, indent=2) + "\n", encoding="utf-8")
     MISSION_PATH.write_text(json.dumps(mission, indent=2) + "\n", encoding="utf-8")
     inject_mission_into_l_course(mission)
