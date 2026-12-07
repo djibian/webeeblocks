@@ -893,10 +893,17 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertIn('--draft "${{ github.event.pull_request.draft || false }}"', text)
 
-    def test_main_pr_is_not_implicit_full_promotion(self):
-        selector = (ROOT / "tools" / "ci" / "select_ci.py").read_text(encoding="utf-8")
-        self.assertIn('force_full = args.event != "pull_request"', selector)
-        self.assertNotIn('args.base_ref == "main"', selector)
+    def test_full_selection_reaches_both_suites_and_windows_owner(self):
+        # The selector's CLI is exercised by test_select_ci.py. This checks
+        # the wiring to the real qualification owners, not selector syntax.
+        text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("needs.select.outputs.runtime == 'true'", text)
+        self.assertIn("needs.select.outputs.webots == 'true'", text)
+        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", text)
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
+        self.assertIn("needs: runtime-v2-windows-assets", release)
+        self.assertIn("github.event_name != 'pull_request' || inputs.full", release)
 
     def test_checkpoint_is_exact_full_single_slot_and_fail_closed(self):
         text = (WORKFLOWS / "human-checkpoint.yml").read_text(encoding="utf-8")

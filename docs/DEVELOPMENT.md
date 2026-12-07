@@ -119,9 +119,14 @@ created dependent PR. A GET followed by unconditional REST DELETE is not CAS.
 .github/workflows/ci.yml is the sole PR CI entry point and targets main. It
 exposes CI Gate and invokes ci-runtime.yml and ci-webots.yml.
 
-Daily PR selection remains conservative and path-scoped. Workflow/shared/unknown
-changes force both suites. Scheduled/manual CI is full. A normal PR to main is
-not automatically a release/promotion run.
+Every Ready PR selects both complete suites, including the full Windows
+release qualification owner. Scheduled/manual CI is also full. No path-based
+exclusion is currently justified: package builders, data, documentation and
+qualification oracles may depend on arbitrary repository paths. A future
+exclusion requires demonstrated non-interference with the omitted obligations,
+not absence from a recognized-reference inventory. Drafts retain their bounded
+non-decision checks and distinct gate name. Full CI is not authorization to
+publish a release or to request a human test.
 
 There is no Candidate Evidence workflow. Deterministic evidence required to
 integrate a PR belongs in CI Gate.
@@ -129,7 +134,8 @@ integrate a PR belongs in CI Gate.
 `check_ci_gate.py` requires explicit string selections `"true"`/`"false"` for
 both suites and observed results for `select`, `runtime` and `webots`. A selected
 suite must succeed; an unselected suite must be skipped. Missing/malformed or
-duplicate JSON input fails the gate. Documentation-only selection remains valid.
+duplicate JSON input fails the gate. The Ready selector always selects both suites;
+explicit skipped selections remain available for non-decision Draft checks.
 The topology contract inventories both `.yml` and `.yaml` workflow files.
 
 ### Authority changes
