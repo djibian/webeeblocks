@@ -1,5 +1,10 @@
 # LAND s3: contact followed by powered rebound (#637 / #700)
 
+> **Archived capture bytes.** The original `evidence/*.tar.gz` files are retained
+> at the exact ancestor commit listed in [Archived native captures](../ARCHIVED_EVIDENCE.md).
+> That index gives their original paths, sizes, digests and offline retrieval/reanalysis
+> procedure. The original measurements, limitations and provenance below are unchanged.
+
 The exact Ready `785362be34cb8334cea00505ba5fd0999d9bacd4` was refuted by
 [canonical run 40282444841](https://github.com/djibian/webeeblocks/actions/runs/40282444841).
 Original [artifact 12633173229](https://github.com/djibian/webeeblocks/actions/runs/40282444841/artifacts/12633173229):

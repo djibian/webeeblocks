@@ -1,5 +1,10 @@
 # Native RESET contact diagnostic — #637
 
+> **Archived capture bytes.** The original `evidence/*.tar.gz` files are retained
+> at the exact ancestor commit listed in [Archived native captures](../ARCHIVED_EVIDENCE.md).
+> That index gives their original paths, sizes, digests and offline retrieval/reanalysis
+> procedure. The original measurements, limitations and provenance below are unchanged.
+
 This is a **simulation-only investigation tool**, not a repair, canonical CI,
 full progression proof, classroom acceptance or physical flight qualification.
 It leaves production controllers, safety predicates, 5 s timeout, 250 ms stability

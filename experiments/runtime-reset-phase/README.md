@@ -1,5 +1,10 @@
 # Native RESET phase discrimination — #637
 
+> **Archived capture bytes.** The original `evidence/*.tar.gz` files are retained
+> at the exact ancestor commit listed in [Archived native captures](../ARCHIVED_EVIDENCE.md).
+> That index gives their original paths, sizes, digests and offline retrieval/reanalysis
+> procedure. The original measurements, limitations and provenance below are unchanged.
+
 **Diagnostic only. RESET_TIMEOUT was not reproduced; no repair or restored main
 health is claimed.** No production source, CI, oracle, 5 s deadline, 250 ms
 stability window, freshness rule or fail-closed behavior is changed by this PR.
@@ -35,8 +40,11 @@ python3 experiments/runtime-reset-phase/run.py --after-impact \
   --output /absolute/path/to/new-grounded-control
 python3 experiments/runtime-reset-phase/analyze.py \
   /absolute/path/to/new-baseline/controller-0.log
-python3 experiments/runtime-reset-phase/verify.py
 ```
+
+For offline verification of the **original** archives, use the historical checkout
+procedure in [Archived native captures](../ARCHIVED_EVIDENCE.md); the unchanged
+`verify.py` reads those original files, not the output of a new campaign.
 
 `--xvfb /absolute/path/to/Xvfb` and a suitable `LD_LIBRARY_PATH` are supported.
 No ambient NODE_OPTIONS is accepted. The grounded control uses `after-impact.cjs`
