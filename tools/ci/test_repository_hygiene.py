@@ -68,7 +68,7 @@ class RepositoryHygieneTests(unittest.TestCase):
             svg = (compat / "sprites.svg").read_bytes()
             png = (compat / "sprites.png").read_bytes()
             source = npm / "media/sprites.svg"
-            source.write_bytes(svg.replace(b"\\r\\n", b"\\n"))
+            source.write_bytes(svg.replace(b"\r\n", b"\n"))
             self.assertFalse((plugin.parent / "blockly").exists())
 
             def prepare():
@@ -84,10 +84,10 @@ class RepositoryHygieneTests(unittest.TestCase):
                 self.assertEqual((vendor / "media/sprites.png").read_bytes(), png)
                 self.assertEqual((vendor / "blockly_compressed.js").read_text(),
                                  "sprites.png sprites.png sprites.png")
-                self.assertEqual((vendor / "VERSION").read_text(), "13.2.1\\n")
+                self.assertEqual((vendor / "VERSION").read_text(), "13.2.1\n")
 
             success()
-            source.write_bytes(svg.replace(b"\\r\\n", b"\\n").replace(b"\\n", b"\\r\\n"))
+            source.write_bytes(svg.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
             success()
             source.write_bytes(svg + b"mismatch")
             result = prepare()
