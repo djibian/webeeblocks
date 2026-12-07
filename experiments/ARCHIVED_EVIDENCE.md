@@ -87,3 +87,18 @@ run historical analysis.
   are unchanged. No qualification is retired.
 
 See [architectural audit #1176](https://github.com/djibian/webeeblocks/issues/1176).
+
+## Archived physical observations — #180 / #236 / #251
+
+A separate tranche archives 90 non-fixture raw files (4,655,636 bytes) from
+these three imported checkpoints at their exact main ancestor
+[`cc7960c205f56460b6e1388a0c5f7a4c22985b50`](https://github.com/djibian/webeeblocks/tree/cc7960c205f56460b6e1388a0c5f7a4c22985b50/experiments/crazyflie-ukf-surface-range/evidence), tree
+`16a9f544eaa774f94ad523312390f3641b102b45`. The [physical evidence index](crazyflie-ukf-surface-range/evidence/README.md)
+records all four retained CI fixtures and the detached-worktree recovery
+procedure. The original source manifests, source metadata, audit script and
+derived inventory remain; verify the complete original input set in that
+ancestor. All 94 raw files were retrieved and matched both historical digests
+and the ancestor's Git blobs and sizes. #561 remains fully in the current tree
+because the world-Z canonical CI replay consumes its raw data and manifest.
+No physical verdict, exclusion, acquisition SHA, oracle, stimulus or flight
+authority changes. #70 remains suspended.

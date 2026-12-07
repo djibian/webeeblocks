@@ -14,7 +14,10 @@ Lab-only; no estimator, controller, parameter or flight authority changes.
 
 ## Reproduce
 
-From the repository root, using Python 3.10 or later:
+The full input set is now stored in the [immutable Git ancestor `cc7960c205f56460b6e1388a0c5f7a4c22985b50`](https://github.com/djibian/webeeblocks/tree/cc7960c205f56460b6e1388a0c5f7a4c22985b50/experiments/crazyflie-ukf-surface-range/evidence).
+Create the detached worktree and verify its original hashes as described in the
+[raw evidence index](../README.md). From the root of that exact historical
+worktree (not the current checkout), using Python 3.10 or later:
 
 ```sh
 python3 experiments/crazyflie-ukf-surface-range/audit_archived_inputs.py > /tmp/x3-inventory.json
