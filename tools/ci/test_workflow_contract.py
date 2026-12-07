@@ -1447,13 +1447,55 @@ esac
         self.assertIn("/workspace/worlds/.ci-boxChallenge-local.wbt", smoke)
         self.assertEqual(smoke.count("--network none"), 3)
         self.assertEqual(smoke.count("/usr/local/webots/projects:ro"), 3)
-        restart = (
-            ROOT / "controllers" / "ci_restart_supervisor" / "restart_smoke.py"
-        ).read_text(encoding="utf-8")
-        self.assertIn(
-            'WORLD = ROOT / "worlds" / ".ci-empty-local.wbt"',
-            restart,
-        )
+
+    def test_restart_smoke_fixture_without_legacy_inputs(self) -> None:
+        source = ROOT / "controllers" / "ci_restart_supervisor" / "restart_smoke.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            helper = root / "controllers" / "ci_restart_supervisor" / source.name
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(source.read_bytes())
+            (root / "worlds").mkdir()
+            world = root / "worlds" / "ci_restart_smoke.wbt"
+            target = root / "controllers" / "ci_restart_target" / "ci_restart_target.py"
+
+            def run(action, success=True):
+                result = subprocess.run(
+                    [sys.executable, str(helper), action],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+
+            run("restore")
+            run("prepare")
+            self.assertFalse((root / "controllers" / "my_controller").exists())
+            self.assertFalse((root / "worlds" / ".ci-empty-local.wbt").exists())
+            content = world.read_text(encoding="utf-8")
+            self.assertIn("basicTimeStep 32", content)
+            self.assertIn('controller "ci_restart_supervisor"', content)
+            self.assertIn('controller "ci_restart_target"', content)
+            self.assertIn("DEF ROBOT Robot", content)
+            self.assertNotIn("EXTERNPROTO", content)
+            self.assertNotIn("window ", content)
+            initial = target.read_text(encoding="utf-8")
+            self.assertIn("WEBEEBLOCKS_CI_RESTART_INITIAL", initial)
+            run("prepare", success=False)
+            self.assertEqual(target.read_text(encoding="utf-8"), initial)
+            target.write_text(
+                initial.replace("WEBEEBLOCKS_CI_RESTART_INITIAL",
+                                "WEBEEBLOCKS_CI_RESTARTED_CONTROLLER"),
+                encoding="utf-8",
+            )
+            run("restore")
+            self.assertFalse(world.exists())
+            self.assertFalse(target.parent.exists())
+            run("restore")
+
+            run("prepare")
+            target.write_text("foreign evidence", encoding="utf-8")
+            run("restore", success=False)
+            self.assertEqual(target.read_text(encoding="utf-8"), "foreign evidence")
+            self.assertTrue(world.exists())
 
     def test_physical_checkpoint_support_is_fully_locked(self) -> None:
         lock = (ROOT / "tools" / "physical" / "reference_probe_lock.txt").read_text(encoding="utf-8")
