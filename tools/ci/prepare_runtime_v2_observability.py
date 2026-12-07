@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HTML = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
 MARKER = '<!-- WEBEEBLOCKS_OBSERVABILITY_CI -->'
-REACTIVE = (ROOT / 'controllers/Blockly_Programs/CrazyflieReactiveV2.xml').read_text(encoding='utf-8')
+REACTIVE = (ROOT / 'tools/ci/fixtures/CrazyflieReactiveV2.xml').read_text(encoding='utf-8')
 BLOCKED = '''<xml xmlns="https://developers.google.com/blockly/xml">
   <block type="webeeblocks_v2_takeoff" id="ci_blocked_takeoff" x="40" y="40">
     <value name="HEIGHT"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
