@@ -43,7 +43,7 @@ EXPECTED = (
     'REAL_UI_READY', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
     'BEFORE_TAKEOFF_RESUMED', 'FROZEN_CLOCK_START', 'FROZEN_CLOCK_END',
     'INFLIGHT_RESUMED', 'STOP_WHILE_TRULY_PAUSED', 'STOP_RELEASED',
-    'RESET_CONFIRMED', 'PASS')
+    'NATIVE_LAND_ACK_BEFORE_RESET', 'RESET_CONFIRMED', 'PASS')
 QT_SETTINGS = r"""
 import sys
 from PyQt5.QtCore import QSettings
@@ -246,6 +246,37 @@ def native_reset_log_pending(native, items):
             len(traces) <= 1 and not replies)
 
 
+def verify_native_land_ack_before_reset(native, items):
+    """Bind the browser's scheduling witness to the real native LAND trace."""
+    expected = 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK'
+    stages = ('STOP_WHILE_TRULY_PAUSED', 'NATIVE_LAND_ACK_BEFORE_RESET',
+              'RESET_BEFORE_CLICK', 'RESET_NATIVE_REQUEST_SENT')
+    groups = [[e for e in items if e.get('stage') == stage] for stage in stages]
+    if any(len(group) != 1 for group in groups):
+        raise RuntimeError('missing or duplicate STOP/LAND/RESET scheduling stage')
+    stop, land, click, sent = (group[0] for group in groups)
+    times = [e.get('wall_ms') for e in (stop, land, click, sent)]
+    value = land.get('value')
+    if (any(type(t) is not int or t < 0 for t in times) or
+            not times[0] <= times[1] <= times[2] <= times[3] or
+            type(value) is not dict or value.get('raw') != expected or
+            value.get('afterStop') is not True or
+            value.get('pendingAtArrival') is not False or
+            value.get('beforeReset') is not True):
+        raise RuntimeError('unbound native independent LAND browser ACK')
+    lines = native.splitlines()
+    ground = [i for i, line in enumerate(lines)
+              if line.startswith('GP_U_LAND_GROUND_READY ')]
+    trace = [i for i, line in enumerate(lines)
+             if line == 'WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1']
+    ack = [i for i, line in enumerate(lines) if line == expected]
+    reset = [i for i, line in enumerate(lines)
+             if line.startswith('WEBEEBLOCKS_RUNTIME_V2 TRACE RESET ')]
+    if (any(len(group) != 1 for group in (ground, trace, ack, reset)) or
+            not ground[0] < trace[0] < ack[0] < reset[0]):
+        raise RuntimeError('native independent LAND before RESET not attested')
+
+
 def verify_native_stop_postconditions(native, items):
     # PAUSE/STOP/RESET proof is NOT a successful Grand Prix mission.
     # The actual 0.4 m flight at its origin crosses the 15 s native takeoff
@@ -334,6 +365,7 @@ def verify(log_path, journal, compiled, world):
         raise RuntimeError('real product binary did not publish runtime READY')
     if 'Segmentation fault' in native:
         raise RuntimeError('native segmentation fault during integration proof')
+    verify_native_land_ack_before_reset(native, items)
     negative_oracle = verify_native_stop_postconditions(native, items)
     report = {'schema': 'gp-route-native-pause-e2e-r2025a-v1',
               'claim': 'real-route-binary-real-blockly-robot-window-pause',
