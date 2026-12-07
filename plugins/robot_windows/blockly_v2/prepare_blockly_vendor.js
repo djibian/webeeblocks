@@ -6,13 +6,7 @@ const path = require('node:path');
 const pluginDir = __dirname;
 const blocklyRoot = path.join(pluginDir, 'node_modules', 'blockly');
 const vendorDir = path.join(pluginDir, 'vendor');
-const historicalMediaDir = path.join(
-  pluginDir,
-  '..',
-  'blockly',
-  'google-blockly-31ee4ea',
-  'media'
-);
+const spriteCompatDir = path.join(pluginDir, 'sprite-compat');
 
 function requirePath(target) {
   if (!fs.existsSync(target))
@@ -39,19 +33,18 @@ copyFile(path.join('msg', 'fr.js'));
 fs.cpSync(requirePath(path.join(blocklyRoot, 'media')), path.join(vendorDir, 'media'), {recursive: true});
 
 // Webots R2025a's Robot Window server does not serve SVG assets. Blockly 13.2.1
-// uses sprites.svg for the trashcan/zoom sprite, while the preserved Blockly
-// runtime already contains the rasterized sprites.png generated from the same
-// SVG. Reuse that PNG only if both SVG sources are text-identical after the
-// platform checkout's CRLF/LF normalization; otherwise fail closed instead of
-// silently substituting a mismatched UI asset.
+// uses sprites.svg for the trashcan/zoom sprite. Keep its known-compatible
+// raster and source SVG beside the modern preparer, independently of the
+// historical Blockly tree. Require identical SVG bytes after CRLF/LF
+// normalization; never silently substitute a mismatched UI asset.
 const modernSpriteSvg = requirePath(path.join(blocklyRoot, 'media', 'sprites.svg'));
-const historicalSpriteSvg = requirePath(path.join(historicalMediaDir, 'sprites.svg'));
-const historicalSpritePng = requirePath(path.join(historicalMediaDir, 'sprites.png'));
+const compatSpriteSvg = requirePath(path.join(spriteCompatDir, 'sprites.svg'));
+const compatSpritePng = requirePath(path.join(spriteCompatDir, 'sprites.png'));
 const modernSvgBytes = normalizedTextBytes(modernSpriteSvg);
-const historicalSvgBytes = normalizedTextBytes(historicalSpriteSvg);
-if (!modernSvgBytes.equals(historicalSvgBytes))
+const compatSvgBytes = normalizedTextBytes(compatSpriteSvg);
+if (!modernSvgBytes.equals(compatSvgBytes))
   throw new Error('Blockly 13.2.1 sprites.svg differs from the preserved raster source');
-fs.copyFileSync(historicalSpritePng, path.join(vendorDir, 'media', 'sprites.png'));
+fs.copyFileSync(compatSpritePng, path.join(vendorDir, 'media', 'sprites.png'));
 
 const blocklyBundlePath = path.join(vendorDir, 'blockly_compressed.js');
 let blocklyBundle = fs.readFileSync(blocklyBundlePath, 'utf8');
