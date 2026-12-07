@@ -31,6 +31,7 @@
   let nativeResumeCount=0;
   let takeoffRequestId=null;
   let resetRequestId=null,resetStarted=false,resetDiagnostic=null;
+  let stopIssued=false,landAckCount=0,landAckInvalid=false;
   window.addEventListener('webeeblocks-debug-paused', function() {
     pauseCount++;
     record('UI_PAUSED',pauseCount);
@@ -80,6 +81,19 @@
       if(reply && resetRequestId!==null && Number(reply[1])===resetRequestId) {
         record('RESET_NATIVE_RESPONSE_RECEIVED', {id:resetRequestId,
           raw:message.slice(0,240),pendingAtArrival:!!backend.pending[resetRequestId]});
+      }
+      // Reserved native independent LAND completion. Observe before the
+      // ordinary backend processes the unsolicited reply; do not resolve a
+      // request, manufacture an ACK or change any product state.
+      if(typeof message==='string' &&
+         /^WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646(?:\s|$)/.test(message)) {
+        landAckCount++;
+        const observed={raw:message,afterStop:stopIssued,
+          pendingAtArrival:!!backend.pending[2147483646],beforeReset:!resetStarted};
+        if(message!=='WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK' ||
+           !observed.afterStop || observed.pendingAtArrival || !observed.beforeReset ||
+           landAckCount!==1) landAckInvalid=true;
+        record('NATIVE_LAND_ACK_BEFORE_RESET',observed);
       }
       if(typeof message==='string' && message.indexOf('GP_ROUTE_PAUSE_V1 ')===0) {
         const m=/^GP_ROUTE_PAUSE_V1 (PAUSED|RESUMED) nonce=([0-9a-f]{32}) attempt=([1-9][0-9]*) seq=([1-9][0-9]*)$/.exec(message);
@@ -193,6 +207,7 @@
     await until(()=>pauseCount===3 && nativePauseCount===3,120000,
       'SECOND_INFLIGHT_PAUSE_NOT_ACKED');
     record('STOP_WHILE_TRULY_PAUSED');
+    stopIssued=true;
     document.getElementById('submit').click(); // Real STOP, not synthetic RESUME.
     await until(()=>window.runtimeRunning===false,120000,
       'STOP_DID_NOT_RELEASE_INTERPRETER');
@@ -201,12 +216,13 @@
     if(nativeResumeCount!==2)throw Error('STOP_WRONGLY_RESUMED_BLOCKLY');
     // Strict UI RESET: never bypass the normal landing precondition.
     const resetButton=document.getElementById('resetSimulation');
-    await until(()=>!resetButton.disabled && !resetButton.hidden,120000,
-      'RESET_NOT_OFFERED_AFTER_STOP');
-    // The native STOP ACK is not a touchdown certificate. Do not submit
-    // RESET immediately against a still-descending Crazyflie; allow the
-    // unchanged native controller to finish its own ground confirmation.
-    await delay(45000);
+    // STOP on the paused, airborne 0.4 m witness does not certify ground.
+    // Wait for the real independent LAND ACK and the ordinary UI gate in
+    // the existing bounded STOP recovery window. No retry or synthetic RESET.
+    await until(()=>{
+      if(landAckInvalid) throw Error('INVALID_NATIVE_LAND_ACK_BEFORE_RESET');
+      return landAckCount===1 && !resetButton.disabled && !resetButton.hidden;
+    },120000,'NATIVE_LAND_OR_RESET_GATE_NOT_CONFIRMED_AFTER_STOP');
     record('RESET_BEFORE_CLICK',resetSnapshot(resetButton));
     if(resetButton.disabled||resetButton.hidden)
       throw Error('RESET_BECAME_UNAVAILABLE_BEFORE_CLICK');
