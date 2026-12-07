@@ -32,6 +32,23 @@ FPS = (DEFAULT_FPS,)  # only pre-attested base worlds; FPS variants are isolated
 WEBOTS_SOURCE_SHA = "c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b"
 
 
+# Native evaluator entry point plus its transitive Python dependencies.
+# Includes lazy progression admission and the optional step-wall diagnostic.
+EVALUATOR_MODULES = (
+    "a7_retreat", "corridor_sweep_v2", "course_footprint_v2",
+    "evaluator_live_data_v2", "evaluator_native_contacts_v2",
+    "evaluator_native_kinematics_v2", "evaluator_observation_v2",
+    "evaluator_publisher_v2", "evaluator_scene_identity_v2",
+    "native_collider_contract_v2", "native_field_lookup_v2",
+    "native_scene_snapshot_v2", "native_sfbbool_v2", "oracle_attempt_v2",
+    "oracle_course_progress_v2", "oracle_gate_progress_v2", "oracle_leg_cursor_v2",
+    "oracle_low_v2", "oracle_terminal_dwell_v2", "oracle_u", "progression_courses",
+    "route_courses_v2", "route_evaluator_wire_v2", "route_flight_observation_v2",
+    "route_open_h_v2", "route_solid_v2", "route_terminal_v2", "route_v2",
+    "simulation_time", "step_wall_probe",
+)
+
+
 def exact_sha():
     sha = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                                   text=True).strip()
@@ -46,7 +63,7 @@ def exact_sha():
     return sha
 
 
-def copy_controller(output, classroom, webots_home):
+def copy_controller(output, classroom):
     binary = ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"
     if not binary.is_file() or not binary.stat().st_size:
         raise ValueError("The real native route Windows pilot must be compiled first")
@@ -85,8 +102,9 @@ def copy_evaluator(output, evaluated):
     gp_src = ROOT / "tools/grand_prix"
     gp_dst = output / "tools/grand_prix"
     gp_dst.mkdir(parents=True)
-    for path in sorted(gp_src.glob("*.py")):
-        shutil.copyfile(path, gp_dst / path.name)
+    for module in EVALUATOR_MODULES:
+        name = f"{module}.py"
+        shutil.copyfile(gp_src / name, gp_dst / name)
     shutil.copyfile(ROOT / "packaging/windows/grand_prix_python_lock.json",
                     output / "PYTHON-SOURCE.json")
 
@@ -161,8 +179,7 @@ def configure_windows_route_fps(scene, fps):
     return scene.replace(anchor, anchor + f"FPS {fps} ", 1)
 
 
-def route_world(course_index, fps):
-    course = reference_course(course_index)
+def windows_course_world(course, fps):
     scene = configure_windows_route_fps(active_course_world(course), fps)
     # Keep every original PROTO node and its geometry. Only bind imports to
     # pinned, verified local R2025a copies, instead of absent installer projects.
@@ -191,7 +208,31 @@ def route_world(course_index, fps):
     # Keeping the genuine Floor PROTO is required by native attestation.
     if scene.count("Floor {") != 1:
         raise ValueError("Native Floor PROTO must remain intact")
-    return scene, course.identifier
+    return scene
+
+
+def route_world(course_index, fps):
+    course = reference_course(course_index)
+    return windows_course_world(course, fps), course.identifier
+
+
+def write_world(worlds, index, fps, scene):
+    label = f"grand_prix_route_v2_{index:02d}_fps{fps}"
+    (worlds / (label + ".wbt")).write_text(scene, encoding="utf-8")
+    shutil.copyfile(ROOT / "worlds/.crazyflie_runtime_v2.wbproj",
+                    worlds / ("." + label + ".wbproj"))
+
+
+def write_starter(path, activity_id, starter=None):
+    if starter is None:
+        starter = {
+            "format": "webeeblocks-project", "version": 1,
+            "activity": {"id": activity_id, "semantics": "webeeblocks-ast-v1"},
+            "workspace": {"blocks": {"languageVersion": 0, "blocks": []}}
+        }
+    else:
+        starter = {**starter, "activity": {**starter["activity"], "id": activity_id}}
+    path.write_text(json.dumps(starter, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def launch_script(text):
@@ -583,7 +624,7 @@ function Test-WebeeBlocksSessionHtml {
     return text
 
 
-def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_only=False):
+def stage_route_payload(classroom, evaluated, webots_home, webots_source, output, *, legacy_launcher):
     sha = exact_sha()
     files = {"classroom": verified_files(classroom),
              "python_support": verified_files(evaluated)}
@@ -593,12 +634,23 @@ def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_on
         raise ValueError("Only installed Webots R2025a is accepted")
     if output.exists():
         raise ValueError("Use a new, empty output path")
-    shutil.copytree(classroom, output)
-    for name in ("controllers", "worlds", "Activites"):
-        shutil.rmtree(output / name)
-    (output / "WINDOWS-ACCEPTANCE.md").unlink(missing_ok=True)
+    replaced = {"controllers", "worlds", "Activites"}
+    for directory in replaced:
+        if not (classroom / directory).is_dir():
+            raise ValueError(f"Classroom directory missing: {directory}")
+    replaced.update(("WINDOWS-ACCEPTANCE.md", "MANIFEST.sha256", "README-WINDOWS.md"))
+    if not legacy_launcher:
+        for launcher in ("Launch-WebeeBlocks.ps1", "Launch-WebeeBlocks.cmd"):
+            if not (classroom / launcher).is_file():
+                raise ValueError(f"Classroom launcher missing: {launcher}")
+            replaced.add(launcher)
+
+    def skip_replaced(directory, names):
+        return replaced.intersection(names) if Path(directory) == classroom else ()
+
+    shutil.copytree(classroom, output, ignore=skip_replaced)
     stage_native_webots_protos(output, classroom, webots_source)
-    copy_controller(output, classroom, webots_home)
+    copy_controller(output, classroom)
     copy_evaluator(output, evaluated)
     windows = output / "plugins/robot_windows"
     legacy = list(windows.glob("blockly_v2_[0-9a-f]*"))
@@ -615,6 +667,23 @@ def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_on
     # The A8 Robot Window validates A1–A7 source projects without selecting them.
     shutil.copyfile(ROOT / "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
                     windows / "blockly/webeeblocks/grand_prix_progression.js")
+    (output / "SOURCE_SHA").write_text(sha + "\n", encoding="utf-8")
+    (output / "PR970_SHA").write_text(PR970_SHA + "\n", encoding="utf-8")
+    return {
+        "schema": 1, "source_sha": sha, "dependency_pr": 970,
+        "dependency_sha": PR970_SHA, "scene_policy": "classroom-static-v1",
+        "webots_source_sha": WEBOTS_SOURCE_SHA,
+        "webots": "R2025a", "blockly": "13.2.1",
+        "windows_support_manifest": digest(classroom / "MANIFEST.sha256"),
+        "python_support_manifest": digest(evaluated / "MANIFEST.sha256"),
+        "pilot_binary_sha256": digest(ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"),
+        "inputs": {key: {"files": len(entries)} for key, entries in files.items()},
+    }
+
+
+def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_only=False):
+    provenance = stage_route_payload(classroom, evaluated, webots_home, webots_source,
+                                     output, legacy_launcher=True)
     worlds = output / "worlds"
     worlds.mkdir()
     course_ids = []
@@ -622,10 +691,7 @@ def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_on
         course_ids.append(reference_course(index).identifier)
         for fps in FPS:
             scene, _ = route_world(index, fps)
-            label = f"grand_prix_route_v2_{index:02d}_fps{fps}"
-            (worlds / (label + ".wbt")).write_text(scene, encoding="utf-8")
-            shutil.copyfile(ROOT / "worlds/.crazyflie_runtime_v2.wbproj",
-                            worlds / ("." + label + ".wbproj"))
+            write_world(worlds, index, fps, scene)
     launch = output / "Launch-WebeeBlocks.ps1"
     launch.write_text(launch_script(launch.read_text(encoding="utf-8-sig")),
                       encoding="utf-8-sig")
@@ -635,16 +701,7 @@ def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_on
     shutil.copyfile(ROOT / "packaging/windows/Lancer-Grand-Prix.ps1",
                     output / "Lancer-Grand-Prix.ps1")
     (output / "Activites").mkdir()
-    starter = {
-        "format": "webeeblocks-project", "version": 1,
-        "activity": {"id": "progression-grand-prix-route-v2",
-                     "semantics": "webeeblocks-ast-v1"},
-        "workspace": {"blocks": {"languageVersion": 0, "blocks": []}}
-    }
-    (output / "Activites/08-grand-prix-variable.wbb").write_text(
-        json.dumps(starter, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (output / "SOURCE_SHA").write_text(sha + "\n", encoding="utf-8")
-    (output / "PR970_SHA").write_text(PR970_SHA + "\n", encoding="utf-8")
+    write_starter(output / "Activites/08-grand-prix-variable.wbb", "progression-grand-prix-route-v2")
     (output / "COURSES.json").write_text(json.dumps({
         "profile": "progression-grand-prix-route-v2",
         "course_ids": course_ids, "fps": list(FPS),
@@ -653,17 +710,7 @@ def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_on
     }, indent=2) + "\n", encoding="utf-8")
     shutil.copyfile(ROOT / "docs/GRAND_PRIX_ROUTE_WINDOWS_EXPERIMENT.md",
                     output / "README-WINDOWS.md")
-    provenance = {
-        "schema": 1, "source_sha": sha, "dependency_pr": 970,
-        "dependency_sha": PR970_SHA, "scene_policy": "classroom-static-v1",
-        "webots_source_sha": WEBOTS_SOURCE_SHA,
-        "webots": "R2025a", "blockly": "13.2.1",
-        "windows_support_manifest": digest(classroom / "MANIFEST.sha256"),
-        "python_support_manifest": digest(evaluated / "MANIFEST.sha256"),
-        "pilot_binary_sha256": digest(ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"),
-        "inputs": {key: {"files": len(entries)} for key, entries in files.items()},
-        "qualification": "UNPROVEN: native and personal GUI evidence required",
-    }
+    provenance["qualification"] = "UNPROVEN: native and personal GUI evidence required"
     (output / "COMPOSITION.json").write_text(
         json.dumps(provenance, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return seal_route_tree(output, tree_only=tree_only)

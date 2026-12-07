@@ -92,8 +92,10 @@ class WorkflowTests(unittest.TestCase):
         for required in (
                 "fetch-depth: 0",
                 "build_windows_route_controller.ps1",
-                "tools/grand_prix/package_windows_route.py --tree-only",
                 "tools/grand_prix/package_windows_progression.py --include-a8 --webots-home",
+                "--classroom 'ci-artifacts/windows-release/WebeeBlocks-Windows-R2025a'",
+                "--python-support 'ci-artifacts/gp-windows-evaluator/WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a'",
+                "--webots-source '.ci-webots-r2025a'",
                 "tools/ci/test_grand_prix_progression_windows_package.py --include-a8",
                 "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
                 "tools/ci/run_grand_prix_progression_windows_native.py --include-a8",
@@ -101,6 +103,8 @@ class WorkflowTests(unittest.TestCase):
                 "WebeeBlocks-Progression-A1-A8-Windows-R2025a.zip.sha256",
                 "if-no-files-found: error"):
             self.assertIn(required, release)
+        self.assertNotIn("package_windows_route.py", release)
+        self.assertNotIn("ci-artifacts/windows-route/", release)
         self.assertLess(release.index("Falsify installed Grand Prix project closure"),
                         release.index("Build and independently verify unified"))
         self.assertLess(release.index("Falsify all 35 Windows native"),
@@ -889,10 +893,17 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertIn('--draft "${{ github.event.pull_request.draft || false }}"', text)
 
-    def test_main_pr_is_not_implicit_full_promotion(self):
-        selector = (ROOT / "tools" / "ci" / "select_ci.py").read_text(encoding="utf-8")
-        self.assertIn('force_full = args.event != "pull_request"', selector)
-        self.assertNotIn('args.base_ref == "main"', selector)
+    def test_full_selection_reaches_both_suites_and_windows_owner(self):
+        # The selector's CLI is exercised by test_select_ci.py. This checks
+        # the wiring to the real qualification owners, not selector syntax.
+        text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("needs.select.outputs.runtime == 'true'", text)
+        self.assertIn("needs.select.outputs.webots == 'true'", text)
+        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", text)
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
+        self.assertIn("needs: runtime-v2-windows-assets", release)
+        self.assertIn("github.event_name != 'pull_request' || inputs.full", release)
 
     def test_checkpoint_is_exact_full_single_slot_and_fail_closed(self):
         text = (WORKFLOWS / "human-checkpoint.yml").read_text(encoding="utf-8")

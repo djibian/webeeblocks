@@ -1,23 +1,27 @@
-"""Independent extracted ZIP verification for the new Grand Prix A1–A7 lessons.
+"""Verify the extracted Windows progression and its native admission inputs.
 
-Inspect source SHA, exact 23 native world bytes, per-lesson blank starters,
-Windows profile binding and the native or historical launcher contract.
-This cannot prove graphical usability, STOP buttons or teacher acceptance.
+Check all exact scenes, blank starters, launch bindings and offline resources
+from the repository and the archive. Static evidence cannot establish GUI or
+teacher acceptance.
 """
 import argparse
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from tools.ci.test_grand_prix_route_windows_package import verify_route_payload, verify_world_contract
 from tools.grand_prix.package_windows_u import verified_files, digest
 from tools.grand_prix.package_windows_route import PR970_SHA, exact_sha, route_world
 from tools.grand_prix.package_windows_progression import (
     ACCEPTANCE, ACCEPTANCE_ALL, COUNTS, COURSE_IDS, ALL_COUNTS, ALL_COURSE_IDS, FRONTEND, PROFILES,
-    all_frontend, progression_world,
+    progression_world,
     require_approved_geometry, require_native_admission,
 )
 
@@ -69,6 +73,7 @@ def verify(root, include_a8=False):
             expected = progression_world(activity, variant)
             if actual != expected or COURSE_IDS[index] not in actual:
                 raise ValueError(f"Native A{activity} variant {variant} changed")
+            verify_world_contract(actual, stem, COURSE_IDS[index], 20)
             perspective = (worlds / ("." + stem + ".wbproj")).read_text(encoding="utf-8")
             if "Webots Project File version R2025a" not in perspective:
                 raise ValueError("Windows native perspective absent")
@@ -78,11 +83,13 @@ def verify(root, include_a8=False):
         for native_index in range(12):
             stem = stems[index]
             expected, identifier = route_world(native_index, 20)
-            if ((worlds / (stem + ".wbt")).read_text(encoding="utf-8") != expected or
+            actual = (worlds / (stem + ".wbt")).read_text(encoding="utf-8")
+            if (actual != expected or
                     identifier != ids[index] or
                     "Webots Project File version R2025a" not in
                     (worlds / ("." + stem + ".wbproj")).read_text(encoding="utf-8")):
                 raise ValueError(f"Canonical A8 variant {native_index + 1} changed")
+            verify_world_contract(actual, stem, identifier, 20)
             index += 1
         pilot = root / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"
         if (not pilot.is_file() or not pilot.stat().st_size or
@@ -156,7 +163,7 @@ def verify(root, include_a8=False):
     else:
         script = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
         for contract in (
-                ("^(?:[0-9]|[12][0-9]|3[0-4])$" if include_a8 else "^(?:[0-9]|1[0-9]|2[0-2])$"), "data-progression-activity",
+                "^(?:[0-9]|1[0-9]|2[0-2])$", "data-progression-activity",
                 'setup.js?rev=20261126-portable-open', "grand_prix_progression.js", "Association activité/parcours incohérente.",
                 "WEBEEBLOCKS_GP_ACTIVITY", "GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK",
                 "RequestedFps -lt 1", "RequestedFps -gt 60"):
@@ -171,16 +178,11 @@ def verify(root, include_a8=False):
                b'  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
                b'  pause\r\n)\r\n'
                b'exit /b %WBB_EXIT%\r\n')
-        if front != (all_frontend() if include_a8 else FRONTEND) or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
+        if front != FRONTEND or (root / "Lancer-Progression.cmd").read_bytes() != cmd:
             raise ValueError("Incorrect student Windows course chooser")
         if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
             raise ValueError("A8-only entry point leaked into progression selector")
-        if include_a8 and any(anchor not in script for anchor in (
-                "@(0,1,2,3,6,11,16,23)", "@(1,1,1,3,5,5,7,12)",
-                "if ($lesson -ne '8') { $html = $html.Replace($tag, $replacement) }")):
-            raise ValueError("Unified selector lost explicit A8 mapping or profile boundary")
-    if (root / "plugins/robot_windows/blockly_v2/vendor/VERSION").read_text().strip() != "13.2.1":
-        raise ValueError("Shipped Blockly version changed")
+    verify_route_payload(root)
     return {"source_sha": source, "courses": index, "profiles": len(counts),
             "sha256_manifest": digest(root / "MANIFEST.sha256"),
             "native": "UNPROVEN", "teacher_windows": "UNPROVEN",
@@ -203,13 +205,75 @@ def verify_zip(archive, output, include_a8=False):
     return verify(output, include_a8)
 
 
+def verify_fps_behavior(root):
+    """Run the existing UI oracle against the actual files in the extracted ZIP."""
+    oracle = ROOT / "tools/ci/test_grand_prix_route_fps_ui.js"
+    result = subprocess.run(
+        ["node", str(oracle)], cwd=root, capture_output=True, text=True, encoding="utf-8"
+    )
+    if result.returncode or "GP_ROUTE_FPS_WEB_UI_STATE_AND_NONCE_PASS" not in result.stdout.splitlines():
+        raise ValueError(f"Extracted FPS UI behavioral verification failed: {result.stdout}{result.stderr}")
+
+
+def falsify_resealed_progression(extracted):
+    """Test both final oracles on coherently re-sealed corrupt copies."""
+    fps_path = "plugins/robot_windows/grand_prix_route_v2/fps_settings.js"
+    cases = (
+        ("protos/Parquetry.proto", "PROTO absent", ()),
+        ("tools/grand_prix/step_wall_probe.py", "Native evaluator Python closure differs", ()),
+        (fps_path, "unlocked after verified native READY & GET", (
+            (b"window.runtimeRunning === true ||", b"window.runtimeRunning !== true ||"),
+        )),
+        (fps_path, "disabled throughout flight", (
+            (b"    return state !== ", b"    return !window.runtimeRunning && (state !== "),
+            (b"!!pending || uncertain;", b"!!pending || uncertain);"),
+        )),
+    )
+    for relative, expected, replacements in cases:
+        with TemporaryDirectory(prefix="wbb-r3-") as directory:
+            altered = Path(directory) / "package"
+            shutil.copytree(extracted, altered)
+            target = altered / relative
+            if replacements:
+                content = target.read_bytes()
+                for anchor, replacement in replacements:
+                    if content.count(anchor) != 1:
+                        raise ValueError("FPS guard mutation was not uniquely exercised")
+                    content = content.replace(anchor, replacement)
+                target.write_bytes(content)
+            else:
+                target.unlink()
+            manifest = altered / "MANIFEST.sha256"
+            manifest.write_text("".join(
+                f"{digest(path)}  {path.relative_to(altered).as_posix()}\n"
+                for path in sorted(altered.rglob("*")) if path.is_file() and path != manifest
+            ), encoding="utf-8")
+            verified_files(altered)
+            try:
+                if replacements:
+                    verify_fps_behavior(altered)
+                else:
+                    verify(altered, include_a8=True)
+            except ValueError as error:
+                if expected not in str(error):
+                    raise
+            else:
+                raise ValueError(f"Unified verifier accepted re-sealed mutation: {relative} ({expected})")
+    return len(cases)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--archive", required=True, type=Path)
     p.add_argument("--extract-to", required=True, type=Path)
     p.add_argument("--include-a8", action="store_true")
     args = p.parse_args()
-    print(json.dumps(verify_zip(args.archive, args.extract_to, args.include_a8), sort_keys=True, indent=2))
+    result = verify_zip(args.archive, args.extract_to, args.include_a8)
+    if args.include_a8:
+        verify_fps_behavior(args.extract_to)
+        result["fps_ui_behavior"] = "passed"
+        result["resealed_negatives"] = falsify_resealed_progression(args.extract_to)
+    print(json.dumps(result, sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":

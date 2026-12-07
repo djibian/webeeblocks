@@ -1,8 +1,4 @@
-"""Isolated A1–A7 Windows lesson ZIP from a *verified* R2025a support closure.
-
-Never changes the 12-course A8 package, evaluator, pilot, physics or oracles.
-This is Draft packaging evidence, not a Windows GUI/teacher PASS.
-"""
+"""Compose the unified Windows A1–A8 ZIP or the historical A1–A7 fixture."""
 import argparse
 import json
 import os
@@ -15,13 +11,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_route import (
-    PR970_SHA, configure_windows_route_fps, exact_sha, route_world, seal_route_tree,
+    DEFAULT_FPS, PR970_SHA, exact_sha, route_world, seal_route_tree,
+    stage_route_payload, windows_course_world, write_starter, write_world,
 )
 from tools.grand_prix.package_windows_u import digest, replace_once
-from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.progression_courses import progression_course
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
-from tools.ci.test_grand_prix_route_windows_package import verify as verify_a8
 
 COUNTS = (1, 1, 1, 3, 5, 5, 7)
 NAME = "WebeeBlocks-Progression-A1-A7-Windows-R2025a"
@@ -253,44 +248,12 @@ exit $LASTEXITCODE
 """
 
 
-def all_frontend():
-    text = replace_once(FRONTEND, "$counts = @(1,1,1,3,5,5,7)", "$counts = @(1,1,1,3,5,5,7,12)")
-    text = replace_once(text, "  'Mini Grand Prix'\n", "  'Mini Grand Prix',\n  'Grand Prix autonome'\n")
-    text = replace_once(text, "$a -le 7;", "$a -le 8;")
-    text = replace_once(text, "'^[1-7]$'", "'^[1-8]$'")
-    text = text.replace("1 à 7", "1 à 8")
-    text = replace_once(text, "$Activite -gt 7", "$Activite -gt 8")
-    text = replace_once(text, "$index -ge 23", "$index -ge 35")
-    return text
-
-
 def progression_world(activity, variant):
-    """Only swap official offline PROTO imports on the shared native world."""
     course = active_course_from_identifier(progression_course(activity, variant).identifier)
-    scene = configure_windows_route_fps(active_course_world(course), 20)
-    sources = {
-        "Crazyflie": "robots/bitcraze/crazyflie/protos",
-        "TexturedBackground": "objects/backgrounds/protos",
-        "TexturedBackgroundLight": "objects/backgrounds/protos",
-        "Floor": "objects/floors/protos",
-    }
-    for name, prefix in sources.items():
-        scene = replace_once(
-            scene, f'EXTERNPROTO "webots://projects/{prefix}/{name}.proto"',
-            f'EXTERNPROTO "../protos/{name}.proto"')
-    if (scene.count('controller "grand_prix_route_flight"') != 1 or
-            scene.count('controller "grand_prix_route_evaluator"') != 1 or
-            scene.count('window "grand_prix_route_v2"') != 1 or
-            scene.count(f'controllerArgs [ "{course.identifier}" ]') != 2 or
-            scene.count("basicTimeStep 8") != 1 or
-            scene.count("FPS 20 ") != 1 or
-            scene.count("Floor {") != 1 or
-            re.search(r'"(?:https?|webots)://', scene)):
-        raise ValueError("Progression native world identity/geometry changed")
-    return scene
+    return windows_course_world(course, DEFAULT_FPS)
 
 
-def progression_launcher(launcher, include_a8=False):
+def progression_launcher(launcher):
     text = launcher.read_text(encoding="utf-8-sig")
     text = replace_once(text, "'^(?:[0-9]|10|11)$'", "'^(?:[0-9]|1[0-9]|2[0-2])$'")
     text = replace_once(text, "index 0..11, FPS 1..60", "index 0..22, FPS 1..60")
@@ -325,17 +288,6 @@ def progression_launcher(launcher, include_a8=False):
   $html = $html.Replace($tag, $replacement)
 """
     text = replace_once(text, anchor, anchor + insertion)
-    if include_a8:
-        text = replace_once(text, "'^(?:[0-9]|1[0-9]|2[0-2])$'", "'^(?:[0-9]|[12][0-9]|3[0-4])$'")
-        text = replace_once(text, "index 0..22, FPS 1..60", "index 0..34, FPS 1..60")
-        if text.count("'^[1-7]$'") != 2:
-            raise ValueError("Unexpected activity checks in progression launcher")
-        text = text.replace("'^[1-7]$'", "'^[1-8]$'")
-        text = replace_once(text, "@(0,1,2,3,6,11,16)", "@(0,1,2,3,6,11,16,23)")
-        text = replace_once(text, "@(1,1,1,3,5,5,7)", "@(1,1,1,3,5,5,7,12)")
-        # A8 uses the original setup.js default profile; never invent a lesson 8 profile.
-        text = replace_once(text, "  $html = $html.Replace($tag, $replacement)",
-            "  if ($lesson -ne '8') { $html = $html.Replace($tag, $replacement) }")
     # Explicit browser selection stays in the host, never in the pupil project.
     start = text.index("function Get-WebeeBlocksChromeLaunch {")
     end = text.index("function Convert-RobotWindowChildUrls {", start)
@@ -402,119 +354,100 @@ def install_native_launcher(output, webots_home):
     shutil.copyfile(sources / "progression_launcher.py", output / "progression_launcher.py")
 
 
-def compose(source, output, include_a8=False, webots_home=None):
-    """Copy verified Windows support into a new A1–A7 or unified A1–A8 tree."""
-    require_approved_geometry()  # before copying files or creating any ZIP
-    require_native_admission()  # never ship designed-but-unadmitted courses
-    sha = exact_sha()
-    verified = verify_a8(source)
-    if verified["source_sha"] != sha or verified["dependency_sha"] != PR970_SHA:
-        raise ValueError("A8 support source or integration provenance mismatch")
+def require_progression_sources(output, acceptance):
+    require_approved_geometry()
+    require_native_admission()
     if output.exists():
         raise ValueError("Use a new output path")
-    if not PROFILES.is_file():
-        raise ValueError("Progression Blockly profiles absent")
-    acceptance = ACCEPTANCE_ALL if include_a8 else ACCEPTANCE
-    if not acceptance.is_file():
-        raise ValueError("Windows acceptance procedure absent")
+    perspective = ROOT / "worlds/.crazyflie_runtime_v2.wbproj"
+    for path in (PROFILES, acceptance, perspective):
+        if not path.is_file():
+            raise ValueError(f"Required progression source missing: {path}")
 
-    shutil.copytree(source, output)
+
+def compose_unified(classroom, evaluated, webots_home, webots_source, output):
+    require_progression_sources(output, ACCEPTANCE_ALL)
+    if len(set(ALL_COURSE_IDS)) != 35:
+        raise ValueError("Unified course IDs are not unique")
+    provenance = stage_route_payload(classroom, evaluated, webots_home, webots_source,
+                                     output, legacy_launcher=False)
+    install_native_launcher(output, webots_home)
+    return finish_progression(output, provenance, include_a8=True)
+
+
+def compose(source, output):
+    """Retain the historical A1–A7 recipe from a verified standalone A8 tree."""
+    from tools.ci.test_grand_prix_route_windows_package import verify as verify_a8
+
+    require_progression_sources(output, ACCEPTANCE)
+    verified = verify_a8(source)
+    if verified["source_sha"] != exact_sha() or verified["dependency_sha"] != PR970_SHA:
+        raise ValueError("A8 support source or integration provenance mismatch")
+    provenance = json.loads((source / "COMPOSITION.json").read_text(encoding="utf-8"))
+    original = json.loads((source / "Activites/08-grand-prix-variable.wbb").read_text(encoding="utf-8"))
+
+    def skip_replaced(directory, names):
+        return {"worlds", "Activites"}.intersection(names) if Path(directory) == source else ()
+
+    shutil.copytree(source, output, ignore=skip_replaced)
+    launch = output / "Launch-WebeeBlocks.ps1"
+    launch.write_text(progression_launcher(launch), encoding="utf-8-sig")
+    (output / "Lancer-Grand-Prix.ps1").unlink()
+    (output / "Lancer-Grand-Prix.cmd").unlink()
+    (output / "Launch-WebeeBlocks.cmd").unlink()
+    (output / "Lancer-Progression.ps1").write_text(FRONTEND, encoding="utf-8-sig")
+    (output / "Lancer-Progression.cmd").write_text(
+        '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
+        'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
+        'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
+        '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
+        '  pause\r\n)\r\n'
+        'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
+    return finish_progression(output, provenance, include_a8=False, starter=original)
+
+
+def finish_progression(output, provenance, *, include_a8, starter=None):
     worlds = output / "worlds"
-    shutil.rmtree(worlds)
     worlds.mkdir()
-    source_perspective = ROOT / "worlds/.crazyflie_runtime_v2.wbproj"
-    if not source_perspective.is_file():
-        raise ValueError("Native classroom perspective missing")
     index = 0
     for activity, count in enumerate(COUNTS, 1):
         for variant in range(1, count + 1):
-            label = f"grand_prix_route_v2_{index:02d}_fps20"
-            (worlds / (label + ".wbt")).write_text(
-                progression_world(activity, variant), encoding="utf-8")
-            shutil.copyfile(source_perspective, worlds / ("." + label + ".wbproj"))
+            write_world(worlds, index, DEFAULT_FPS, progression_world(activity, variant))
             index += 1
     if index != len(COURSE_IDS):
         raise ValueError("Incomplete progression course inventory")
-
     if include_a8:
-        if len(set(ALL_COURSE_IDS)) != 35:
-            raise ValueError("Unified course IDs are not unique")
-        # Reindex only the filenames. Preserve the exact canonical A8 scene bytes.
-        for native_index in range(12):
-            old_stem = f"grand_prix_route_v2_{native_index:02d}_fps20"
-            new_stem = f"grand_prix_route_v2_{index:02d}_fps20"
-            old_world = source / "worlds" / (old_stem + ".wbt")
-            expected, identifier = route_world(native_index, 20)
-            if (old_world.read_text(encoding="utf-8") != expected or
-                    identifier != ALL_COURSE_IDS[index]):
-                raise ValueError("A8 support world differs from exact candidate: " + old_stem)
-            shutil.copyfile(old_world, worlds / (new_stem + ".wbt"))
-            shutil.copyfile(source / "worlds" / ("." + old_stem + ".wbproj"),
-                            worlds / ("." + new_stem + ".wbproj"))
+        for native_index in range(ALL_COUNTS[-1]):
+            scene, identifier = route_world(native_index, DEFAULT_FPS)
+            if identifier != ALL_COURSE_IDS[index]:
+                raise ValueError("A8 world differs from the canonical course inventory")
+            write_world(worlds, index, DEFAULT_FPS, scene)
             index += 1
         if index != len(ALL_COURSE_IDS):
             raise ValueError("Incomplete unified course inventory")
 
-    window = output / "plugins/robot_windows/grand_prix_route_v2"
-    shipped_profiles = window.parent / "blockly/webeeblocks/grand_prix_progression.js"
-    if shipped_profiles.read_bytes() != PROFILES.read_bytes():
-        raise ValueError("A8 support progression catalogue differs from source")
-    if include_a8:
-        # The unified product has a single native entry point. Historical
-        # A8/A1–A7 packaging remains a regression fixture, never daily code.
-        for name in ("Launch-WebeeBlocks.ps1", "Lancer-Grand-Prix.ps1",
-                     "Lancer-Grand-Prix.cmd", "Launch-WebeeBlocks.cmd"):
-            (output / name).unlink()
-        install_native_launcher(output, webots_home)
-    else:
-        launch = output / "Launch-WebeeBlocks.ps1"
-        launch.write_text(progression_launcher(launch, include_a8), encoding="utf-8-sig")
-        (output / "Lancer-Grand-Prix.ps1").unlink()
-        (output / "Lancer-Grand-Prix.cmd").unlink()
-        (output / "Launch-WebeeBlocks.cmd").unlink()
-        (output / "Lancer-Progression.ps1").write_text(all_frontend() if include_a8 else FRONTEND, encoding="utf-8-sig")
-        (output / "Lancer-Progression.cmd").write_text(
-            '@echo off\r\npowershell.exe -STA -NoProfile -File "%~dp0Lancer-Progression.ps1" %*\r\n'
-            'set "WBB_EXIT=%ERRORLEVEL%"\r\n'
-            'if not "%WBB_EXIT%"=="0" if "%~1"=="" (\r\n'
-            '  echo Demarrage refuse ou interrompu. Consultez le message ci-dessus et votre enseignant.\r\n'
-            '  pause\r\n)\r\n'
-            'exit /b %WBB_EXIT%\r\n', encoding="utf-8", newline="")
+    profiles = output / "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js"
+    if profiles.read_bytes() != PROFILES.read_bytes():
+        raise ValueError("Shipped progression catalogue differs from source")
     activities = output / "Activites"
-    shutil.rmtree(activities)
     activities.mkdir()
-    original = json.loads((source / "Activites/08-grand-prix-variable.wbb").read_text(encoding="utf-8"))
     for activity in range(1, 8):
-        starter = json.loads(json.dumps(original))
-        starter["activity"]["id"] = f"progression-grand-prix-a{activity}-v1"
-        (activities / f"{activity:02d}-activite.wbb").write_text(
-            json.dumps(starter, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_starter(activities / f"{activity:02d}-activite.wbb",
+                      f"progression-grand-prix-a{activity}-v1", starter)
     if include_a8:
-        shutil.copyfile(source / "Activites/08-grand-prix-variable.wbb",
-                        activities / "08-grand-prix-variable.wbb")
+        write_starter(activities / "08-grand-prix-variable.wbb", "progression-grand-prix-route-v2")
     (output / "COURSES.json").write_text(json.dumps({
         "profile": "progression-grand-prix-a1-a8-v1" if include_a8 else "progression-grand-prix-a1-a7-v1",
         "course_ids": list(ALL_COURSE_IDS if include_a8 else COURSE_IDS),
         "variant_counts": list(ALL_COUNTS if include_a8 else COUNTS), "physics_step_ms": 8,
         "fps_default": 20, "gui_pass": "UNPROVEN"
     }, indent=2) + "\n", encoding="utf-8")
-    provenance = json.loads((source / "COMPOSITION.json").read_text(encoding="utf-8"))
     provenance["delivery"] = "progression-a1-a8" if include_a8 else "progression-a1-a7"
     provenance["qualification"] = (
         "DRAFT: 35 native routes and Windows teacher GUI require separate evidence" if include_a8
         else "DRAFT: 23 native routes and Windows teacher GUI require separate evidence")
     (output / "COMPOSITION.json").write_text(
         json.dumps(provenance, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    (output / "README-WINDOWS.md").write_text(
-        "# WebeeBlocks — progression A1–A7 (livrable expérimental)\n\n"
-        "Exécuter Lancer-Progression.cmd, sélectionner l'activité et le parcours, "
-        "puis utiliser Démarrer une activité pour créer le programme Blockly vierge.\n"
-        "Pour changer de variante : enregistrer sous .wbb, fermer Webots, "
-        "relancer le même numéro d'activité avec un autre parcours, ouvrir le même .wbb.\n"
-        "STOP, RESET, décollage et pose sont régis par le pilote natif. "
-        "La validation Windows enseignant et l'acceptation pédagogique restent requises. "
-        "Voir ACCEPTATION-WINDOWS.md pour les préflights, les 23 essais et les verdicts.\n",
-        encoding="utf-8")
     if include_a8:
         (output / "README-WINDOWS.md").write_text(
             "# WebeeBlocks — progression A1–A8 (qualification uniquement)\n\n"
@@ -535,18 +468,40 @@ def compose(source, output, include_a8=False, webots_home=None):
             "ACCEPTATION-WINDOWS.md couvre les 35 variantes A1–A8, "
             "les huit fichiers .wbb, les négatifs, STOP/RESET/LAND et le délai 210 s. "
             "Aucun PASS enseignant ni autorisation de publication.\n", encoding="utf-8")
-    shutil.copyfile(acceptance, output / "ACCEPTATION-WINDOWS.md")
+    else:
+        (output / "README-WINDOWS.md").write_text(
+            "# WebeeBlocks — progression A1–A7 (livrable expérimental)\n\n"
+            "Exécuter Lancer-Progression.cmd, sélectionner l'activité et le parcours, "
+            "puis utiliser Démarrer une activité pour créer le programme Blockly vierge.\n"
+            "Pour changer de variante : enregistrer sous .wbb, fermer Webots, "
+            "relancer le même numéro d'activité avec un autre parcours, ouvrir le même .wbb.\n"
+            "STOP, RESET, décollage et pose sont régis par le pilote natif. "
+            "La validation Windows enseignant et l'acceptation pédagogique restent requises. "
+            "Voir ACCEPTATION-WINDOWS.md pour les préflights, les 23 essais et les verdicts.\n",
+            encoding="utf-8")
+    shutil.copyfile(ACCEPTANCE_ALL if include_a8 else ACCEPTANCE, output / "ACCEPTATION-WINDOWS.md")
     return seal_route_tree(output)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--include-a8", action="store_true", help="Unify all 35 exact native variants")
+    parser.add_argument("--source", type=Path, help="Verified standalone A8 tree for historical A1–A7")
+    parser.add_argument("--classroom", type=Path)
+    parser.add_argument("--python-support", type=Path)
+    parser.add_argument("--webots-source", type=Path)
     parser.add_argument("--webots-home", type=Path, default=os.environ.get("WEBOTS_HOME"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--include-a8", action="store_true", help="Build all 35 variants directly")
     args = parser.parse_args()
-    archive = compose(args.source, args.output, args.include_a8, args.webots_home)
+    inputs = (args.classroom, args.python_support, args.webots_home, args.webots_source)
+    if args.include_a8:
+        if args.source is not None or not all(inputs):
+            parser.error("--include-a8 requires --classroom, --python-support, --webots-home and --webots-source")
+        archive = compose_unified(*inputs, args.output)
+    else:
+        if args.source is None or any((args.classroom, args.python_support, args.webots_source)):
+            parser.error("Historical A1–A7 requires --source")
+        archive = compose(args.source, args.output)
     print("GP_PROGRESSION_WINDOWS_DRAFT_ZIP", archive, digest(archive))
 
 
