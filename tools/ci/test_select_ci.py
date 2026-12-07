@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+from pathlib import Path
+import re
 import unittest
 from unittest import mock
 
@@ -7,26 +9,38 @@ from select_ci import git_changed_paths, select
 
 
 class SelectCiTests(unittest.TestCase):
-    def test_unified_windows_delivery_selects_its_full_owner(self) -> None:
+    def test_windows_qualification_commands_select_the_full_owner(self) -> None:
+        workflow = (Path(__file__).resolve().parents[2] /
+                    ".github/workflows/ci-runtime.yml").read_text(encoding="utf-8")
+        for job in ("runtime-v2-windows-assets", "runtime-v2-windows-release"):
+            section = workflow.split(f"\n  {job}:\n", 1)[1]
+            section = re.split(r"\n  [a-z0-9-]+:\n", section, maxsplit=1)[0]
+            paths = set(re.findall(r"\b(?:tools|plugins)/[a-zA-Z0-9_./-]+\.(?:js|ps1|py)\b", section))
+            self.assertTrue(paths, job)
+            for path in sorted(paths):
+                with self.subTest(job=job, path=path):
+                    self.assertTrue(select([path]).full)
+
+    def test_packaged_windows_sources_select_the_full_owner(self) -> None:
         for path in (
-            "tools/grand_prix/package_windows_progression.py",
-            "tools/grand_prix/package_windows_route.py",
             "tools/grand_prix/step_wall_probe.py",
-            "tools/grand_prix/evaluator_publisher_v2.py",
+            "tools/classroom/compose_a4_outcome_broker.py",
             "controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py",
-            "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
+            "controllers/progression_altitude_v1/altitude_core.h",
+            "plugins/robot_windows/blockly/webeeblocks/wwi_backend.js",
+            "plugins/robot_windows/blockly/webeeblocks/future_copied_contract.js",
+            "plugins/robot_windows/blockly_v2/main.css",
             "plugins/robot_windows/grand_prix_route_v2/fps_settings.js",
+            "plugins/robot_windows/grand_prix_u/setup.js",
             "worlds/.crazyflie_runtime_v2.wbproj",
+            "worlds/scenes/sequence-v1.wbo",
+            "activities/grand-prix/02-grand-prix-u.wbb",
             "docs/GRAND_PRIX_A1_A8_WINDOWS_ACCEPTANCE.md",
-            "tools/ci/run_grand_prix_progression_windows_native.py",
-            "tools/ci/test_grand_prix_progression_windows_package.py",
-            "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
-            "tools/ci/test_progression_native_launcher.py",
             "packaging/windows/progression_launcher.c",
-            "packaging/windows/progression_launcher.py",
-            "tools/ci/run_grand_prix_route_windows_native.py",
-            "tools/ci/test_grand_prix_route_windows_package.py",
+            "tools/ci/test_progression_native_launcher.py",
+            "tools/ci/test_grand_prix_route_fps_ui.js",
             "tools/ci/grand_prix_route_windows_node_probe.js",
+            "tools/ci/grand_prix_u_node_probe.js",
         ):
             with self.subTest(path=path):
                 selection = select([path])
@@ -67,11 +81,9 @@ class SelectCiTests(unittest.TestCase):
                 self.assertTrue(selection.runtime)
                 self.assertTrue(selection.webots)
                 self.assertTrue(selection.full)
-        # Keep the existing ordinary Runtime scope; no directory-wide promotion.
-        selection = select(["plugins/robot_windows/blockly_v2/project_ui.js"])
-        self.assertTrue(selection.runtime)
-        self.assertFalse(selection.webots)
-        self.assertFalse(selection.full)
+        # The project UI is copied by the classroom build; its README is not.
+        self.assertTrue(select(["plugins/robot_windows/blockly_v2/project_ui.js"]).full)
+        self.assertFalse(select(["plugins/robot_windows/blockly_v2/README.md"]).full)
 
     def test_native_pause_wwi_inputs_keep_the_runtime_owner(self) -> None:
         for path in (
@@ -96,7 +108,7 @@ class SelectCiTests(unittest.TestCase):
         self.assertFalse(result.full)
 
     def test_runtime_only(self) -> None:
-        result = select(["plugins/robot_windows/blockly_v2/project_ui.js"])
+        result = select(["tools/ci/test_runtime_v2_trace_land.py"])
         self.assertTrue(result.runtime)
         self.assertFalse(result.webots)
         self.assertFalse(result.full)
@@ -105,7 +117,7 @@ class SelectCiTests(unittest.TestCase):
         selection = select(["plugins/robot_windows/blockly/webeeblocks/crazyflie_v2.js"])
         self.assertTrue(selection.runtime)  # actual Blockly registration and UI
         self.assertTrue(selection.webots)  # preserve historical Webots coverage
-        self.assertFalse(selection.full)
+        self.assertTrue(selection.full)  # also packaged in the Windows classroom archive
 
     def test_physical_host_activation_regression_routes_to_runtime(self) -> None:
         result = select(["tools/ci/test_physical_host_activation.py"])
@@ -146,8 +158,6 @@ class SelectCiTests(unittest.TestCase):
         for path in (
             "tools/ci/run_land_contact_regression.py",
             "tools/ci/fixtures/land_contact_driver.c",
-            "controllers/crazyflie_square/pid_controller.c",
-            "controllers/crazyflie_square/pid_controller.h",
             "worlds/protos/QualificationCrazyflieR2025a.proto",
         ):
             with self.subTest(path=path):
@@ -155,6 +165,9 @@ class SelectCiTests(unittest.TestCase):
                 self.assertTrue(selection.runtime, "native LAND owner skipped")
                 self.assertTrue(selection.webots, "existing Webots coverage lost")
                 self.assertFalse(selection.full, "unnecessary full gate")
+        # The shared PID also enters all three packaged flight pilots.
+        for extension in ("c", "h"):
+            self.assertTrue(select([f"controllers/crazyflie_square/pid_controller.{extension}"]).full)
         # Preserve scoped CI for the unrelated original legacy controller.
         legacy = select(["controllers/crazyflie_square/crazyflie_square.c"])
         self.assertFalse(legacy.runtime)
@@ -373,14 +386,13 @@ class SelectCiTests(unittest.TestCase):
                 self.assertTrue(selection.webots)
                 self.assertTrue(selection.full)
 
-    def test_visual_and_windows_release_inputs_select_runtime(self) -> None:
-        # Their native or release validators live in ci-runtime.yml.
+    def test_visual_inputs_select_runtime(self) -> None:
+        # Their native validators live in ci-runtime.yml.
         for path in (
             "controllers/color_led_visual_probe/color_led_visual_probe.py",
             "tools/ci/prepare_color_led_visual_render.py",
             "tools/ci/check_color_led_visual_render.py",
             "tools/ci/test_color_led_deck_visual.py",
-            "tools/ci/test_windows_classroom_release.ps1",
         ):
             with self.subTest(path=path):
                 selection = select([path])

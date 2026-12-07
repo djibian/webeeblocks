@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import zipfile
@@ -204,24 +205,42 @@ def verify_zip(archive, output, include_a8=False):
     return verify(output, include_a8)
 
 
-def falsify_resealed_progression(extracted):
-    """Test the actual final verifier on coherently re-sealed corrupt copies."""
-    cases = (
-        ("protos/Parquetry.proto", "PROTO absent"),
-        ("plugins/robot_windows/grand_prix_route_v2/fps_settings.js", "grounded-only FPS"),
-        ("tools/grand_prix/step_wall_probe.py", "Native evaluator Python closure differs"),
+def verify_fps_behavior(root):
+    """Run the existing UI oracle against the actual files in the extracted ZIP."""
+    oracle = ROOT / "tools/ci/test_grand_prix_route_fps_ui.js"
+    result = subprocess.run(
+        ["node", str(oracle)], cwd=root, capture_output=True, text=True, encoding="utf-8"
     )
-    for relative, expected in cases:
+    if result.returncode or "GP_ROUTE_FPS_WEB_UI_STATE_AND_NONCE_PASS" not in result.stdout.splitlines():
+        raise ValueError(f"Extracted FPS UI behavioral verification failed: {result.stdout}{result.stderr}")
+
+
+def falsify_resealed_progression(extracted):
+    """Test both final oracles on coherently re-sealed corrupt copies."""
+    fps_path = "plugins/robot_windows/grand_prix_route_v2/fps_settings.js"
+    cases = (
+        ("protos/Parquetry.proto", "PROTO absent", ()),
+        ("tools/grand_prix/step_wall_probe.py", "Native evaluator Python closure differs", ()),
+        (fps_path, "unlocked after verified native READY & GET", (
+            (b"window.runtimeRunning === true ||", b"window.runtimeRunning !== true ||"),
+        )),
+        (fps_path, "disabled throughout flight", (
+            (b"    return state !== ", b"    return !window.runtimeRunning && (state !== "),
+            (b"!!pending || uncertain;", b"!!pending || uncertain);"),
+        )),
+    )
+    for relative, expected, replacements in cases:
         with TemporaryDirectory(prefix="wbb-r3-") as directory:
             altered = Path(directory) / "package"
             shutil.copytree(extracted, altered)
             target = altered / relative
-            if target.suffix == ".js":
-                original = target.read_bytes()
-                anchor = b"window.runtimeRunning === true ||"
-                if original.count(anchor) != 1:
-                    raise ValueError("FPS guard mutation was not uniquely exercised")
-                target.write_bytes(original.replace(anchor, b"window.runtimeRunning !== true ||"))
+            if replacements:
+                content = target.read_bytes()
+                for anchor, replacement in replacements:
+                    if content.count(anchor) != 1:
+                        raise ValueError("FPS guard mutation was not uniquely exercised")
+                    content = content.replace(anchor, replacement)
+                target.write_bytes(content)
             else:
                 target.unlink()
             manifest = altered / "MANIFEST.sha256"
@@ -231,12 +250,15 @@ def falsify_resealed_progression(extracted):
             ), encoding="utf-8")
             verified_files(altered)
             try:
-                verify(altered, include_a8=True)
+                if replacements:
+                    verify_fps_behavior(altered)
+                else:
+                    verify(altered, include_a8=True)
             except ValueError as error:
                 if expected not in str(error):
                     raise
             else:
-                raise ValueError(f"Unified verifier accepted re-sealed mutation: {relative}")
+                raise ValueError(f"Unified verifier accepted re-sealed mutation: {relative} ({expected})")
     return len(cases)
 
 
@@ -248,6 +270,8 @@ def main():
     args = p.parse_args()
     result = verify_zip(args.archive, args.extract_to, args.include_a8)
     if args.include_a8:
+        verify_fps_behavior(args.extract_to)
+        result["fps_ui_behavior"] = "passed"
         result["resealed_negatives"] = falsify_resealed_progression(args.extract_to)
     print(json.dumps(result, sort_keys=True, indent=2))
 

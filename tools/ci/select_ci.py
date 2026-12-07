@@ -20,53 +20,61 @@ FORCE_FULL = (
     "tools/ci/test_ci_gate.py",
     "tools/ci/test_workflow_contract.py",
     "tools/ci/test_repository_hygiene.py",
-    "tools/ci/test_windows_release_contract.py",
-    # These native Windows composition fixtures are exercised only by the
-    # full-gated runtime-v2-windows-release job, not the partial Runtime suite.
-    "tools/ci/fixtures/gp_u_*",
-    # These probes are exercised by the installed native Windows U campaign,
-    # which runs ONLY when inputs.full is true. The generic grand_prix Runtime
-    # path selection otherwise gives a green Gate with that job skipped.
-    "tools/ci/run_grand_prix_windows_native.py",
-    "tools/ci/test_grand_prix_windows_native.py",
-    # Unified Windows delivery and its direct inputs use the same full-gated job.
-    "tools/grand_prix/*.py",
-    "controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py",
-    "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
-    "plugins/robot_windows/grand_prix_route_v2/**",
-    "worlds/.crazyflie_runtime_v2.wbproj",
-    "docs/GRAND_PRIX_A1_A8_WINDOWS_ACCEPTANCE.md",
-    "tools/ci/run_grand_prix_progression_windows_native.py",
-    "tools/ci/test_grand_prix_progression_windows_package.py",
-    "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
-    "tools/ci/test_progression_native_launcher.py",
-    "tools/ci/run_grand_prix_route_windows_native.py",
-    "tools/ci/test_grand_prix_route_windows_package.py",
-    "tools/ci/grand_prix_route_windows_node_probe.js",
-    "tools/ci/test_controller_contract.py",
+)
+# Source families for runtime-v2-windows-release and its Windows assets prerequisite.
+# Match changed paths, including deletions, without building or trusting a generated ZIP.
+WINDOWS_RELEASE_INPUTS = (
+    # Classroom and Grand Prix recipes, native launcher and embedded Python.
     "tools/build_windows_classroom_release.ps1",
+    "tools/prepare_runtime_v2.*",
+    "tools/classroom/**",
+    "tools/grand_prix/**",
     "packaging/windows/**",
+    # Blockly generation and the assets copied into the classroom support.
+    "plugins/robot_windows/blockly_v2/*.html",
+    "plugins/robot_windows/blockly_v2/*.css",
+    "plugins/robot_windows/blockly_v2/*.js",
+    "plugins/robot_windows/blockly_v2/package*.json",
     "plugins/robot_windows/blockly_v2/webots/**",
-    # Blockly 13.2.1 copies these historical assets into the shipped vendor.
-    # Keep both the old Webots owner and the full Windows package owner.
+    "plugins/robot_windows/blockly/webeeblocks/*.js",
     "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
     "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
-    # These inputs generate the modern vendor in the installed Windows ZIP.
-    # The partial Runtime assets job is not the native release composition.
-    "plugins/robot_windows/blockly_v2/package.json",
-    "plugins/robot_windows/blockly_v2/package-lock.json",
-    "plugins/robot_windows/blockly_v2/prepare_blockly_vendor.js",
-    "tools/prepare_runtime_v2.*",
-    # These U controller/evaluator inputs feed Runtime's native Grand Prix
-    # probe and its full-only Windows release/composition job. Webots alone
-    # cannot exercise either owner: request the entire gate.
-    "controllers/grand_prix_u_flight/**",
-    "controllers/grand_prix_u_evaluator/**",
-    # The variable flight adapter shares the U native/Qt runtime and is built
-    # by the same mandatory Runtime job, including when edited on its own.
-    "controllers/grand_prix_route_flight/**",
-    "controllers/crazyflie_runtime_v2/**",
+    "plugins/robot_windows/grand_prix_u/**",
+    "plugins/robot_windows/grand_prix_route_v2/**",
+    # Build inputs of the packaged pilots, evaluators and classroom observers.
+    "controllers/grand_prix_*_flight/**",
+    "controllers/grand_prix_*_evaluator/**",
+    "controllers/crazyflie_*v2/**",
+    "controllers/crazyflie_square/pid_controller.*",
+    "controllers/progression_sequence_3d/**",
+    "controllers/progression_altitude_v1/**",
+    "controllers/progression_orientation_3d/**",
+    "controllers/progression_decision_h_v1/**",
+    "controllers/progression_mini_grand_prix_v1/**",
+    # Classroom data and the inputs reused by U and A1–A8.
     "worlds/crazyflie_runtime_v2*",
+    "worlds/.crazyflie_runtime_v2.wbproj",
+    "worlds/crazyflie_classroom_start.wbt",
+    "worlds/scenes/**",
+    "activities/progression/*.wbb",
+    "activities/historique/*.wbb",
+    "activities/grand-prix/*.wbb",
+    "docs/GRAND_PRIX_A1_A?_WINDOWS_ACCEPTANCE.md",
+    "docs/GRAND_PRIX_WINDOWS_CONTROLLER.md",
+    "docs/GRAND_PRIX_WINDOWS_EVALUATOR.md",
+    "docs/GRAND_PRIX_WINDOWS_PROJECT.md",
+    "docs/GRAND_PRIX_ROUTE_WINDOWS_EXPERIMENT.md",
+    # Qualification entry points, their probes and native fixtures.
+    "tools/ci/*grand_prix*windows*",
+    "tools/ci/test_windows_*",
+    "tools/ci/*runtime_v2_preflight.js",
+    "tools/ci/*runtime_v2_project_files.js",
+    "tools/ci/test_progression_decision_h_variant_ui.js",
+    "tools/ci/test_progression_native_launcher.py",
+    "tools/ci/test_grand_prix_route_fps_ui.js",
+    "tools/ci/grand_prix_u_node_probe.js",
+    "tools/ci/fixtures/gp_u_*",
+    "tools/ci/test_controller_contract.py",
 )
 RUNTIME = (
     "plugins/robot_windows/blockly_v2/**",
@@ -182,13 +190,10 @@ GRAND_PRIX_RUNTIME_EVIDENCE = (
 )
 
 
-# These native visual and Windows release checks are executed by ci-runtime.yml,
-# not by ci-webots.yml. A generic tools/ci or controllers path selects only
-# Webots; select Runtime as well without dropping existing Webots evidence.
-RUNTIME_VISUAL_RELEASE_EVIDENCE = (
+# Native visual checks live in ci-runtime.yml. Keep their Webots selection too.
+RUNTIME_VISUAL_EVIDENCE = (
     "controllers/color_led_visual_probe/**",
     "tools/ci/*color_led*",
-    "tools/ci/test_windows_classroom_release.ps1",
 )
 
 # These real R2025a progression/oracle inputs belong to ci-runtime.yml.
@@ -232,7 +237,7 @@ def select(paths: Iterable[str], *, force_full: bool = False) -> Selection:
         return Selection(True, True, True, "scheduled or manual full verification", changed)
     if not changed:
         return Selection(True, True, True, "empty or indeterminate diff", changed)
-    if any(matches(path, FORCE_FULL) for path in changed):
+    if any(matches(path, FORCE_FULL + WINDOWS_RELEASE_INPUTS) for path in changed):
         return Selection(True, True, True, "full-gate path changed", changed)
     runtime = False
     webots = False
@@ -243,7 +248,7 @@ def select(paths: Iterable[str], *, force_full: bool = False) -> Selection:
         if matches(path, DOC_ONLY):
             continue
         if (matches(path, SHARED_RUNTIME_WEBOTS) or matches(path, GRAND_PRIX_RUNTIME_EVIDENCE)
-                or matches(path, RUNTIME_VISUAL_RELEASE_EVIDENCE)
+                or matches(path, RUNTIME_VISUAL_EVIDENCE)
                 or matches(path, RUNTIME_ORACLE_EVIDENCE)):
             runtime = True
             webots = True
