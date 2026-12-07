@@ -212,6 +212,17 @@ script = r'''
   let chain = Promise.resolve();
   let astEvents = 0;
   const wwiTx = [];
+  // NATIVE_PROTOCOL_PROBES_V1: separate test-only raw requests from the
+  // production interpreter's unchanged causal request sequence.
+  const protocolCases = [
+    [2000000001, 'SPIN', 'INVALID_REQUEST'],
+    [2000000002, 'TAKEOFF not-a-number', 'INVALID_REQUEST'],
+    [2000000003, 'MOVE forward 0.3 extra', 'INVALID_REQUEST'],
+    [2000000004, 'LAND extra', 'INVALID_REQUEST'],
+    [2000000005, 'SPEED 0.10', 'BUSY']
+  ];
+  const probeReplies = [];
+  let busyIssued = false;
   function report(event, detail) {
     const payload = {seq: seq++, event, detail: detail === undefined ? null : detail, wall_ms: Date.now()};
     chain = chain.then(() => fetch('http://127.0.0.1:8765/event', {
@@ -290,7 +301,18 @@ script = r'''
     astEvents += 1;
     report('AST', event.detail);
   });
-  window.addEventListener('webeeblocks-wwi', event => report('WWI_RX', String(event.detail)));
+  window.addEventListener('webeeblocks-wwi', event => {
+    const raw = String(event.detail);
+    report('WWI_RX', raw);
+    const match = raw.match(/^WEBEEBLOCKS_RUNTIME_V2 RESPONSE (200000000[1-5])(?:\s|$)/);
+    if (!match) return;
+    const id = Number(match[1]);
+    const entry = protocolCases.find(item => item[0] === id);
+    const detail = {raw, id, pendingProbe:!!runtimeBackend.pending[id],
+      pendingTakeoff:!!runtimeBackend.pending[2], running:!!window.runtimeRunning};
+    probeReplies.push(detail);
+    report('NATIVE_PROTOCOL_RX', detail);
+  });
 
   try {
     await report('HARNESS_START', snapshot());
@@ -306,13 +328,29 @@ script = r'''
 
     // Observe the exact product WWI commands emitted by the shared interpreter.
     const originalRobotWindowSend = robotWindow.send.bind(robotWindow);
+    function sendProtocolProbe(entry) {
+      const raw = 'WEBEEBLOCKS_RUNTIME_V2 REQUEST ' + entry[0] + ' ' + entry[1];
+      if (runtimeBackend.pending[entry[0]] || runtimeBackend.nextId >= entry[0])
+        throw new Error('test-only probe ID collides with product request');
+      report('NATIVE_PROTOCOL_TX', {raw, id:entry[0]});
+      originalRobotWindowSend(raw);
+    }
     robotWindow.send = function(message) {
       const text = String(message);
       if (text.startsWith('WEBEEBLOCKS_RUNTIME_V2 REQUEST ')) {
         wwiTx.push(text);
         report('WWI_TX', text);
       }
-      return originalRobotWindowSend(message);
+      const result = originalRobotWindowSend(message);
+      // The first real TAKEOFF is request 2. Queue the valid competing
+      // command immediately after it on the SAME ordered WWI transport.
+      if (/^WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 TAKEOFF /.test(text)) {
+        if (busyIssued || !runtimeBackend.pending[2] || !window.runtimeRunning)
+          throw new Error('BUSY probe is not bound to active product TAKEOFF');
+        busyIssued = true;
+        sendProtocolProbe(protocolCases[4]);
+      }
+      return result;
     };
 
     workspace.clear();
@@ -358,6 +396,22 @@ script = r'''
     await waitFor(() => !submit.disabled && state.textContent === 'PRÊT', 'post-READY UI enable', 2000);
     await report('READY', snapshot());
 
+    // The malformed commands use real native WWI, not mock backend calls.
+    // They must not allocate product IDs, ASTs or pending requests.
+    const beforeProtocol = snapshot();
+    for (const entry of protocolCases.slice(0,4)) sendProtocolProbe(entry);
+    await waitFor(() => probeReplies.length >= 4, 'native malformed request refusals', 10000);
+    const afterProtocol = snapshot();
+    if (JSON.stringify(probeReplies.map(item => item.raw)) !== JSON.stringify(
+        protocolCases.slice(0,4).map(entry => 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE ' + entry[0] + ' ERR ' + entry[2])) ||
+        probeReplies.some(item => item.pendingProbe || item.pendingTakeoff || item.running) ||
+        afterProtocol.backendNextId !== beforeProtocol.backendNextId ||
+        afterProtocol.backendPending !== 0 || afterProtocol.astEvents !== beforeProtocol.astEvents ||
+        afterProtocol.wwiTxCount !== beforeProtocol.wwiTxCount ||
+        !afterProtocol.backendReady || afterProtocol.state !== 'PRÊT')
+      throw new Error('native malformed request rejection changed product state');
+    await report('NATIVE_PROTOCOL_IDLE_OK', afterProtocol);
+
     // Discriminating fail-closed proof on the actual WWI backend object. Remove
     // range(front) only from the backend contract and require ActivityContract to
     // reject the valid workspace before the interpreter can emit TAKEOFF or RANGE.
@@ -402,6 +456,11 @@ script = r'''
     await report('SUBMIT', 'clicked');
     await waitFor(() => document.getElementById('runtimeState').textContent === 'TERMINÉ', 'Runtime v2 completion', 70000);
 
+    if (!busyIssued || probeReplies.length !== 5 ||
+        probeReplies[4].raw !== 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2000000005 ERR BUSY' ||
+        probeReplies[4].pendingProbe || !probeReplies[4].pendingTakeoff || !probeReplies[4].running)
+      throw new Error('native BUSY did not preserve the active product TAKEOFF');
+    await report('NATIVE_PROTOCOL_BUSY_OK', probeReplies[4]);
     const normalized = wwiTx.map(normalizeWwiRequest);
     const expectedCommands = ['SCENE_LEGACY','TAKEOFF','RANGE','MOVE_LEFT','RANGE','MOVE_FORWARD','RANGE','MOVE_LEFT','LAND'];
     const actualCommands = normalized.map(entry => entry.command);
@@ -511,6 +570,8 @@ script = r'''
     await runtimeBackend.land();
     await report('SPEED_RESET_OK', {default_m_s:0.35, distance_m:0.30});
 
+    if (probeReplies.length !== 5)
+      throw new Error('unexpected duplicate native protocol reply');
     await report('DONE', document.getElementById('runtimeDetail').textContent);
     await chain;
     console.log('WEBEEBLOCKS_CI_RUNTIME_V2_DONE');
