@@ -29,7 +29,13 @@ FORCE_FULL = (
     # path selection otherwise gives a green Gate with that job skipped.
     "tools/ci/run_grand_prix_windows_native.py",
     "tools/ci/test_grand_prix_windows_native.py",
-    # Unified Windows delivery is exercised in the same full-gated job.
+    # Unified Windows delivery and its direct inputs use the same full-gated job.
+    "tools/grand_prix/*.py",
+    "controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py",
+    "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
+    "plugins/robot_windows/grand_prix_route_v2/**",
+    "worlds/.crazyflie_runtime_v2.wbproj",
+    "docs/GRAND_PRIX_A1_A8_WINDOWS_ACCEPTANCE.md",
     "tools/ci/run_grand_prix_progression_windows_native.py",
     "tools/ci/test_grand_prix_progression_windows_package.py",
     "tools/ci/test_grand_prix_progression_windows_preflight.ps1",

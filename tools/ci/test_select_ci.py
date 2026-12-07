@@ -11,6 +11,13 @@ class SelectCiTests(unittest.TestCase):
         for path in (
             "tools/grand_prix/package_windows_progression.py",
             "tools/grand_prix/package_windows_route.py",
+            "tools/grand_prix/step_wall_probe.py",
+            "tools/grand_prix/evaluator_publisher_v2.py",
+            "controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py",
+            "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
+            "plugins/robot_windows/grand_prix_route_v2/fps_settings.js",
+            "worlds/.crazyflie_runtime_v2.wbproj",
+            "docs/GRAND_PRIX_A1_A8_WINDOWS_ACCEPTANCE.md",
             "tools/ci/run_grand_prix_progression_windows_native.py",
             "tools/ci/test_grand_prix_progression_windows_package.py",
             "tools/ci/test_grand_prix_progression_windows_preflight.ps1",
@@ -294,7 +301,6 @@ class SelectCiTests(unittest.TestCase):
             "controllers/grand_prix_route_observation_probe/grand_prix_route_observation_probe.cpp",
             "controllers/grand_prix_route_observation_reader/grand_prix_route_observation_reader.py",
             "controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py",
-            "controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py",
             "controllers/grand_prix_route_publisher_probe/grand_prix_route_publisher_probe.cpp",
             "tools/ci/fixtures/gp_route_evaluator_probe.py",
         ):
