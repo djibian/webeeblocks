@@ -1354,6 +1354,14 @@ jobs:
           assert 'EXÉCUTION' in states and 'EN VOL' not in states and 'TERMINÉ' in states, states
           print('PASS: Blockly.VERSION=13.2.1 -> causal pre-READY guard -> real READY -> Blockly AST -> RobotWindow WWI -> dynamic PID/STOP -> fresh range decisions.')
           PY
+          # Old exact checkpoint targets retain their original harness. A
+          # current PR must run the new oracle; a historical target advertising
+          # either new component must also run it (incomplete pairs fail).
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+             grep -Fq NATIVE_PROTOCOL_PROBES_V1 tools/ci/prepare_runtime_v2_webots.py ||
+             git cat-file -e HEAD:tools/ci/verify_runtime_v2_native_protocol.py 2>/dev/null; then
+            python3 tools/ci/verify_runtime_v2_native_protocol.py ci-artifacts/runtime-v2-webots
+          fi
 
       - name: Upload Runtime v2 diagnostics
         if: always()
