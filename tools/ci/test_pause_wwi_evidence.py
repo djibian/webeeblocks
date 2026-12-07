@@ -21,6 +21,7 @@ from run_webots_pause_wwi_probe import (
 from pause_wwi_evidence import verify_native_pause_evidence
 from run_grand_prix_route_pause_product_native import (
     native_reset_log_pending, verify_native_stop_postconditions,
+    verify_native_land_ack_before_reset,
 )
 
 
@@ -183,8 +184,49 @@ def check_reset_log_publication():
         raise AssertionError('unbound native RESET ACK accepted for log collection')
 
 
+def check_land_ack_scheduling():
+    ack = 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK'
+    native = ('GP_U_LAND_GROUND_READY t=32.416 window=0.568\n'
+              'WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\n' + ack + '\n'
+              'WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0 y=0 z=0\n')
+    items = [
+        {'stage': 'STOP_WHILE_TRULY_PAUSED', 'wall_ms': 100},
+        {'stage': 'NATIVE_LAND_ACK_BEFORE_RESET', 'wall_ms': 200,
+         'value': {'raw': ack, 'afterStop': True, 'pendingAtArrival': False,
+                   'beforeReset': True}},
+        {'stage': 'RESET_BEFORE_CLICK', 'wall_ms': 300},
+        {'stage': 'RESET_NATIVE_REQUEST_SENT', 'wall_ms': 301},
+    ]
+    verify_native_land_ack_before_reset(native, items)
+    cases = [(native, items[:1]+items[2:]),
+             (native, items+[items[1]]),
+             (native.replace(ack+'\n', ''), items),
+             (native.replace('GP_U_LAND_GROUND_READY', 'UNKNOWN'), items),
+             (native.replace('TRACE LAND stop=1', 'TRACE LAND stop=0'), items),
+             (native+ack+'\n', items),
+             (native.replace(ack+'\n','')+ack+'\n', items)]
+    for key, bad in (('raw', ack.replace('OK','ERR TIME_LIMIT')),
+                     ('afterStop', False), ('pendingAtArrival', True),
+                     ('beforeReset', False)):
+        changed = copy.deepcopy(items)
+        changed[1]['value'][key] = bad
+        cases.append((native, changed))
+    for bad_time in (99, 302, True, None):
+        changed = copy.deepcopy(items)
+        changed[1]['wall_ms'] = bad_time
+        cases.append((native, changed))
+    for log, events in cases:
+        try:
+            verify_native_land_ack_before_reset(log, events)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('unbound or premature independent LAND accepted')
+
+
 def main():
     check_reset_log_publication()
+    check_land_ack_scheduling()
     with tempfile.TemporaryDirectory(prefix="wb-pause-verifier-") as tmp:
         path = Path(tmp) / "controller-sidecar.jsonl"
         check_case("valid native fsync proof, stdout PASS absent", path,
