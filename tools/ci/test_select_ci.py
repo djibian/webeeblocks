@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+import ast
+from importlib.util import resolve_name
 from pathlib import Path
 import re
 import unittest
@@ -8,18 +10,59 @@ from unittest import mock
 from select_ci import git_changed_paths, select
 
 
+ROOT = Path(__file__).resolve().parents[2]
+REPO_REFERENCE = re.compile(
+    r"\b(?:activities|controllers|docs|packaging|plugins|tools|worlds)/[a-zA-Z0-9_./-]+"
+)
+
+
+def windows_qualification_references(file: Path, text: str) -> set[Path]:
+    """Collect repository inputs from the script forms used by the Windows jobs."""
+    paths = {ROOT / ref for ref in REPO_REFERENCE.findall(text.replace('\\', "/"))}
+    if file.suffix == ".ps1":
+        paths.update(file.parent / name.replace('\\', "/") for name in re.findall(
+            r"""Join-Path \$PSScriptRoot ['"]([^'"]+)['"]""", text, re.IGNORECASE
+        ))
+    if file.suffix == ".js":
+        paths.update(file.parent / (name if Path(name).suffix else name + ".js")
+                     for name in re.findall(r"""require\(['"](\.{1,2}/[^'"]+)['"]\)""", text))
+    if file.suffix == ".py":
+        package = ".".join(file.relative_to(ROOT).parent.parts)
+        for node in ast.walk(ast.parse(text, filename=str(file))):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                module = resolve_name("." * node.level + (node.module or ""), package)
+                modules = [module] + [f"{module}.{alias.name}" for alias in node.names]
+            else:
+                continue
+            paths.update(ROOT / (module.replace(".", "/") + ".py") for module in modules)
+    return {path.resolve() for path in paths
+            if path.is_file() and path.resolve().is_relative_to(ROOT)}
+
+
 class SelectCiTests(unittest.TestCase):
     def test_windows_qualification_commands_select_the_full_owner(self) -> None:
-        workflow = (Path(__file__).resolve().parents[2] /
-                    ".github/workflows/ci-runtime.yml").read_text(encoding="utf-8")
+        workflow_path = ROOT / ".github/workflows/ci-runtime.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
         for job in ("runtime-v2-windows-assets", "runtime-v2-windows-release"):
             section = workflow.split(f"\n  {job}:\n", 1)[1]
             section = re.split(r"\n  [a-z0-9-]+:\n", section, maxsplit=1)[0]
-            paths = set(re.findall(r"\b(?:tools|plugins)/[a-zA-Z0-9_./-]+\.(?:js|ps1|py)\b", section))
-            self.assertTrue(paths, job)
-            for path in sorted(paths):
+            pending = windows_qualification_references(workflow_path, section)
+            self.assertTrue(pending, job)
+            visited = set()
+            while pending:
+                file = pending.pop()
+                if file in visited:
+                    continue
+                visited.add(file)
+                path = file.relative_to(ROOT).as_posix()
                 with self.subTest(job=job, path=path):
                     self.assertTrue(select([path]).full)
+                if path.startswith("tools/") and file.suffix in (".ps1", ".py", ".js"):
+                    pending.update(windows_qualification_references(
+                        file, file.read_text(encoding="utf-8-sig")
+                    ))
 
     def test_packaged_windows_sources_select_the_full_owner(self) -> None:
         for path in (

@@ -73,6 +73,9 @@ WINDOWS_RELEASE_INPUTS = (
     "tools/ci/test_progression_native_launcher.py",
     "tools/ci/test_grand_prix_route_fps_ui.js",
     "tools/ci/grand_prix_u_node_probe.js",
+    # Transitive oracles of the Windows controller build and asset preflight.
+    "tools/ci/test_grand_prix_u_pose.py",
+    "tools/ci/test_grand_prix_route_admission_wait.js",
     "tools/ci/fixtures/gp_u_*",
     "tools/ci/test_controller_contract.py",
 )
