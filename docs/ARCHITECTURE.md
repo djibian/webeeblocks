@@ -151,6 +151,16 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
   fenêtres V2, les témoins et les distributions Windows / physique.
   Les fichiers de l'ancien Blockly requis par les tests historiques restent
   conservés ; leur existence ne justifie pas d'y ajouter du code produit.
+  Les sept distributions compressées de Blockly 2020 et leurs sept cartes
+  source ont été externalisées par l'ancêtre immuable [`main@a15bba48`](https://github.com/djibian/webeeblocks/tree/a15bba486e0dd76f4640c439e4e59a58321958f4/plugins/robot_windows/blockly/google-blockly-31ee4ea).
+  La fenêtre historique charge les sources non compressées (Closure, core,
+  blocs, générateur Python et messages anglais) ; la fenêtre moderne charge
+  les bundles npm 13.2.1 générés dans `blockly_v2/vendor/`. Les fichiers
+  externalisés sont des sorties de construction upstream, et non des
+  entrées des qualifications WebeeBlocks. Pour reproduire le packaging npm
+  historique de Blockly 2020 (hors produit), utiliser l'arbre exact de cet
+  ancêtre : ses tâches de packaging consomment ces sorties. Les sources,
+  licences et ressources encore nécessaires aux témoins restent en place.
 - **Témoins historiques :** anciens contrôleurs, mondes, oracles et ressources
   Blockly peuvent rester nécessaires à des tests. Leur âge ne démontre pas
   qu'ils sont inutilisés.
