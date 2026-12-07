@@ -435,6 +435,8 @@ def verify_static_contract() -> None:
         "plugins/robot_windows/blockly/webeeblocks/interpreter.js",
         "plugins/robot_windows/blockly/webeeblocks/crazyflie_v2.js",
         "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
+        "plugins/robot_windows/blockly_v2/sprite-compat/sprites.svg",
+        "plugins/robot_windows/blockly_v2/sprite-compat/sprites.png",
         "worlds/crazyflie_runtime_v2.wbt",
         "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.cpp",
         "controllers/crazyflie_runtime_v2/runtime.ini",
@@ -480,6 +482,8 @@ def verify_static_contract() -> None:
             "plugins/robot_windows/blockly_v2/prepare_blockly_vendor.js",
             "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
             "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
+            "plugins/robot_windows/blockly_v2/sprite-compat/sprites.svg",
+            "plugins/robot_windows/blockly_v2/sprite-compat/sprites.png",
             "tools/physical/qualification_generated_lock.json",
         ):
             require(required in cache_block, f"generated cache key missing bound input: {required}")
@@ -505,6 +509,10 @@ def verify_static_contract() -> None:
         "needs.validate.outputs.test_profile == 'physical-capabilities-representative'",
         "id: representative-runtime-cache",
         "id: representative-package-input-cache",
+        "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.svg",
+        "plugins/robot_windows/blockly/google-blockly-31ee4ea/media/sprites.png",
+        "plugins/robot_windows/blockly_v2/sprite-compat/sprites.svg",
+        "plugins/robot_windows/blockly_v2/sprite-compat/sprites.png",
         "qualification-runtime-ubuntu22-cp310-cflib-45fdb784c9d13074c42835f3b5ac1d12133bf873-${{ hashFiles('tools/physical/qualification_runtime_lock.txt') }}",
         "qualification-package-inputs-r2025a-f0023e30daf38b17-",
         'test "${{ steps.representative-runtime-cache.outputs.cache-hit }}" = "true"',

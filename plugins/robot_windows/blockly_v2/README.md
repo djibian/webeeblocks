@@ -24,3 +24,15 @@ preparation paths. CI must exercise them from a checkout where `vendor/` does
 not already exist; a workflow-only npm preparation is not product packaging
 evidence. Student Windows machines use the prepared classroom archive and need
 neither Node.js nor npm.
+
+## R2025a sprite compatibility
+
+`sprite-compat/` contains the exact SVG/raster pair formerly consumed from
+Blockly 2020, together with its upstream Apache-2.0 license. Source provenance:
+[`main@9053d003`, historical media](https://github.com/djibian/webeeblocks/tree/9053d003d7eb41ef4c26993b6fa4b7f9a649a017/plugins/robot_windows/blockly/google-blockly-31ee4ea/media).
+Original Git blobs: SVG `3f09ef3a4d6313f8f75070f2b1b2e75ef6abb57b`, PNG
+`20aadb6c4c31f4a46f0a3316241788687c2fc444`.
+The preparer still requires SVG equality (LF/CRLF normalized), rewrites exactly
+three references, and pins Blockly 13.2.1. The generated vendor lock is unchanged.
+The historical media remains available to its own historical qualifications;
+modern vendor preparation does not read it.
