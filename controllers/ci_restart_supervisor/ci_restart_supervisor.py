@@ -10,7 +10,7 @@ robot = Supervisor()
 time_step = int(robot.getBasicTimeStep())
 target = robot.getFromDef("ROBOT")
 project = Path(robot.getProjectPath())
-controller_path = project / "controllers" / "my_controller" / "my_controller.py"
+controller_path = project / "controllers" / "ci_restart_target" / "ci_restart_target.py"
 
 print("WEBEEBLOCKS_CI_RESTART_SUPERVISOR_STARTED", flush=True)
 
