@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -333,11 +334,60 @@ class HistoricalBoostSupportTests(unittest.TestCase):
                 self.assertNotIn("libboost-dev", block)
                 self.assertNotIn("apt-get update", block)
 
-    def test_linux_sidecar_remains_header_only_boost(self) -> None:
-        makefile = (ROOT / "controllers/supervisor/blocklyServer/Makefile").read_text(encoding="utf-8")
+    def test_archived_linux_sidecar_remains_header_only_boost(self) -> None:
+        # The canonical selector checks out full history. The old exact
+        # qualification still uses its own files; main must not reintroduce
+        # an executable sidecar or treat missing historical inputs as PASS.
+        snapshot = "5c8cbde3aa0573e35414369437c8b0b7afb35f83"
+        path = "controllers/supervisor/blocklyServer/Makefile"
+        makefile = subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"{snapshot}:{path}"],
+            text=True,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                text=True,
+            ).strip(),
+            "07c3c78f3914bd78cf6e61d21765204d7dbb7999",
+        )
         non_windows = makefile.split("else ifeq ($(detected_OS),Darwin)", 1)[1]
         self.assertEqual(non_windows.count("LIBRARIES=-lpthread"), 2)
         self.assertNotIn("-lboost", non_windows)
+
+    def test_archived_pioneer_sources_do_not_return_to_main(self) -> None:
+        snapshot = "5c8cbde3aa0573e35414369437c8b0b7afb35f83"
+        archived = {
+            "controllers/supervisor/Makefile": "973b1f943fe21c7a9ff2a72b3bc57403b029ff26",
+            "controllers/supervisor/blocklyServer/Makefile": "07c3c78f3914bd78cf6e61d21765204d7dbb7999",
+            "controllers/supervisor/blocklyServer/blocklyServer.cpp": "d3416a8ae32ef1290b74ae8f4dee5d0865d075f5",
+            "controllers/supervisor/blocklyServer/execution_smoke.py": "c8ad44287592c69882a32ce1c790671fbab64fe3",
+            "controllers/supervisor/blocklyServer/protocol_smoke.py": "04aa51e31e3f327c93ec079c6408691392794477",
+            "controllers/supervisor/supervisor.cpp": "a76d7b3aa67427a9578bcfd73e34e64cd76d21ee",
+            "controllers/Blockly_Programs/.tmp.txt": "c97626f999a0287cbbbd1ab472801c2431160b4a",
+            "controllers/Blockly_Programs/BoxWithDistSensor.xml": "790a65387c1694e9751873da4b093ed1fa89808a",
+            "controllers/Blockly_Programs/BoxWithEncoders.xml": "c1a7275701cd9cecb6f3e4364b45ece87c13e0cd",
+            "controllers/Blockly_Programs/BoxWithGyroGPS.xml": "0e4cc6d9a09c957cab88f927d289e66c07ebf8b4",
+            "controllers/Blockly_Programs/BoxWithLightSensor.xml": "da68a043b7f18883a8e02748e531a0e1ce1d2b73",
+            "controllers/Blockly_Programs/myFile.xml": "cd87c89464700deba7b900aee0baf615881730d5",
+            "controllers/Blockly_Programs/sensorProbing.xml": "e836921a2d81e7726375e2cedd98e9cf4a0b1816",
+            "tools/ci/check_historical_blockly_programs.py": "50d3361f2385caa1bece8fe18d0ed92aab056768",
+            "tools/ci/run_historical_blockly_oracle.py": "812c09710eedec59519dd1f2d3299f3152bc64a6",
+            "tools/ci/run_blockly_ui_sidecar_diagnostic.py": "6b35f15b15eaad3f594e2c04635de1c67b62daa8",
+            "tools/ci/run_blockly_ui_sidecar_test.py": "e66c3b42b3fae28396dea8ff9ccb024c31a7b6a2",
+        }
+        for path, digest in archived.items():
+            with self.subTest(path=path):
+                self.assertFalse((ROOT / path).exists())
+                blob = subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    text=True,
+                ).strip()
+                self.assertEqual(blob, digest)
+        self.assertTrue((ROOT / "controllers/my_controller/my_controller.py").is_file())
+        for name in ("CrazyflieDetourOffset.xml", "CrazyflieDirect.xml",
+                     "CrazyflieGateMiss.xml", "CrazyflieL.xml", "CrazyflieShortcut85.xml"):
+            self.assertTrue((ROOT / "controllers/Blockly_Programs" / name).is_file())
 
 
 if __name__ == "__main__":
