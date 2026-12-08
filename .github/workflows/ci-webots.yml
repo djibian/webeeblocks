@@ -2564,6 +2564,27 @@ jobs:
             BoxWithDistSensor.xml \
             controllers/my_controller/my_controller.py
 
+      - name: Isolate the preloaded BoxWithDistSensor witness
+        id: box-fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # BOX_DISTANCE_ISOLATED_V1: old exact non-PR subjects keep their
+          # original smoke. The earlier sensor-probe helper alone does not
+          # identify a subject that has adopted this second projection.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+             grep -Fq BOX_DISTANCE_ISOLATED_V1 .github/workflows/ci-webots.yml; then
+            grep -Fq BOX_DISTANCE_ISOLATED_V1 .github/workflows/ci-webots.yml
+            test -f tools/ci/isolate_historical_sensor_probe.py
+            test -f tools/ci/test_isolate_historical_sensor_probe.py
+            python3 tools/ci/test_isolate_historical_sensor_probe.py
+            python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-boxChallenge-local.wbt
+            cp worlds/.ci-boxChallenge-local.wbt ci-artifacts/box-distance-world.wbt
+            echo "mode=isolated" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Execute generated historical controller in box challenge
         shell: bash
         run: |
@@ -2605,6 +2626,8 @@ jobs:
           fi
 
       - name: Validate generated historical controller diagnostics
+        env:
+          BOX_FIXTURE_MODE: ${{ steps.box-fixture.outputs.mode }}
         shell: bash
         run: |
           LOG=ci-artifacts/webots-box-challenge.log
@@ -2621,10 +2644,26 @@ jobs:
             exit 1
           fi
 
-          if ! grep -Fq 'INFO: supervisor: Starting controller:' "$LOG"; then
-            echo '::error::Supervisor did not start in boxChallenge.wbt.'
-            exit 1
-          fi
+          case "$BOX_FIXTURE_MODE" in
+            isolated)
+              if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||
+                 grep -Fq 'blocklyServer' "$LOG"; then
+                echo '::error::Legacy UI controller appeared in isolated BoxWithDistSensor witness.'
+                exit 1
+              fi
+              if ! grep -Fqx 'WEBEEBLOCKS_CI_BOX_DISTANCE_BEHAVIOR_EXECUTED' "$LOG"; then
+                echo '::error::Generated BoxWithDistSensor did not reach its real Blockly print behavior.'
+                exit 1
+              fi
+              ;;
+            historical)
+              if ! grep -Fq 'INFO: supervisor: Starting controller:' "$LOG"; then
+                echo '::error::Supervisor did not start in boxChallenge.wbt.'
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
 
           if ! grep -Fq 'INFO: my_controller: Starting controller:' "$LOG"; then
             echo '::error::Generated historical controller did not start in boxChallenge.wbt.'
