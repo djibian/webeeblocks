@@ -164,27 +164,20 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
 - **Témoins historiques :** anciens contrôleurs, mondes, oracles et ressources
   Blockly peuvent rester nécessaires à des tests. Leur âge ne démontre pas
   qu'ils sont inutilisés.
-- **Sorties et amorces du sidecar Blockly historique :** deux fichiers
-  repérés par l'audit du 27 octobre **ne sont pas du code mort** :
-  - [`controllers/my_controller/my_controller.py`](../controllers/my_controller/my_controller.py)
-    est initialement vide dans Git : le serveur historique
-    [`blocklyServer.cpp`](../controllers/supervisor/blocklyServer/blocklyServer.cpp)
-    l'écrit lors de `SEND_CODE`, et le superviseur historique l'écrit
-    aussi. La CI [`run_blockly_ui_sidecar_test.py`](../tools/ci/run_blockly_ui_sidecar_test.py)
-    préserve puis restaure ses octets ; le job Webots
-    `encoders-historical` y exporte un programme et vérifie son exécution.
-    Supprimer le fichier sans refaire ces contrats casserait des consommateurs.
-  - [`controllers/Blockly_Programs/.tmp.txt`](../controllers/Blockly_Programs/.tmp.txt)
-    contient le nom de projet initial `myFile` (sans extension).
-    Le serveur le consulte pour `RESTORE_LAST_NAME` et `RESTORE_LAST`,
-    ce dernier ouvrant `myFile.xml`. Le test navigateur historique
-    préserve cette amorce, installe une valeur de test, puis restaure l'état
-    initial après avoir exercé Save/Submit/Restore. Ce nom est un état du
-    **sidecar XML historique**, pas une persistance automatique de projets
-    élèves `.wbb` de l'interface V2.
-  - **Statut : validation historique active**, et non artefacts à effacer.
-    Toute rationalisation future doit d'abord prouver le remplacement des
-    consommateurs et conserver leurs oracles de régression.
+- **Sidecar Pioneer XML/WebSocket archivé :** la [décision propriétaire](https://github.com/djibian/webeeblocks/issues/1176#issuecomment-7516280841)
+  a séparé cette qualification de celle du produit courant. Les sources du
+  superviseur, du serveur, de leurs oracles et les six XML Pioneer (dont
+  `.tmp.txt`, ancien état RESTORE_LAST) sont récupérables dans le
+  [snapshot exact 5c8cbde3](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83).
+  La source de preuve reste cet arbre, pas une réimplémentation du protocole.
+  Les cinq bancs Python utilisent les stimuli attestés dans
+  `tools/ci/fixtures/historical-python/` ; ils conservent
+  `controllers/my_controller/my_controller.py` comme cible de chargement
+  et les mêmes oracles natifs. Les cinq XML Crazyflie V1, leur fenêtre,
+  leur générateur et leurs qualifications restent actifs. L'ouverture
+  manuelle des anciens mondes Pioneer avec le sidecar exige le snapshot,
+  tandis que les projections isolées demeurent les témoins natifs maintenus.
+  Le provisionnement Boost pour les anciens sujets exacts reste disponible.
 - **Recherche/archives :** `experiments/` conserve données et hypothèses ;
   les variantes Grand Prix sont des témoins techniques et non une acceptation
   pédagogique. La pause technique du 27 octobre a été
