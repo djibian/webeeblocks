@@ -78,7 +78,7 @@ def main() -> int:
     };
 
     workspace.clear();
-    Blockly.Xml.domToWorkspace(Blockly.Xml.textToDom(__FIXTURE__), workspace);
+    Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(__FIXTURE__), workspace);
     const blocks = workspace.getAllBlocks(false).map(block => block.type + ':' + (block.getFieldValue('DISTANCE') || block.getFieldValue('ANGLE') || '')).join('|');
     const message = WebeeBlocksCrazyflie.workspaceToMissionMessage(workspace);
     await report('BLOCKS', blocks);
