@@ -21,7 +21,7 @@ Les trois campagnes natives `encoders-historical`, `gyro-gps-historical` et `lig
 
 ## Exécutables précompilés du superviseur historique
 
-Le produit A1–A8 ne distribue ni le superviseur Blockly 2020 ni son serveur WebSocket. Les qualifications Linux qui utilisent encore le sidecar le reconstruisent depuis les sources avant exécution : `tools/ci/build_historical_blockly_sidecar.sh` (suppression du binaire puis `make`, et `make clean && make` pour le superviseur) et le premier scénario `webots-smoke`. Les programmes Pioneer préchargés conservent leurs qualifications. Les sources, Makefiles, archives MinGW suffixées, ressources et oracles historiques restent en place à ce stade.
+Le produit A1–A8 ne distribue ni le superviseur Blockly 2020 ni son serveur WebSocket. Les qualifications Linux qui utilisent encore le sidecar le reconstruisent depuis les sources avant exécution : `tools/ci/build_historical_blockly_sidecar.sh` (suppression du binaire puis `make`, et `make clean && make` pour le superviseur) et le premier scénario `webots-smoke`. Les programmes Pioneer préchargés conservent leurs qualifications. Les sources, Makefiles, ressources et oracles historiques restent en place à ce stade. Les deux archives MinGW suffixées du sidecar sont également archivées au même instantané Windows : le Makefile actuel refuse explicitement ce build historique au lieu de tenter une liaison avec des bibliothèques absentes. Le build Linux/macOS reste inchangé. Cela ne concerne pas le produit Windows A1–A8.
 
 Les cinq anciennes sorties précompilées sont conservées dans l'[ancêtre exact f5a6432f](https://github.com/djibian/webeeblocks/tree/f5a6432fc38e7b62d4a29cf33cf6e05be86a1b85/controllers/supervisor), pas dans le checkout courant. L'ouverture manuelle des anciens mondes avec ces binaires (notamment Windows, dont le Makefile historique n'est pas requalifié) doit utiliser un worktree de cet instantané :
 
@@ -36,6 +36,13 @@ git worktree add --detach ../webeeblocks-legacy f5a6432fc38e7b62d4a29cf33cf6e05b
 | `build/release/supervisor` | `754bb70dd7039a662fdcd3fc5e5a234799917c07` | 18736 |
 | `supervisor` | `754bb70dd7039a662fdcd3fc5e5a234799917c07` | 18736 |
 | `supervisor.exe` | `d7a8e0c50b618f4bf7cb307cd2345bdb407060d4` | 19456 |
+
+Archives de liaison Windows du sidecar, conservées au même SHA :
+
+| Chemin relatif à `controllers/supervisor/` | Blob Git historique | Octets |
+| --- | --- | ---: |
+| `blocklyServer/libboost_date_time-mgw9-mt-s-x64-1_74.a` | `89d0687dbcadbf3c6955953aee8d11cae9468e35` | 936 |
+| `blocklyServer/libboost_filesystem-mgw9-mt-s-x64-1_74.a` | `847037dac133d7f9d5e47f1a7e004d4f96843300` | 581626 |
 
 Ce retrait de sorties de compilation n'est ni une suppression des qualifications, ni une qualification de l'ouverture manuelle des anciens mondes depuis main, ni un changement du paquet A1–A8. Les checkpoints déjà liés à un SHA restent attachés à leur sujet d'origine.
 
