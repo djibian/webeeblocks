@@ -14,22 +14,7 @@ body {
     margin-right:50px;
 }
 
-#textCodeArea {
-}
-
-#codeBox {
-    height:700px;
-    margin-right:50px;
-    overflow-y:auto;
-    background-color: white;
-}
-
-#textCode {
-    white-space: pre-wrap;
-}
-
-/* Student challenge presentation is deliberately scoped to the Crazyflie
- * Robot Window so historical Pioneer exercises keep their legacy appearance. */
+/* Student challenge presentation for the remaining Crazyflie V1 witness. */
 #studentChallengeBrief {
     display: none;
 }
@@ -124,45 +109,6 @@ body.crazyflieStudentMode {
     background: white;
 }
 
-.crazyflieStudentMode #textCodeArea {
-    display: none;
-}
-
-/*modal css */
-.modal {
-  display: none;
-  position: fixed;
-  z-index: 71;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  overflow: auto;
-  background-color: rgb(0,0,0);
-  background-color: rgba(0,0,0,0.4);
-}
-
-.modal-content {
-  background-color: #fefefe;
-  margin: 15% auto;
-  padding: 20px;
-  border: 1px solid #888;
-  width: 80%;
-}
-
-.closeButton {
-  color: #aaa;
-  float: right;
-  font-size: 28px;
-  font-weight: bold;
-}
-
-.closeButton:hover,
-.closeButton:focus {
-  color: black;
-  text-decoration: none;
-  cursor: pointer;
-}
 #projectTitle:focus,
 #projectTitle:hover {
     color: #4f4f4f;
