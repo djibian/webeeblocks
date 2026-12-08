@@ -29,8 +29,6 @@ REQUIRED_RUNTIME_ASSETS = (
     "core/blockly.js",
     "blocks/logic.js",
     "blocks/crazyflie.js",
-    "generators/python.js",
-    "generators/python/logic.js",
     "media/sprites.png",
     "msg/js/en.js",
 )
@@ -46,6 +44,41 @@ class RepositoryHygieneTests(unittest.TestCase):
         for relative in REQUIRED_RUNTIME_ASSETS:
             with self.subTest(path=relative):
                 self.assertTrue((LEGACY_BLOCKLY / relative).is_file())
+
+    def test_archived_python_generators_are_absent_and_recoverable(self) -> None:
+        # Owner #1176 decision and #1212: the old V1 UI no longer loads
+        # Python. The archived oracle must still be reproducible at its
+        # original subject, not reimplemented against modern Blockly.
+        snapshot = "5c8cbde3aa0573e35414369437c8b0b7afb35f83"
+        archived = {
+            "generators/python.js": "407f90139ea287fc69c9a9876ef160d74af39f09",
+            "generators/python/camera.js": "cc1df8e81b3380a434e387c8985e832fa3f6683d",
+            "generators/python/colour.js": "6be61d3a91b975418769f174a09788d8be666f22",
+            "generators/python/lists.js": "e59ee725f8091291cde314e768adc6943fc2512f",
+            "generators/python/logic.js": "67e06ac35075c093df33afd3ef81092f5087c12f",
+            "generators/python/loops.js": "364efd22ce03eedc5e3fcf60be174d76271faefb",
+            "generators/python/math.js": "464d13a53d22e08e982f1ab40f3aa2a9ef7c6fd0",
+            "generators/python/motors.js": "f3c7ee1f2ddcf5e14e86e5cdb326bd4125da6747",
+            "generators/python/other.js": "89dae4d82bfc265e7aa61889a84b56be2581ad46",
+            "generators/python/procedures.js": "521b5e4cc7a95f8ef4b8dfe5eab82925e715a7c6",
+            "generators/python/sensors.js": "d1103c23657fbdca8234904b2f9569728ac4715a",
+            "generators/python/text.js": "420abc7ba958020819bdce2906b66ead1d7df449",
+            "generators/python/time.js": "b537e454c2facf984deb52970d1a5512d578ed0d",
+            "generators/python/variables.js": "f72f4c1373aa44cd67f960a934bd25171ad6cec5",
+            "generators/python/variables_dynamic.js": "34fc1a47326f0558b47eed68532d82c308e4910d",
+        }
+        self.assertFalse((LEGACY_BLOCKLY / "generators").exists())
+        for relative, expected in archived.items():
+            with self.subTest(path=relative):
+                path = (LEGACY_BLOCKLY / relative).relative_to(ROOT).as_posix()
+                self.assertEqual(subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    text=True,
+                ).strip(), expected)
+        html = (LEGACY_BLOCKLY.parent / "blockly.html").read_text(encoding="utf-8")
+        bootstrap = (LEGACY_BLOCKLY / "blockly_uncompressed.js").read_text(encoding="utf-8")
+        self.assertNotIn("generators/python", html)
+        self.assertNotIn("generators/python", bootstrap)
 
     def test_modern_sprite_preparation_without_legacy_tree(self) -> None:
         """Exercise the real preparer in isolation, not a textual dependency check."""
