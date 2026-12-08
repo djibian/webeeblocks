@@ -2,6 +2,8 @@
 """Static contract for V5 CI and human-checkpoint topology."""
 
 from pathlib import Path
+import os
+import textwrap
 import sys
 import json
 import re
@@ -51,7 +53,7 @@ EXPECTED = {
         "stop-vs-chain", "strategy-timing", "historical-blockly-ui",
         "encoders-historical", "gyro-gps-historical", "light-sensor-historical",
         "sensor-probing-historical", "robot-window-roundtrip", "webots-smoke",
-        "s3-surface-offset-build", "c-world-z-research",
+        "s3-surface-offset-build", "c-world-z-research", "pioneer-archive-scope",
     },
 }
 
@@ -1189,7 +1191,7 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def test_pioneer_native_jobs_are_non_pr_only(self) -> None:
-        # #1176: retire only the three obsolete Pioneer native runs from PR
+        # #1176: retain the three Pioneer native maintenance runs outside PRs.
         # qualification. Preserve their complete historical benches for scheduled,
         # manual and human-checkpoint runs, including older target SHAs.
         suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
@@ -1204,9 +1206,99 @@ class WorkflowTests(unittest.TestCase):
             {name for name, condition in conditions.items() if condition == non_pr},
             {"encoders-historical", "gyro-gps-historical", "light-sensor-historical"},
         )
-        for name in ("historical-blockly-ui", "sensor-probing-historical",
-                     "robot-window-roundtrip", "webots-smoke"):
+        for name in ("sensor-probing-historical", "robot-window-roundtrip", "webots-smoke"):
             self.assertEqual(conditions.get(name), old_ready, name)
+        self.assertEqual(conditions.get("historical-blockly-ui"),
+                         "needs.pioneer-archive-scope.outputs.mode == 'historical' && (" + old_ready + ")")
+
+    def test_pioneer_xml_archive_scope_and_native_obligations(self):
+        suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
+        scope = suite.split("\n  pioneer-archive-scope:\n", 1)[1].split(
+            "\n  c-world-z-research:\n", 1)[0]
+        self.assertIn("ref: ${{ inputs.target_sha || github.sha }}", scope)
+        self.assertIn("TARGET_SHA: ${{ inputs.target_sha || github.sha }}", scope)
+        self.assertIn("mode: ${{ steps.scope.outputs.mode }}", scope)
+        self.assertEqual(suite.splitlines().count("# PIONEER_XML_ARCHIVE_ONLY_V1"), 1)
+        script = textwrap.dedent(scope.split("        run: |\n", 1)[1]).strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            workflow = root / ".github/workflows/ci-webots.yml"
+            workflow.parent.mkdir(parents=True)
+            def commit(text):
+                workflow.write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+                subprocess.run(["git", "-C", tmp, "-c", "user.name=CI", "-c",
+                                "user.email=ci@example.invalid", "-c", "commit.gpgsign=false",
+                                "commit", "-qm", "scope fixture"], check=True)
+                return subprocess.check_output(["git", "-C", tmp, "rev-parse", "HEAD"], text=True).strip()
+            old = commit("name: old\n")
+            new = commit("name: new\n# PIONEER_XML_ARCHIVE_ONLY_V1\n")
+            def check(sha, event, expected, target=None):
+                subprocess.run(["git", "-C", tmp, "checkout", "-q", "--detach", sha], check=True)
+                output = root / "scope-output"
+                output.unlink(missing_ok=True)
+                env = dict(os.environ, TARGET_SHA=sha if target is None else target,
+                           GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output))
+                result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), "mode=" + expected + "\n")
+                    if expected == "archive_only":
+                        self.assertIn("ARCHIVE_ONLY, NOT_EXECUTED", result.stdout)
+            for event in ("pull_request", "schedule", "workflow_dispatch", "issues"):
+                check(new, event, "archive_only")
+            for event in ("schedule", "workflow_dispatch", "issues"):
+                check(old, event, "historical")
+            check(old, "pull_request", None)
+            check(new, "workflow_dispatch", None, target=old)
+            check(new, "workflow_dispatch", None, target="bad")
+
+        ui = suite.split("\n  historical-blockly-ui:\n", 1)[1].split(
+            "\n  encoders-historical:\n", 1)[0]
+        self.assertIn("needs: pioneer-archive-scope", ui)
+        self.assertIn("if: needs.pioneer-archive-scope.outputs.mode == 'historical' && ", ui)
+        self.assertIn("python3 tools/ci/run_blockly_ui_sidecar_diagnostic.py", ui)
+        smoke = suite.split("\n  webots-smoke:\n", 1)[1]
+        self.assertIn("needs: pioneer-archive-scope", smoke)
+        self.assertIn("Require explicit Pioneer XML qualification scope", smoke)
+        self.assertIn("PIONEER_XML_MODE: ${{ needs.pioneer-archive-scope.outputs.mode }}", smoke)
+        self.assertIn("historical|archive_only) ;;", smoke)
+        self.assertIn('*) echo "::error::Missing or invalid Pioneer XML qualification scope."; exit 1 ;;', smoke)
+        legacy_steps = {
+            "Validate historical Blockly programs", "Execute historical Blockly browser oracle",
+            "Validate camera generator API", "Rebuild and exercise Blockly sidecar protocol",
+            "Rebuild supervisor for Webots R2025a", "Run historical empty world in Webots R2025a",
+            "Restore historical robot controller", "Validate Webots runtime diagnostics",
+        }
+        live_steps = {
+            "Export historical BoxWithDistSensor controller",
+            "Isolate the preloaded BoxWithDistSensor witness",
+            "Execute generated historical controller in box challenge",
+            "Restore controller after box challenge", "Validate generated historical controller diagnostics",
+            "Prepare controller restart smoke fixture", "Exercise simulation reset and controller restart",
+            "Restore restart smoke fixtures", "Validate controller restart diagnostics",
+        }
+        found = set()
+        for step in re.split(r"(?m)(?=^      - name: )", smoke):
+            if not step.startswith("      - name: "):
+                continue
+            name = step.splitlines()[0].removeprefix("      - name: ")
+            if name in legacy_steps:
+                found.add(name)
+                condition = "always() && " if name == "Restore historical robot controller" else ""
+                self.assertIn("        if: " + condition +
+                              "needs.pioneer-archive-scope.outputs.mode == 'historical'\n", step)
+            if name in live_steps:
+                found.add(name)
+                self.assertNotIn("pioneer-archive-scope", step)
+                self.assertNotRegex(step, r"(?m)^        if: (?!always\(\)$)")
+        self.assertEqual(found, legacy_steps | live_steps)
+        self.assertNotIn("continue-on-error:", smoke)
 
     def test_historical_pioneer_audio_closure_and_native_offline_oracles(self) -> None:
         """#747: no optional wheel-audio HTTP fetch, without changing physics."""
