@@ -157,6 +157,41 @@ def check_a6_discrimination(data, course):
             raise RuntimeError("A6 one-sided terminal H counterexample missing")
 
 
+def check_blind_edge(result, course):
+    """Bind the blind ray to the existing reciprocal contact on the same post."""
+    if course.identifier != reference_course(5).identifier:
+        if "blind_edge" in result:
+            raise RuntimeError("unexpected blind-edge evidence")
+        return
+    record = result.get("blind_edge")
+    gate = next(g for g in course.gates if g.leg_index == 0)
+    leg = course.route.legs[0]
+    target = next(p for p in result["post_witnesses"]
+                  if p["target"] == "GP_V2_H_0_LEFT")
+    expected = (*leg.at(gate.along - .36, .245), .40)
+    identity = (1., 0., 0., 0., 1., 0., 0., 0., 1.)
+    first_tick = result["contact_witnesses"][0]["passage"][0]["time_ms"]
+
+    def near_vector(value, reference, tolerances):
+        return (type(value) is list and len(value) == len(reference) and
+                all(type(v) in (int, float) and math.isfinite(v) and
+                    abs(v - r) <= t
+                    for v, r, t in zip(value, reference, tolerances)))
+
+    if (leg.direction != 0 or type(record) is not dict or set(record) !=
+            {"target", "target_node_id", "time_ms", "position",
+             "orientation", "readings"} or
+            record["target"] != target["target"] or
+            type(record["target_node_id"]) is not int or
+            record["target_node_id"] != target["target_node_id"] or
+            type(record["time_ms"]) is not int or
+            not 0 < record["time_ms"] < first_tick or record["time_ms"] % 8 or
+            not near_vector(record["position"], expected, (.001, .001, .02)) or
+            not near_vector(record["orientation"], identity, (.001,) * 9) or
+            not _rays(record["readings"]) or record["readings"]["front"] <= .62):
+        raise RuntimeError("missing or inconsistent native blind-edge ray")
+
+
 def check_contacts(result, course):
     """Require real beam and terminal collisions plus physically free open H."""
     beams = {box.name: box for box in open_h_boxes(course)}
@@ -289,6 +324,7 @@ def check_contacts(result, course):
                         reciprocal = True
         if not reciprocal:
             raise RuntimeError("reciprocal native open-H upright contact absent")
+    check_blind_edge(result, course)
 
 
 def native_run(home, indexes, *, output_root=None, activity=None):
