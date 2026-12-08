@@ -145,26 +145,22 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
 - **Produit actif :** `blockly_v2/`, modules `blockly/webeeblocks/`,
   `crazyflie_runtime_v2/`, mondes et scènes actuellement sélectionnés,
   et backend physique soumis à son autorité distincte.
-- **Frontière fournisseur clarifiée :** Blockly 13.2.1 est servi depuis
-  `blockly_v2/vendor/` ; la définition de blocs `crazyflie_v2.js`, propre
-  à WebeeBlocks, vit dans `blockly/webeeblocks/` et est chargée par les
-  fenêtres V2, les témoins et les distributions Windows / physique.
-  Les fichiers de l'ancien Blockly requis par les tests historiques restent
-  conservés ; leur existence ne justifie pas d'y ajouter du code produit.
-  Les sept distributions compressées de Blockly 2020 et leurs sept cartes
-  source ont été externalisées par l'ancêtre immuable [`main@a15bba48`](https://github.com/djibian/webeeblocks/tree/a15bba486e0dd76f4640c439e4e59a58321958f4/plugins/robot_windows/blockly/google-blockly-31ee4ea).
-  La fenêtre témoin Crazyflie V1 utilise les bundles Blockly 13.2.1/Zelos
-  préparés par le même outil que le produit moderne, avec son pont sémantique
-  WWI V1 inchangé et seulement ses quatre blocs. Les anciens sujets exacts
-  conservent leurs ressources et préparateurs propres. Les anciennes fonctions
-  Pioneer restent reproductibles dans le snapshot archivé
-  `5c8cbde3aa0573e35414369437c8b0b7afb35f83`. La fenêtre moderne charge
-  les bundles npm 13.2.1 générés dans `blockly_v2/vendor/`. Les fichiers
-  externalisés sont des sorties de construction upstream, et non des
-  entrées des qualifications WebeeBlocks. Pour reproduire le packaging npm
-  historique de Blockly 2020 (hors produit), utiliser l'arbre exact de cet
-  ancêtre : ses tâches de packaging consomment ces sorties. Les sources,
-  licences et ressources encore nécessaires aux témoins restent en place.
+- **Fournisseur unique :** Blockly 13.2.1 / Zelos est servi depuis
+  `blockly_v2/vendor/`, préparé par le même outil pour le produit A1–A8
+  et les quatre bancs Crazyflie V1. Leurs ponts sémantiques distincts sont
+  `blockly/webeeblocks/crazyflie_v2.js` et `blockly/crazyflie_v1.js`.
+  Ce dernier est le blob V1 original déplacé sans modification, pas un
+  second fournisseur ni une nouvelle chaîne de commande.
+  Les sources Blockly 2020, licences et ressources historiques sont
+  récupérables dans le [snapshot exact 5c8cbde3](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83/plugins/robot_windows/blockly/google-blockly-31ee4ea)
+  et les sorties amont plus anciennes dans
+  [l'ancêtre a15bba48](https://github.com/djibian/webeeblocks/tree/a15bba486e0dd76f4640c439e4e59a58321958f4/plugins/robot_windows/blockly/google-blockly-31ee4ea).
+  Le couple SVG/PNG moderne et sa licence sont conservés à l'identique
+  dans `blockly_v2/sprite-compat/`. Les clés de cache historiques restent
+  compatibles avec les anciens sujets exacts ; la suppression des deux
+  anciennes copies change l'empreinte des entrées modernes et déclenche
+  la qualification physique existante, sans modifier son sélecteur.
+  Aucun PASS historique n'est transféré ; voir l'historique pour les preuves.
 - **Témoins historiques :** anciens contrôleurs, mondes, oracles et ressources
   Blockly peuvent rester nécessaires à des tests. Leur âge ne démontre pas
   qu'ils sont inutilisés.

@@ -773,7 +773,12 @@ jobs:
       - name: Validate parametric Blockly/runtime syntax
         run: |
           node --check plugins/robot_windows/blockly/main.js
-          node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          if grep -Fq 'src="crazyflie_v1.js"' plugins/robot_windows/blockly/blockly.html; then
+            node --check plugins/robot_windows/blockly/crazyflie_v1.js
+          else
+            # Earlier exact targets retain their original bridge location.
+            node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          fi
           python3 -m py_compile tools/ci/prepare_crazyflie_parametric_obstacle.py
           python3 -m py_compile tools/ci/runtime_wwi_event_server.py
           python3 -m py_compile tools/ci/instrument_runtime_done_ack.py
@@ -1048,7 +1053,12 @@ jobs:
       - name: Validate browser-side runtime transport syntax
         run: |
           node --check plugins/robot_windows/blockly/main.js
-          node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          if grep -Fq 'src="crazyflie_v1.js"' plugins/robot_windows/blockly/blockly.html; then
+            node --check plugins/robot_windows/blockly/crazyflie_v1.js
+          else
+            # Earlier exact targets retain their original bridge location.
+            node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          fi
           python3 -m py_compile tools/ci/prepare_crazyflie_runtime_wwi.py
           python3 -m py_compile tools/ci/runtime_wwi_event_server.py
           python3 -m py_compile tools/ci/instrument_runtime_done_ack.py

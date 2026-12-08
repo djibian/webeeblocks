@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
 const base = path.join(root, 'plugins/robot_windows');
 const B = require(path.join(base, 'blockly_v2/vendor/blockly_compressed.js'));
-const bridge = fs.readFileSync(path.join(base, 'blockly/google-blockly-31ee4ea/blocks/crazyflie.js'), 'utf8');
+const bridge = fs.readFileSync(path.join(base, 'blockly/crazyflie_v1.js'), 'utf8');
 const win = {};
 new Function('Blockly', 'window', bridge)(B, win);
 assert.equal(B.VERSION, '13.2.1');

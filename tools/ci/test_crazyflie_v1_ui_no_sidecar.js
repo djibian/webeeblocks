@@ -68,4 +68,4 @@ function prove(ui, html, bridge) {
   check(socketAttempts===0,'sidecar attempted after UI events');
   return 'PASS: V1 actual UI/bridge; no sidecar or Python, five invalid workspaces, exact WWI, BUSY and terminal edit/rearm preserved';
 }
-console.log(prove(read('main.js'), read('blockly.html'), read('google-blockly-31ee4ea/blocks/crazyflie.js')));
+console.log(prove(read('main.js'), read('blockly.html'), read('crazyflie_v1.js')));
