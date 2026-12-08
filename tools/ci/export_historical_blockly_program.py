@@ -149,30 +149,37 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("program", choices=tuple(EXPECTED_PYTHON_SHA256))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--source-file", type=Path,
+                        help="use exact Python bytes instead of running the historical browser")
     args = parser.parse_args()
 
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".html", dir=ROBOT_WINDOW_DIR, encoding="utf-8", delete=False
-    ) as handle:
-        handle.write(build_harness())
-        harness_path = Path(handle.name)
+    if args.source_file is not None:
+        # A missing, corrupt or wrong-program file is a hard failure. Never
+        # regenerate on error, and do not normalize CRLF before digest checking.
+        code = args.source_file.read_bytes().decode("utf-8")
+    else:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".html", dir=ROBOT_WINDOW_DIR, encoding="utf-8", delete=False
+        ) as handle:
+            handle.write(build_harness())
+            harness_path = Path(handle.name)
 
-    try:
-        result = run_browser(harness_path)
-    finally:
-        harness_path.unlink(missing_ok=True)
+        try:
+            result = run_browser(harness_path)
+        finally:
+            harness_path.unlink(missing_ok=True)
 
-    if not result.get("ok"):
-        raise RuntimeError(f"Blockly browser execution failed: {result.get('error')}")
+        if not result.get("ok"):
+            raise RuntimeError(f"Blockly browser execution failed: {result.get('error')}")
 
-    generated = result.get("programs")
-    if not isinstance(generated, dict):
-        raise RuntimeError("Blockly browser result is malformed")
-    entry = generated.get(args.program)
-    if not isinstance(entry, dict) or not isinstance(entry.get("code"), str):
-        raise RuntimeError(f"missing generated Python for {args.program}")
+        generated = result.get("programs")
+        if not isinstance(generated, dict):
+            raise RuntimeError("Blockly browser result is malformed")
+        entry = generated.get(args.program)
+        if not isinstance(entry, dict) or not isinstance(entry.get("code"), str):
+            raise RuntimeError(f"missing generated Python for {args.program}")
 
-    code = entry["code"]
+        code = entry["code"]
     digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
     expected = EXPECTED_PYTHON_SHA256[args.program]
     if digest != expected:

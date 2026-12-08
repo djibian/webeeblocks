@@ -2546,7 +2546,22 @@ jobs:
         run: python3 tools/ci/check_historical_blockly_programs.py
 
       - name: Execute historical Blockly browser oracle
-        run: python3 tools/ci/run_historical_blockly_oracle.py
+        id: historical-python
+        shell: bash
+        run: |
+          set -euo pipefail
+          # HISTORICAL_PYTHON_EXPORT_V1: an older exact non-PR target
+          # retains the original oracle invocation and browser-based exporter.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+             grep -Fq HISTORICAL_PYTHON_EXPORT_V1 .github/workflows/ci-webots.yml; then
+            grep -Fq HISTORICAL_PYTHON_EXPORT_V1 .github/workflows/ci-webots.yml
+            python3 tools/ci/test_historical_python_export.py
+            python3 tools/ci/run_historical_blockly_oracle.py --export-directory ci-artifacts/historical-python
+            echo "source=materialized" >> "$GITHUB_OUTPUT"
+          else
+            python3 tools/ci/run_historical_blockly_oracle.py
+            echo "source=browser" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Prepare diagnostics directory
         run: mkdir -p ci-artifacts
@@ -2675,11 +2690,20 @@ jobs:
 
       - name: Export historical BoxWithDistSensor controller
         shell: bash
+        env:
+          HISTORICAL_PYTHON_SOURCE: ${{ steps.historical-python.outputs.source }}
         run: |
+          set -euo pipefail
           cp controllers/my_controller/my_controller.py controllers/my_controller/.ci-controller-backup.py
+          source_args=()
+          case "$HISTORICAL_PYTHON_SOURCE" in
+            materialized) source_args=(--source-file ci-artifacts/historical-python/BoxWithDistSensor.py) ;;
+            browser) ;;
+            *) echo "::error::Historical Python source mode is missing or invalid."; exit 1 ;;
+          esac
           python3 tools/ci/export_historical_blockly_program.py \
             BoxWithDistSensor.xml \
-            controllers/my_controller/my_controller.py
+            controllers/my_controller/my_controller.py "${source_args[@]}"
 
       - name: Isolate the preloaded BoxWithDistSensor witness
         id: box-fixture
