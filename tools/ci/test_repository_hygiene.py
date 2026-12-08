@@ -119,6 +119,13 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.assertTrue(product.is_file())
         self.assertFalse((LEGACY_BLOCKLY / "blocks/crazyflie_v2.js").exists())
 
+    def test_historical_native_python_fixtures(self) -> None:
+        subprocess.run(
+            [sys.executable, "tools/ci/test_historical_python_fixtures.py"],
+            cwd=ROOT,
+            check=True,
+        )
+
     def test_python_cache_is_not_tracked(self) -> None:
         result = subprocess.run(
             ["git", "ls-files", "-z"],
