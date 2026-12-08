@@ -18,3 +18,23 @@ Les autres fichiers techniques sous `docs/` restent disponibles comme contrats s
 ## Qualification historique Pioneer
 
 Les trois campagnes natives `encoders-historical`, `gyro-gps-historical` et `light-sensor-historical` relèvent du robot terrestre Pioneer et de Blockly 2020 → Python, hors du produit Grand Prix actuel. Elles restent exécutées dans la suite Webots hors pull request (maintenance planifiée ou manuelle, checkpoints humains), avec leurs stimuli, sources, délais, oracles et artefacts inchangés. Leurs jobs ne sont plus exigés dans la qualification des PR ; un changement de ces bancs peut toujours être testé par lancement manuel de la suite sur sa branche. Les tests de l'ancien Blockly, sensor-probing, robot-window-roundtrip et webots-smoke restent dans la qualification Ready ; les ressources historiques encore utilisées par le produit, notamment les sprites de Blockly, sont conservées. Voir [audit #1176](https://github.com/djibian/webeeblocks/issues/1176), [preuve Ready antérieure](https://github.com/djibian/webeeblocks/actions/runs/47432095627) et [définitions historiques exactes](https://github.com/djibian/webeeblocks/blob/5ba3016bfbebaf977735d206dbf6d1eabc55fbc5/.github/workflows/ci-webots.yml). Cette séparation ne constitue ni une suppression des composants ni un PASS scolaire ou physique.
+
+## Exécutables précompilés du superviseur historique
+
+Le produit A1–A8 ne distribue ni le superviseur Blockly 2020 ni son serveur WebSocket. Les qualifications Linux qui utilisent encore le sidecar le reconstruisent depuis les sources avant exécution : `tools/ci/build_historical_blockly_sidecar.sh` (suppression du binaire puis `make`, et `make clean && make` pour le superviseur) et le premier scénario `webots-smoke`. Les programmes Pioneer préchargés conservent leurs qualifications. Les sources, Makefiles, archives MinGW suffixées, ressources et oracles historiques restent en place à ce stade.
+
+Les cinq anciennes sorties précompilées sont conservées dans l'[ancêtre exact f5a6432f](https://github.com/djibian/webeeblocks/tree/f5a6432fc38e7b62d4a29cf33cf6e05be86a1b85/controllers/supervisor), pas dans le checkout courant. L'ouverture manuelle des anciens mondes avec ces binaires (notamment Windows, dont le Makefile historique n'est pas requalifié) doit utiliser un worktree de cet instantané :
+
+```bash
+git worktree add --detach ../webeeblocks-legacy f5a6432fc38e7b62d4a29cf33cf6e05be86a1b85
+```
+
+| Chemin relatif à `controllers/supervisor/` | Blob Git historique | Octets |
+| --- | --- | ---: |
+| `blocklyServer/blocklyServer` | `2b302a6e9626ffeef103fe83d916f8e6040baf3e` | 2379216 |
+| `blocklyServer/blocklyServer.exe` | `195b6048ec2918149487e0662eef939921a11df7` | 5653350 |
+| `build/release/supervisor` | `754bb70dd7039a662fdcd3fc5e5a234799917c07` | 18736 |
+| `supervisor` | `754bb70dd7039a662fdcd3fc5e5a234799917c07` | 18736 |
+| `supervisor.exe` | `d7a8e0c50b618f4bf7cb307cd2345bdb407060d4` | 19456 |
+
+Ce retrait de sorties de compilation n'est ni une suppression des qualifications, ni une qualification de l'ouverture manuelle des anciens mondes depuis main, ni un changement du paquet A1–A8. Les checkpoints déjà liés à un SHA restent attachés à leur sujet d'origine.

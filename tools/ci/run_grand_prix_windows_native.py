@@ -317,7 +317,9 @@ def _retire_windows_job(process, evidence):
     process.terminate_job()
     evidence['job_terminate_return_ns'] = time.monotonic_ns()
     evidence['job_termination'] = 'succeeded'
-    status = process.wait(timeout=max(0, deadline - time.monotonic()))
+    # Absolute monotonic deadlines can round upward by one floating-point ULP.
+    # Never pass more than the original 20-second budget to the native wait.
+    status = process.wait(timeout=min(20, max(0, deadline - time.monotonic())))
     evidence['wait_returncode'] = status
     evidence['root_wait_return_ns'] = time.monotonic_ns()
     if status != 1:

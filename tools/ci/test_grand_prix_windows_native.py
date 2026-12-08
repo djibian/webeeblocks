@@ -963,7 +963,9 @@ class EvidenceTests(unittest.TestCase):
             diagnostic = Path(tmp) / 'cleanup.json'
             with mock.patch.object(harness, '_windows_process_snapshot',
                                    side_effect=[before, after]), mock.patch.object(
-                    harness.subprocess, 'run') as run, mock.patch.object(harness.time, 'sleep') as sleep:
+                    harness.subprocess, 'run') as run, mock.patch.object(
+                    harness.time, 'sleep') as sleep, mock.patch.object(
+                    harness.time, 'monotonic', return_value=511.99999999999994):
                 stop(process, diagnostic_path=diagnostic)
                 run.assert_not_called()
                 sleep.assert_called_once()
@@ -977,6 +979,26 @@ class EvidenceTests(unittest.TestCase):
         process.wait.assert_called_once()
         self.assertGreater(process.wait.call_args.kwargs['timeout'], 0)
         self.assertLessEqual(process.wait.call_args.kwargs['timeout'], 20)
+
+    def test_native_wait_does_not_increase_the_original_budget(self):
+        # The first clock value reproduces the exact binary64 overflow seen
+        # on Windows CI. Also check elapsed and exhausted budgets.
+        start = 511.99999999999994
+        self.assertGreater((start + 20) - start, 20)
+        for now, expected in ((start, 20), (start + 0.5, 19.5),
+                              (start + 20, 0), (start + 21, 0)):
+            with self.subTest(now=now):
+                process = mock.Mock(pid=456)
+                process.poll.return_value = None
+                process.wait.return_value = 1
+                process.active_job_processes.return_value = 0
+                evidence = {}
+                with mock.patch.object(harness.time, 'monotonic',
+                                       side_effect=[start, now]):
+                    harness._retire_windows_job(process, evidence)
+                process.wait.assert_called_once_with(timeout=expected)
+                process.terminate_job.assert_called_once_with()
+                self.assertEqual(evidence['job_termination_last_active_processes'], 0)
 
     def test_job_retirement_refuses_timeout_unknown_count_wrong_exit_and_spontaneous_exit(self):
         for scenario in ('timeout', 'unknown', 'query-error', 'wrong-exit', 'spontaneous-exit', 'wait-timeout', 'interrupt'):
