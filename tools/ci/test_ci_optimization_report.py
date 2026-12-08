@@ -27,7 +27,7 @@ def run(*, result="success", ident=42):
             "run_started_at": "2026-10-23T09:55:00Z", "updated_at": "2026-10-23T10:20:00Z"}
 
 
-def full_jobs(*, legacy=False, shared_a4=False):
+def full_jobs(*, legacy=False, shared_a4=False, archive=False):
     # Build the fixture independently from the canonical workflow inventory,
     # including the two matrix expansions and reusable native campaign names.
     workflows = SCRIPT.parents[2] / ".github" / "workflows"
@@ -37,6 +37,10 @@ def full_jobs(*, legacy=False, shared_a4=False):
 
     runtime = ids("ci-runtime.yml")
     webots = ids("ci-webots.yml")
+    # Earlier exact topologies have no archive-scope job. Project only this
+    # explicitly known difference; do not filter arbitrary unknown job names.
+    if not archive:
+        webots.remove("pioneer-archive-scope")
     names = {"CI Gate", "Select suites",
              *(f"Runtime suite / {name}" for name in runtime
                if name not in ("runtime-v2-progression", "grand-prix-progression-late-native",
@@ -258,6 +262,42 @@ class MetricsTests(TestCase):
         self.assertEqual(data["qualification"]["evidence"]["run_ids"], [61, 62])
         mixed = new + [j for j in old if j["name"] == "Runtime suite / runtime-v2-core"]
         self.assertFalse(audit.summarize_run(run(), mixed)["full_success"])
+
+    def test_r1b_archive_inventory_and_exact_skip_regimes(self):
+        full = full_jobs(shared_a4=True, archive=True)
+        self.assertEqual(len(full), 55)
+        self.assertEqual({j["name"] for j in full}, audit.R1B_JOB_PROFILE)
+        for event, skips in (
+                ("pull_request", audit.R1B_PR_SKIPS),
+                ("schedule", audit.R1B_NON_PR_SKIPS),
+                ("workflow_dispatch", audit.R1B_NON_PR_SKIPS)):
+            record = dict(run(), event=event)
+            observed = [dict(j, conclusion="skipped") if j["name"] in skips
+                        else j.copy() for j in full]
+            self.assertTrue(audit.summarize_run(record, observed)["full_success"])
+            self.assertFalse(audit.summarize_run(record, full)["full_success"])
+            for index in range(len(observed)):
+                self.assertFalse(audit.summarize_run(
+                    record, observed[:index] + observed[index + 1:])["full_success"])
+                changed = [dict(j, conclusion=("success" if j["conclusion"] == "skipped"
+                                               else "skipped")) if i == index else j.copy()
+                           for i, j in enumerate(observed)]
+                self.assertFalse(audit.summarize_run(record, changed)["full_success"])
+            self.assertFalse(audit.summarize_run(record, observed + [observed[0]])["full_success"])
+            for job_name in (audit.R1B_SCOPE_JOB, "CI Gate"):
+                for bad in ("failure", "cancelled"):
+                    self.assertFalse(audit.summarize_run(record, [
+                        dict(j, conclusion=bad) if j["name"] == job_name else j
+                        for j in observed])["full_success"])
+        prior = full_jobs(shared_a4=True)
+        current = [dict(j, conclusion="skipped") if j["name"] in audit.R1B_PR_SKIPS
+                   else j for j in full]
+        records = [audit.summarize_run(run(ident=n), jobs)
+                   for n, jobs in ((71, current), (72, current), (73, prior))]
+        data, _ = audit.build_report("example/repo", records, {}, days=21,
+            now=datetime(2026, 12, 8, tzinfo=timezone.utc))
+        self.assertEqual(data["qualification"]["evidence"]["run_ids"], [71, 72])
+        self.assertEqual(data["eligible_before_cohort_filter"], 3)
 
     def test_inventory_includes_extracted_a7_body_once(self):
         counts = audit.inventory(SCRIPT.parents[2])

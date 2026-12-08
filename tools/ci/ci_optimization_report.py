@@ -90,6 +90,13 @@ A7_SHARED_JOB_PROFILE = (FULL_JOB_PROFILE - {"Runtime suite / progression-mini-g
 # A4 shares a workflow definition while preserving the Runtime core job id.
 A4_SHARED_JOB_PROFILE = (A7_SHARED_JOB_PROFILE - {"Runtime suite / runtime-v2-core"}
                          | {"Runtime suite / runtime-v2-core / runtime-v2-core"})
+# Owner decision #1176 / 7516280841: archive only Pioneer XML/WebSocket.
+# New inventory, never pooled with the earlier 54-job campaigns.
+R1B_SCOPE_JOB = "Webots suite / pioneer-archive-scope"
+R1B_UI_JOB = "Webots suite / historical-blockly-ui"
+R1B_JOB_PROFILE = A4_SHARED_JOB_PROFILE | {R1B_SCOPE_JOB}
+R1B_PR_SKIPS = R1A_PR_SKIPS | {R1B_UI_JOB}
+R1B_NON_PR_SKIPS = frozenset({R1B_UI_JOB})
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 
@@ -287,11 +294,22 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
                 ("skipped" if j.get("name") in R1A_PR_SKIPS else "success")
                 for j in jobs)
     )
+    archive_inventory = unique_names and names.keys() == R1B_JOB_PROFILE
+    archive_skips = (R1B_PR_SKIPS if run.get("event") == "pull_request"
+                     else R1B_NON_PR_SKIPS)
+    archive_profile = (
+        archive_inventory
+        and skipped == sorted(archive_skips)
+        and all(j.get("status") == "completed" and j.get("conclusion") ==
+                ("skipped" if j.get("name") in archive_skips else "success")
+                for j in jobs)
+    )
     full_success = (run.get("status") == "completed" and run.get("conclusion") == "success"
                     and gate is not None and gate.get("conclusion") == "success"
                     and run.get("event") in {"pull_request", "schedule", "workflow_dispatch"}
-                    and complete_inventory and has_shards
-                    and (all_success or r1a_profile))
+                    and has_shards
+                    and ((complete_inventory and (all_success or r1a_profile))
+                         or archive_profile))
     job_minutes = []
     active = {}
     executed_jobs = [job for job in jobs if job.get("conclusion") != "skipped"]
@@ -316,7 +334,7 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
         "timing_complete": gate_elapsed is not None and runner_minutes is not None,
         "job_count": len(jobs), "job_set": sorted(str(j.get("name")) for j in jobs),
         "all_jobs_success": all_success,
-        "known_complete_inventory": complete_inventory,
+        "known_complete_inventory": complete_inventory or archive_inventory,
         "skipped_jobs": skipped,
         "full_success": full_success, "seven_shards_proven": has_shards,
         "gate": gate.get("conclusion") if gate else None,
