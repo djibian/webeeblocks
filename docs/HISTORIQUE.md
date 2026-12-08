@@ -63,3 +63,27 @@ La [décision propriétaire du 8 décembre 2026](https://github.com/djibian/webe
 [Instantané exact avant disposition](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83) : source de reproduction complète, avec workflow `ci-webots.yml`, oracles, sidecar, sources, six XML et digests, action Boost et monde historique. Les preuves exactes sont [CI canonique 48047594138](https://github.com/djibian/webeeblocks/actions/runs/48047594138) et [maintenance 48050416476](https://github.com/djibian/webeeblocks/actions/runs/48050416476), source PR a2f8f4493c33bece2f728bfd5e631fe1fa826f36, arbre identique à l'instantané. Voir aussi les [journaux et références #1176](https://github.com/djibian/webeeblocks/issues/1176#issuecomment-7515798357). Pour reproduire les sources, utiliser `git worktree add --detach ../webeeblocks-pioneer-archive 5c8cbde3aa0573e35414369437c8b0b7afb35f83`; exécuter les étapes historiques de ce SHA (Webots R2025a, Chrome, archive Boost épinglée, réseau de préparation), sans supposer la disponibilité perpétuelle des services externes ni transférer un PASS au produit actuel.
 
 La première tranche ne retire pas les fichiers du sidecar ni l'infrastructure de cache encore référencée. Les cinq stimuli Python vérifiés et leurs observations natives, le redémarrage, la WWI moderne, les quatre bancs Crazyflie V1 et tous les contrats A1–A8 restent actifs. Les anciens sprites et le checkpoint #1179 ne sont pas modifiés.
+
+## Sources Pioneer XML/WebSocket retirées du checkout courant
+
+Après l'intégration de #1210, les 17 fichiers ci-dessous (86219 octets logiques) sont externalisés dans le [snapshot exact 5c8cbde3](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83), parent de l'[archive de preuves](https://github.com/djibian/webeeblocks/tree/9e33c0645c6420a24f3a78d053a5b63a0f3be4f1). Ils étaient encore consommés par les anciennes obligations désormais ARCHIVE_ONLY, et ne sont pas déclarés inutilisés pour leur ancien sujet. Les cinq stimuli natifs ont leurs sources Python exactes et leurs pins indépendants; les noms XML dans l'exportateur sont des identifiants historiques, pas des lectures de fichiers XML. Les cinq XML Crazyflie V1 et la fenêtre Blockly 2020 restent présents. Le workflow courant conserve les branches historiques pour les anciens targets exacts; celles-ci chargent leurs propres sources au SHA de la cible. La préparation Boost pour ces targets reste maintenue. Aucun PASS historique transféré.
+
+| Chemin | Blob Git du snapshot | Octets |
+| --- | --- | ---: |
+| `controllers/supervisor/Makefile` | `973b1f943fe21c7a9ff2a72b3bc57403b029ff26` | 2891 |
+| `controllers/supervisor/blocklyServer/Makefile` | `07c3c78f3914bd78cf6e61d21765204d7dbb7999` | 508 |
+| `controllers/supervisor/blocklyServer/blocklyServer.cpp` | `d3416a8ae32ef1290b74ae8f4dee5d0865d075f5` | 5630 |
+| `controllers/supervisor/blocklyServer/execution_smoke.py` | `c8ad44287592c69882a32ce1c790671fbab64fe3` | 2456 |
+| `controllers/supervisor/blocklyServer/protocol_smoke.py` | `04aa51e31e3f327c93ec079c6408691392794477` | 2823 |
+| `controllers/supervisor/supervisor.cpp` | `a76d7b3aa67427a9578bcfd73e34e64cd76d21ee` | 2632 |
+| `controllers/Blockly_Programs/.tmp.txt` | `c97626f999a0287cbbbd1ab472801c2431160b4a` | 6 |
+| `controllers/Blockly_Programs/BoxWithDistSensor.xml` | `790a65387c1694e9751873da4b093ed1fa89808a` | 4702 |
+| `controllers/Blockly_Programs/BoxWithEncoders.xml` | `c1a7275701cd9cecb6f3e4364b45ece87c13e0cd` | 4598 |
+| `controllers/Blockly_Programs/BoxWithGyroGPS.xml` | `0e4cc6d9a09c957cab88f927d289e66c07ebf8b4` | 11110 |
+| `controllers/Blockly_Programs/BoxWithLightSensor.xml` | `da68a043b7f18883a8e02748e531a0e1ce1d2b73` | 6041 |
+| `controllers/Blockly_Programs/myFile.xml` | `cd87c89464700deba7b900aee0baf615881730d5` | 61 |
+| `controllers/Blockly_Programs/sensorProbing.xml` | `e836921a2d81e7726375e2cedd98e9cf4a0b1816` | 8189 |
+| `tools/ci/check_historical_blockly_programs.py` | `50d3361f2385caa1bece8fe18d0ed92aab056768` | 8243 |
+| `tools/ci/run_historical_blockly_oracle.py` | `812c09710eedec59519dd1f2d3299f3152bc64a6` | 7883 |
+| `tools/ci/run_blockly_ui_sidecar_diagnostic.py` | `6b35f15b15eaad3f594e2c04635de1c67b62daa8` | 2550 |
+| `tools/ci/run_blockly_ui_sidecar_test.py` | `e66c3b42b3fae28396dea8ff9ccb024c31a7b6a2` | 15896 |
