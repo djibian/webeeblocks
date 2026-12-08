@@ -92,7 +92,7 @@ class RequiredNativeHRayTests(unittest.TestCase):
                   for gate in course.gates]
         bodies.append(next(box for box in terminal_boxes(course.route)
                            if box.name == "GP_V2_FINAL_PANEL"))
-        now = 0
+        now = 8
         records = []
         for index, body in enumerate(bodies):
             def samples(collision):
@@ -131,11 +131,19 @@ class RequiredNativeHRayTests(unittest.TestCase):
                                      collision=samples_for_post(True)))
         fake = dict(contact_source="Robot+Solid.getContactPoints R2025a",
                     contact_witnesses=records, post_witnesses=uprights)
+        gate = next(g for g in course.gates if g.leg_index == 0)
+        fake["blind_edge"] = dict(
+            target="GP_V2_H_0_LEFT", target_node_id=uprights[0]["target_node_id"],
+            time_ms=8, position=[*course.route.legs[0].at(gate.along-.36, .245), .40],
+            orientation=[1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            readings=dict(front=1., back=2., left=2., right=2.))
         h_runner.check_contacts(fake, course)
         for mutation in ("absent", "missing", "foreign-id", "replay",
                          "missing-hit", "false-passage", "outside-panel",
                          "missing-upright", "upright-id-reuse",
-                         "upright-false-passage", "upright-missing-hit"):
+                         "upright-false-passage", "upright-missing-hit",
+                         "blind-missing", "blind-ray", "blind-clock",
+                         "blind-pose", "blind-yaw", "blind-id"):
             with self.subTest(mutation=mutation):
                 record = copy.deepcopy(fake)
                 if mutation == "absent":
@@ -165,6 +173,18 @@ class RequiredNativeHRayTests(unittest.TestCase):
                 elif mutation == "upright-missing-hit":
                     for sample in record["post_witnesses"][0]["collision"]:
                         sample["target_contacts"] = []
+                elif mutation == "blind-missing":
+                    record.pop("blind_edge")
+                elif mutation == "blind-ray":
+                    record["blind_edge"]["readings"]["front"] = .2
+                elif mutation == "blind-clock":
+                    record["blind_edge"]["time_ms"] = 16
+                elif mutation == "blind-pose":
+                    record["blind_edge"]["position"][1] += .04
+                elif mutation == "blind-yaw":
+                    record["blind_edge"]["orientation"][1] = .2
+                elif mutation == "blind-id":
+                    record["blind_edge"]["target_node_id"] += 1
                 with self.assertRaises(RuntimeError):
                     h_runner.check_contacts(record, course)
 
