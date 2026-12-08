@@ -45,3 +45,13 @@ Archives de liaison Windows du sidecar, conservées au même SHA :
 | `blocklyServer/libboost_filesystem-mgw9-mt-s-x64-1_74.a` | `847037dac133d7f9d5e47f1a7e004d4f96843300` | 581626 |
 
 Ce retrait de sorties de compilation n'est ni une suppression des qualifications, ni une qualification de l'ouverture manuelle des anciens mondes depuis main, ni un changement du paquet A1–A8. Les checkpoints déjà liés à un SHA restent attachés à leur sujet d'origine.
+
+## Distribution amont Blockly 2020 : sources de développement archivées
+
+Le navigateur historique réellement exercé par les qualifications utilise `blockly.html`, le bootstrap non compressé et Closure, le noyau Blockly, les définitions de blocs, les générateurs Python, `msg/js/en.js` et les médias. La génération du Python exact des six fixtures et les essais natifs historiques restent requis ; Blockly moderne 13.2.1 utilise son propre paquet npm et sa propre préparation. Les traductions historiques autres que l'anglais, leurs sources JSON, les générateurs Dart/JavaScript/Lua/PHP et l'outillage amont de construction/lint/packaging ne sont pas dans cette fermeture d'exécution. Ils sont conservés dans l'[instantané Git exact c354d692](https://github.com/djibian/webeeblocks/tree/c354d692629c2e712075e82719f1485e3801efcf/plugins/robot_windows/blockly/google-blockly-31ee4ea), et ne constituent plus une distribution amont à reconstruire depuis le checkout courant.
+
+```bash
+git worktree add --detach ../webeeblocks-blockly2020 c354d692629c2e712075e82719f1485e3801efcf
+```
+
+254 fichiers d'outillage, de traductions et de générateurs non Python (6 017 315 octets) sont concernés ; les licences, la documentation fournisseur, les entrées réellement chargées, les médias et les preuves restent disponibles. Ce retrait ne modifie ni les blocs Python historiques, ni les oracles, ni la prise en charge du français du produit moderne. L'ancien processus de construction amont reste historique, sans promesse de qualification actuelle de ses dépendances.
