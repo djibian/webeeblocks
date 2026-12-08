@@ -297,6 +297,31 @@ class PureVariableAttemptTests(unittest.TestCase):
         self.assertEqual(ended.result.status, 'not-achieved')
         self.assertEqual(ended.result.reason, 'envelope-contact')
 
+    def test_blind_frontal_ray_cannot_authorize_swept_post_contact(self):
+        # #1196 general invariant, on the modern GD course, not its old maze.
+        # Synthetic 8 ms step inside the corridor: no physical contacts yet.
+        from dataclasses import replace
+        course = reference_course(5)
+        gate = next(g for g in course.gates if g.leg_index == 0)
+        leg = course.route.legs[0]
+        self.assertEqual(leg.direction, 0)
+        state = start_pure_attempt(course, 10, .015, 0)
+        before = (*leg.at(gate.along-.284, .20), .40)
+        after = (*leg.at(gate.along-.280, .20), .40)
+        post = next(box for box in state.boxes if box.name == "GP_V2_H_0_LEFT")
+        # Level forward ray is outside the post's lateral slab throughout.
+        self.assertLess(after[1], post.position[1] - post.size[1]/2)
+        self.assertFalse(_hits_mission_body(before, before, state.boxes))
+        self.assertTrue(_hits_mission_body(before, after, state.boxes))
+        state = replace(state, progress=replace(
+            state.progress, pose=before,
+            leg=replace(state.progress.leg, xy=before[:2])),
+            last_ms=5000, airborne=True, takeoff_done=True)
+        ended = observe(state, 10, 5008, after, (.5, 0., 0.))
+        self.assertEqual((ended.result.status, ended.result.reason),
+                         ("not-achieved", "envelope-contact"))
+        self.assertIs(observe(ended, 10, 5016, before, (0., 0., 0.)), ended)
+
     def test_canonical_physical_inventory_catches_gate_or_corner_body(self):
         course = reference_course(9)
         state = start_pure_attempt(course, 1, .015, 0)
