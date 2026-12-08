@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -226,8 +227,20 @@ class HistoricalBoostSupportTests(unittest.TestCase):
         self.assertIn("github.event_name == 'issue_comment'", acquire)
         self.assertIn("cache-hit != 'true'", acquire)
 
-    def test_non_decision_paths_preprovision_cache_without_ready_fallback(self) -> None:
-        text = CI_GATE_WORKFLOW.read_text(encoding="utf-8")
+    def test_archived_non_decision_paths_preprovision_cache_without_ready_fallback(self) -> None:
+        # Owner #1176 disposition 7516280841: an old exact ref runs its own
+        # canonical workflow. Keep its original cache-prime contract as a
+        # preservation check, not a requirement on modern maintenance.
+        snapshot = "5c8cbde3aa0573e35414369437c8b0b7afb35f83"
+        path = ".github/workflows/ci.yml"
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+            text=True,
+        ).strip(), "48092b3e7992a02c0e0a578905b8210788b2af3c")
+        text = subprocess.check_output(
+            ["git", "-C", str(ROOT), "show", f"{snapshot}:{path}"],
+            text=True,
+        )
         self.assertIn("schedule:", text)
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("uses: actions/cache/restore@v4", text)
@@ -271,6 +284,31 @@ class HistoricalBoostSupportTests(unittest.TestCase):
         self.assertIn(miss_condition, save)
         self.assertNotIn("draft == false", acquire)
         self.assertNotIn("draft == false", save)
+
+    def test_modern_canonical_ci_has_no_historical_boost_priming(self) -> None:
+        current = CI_GATE_WORKFLOW.read_text(encoding="utf-8")
+        for forbidden in (
+            "historical-boost-cache", CACHE_KEY, subject.PACKAGE_NAME,
+            "fetch_historical_boost_archive.py", "prepare_historical_boost",
+            "historical-boost-support",
+        ):
+            self.assertNotIn(forbidden, current)
+        # No arbitrary target override: scheduled/manual canonical runs
+        # use their own workflow ref, PRs their exact head. Historical targets
+        # of the current checkpoint caller remain a different support path.
+        triggers = current.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+        self.assertIn("workflow_dispatch:\n", triggers)
+        self.assertNotIn("inputs:", triggers)
+        webots = current.split("\n  webots:\n", 1)[1].split("\n  gate:\n", 1)[0]
+        self.assertIn("uses: ./.github/workflows/ci-webots.yml", webots)
+        self.assertIn("target_sha: ${{ github.event.pull_request.head.sha || github.sha }}", webots)
+        scope = WEBOTS_WORKFLOW.read_text(encoding="utf-8").split(
+            "\n  pioneer-archive-scope:\n", 1)[1].split("\n  c-world-z-research:\n", 1)[0]
+        self.assertIn('test "$(git rev-parse HEAD)" = "$TARGET_SHA"', scope)
+        self.assertIn("grep -Fxq '# PIONEER_XML_ARCHIVE_ONLY_V1'", scope)
+        self.assertIn('elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then', scope)
+        self.assertIn("exit 1", scope)
+        self.assertIn('echo "mode=historical" >> "$GITHUB_OUTPUT"', scope)
 
     def test_human_checkpoint_preprovisions_exact_cache_before_webots(self) -> None:
         text = HUMAN_CHECKPOINT_WORKFLOW.read_text(encoding="utf-8")
