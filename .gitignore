@@ -20,3 +20,6 @@ build/
 Thumbs.db
 *.swp
 
+# Historical Webots supervisor: extensionless local build outputs
+/controllers/supervisor/supervisor
+/controllers/supervisor/blocklyServer/blocklyServer
