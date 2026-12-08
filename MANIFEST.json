@@ -1,0 +1,60 @@
+{
+  "repository": "djibian/webeeblocks",
+  "r4_dossier_comment": 7531935620,
+  "archives": [
+    {
+      "path": "archives/native-1196-recurrence-16158203564.zip",
+      "artifact_id": 16158203564,
+      "run_id": 48042280006,
+      "job_id": 147394650518,
+      "run_attempt": 1,
+      "source_head": "0cd7a1a93578d6607a6d04e2a25995a50fe70d61",
+      "source_pr": 1209,
+      "source_tree": "d40001bda983e9c9503362598dbdd895929a5dbb",
+      "source_ref": "refs/pull/1209/head",
+      "git_checkout_source": "0cd7a1a93578d6607a6d04e2a25995a50fe70d61",
+      "expires_at": "2027-03-08T10:41:25Z",
+      "size_in_bytes": 17685268,
+      "sha256": "9478ae8229d2309f4db6fa3404081536587a2d75c5d410e1e3d9d5e288786c47",
+      "crc_entries_verified": 29,
+      "internal_sha256_entries_verified": 20,
+      "scope": "Historical 32 ms maze shard 6. Attempt 4, large-BB-right, clear front reading followed by collision and irreversible refusal. Upstream causal attribution remains unknown."
+    },
+    {
+      "path": "archives/native-1216-h-matrix-16211400701.zip",
+      "artifact_id": 16211400701,
+      "run_id": 48148510587,
+      "job_id": 147769281790,
+      "run_attempt": 1,
+      "source_head": "3fe75ccf526a846e5e68b512df57d5d61d6b30a4",
+      "source_pr": 1216,
+      "source_tree": "201134097afa9f25ed1e10bf40a97e42dc85e11d",
+      "source_ref": "refs/pull/1216/head",
+      "git_checkout_source": "3fe75ccf526a846e5e68b512df57d5d61d6b30a4",
+      "expires_at": "2027-03-08T19:59:27Z",
+      "size_in_bytes": 122500,
+      "sha256": "a141c1308eefdf431c4b6fa59a7d9a6431a535f42065ba5204cb036ea70666e1",
+      "crc_entries_verified": 77,
+      "internal_sha256_entries_verified": 76,
+      "scope": "Native V2 matrix. Offset frontal ray and reciprocal ODE contacts recorded separately on the same upright. No powered blind-edge trajectory claim."
+    },
+    {
+      "path": "archives/native-1218-strategy-timing-16214593022.zip",
+      "artifact_id": 16214593022,
+      "run_id": 48158198495,
+      "job_id": 147803539255,
+      "run_attempt": 1,
+      "source_head": "fe373cb442eee848e747b4334c10eecef9326615",
+      "source_pr": 1217,
+      "source_tree": "cd0f988d6bf61c4b1e88698e3bd2a04a563679c1",
+      "source_ref": "refs/pull/1217/head",
+      "git_checkout_source": null,
+      "expires_at": "2027-03-08T20:49:43Z",
+      "size_in_bytes": 11810,
+      "sha256": "bb33e6695743196b49d0d58573e34706a5b5fd50315a696bf86ca175cd1ae99c",
+      "crc_entries_verified": 11,
+      "internal_sha256_entries_verified": 0,
+      "scope": "Historical V1 S0/S1 native timing from the exact tree of the #1217 squash. Two successful distinct strategies. No transfer of PASS or inference about the 210 s Grand Prix deadline."
+    }
+  ]
+}
