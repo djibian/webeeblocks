@@ -126,6 +126,12 @@ class RepositoryHygieneTests(unittest.TestCase):
             check=True,
         )
 
+    def test_crazyflie_v1_ui_without_pioneer_sidecar(self) -> None:
+        subprocess.run(
+            ["node", "tools/ci/test_crazyflie_v1_ui_no_sidecar.js"],
+            cwd=ROOT, check=True,
+        )
+
     def test_python_cache_is_not_tracked(self) -> None:
         result = subprocess.run(
             ["git", "ls-files", "-z"],
