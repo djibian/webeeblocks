@@ -5,9 +5,7 @@ else
 endif
 
 ifeq ($(detected_OS),Windows)
-	LIBRARIES=-L. -L"ws2_32" -lws2_32 -lmswsock -lwsock32 -lboost_filesystem-mgw9-mt-s-x64-1_74 -lboost_date_time-mgw9-mt-s-x64-1_74
-	INCLUDE=-I"C:\\Users\\Victor\\Downloads\\boost_1_74_0\\boost_1_74_0"
-	FLAGS=-DWINDOWS -std=c++17
+$(error Historical Windows Blockly 2020 build is archived at f5a6432fc38e7b62d4a29cf33cf6e05be86a1b85; see docs/HISTORIQUE.md)
 else ifeq ($(detected_OS),Darwin)
 	LIBRARIES=-lpthread
 	FLAGS=-std=c++17 -Wall -Wextra -Wpedantic
