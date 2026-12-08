@@ -377,6 +377,27 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Resolve modern V1 Blockly preparation on exact subject
+        id: v1-blockly
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f plugins/robot_windows/blockly/blockly.html
+          if grep -Fxq '<!-- WEBEEBLOCKS_V1_BLOCKLY_13_2_1 -->' plugins/robot_windows/blockly/blockly.html; then
+            echo "modern=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modern=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.v1-blockly.outputs.modern == 'true'
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned modern Blockly for V1 witness
+        if: steps.v1-blockly.outputs.modern == 'true'
+        run: ./tools/prepare_runtime_v2.sh
+
       - name: Validate challenge UX sources
         run: |
           node --check plugins/robot_windows/blockly/main.js
@@ -728,10 +749,36 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Resolve modern V1 Blockly preparation on exact subject
+        id: v1-blockly
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f plugins/robot_windows/blockly/blockly.html
+          if grep -Fxq '<!-- WEBEEBLOCKS_V1_BLOCKLY_13_2_1 -->' plugins/robot_windows/blockly/blockly.html; then
+            echo "modern=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modern=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.v1-blockly.outputs.modern == 'true'
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned modern Blockly for V1 witness
+        if: steps.v1-blockly.outputs.modern == 'true'
+        run: ./tools/prepare_runtime_v2.sh
+
       - name: Validate parametric Blockly/runtime syntax
         run: |
           node --check plugins/robot_windows/blockly/main.js
-          node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          if grep -Fq 'src="crazyflie_v1.js"' plugins/robot_windows/blockly/blockly.html; then
+            node --check plugins/robot_windows/blockly/crazyflie_v1.js
+          else
+            # Earlier exact targets retain their original bridge location.
+            node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          fi
           python3 -m py_compile tools/ci/prepare_crazyflie_parametric_obstacle.py
           python3 -m py_compile tools/ci/runtime_wwi_event_server.py
           python3 -m py_compile tools/ci/instrument_runtime_done_ack.py
@@ -978,10 +1025,40 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Resolve modern V1 Blockly preparation on exact subject
+        id: v1-blockly
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f plugins/robot_windows/blockly/blockly.html
+          if grep -Fxq '<!-- WEBEEBLOCKS_V1_BLOCKLY_13_2_1 -->' plugins/robot_windows/blockly/blockly.html; then
+            echo "modern=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modern=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.v1-blockly.outputs.modern == 'true'
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned modern Blockly for V1 witness
+        if: steps.v1-blockly.outputs.modern == 'true'
+        run: ./tools/prepare_runtime_v2.sh
+
+      - name: Verify five exact V1 stimuli with actual Blockly 13.2.1
+        if: steps.v1-blockly.outputs.modern == 'true'
+        run: node tools/ci/test_crazyflie_v1_modern_blockly.js
+
       - name: Validate browser-side runtime transport syntax
         run: |
           node --check plugins/robot_windows/blockly/main.js
-          node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          if grep -Fq 'src="crazyflie_v1.js"' plugins/robot_windows/blockly/blockly.html; then
+            node --check plugins/robot_windows/blockly/crazyflie_v1.js
+          else
+            # Earlier exact targets retain their original bridge location.
+            node --check plugins/robot_windows/blockly/google-blockly-31ee4ea/blocks/crazyflie.js
+          fi
           python3 -m py_compile tools/ci/prepare_crazyflie_runtime_wwi.py
           python3 -m py_compile tools/ci/runtime_wwi_event_server.py
           python3 -m py_compile tools/ci/instrument_runtime_done_ack.py
@@ -1456,6 +1533,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_sha || github.sha }}
+
+      - name: Resolve modern V1 Blockly preparation on exact subject
+        id: v1-blockly
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f plugins/robot_windows/blockly/blockly.html
+          if grep -Fxq '<!-- WEBEEBLOCKS_V1_BLOCKLY_13_2_1 -->' plugins/robot_windows/blockly/blockly.html; then
+            echo "modern=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modern=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.v1-blockly.outputs.modern == 'true'
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned modern Blockly for V1 witness
+        if: steps.v1-blockly.outputs.modern == 'true'
+        run: ./tools/prepare_runtime_v2.sh
 
       - name: Validate student-grid fixtures and harness
         shell: bash

@@ -1,3 +1,7 @@
+// Witness only: use the same pinned Blockly vendor as the current product.
+if (Blockly.VERSION !== '13.2.1')
+    throw new Error('Unsupported Blockly version for the Crazyflie V1 witness');
+
 var crazyflieRuntimeState = "WAITING";
 var webeeblocksChallengeState = "READY";
 var blocklyDomainEditSeen = false;
@@ -106,10 +110,9 @@ function convertCode() {
     }
 }
 function realTimeUpdate(event) {
-    // Keep retry-intent handling in the primary workspace listener. Blockly 2020
-    // may stop dispatching later listeners when another callback throws, so the
-    // student-facing FINISHED -> READY transition must not depend on listener order.
-    if (event && event.type !== Blockly.Events.UI &&
+    // Keep retry intent in the primary domain listener; UI-only events must
+    // never clear a terminal result or unlock transport.
+    if (event && event.isUiEvent !== true && event.type !== Blockly.Events.UI &&
         webeeblocksChallengeState === 'FINISHED' &&
         (crazyflieRuntimeState === 'WAITING' || crazyflieRuntimeState === 'RECOVERING')) {
         blocklyDomainEditSeen = true;
@@ -176,12 +179,17 @@ window.onload = async function() {
     document.getElementById("submit").disabled = false;
 }
 
-var container = document.getElementById("blocklyContainer");
-var workspace = Blockly.inject(container,
-    {
-        toolbox: document.getElementById('toolbox'),
-        scrollbars: true,
-        media: 'google-blockly-31ee4ea/media/'
-    });
+var workspace = Blockly.inject('blocklyDiv', {
+    toolbox: {
+        kind: 'categoryToolbox',
+        contents: [{kind: 'category', name: 'Crazyflie', colour: '20',
+            contents: ['takeoff', 'forward', 'turn', 'land'].map(
+                name => ({kind: 'block', type: 'webeeblocks_' + name}))}]
+    },
+    renderer: 'zelos',
+    scrollbars: true,
+    sounds: false,
+    media: '../blockly_v2/vendor/media/'
+});
 Blockly.svgResize(workspace);
 workspace.addChangeListener(realTimeUpdate);

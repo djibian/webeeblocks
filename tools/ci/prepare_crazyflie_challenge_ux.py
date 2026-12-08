@@ -77,13 +77,12 @@ script = r'''
 
   function loadFixture(xmlText) {
     workspace.clear();
-    Blockly.Xml.domToWorkspace(Blockly.Xml.textToDom(xmlText), workspace);
+    Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(xmlText), workspace);
   }
 
-  // Direct Field.setValue() is silent in this vendored Blockly 2020 path.
-  // Construct the same standard field-change event a real edit produces and
-  // deliver it through Workspace.fireChangeListener(), the public listener
-  // boundary used by Blockly.Events. Restore the numeric field silently afterwards.
+  // Blockly 13 emits its own asynchronous field events. Preserve the
+  // original single synchronous public-listener stimulus and restore the
+  // original field silently, so the flight XML and message remain unchanged.
   function simulateStudentEdit() {
     const blocks = workspace.getAllBlocks(false);
     for (let i = 0; i < blocks.length; ++i) {
@@ -97,10 +96,18 @@ script = r'''
       const edited = original + delta;
       report('EDIT_NUDGE', JSON.stringify({block: block.type, field: fieldName, from: original, to: edited,
                                            runtimeState: crazyflieRuntimeState}));
-      field.setValue(edited);
-      const change = new Blockly.Events.Change(block, 'field', fieldName, String(original), String(edited));
-      workspace.fireChangeListener(change);
-      field.setValue(original);
+      Blockly.Events.disable();
+      try {
+        field.setValue(edited);
+        const change = new Blockly.Events.BlockChange(block, 'field', fieldName, String(original), String(edited));
+        workspace.fireChangeListener(change);
+      } finally {
+        try {
+          field.setValue(original);
+        } finally {
+          Blockly.Events.enable();
+        }
+      }
       return true;
     }
     return false;

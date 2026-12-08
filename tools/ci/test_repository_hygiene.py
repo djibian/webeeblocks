@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep archived vendor material out while preserving legacy runtime assets."""
+"""Keep the archived vendor out and preserve exact historical evidence."""
 
 from pathlib import Path
 import shutil
@@ -14,71 +14,48 @@ LEGACY_BLOCKLY = (
     ROOT / "plugins" / "robot_windows" / "blockly" / "google-blockly-31ee4ea"
 )
 
-ARCHIVED_UPSTREAM_DIRECTORIES = (
-    ".github",
-    "appengine",
-    "demos",
-    "externs",
-    "tests",
-    "typings",
-)
-
-REQUIRED_RUNTIME_ASSETS = (
-    "blockly_uncompressed.js",
-    "closure/goog/base.js",
-    "core/blockly.js",
-    "blocks/logic.js",
-    "blocks/crazyflie.js",
-    "media/sprites.png",
-    "msg/js/en.js",
-)
-
-
 class RepositoryHygieneTests(unittest.TestCase):
-    def test_upstream_development_directories_stay_archived(self) -> None:
-        for relative in ARCHIVED_UPSTREAM_DIRECTORIES:
-            with self.subTest(path=relative):
-                self.assertFalse((LEGACY_BLOCKLY / relative).exists())
-
-    def test_legacy_runtime_assets_stay_available(self) -> None:
-        for relative in REQUIRED_RUNTIME_ASSETS:
-            with self.subTest(path=relative):
-                self.assertTrue((LEGACY_BLOCKLY / relative).is_file())
-
-    def test_archived_python_generators_are_absent_and_recoverable(self) -> None:
-        # Owner #1176 decision and #1212: the old V1 UI no longer loads
-        # Python. The archived oracle must still be reproducible at its
-        # original subject, not reimplemented against modern Blockly.
+    def test_legacy_vendor_absent_and_exact_snapshot_recoverable(self) -> None:
         snapshot = "5c8cbde3aa0573e35414369437c8b0b7afb35f83"
-        archived = {
-            "generators/python.js": "407f90139ea287fc69c9a9876ef160d74af39f09",
-            "generators/python/camera.js": "cc1df8e81b3380a434e387c8985e832fa3f6683d",
-            "generators/python/colour.js": "6be61d3a91b975418769f174a09788d8be666f22",
-            "generators/python/lists.js": "e59ee725f8091291cde314e768adc6943fc2512f",
-            "generators/python/logic.js": "67e06ac35075c093df33afd3ef81092f5087c12f",
-            "generators/python/loops.js": "364efd22ce03eedc5e3fcf60be174d76271faefb",
-            "generators/python/math.js": "464d13a53d22e08e982f1ab40f3aa2a9ef7c6fd0",
-            "generators/python/motors.js": "f3c7ee1f2ddcf5e14e86e5cdb326bd4125da6747",
-            "generators/python/other.js": "89dae4d82bfc265e7aa61889a84b56be2581ad46",
-            "generators/python/procedures.js": "521b5e4cc7a95f8ef4b8dfe5eab82925e715a7c6",
-            "generators/python/sensors.js": "d1103c23657fbdca8234904b2f9569728ac4715a",
-            "generators/python/text.js": "420abc7ba958020819bdce2906b66ead1d7df449",
-            "generators/python/time.js": "b537e454c2facf984deb52970d1a5512d578ed0d",
-            "generators/python/variables.js": "f72f4c1373aa44cd67f960a934bd25171ad6cec5",
-            "generators/python/variables_dynamic.js": "34fc1a47326f0558b47eed68532d82c308e4910d",
-        }
-        self.assertFalse((LEGACY_BLOCKLY / "generators").exists())
-        for relative, expected in archived.items():
-            with self.subTest(path=relative):
-                path = (LEGACY_BLOCKLY / relative).relative_to(ROOT).as_posix()
+        relative = LEGACY_BLOCKLY.relative_to(ROOT).as_posix()
+        self.assertFalse(LEGACY_BLOCKLY.exists())
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{relative}"],
+            text=True,
+        ).strip(), "3838adae31d397e0537ec205df86cbad3645e9d8")
+        # The pinned Git tree preserves every archived path, blob and mode,
+        # including all fifteen Python generator sources.
+        relocated = LEGACY_BLOCKLY.parent / "crazyflie_v1.js"
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "hash-object", str(relocated)],
+            text=True,
+        ).strip(), "8b81bfce700cf06f76a4fed2547a9405e7b9b637")
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse",
+             f"{snapshot}:{relative}/blocks/crazyflie.js"],
+            text=True,
+        ).strip(), "8b81bfce700cf06f76a4fed2547a9405e7b9b637")
+        compat = LEGACY_BLOCKLY.parent.parent / "blockly_v2" / "sprite-compat"
+        for name, blob in (
+            ("sprites.svg", "3f09ef3a4d6313f8f75070f2b1b2e75ef6abb57b"),
+            ("sprites.png", "20aadb6c4c31f4a46f0a3316241788687c2fc444"),
+            ("LICENSE", "d645695673349e3947e8e5ae42332d0ac3164cd7"),
+        ):
+            with self.subTest(asset=name):
                 self.assertEqual(subprocess.check_output(
-                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    ["git", "-C", str(ROOT), "hash-object", str(compat / name)],
                     text=True,
-                ).strip(), expected)
-        html = (LEGACY_BLOCKLY.parent / "blockly.html").read_text(encoding="utf-8")
-        bootstrap = (LEGACY_BLOCKLY / "blockly_uncompressed.js").read_text(encoding="utf-8")
-        self.assertNotIn("generators/python", html)
-        self.assertNotIn("generators/python", bootstrap)
+                ).strip(), blob)
+                old = "LICENSE" if name == "LICENSE" else f"media/{name}"
+                self.assertEqual(subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{relative}/{old}"],
+                    text=True,
+                ).strip(), blob)
+        for path in (LEGACY_BLOCKLY.parent / "blockly.html",
+                     LEGACY_BLOCKLY.parent / "main.js"):
+            self.assertNotIn("google-blockly-31ee4ea", path.read_text(encoding="utf-8"))
+        self.assertIn('src="crazyflie_v1.js"',
+                      (LEGACY_BLOCKLY.parent / "blockly.html").read_text(encoding="utf-8"))
 
     def test_modern_sprite_preparation_without_legacy_tree(self) -> None:
         """Exercise the real preparer in isolation, not a textual dependency check."""

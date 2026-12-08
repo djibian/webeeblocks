@@ -34,5 +34,9 @@ Original Git blobs: SVG `3f09ef3a4d6313f8f75070f2b1b2e75ef6abb57b`, PNG
 `20aadb6c4c31f4a46f0a3316241788687c2fc444`.
 The preparer still requires SVG equality (LF/CRLF normalized), rewrites exactly
 three references, and pins Blockly 13.2.1. The generated vendor lock is unchanged.
-The historical media remains available to its own historical qualifications;
-modern vendor preparation does not read it.
+The historical media remains available in the exact archived snapshot
+`5c8cbde3aa0573e35414369437c8b0b7afb35f83`; the modern checkout contains
+only the pinned compatibility pair and license above. Modern preparation
+never reads the old tree. The old paths in cache-key formulas remain for
+exact older subjects; their absence changes the current cache key, which
+must be prepared and verified by the existing maintenance mechanism.
