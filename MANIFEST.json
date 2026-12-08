@@ -1,0 +1,33 @@
+{
+  "schema": "webeeblocks-historical-archive-v1",
+  "decision": "https://github.com/djibian/webeeblocks/issues/1176#issuecomment-7516280841",
+  "source_sha": "a2f8f4493c33bece2f728bfd5e631fe1fa826f36",
+  "source_tree": "8b7741f342e866857ddf857f872142a4fd0ec5de",
+  "integrated_snapshot": "5c8cbde3aa0573e35414369437c8b0b7afb35f83",
+  "run_id": 48047594138,
+  "run_attempt": 1,
+  "artifact": {
+    "id": 16159989992,
+    "name": "webots-r2025a-smoke-logs",
+    "path": "archives/webots-smoke-original.zip",
+    "size_bytes": 7467,
+    "sha256": "94bc94d8519cabd7f901cd97bf9e79d7f8e67c5af33839435ef3a0648b75a8a4",
+    "git_blob": "7352389d184e7d02b8e3c9d1965b8b2f8e6d81a5",
+    "crc_checked": true,
+    "entries": 9
+  },
+  "logs": [
+    {
+      "job_id": 147413092012,
+      "path": "logs/historical-blockly-ui.log",
+      "git_blob": "5148059d6103852b8c771a90efd08accac9c4797"
+    },
+    {
+      "job_id": 147413092223,
+      "path": "logs/webots-smoke.log",
+      "git_blob": "8c0f80571f3866c663d8e75b23875000e26bff62"
+    }
+  ],
+  "log_format": "UTF-8 text returned by GitHub job-log connector; not original full-run ZIP",
+  "scope": "Preservation of exact historical evidence, not new qualification or CI authority."
+}

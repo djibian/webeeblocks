@@ -1,0 +1,263 @@
+﻿2026-12-08T11:14:16.8822291Z Current runner version: '2.338.2'
+2026-12-08T11:14:16.8844487Z ##[group]Runner Image Provisioner
+2026-12-08T11:14:16.8845210Z Hosted Compute Agent
+2026-12-08T11:14:16.8845795Z Version: 20261111.635
+2026-12-08T11:14:16.8846387Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-08T11:14:16.8847019Z Build Date: 2026-11-11T01:49:01Z
+2026-12-08T11:14:16.8847693Z Worker ID: {4acd017b-bf07-4d05-99ec-0544f1b5e360}
+2026-12-08T11:14:16.8848305Z Region: westus3
+2026-12-08T11:14:16.8848774Z Cloud: Azure
+2026-12-08T11:14:16.8849377Z ##[endgroup]
+2026-12-08T11:14:16.8850483Z ##[group]Operating System
+2026-12-08T11:14:16.8851239Z Ubuntu
+2026-12-08T11:14:16.8851719Z 22.04.5
+2026-12-08T11:14:16.8852166Z LTS
+2026-12-08T11:14:16.8852713Z ##[endgroup]
+2026-12-08T11:14:16.8853208Z ##[group]Runner Image
+2026-12-08T11:14:16.8853778Z Image: ubuntu-22.04
+2026-12-08T11:14:16.8854330Z Version: 20261129.378.1
+2026-12-08T11:14:16.8855474Z Included Software: https://github.com/actions/runner-images/blob/ubuntu22/20261129.378/images/ubuntu/Ubuntu2204-Readme.md
+2026-12-08T11:14:16.8856762Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu22%2F20261129.378
+2026-12-08T11:14:16.8857610Z ##[endgroup]
+2026-12-08T11:14:16.8858596Z ##[group]GITHUB_TOKEN Permissions
+2026-12-08T11:14:16.8860395Z Contents: read
+2026-12-08T11:14:16.8861114Z Metadata: read
+2026-12-08T11:14:16.8861624Z ##[endgroup]
+2026-12-08T11:14:16.8863422Z Secret source: Actions
+2026-12-08T11:14:16.8864241Z Cache mode: write
+2026-12-08T11:14:16.8865182Z Prepare workflow directory
+2026-12-08T11:14:16.9127493Z Prepare all required actions
+2026-12-08T11:14:16.9186473Z Getting action download info
+2026-12-08T11:14:17.2425553Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-08T11:14:17.4538887Z Uses: djibian/webeeblocks/.github/workflows/ci-webots.yml@refs/pull/1209/merge (afe614cfb6a4debcf607d033c226cbfde971213e)
+2026-12-08T11:14:17.4542697Z ##[group] Inputs
+2026-12-08T11:14:17.4543221Z   target_sha: a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:17.4543762Z ##[endgroup]
+2026-12-08T11:14:17.4544194Z Complete job name: Webots suite / historical-blockly-ui
+2026-12-08T11:14:17.5256583Z ##[group]Run actions/checkout@v4
+2026-12-08T11:14:17.5257249Z with:
+2026-12-08T11:14:17.5257645Z   ref: a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:17.5258155Z   repository: djibian/webeeblocks
+2026-12-08T11:14:17.5261388Z   token: ***
+2026-12-08T11:14:17.5261758Z   ssh-strict: true
+2026-12-08T11:14:17.5262127Z   ssh-user: git
+2026-12-08T11:14:17.5262498Z   persist-credentials: true
+2026-12-08T11:14:17.5262906Z   clean: true
+2026-12-08T11:14:17.5263279Z   sparse-checkout-cone-mode: true
+2026-12-08T11:14:17.5263707Z   fetch-depth: 1
+2026-12-08T11:14:17.5264067Z   fetch-tags: false
+2026-12-08T11:14:17.5264444Z   show-progress: true
+2026-12-08T11:14:17.5264817Z   lfs: false
+2026-12-08T11:14:17.5265159Z   submodules: false
+2026-12-08T11:14:17.5265531Z   set-safe-directory: true
+2026-12-08T11:14:17.5265958Z   allow-unsafe-pr-checkout: false
+2026-12-08T11:14:17.5266669Z ##[endgroup]
+2026-12-08T11:14:17.6754237Z Syncing repository: djibian/webeeblocks
+2026-12-08T11:14:17.6756343Z ##[group]Getting Git version info
+2026-12-08T11:14:17.6757290Z Working directory is '/home/runner/work/webeeblocks/webeeblocks'
+2026-12-08T11:14:17.6758583Z [command]/usr/bin/git version
+2026-12-08T11:14:17.6822403Z git version 2.56.1
+2026-12-08T11:14:17.6825445Z ##[endgroup]
+2026-12-08T11:14:17.6833594Z Temporarily overriding HOME='/home/runner/work/_temp/e7c628cf-54a5-4aed-8246-f1c76aa55f59' before making global git config changes
+2026-12-08T11:14:17.6835559Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:14:17.6838065Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:14:17.6872757Z Deleting the contents of '/home/runner/work/webeeblocks/webeeblocks'
+2026-12-08T11:14:17.6879293Z ##[group]Initializing the repository
+2026-12-08T11:14:17.6886092Z [command]/usr/bin/git init /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:14:17.6950831Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-08T11:14:17.6952499Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-08T11:14:17.6954027Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-08T11:14:17.6955140Z hint: call:
+2026-12-08T11:14:17.6955910Z hint:
+2026-12-08T11:14:17.6956941Z hint: 	git config --global init.defaultBranch <name>
+2026-12-08T11:14:17.6957808Z hint:
+2026-12-08T11:14:17.6958597Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-08T11:14:17.6959767Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-08T11:14:17.6960663Z hint:
+2026-12-08T11:14:17.6961606Z hint: 	git branch -m <name>
+2026-12-08T11:14:17.6962036Z hint:
+2026-12-08T11:14:17.6962569Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-08T11:14:17.6963443Z Initialized empty Git repository in /home/runner/work/webeeblocks/webeeblocks/.git/
+2026-12-08T11:14:17.6966469Z [command]/usr/bin/git remote add origin https://github.com/djibian/webeeblocks
+2026-12-08T11:14:17.7015019Z ##[endgroup]
+2026-12-08T11:14:17.7034084Z ##[group]Disabling automatic garbage collection
+2026-12-08T11:14:17.7034993Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-08T11:14:17.7062765Z ##[endgroup]
+2026-12-08T11:14:17.7063990Z ##[group]Setting up auth
+2026-12-08T11:14:17.7065107Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:14:17.7084057Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:14:17.7392969Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:14:17.7427237Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:14:17.7671578Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:14:17.7704762Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:14:17.7921593Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-08T11:14:17.7960694Z ##[endgroup]
+2026-12-08T11:14:17.7961754Z ##[group]Fetching the repository
+2026-12-08T11:14:17.7967770Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:18.7907226Z From https://github.com/djibian/webeeblocks
+2026-12-08T11:14:18.7908667Z  * branch            a2f8f4493c33bece2f728bfd5e631fe1fa826f36 -> FETCH_HEAD
+2026-12-08T11:14:18.7912677Z ##[endgroup]
+2026-12-08T11:14:18.7913840Z ##[group]Determining the checkout info
+2026-12-08T11:14:18.7915107Z ##[endgroup]
+2026-12-08T11:14:18.7925599Z [command]/usr/bin/git sparse-checkout disable
+2026-12-08T11:14:18.7967978Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-08T11:14:18.8000010Z ##[group]Checking out the ref
+2026-12-08T11:14:18.8003183Z [command]/usr/bin/git checkout --progress --force a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:18.9117777Z Note: switching to 'a2f8f4493c33bece2f728bfd5e631fe1fa826f36'.
+2026-12-08T11:14:18.9119012Z 
+2026-12-08T11:14:18.9120072Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-08T11:14:18.9121688Z changes and commit them, and you can discard any commits you make in this
+2026-12-08T11:14:18.9123128Z state without impacting any branches by switching back to a branch.
+2026-12-08T11:14:18.9123928Z 
+2026-12-08T11:14:18.9124823Z If you want to create a new branch to retain commits you create, you may
+2026-12-08T11:14:18.9125996Z do so (now or later) by using -c with the switch command. Example:
+2026-12-08T11:14:18.9126585Z 
+2026-12-08T11:14:18.9126864Z   git switch -c <new-branch-name>
+2026-12-08T11:14:18.9127286Z 
+2026-12-08T11:14:18.9127557Z Or undo this operation with:
+2026-12-08T11:14:18.9128062Z 
+2026-12-08T11:14:18.9128396Z   git switch -
+2026-12-08T11:14:18.9128884Z 
+2026-12-08T11:14:18.9129577Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-08T11:14:18.9130340Z 
+2026-12-08T11:14:18.9131322Z HEAD is now at a2f8f44 Pin six authentic historical Python stimuli and separate native export from Blockly generation
+2026-12-08T11:14:18.9134264Z ##[endgroup]
+2026-12-08T11:14:18.9170317Z [command]/usr/bin/git log -1 --format=%H
+2026-12-08T11:14:18.9197092Z a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:18.9507723Z Prepare all required actions
+2026-12-08T11:14:18.9509394Z Getting action download info
+2026-12-08T11:14:19.1120274Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+2026-12-08T11:14:19.2712292Z ##[group]Run ./.github/actions/historical-boost-support
+2026-12-08T11:14:19.2712637Z ##[endgroup]
+2026-12-08T11:14:19.2832993Z ##[start-action display=Restore exact pre-provisioned historical Boost archive;id=__self.boost-cache]
+2026-12-08T11:14:19.2888613Z ##[group]Run actions/cache/restore@v4
+2026-12-08T11:14:19.2888903Z with:
+2026-12-08T11:14:19.2889175Z   path: .ci-support/libboost1.74-dev_1.74.0-14ubuntu3_amd64.deb
+2026-12-08T11:14:19.2889753Z   key: historical-boost-jammy-amd64-1.74.0-14ubuntu3-4d9c90e43f0d25db6280d1ee326771cbb76462f73b9430f06bac1de8d05b7a78
+2026-12-08T11:14:19.2890268Z   fail-on-cache-miss: true
+2026-12-08T11:14:19.2890529Z   enableCrossOsArchive: false
+2026-12-08T11:14:19.2890780Z   lookup-only: false
+2026-12-08T11:14:19.2891229Z ##[endgroup]
+2026-12-08T11:14:19.3771397Z (node:1876) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-08T11:14:19.3772709Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-08T11:14:19.6066470Z Cache hit for: historical-boost-jammy-amd64-1.74.0-14ubuntu3-4d9c90e43f0d25db6280d1ee326771cbb76462f73b9430f06bac1de8d05b7a78
+2026-12-08T11:14:19.6152178Z (node:1876) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-08T11:14:20.6800273Z Received 9606392 of 9606392 (100.0%), 11.3 MBs/sec
+2026-12-08T11:14:20.6801224Z Cache Size: ~9 MB (9606392 B)
+2026-12-08T11:14:20.6820574Z [command]/usr/bin/tar -xf /home/runner/work/_temp/94d4be38-f124-4704-87f1-8b7a27a5553b/cache.tzst -P -C /home/runner/work/webeeblocks/webeeblocks --use-compress-program unzstd
+2026-12-08T11:14:20.6994548Z Cache restored successfully
+2026-12-08T11:14:20.7077104Z Cache restored from key: historical-boost-jammy-amd64-1.74.0-14ubuntu3-4d9c90e43f0d25db6280d1ee326771cbb76462f73b9430f06bac1de8d05b7a78
+2026-12-08T11:14:20.7172206Z ##[end-action id=__self.boost-cache;outcome=success;conclusion=success;duration_ms=1433]
+2026-12-08T11:14:20.7177295Z ##[start-action display=Acquire exact checkpoint historical Boost archive;id=__self.__run]
+2026-12-08T11:14:20.7191866Z ##[end-action id=__self.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-12-08T11:14:20.7194567Z ##[start-action display=Verify exact historical Boost archive;id=__self.__run_2]
+2026-12-08T11:14:20.7232492Z ##[group]Run set -euo pipefail
+2026-12-08T11:14:20.7232793Z [36;1mset -euo pipefail[0m
+2026-12-08T11:14:20.7233017Z [36;1mpython3 - <<'PY'[0m
+2026-12-08T11:14:20.7233241Z [36;1mfrom pathlib import Path[0m
+2026-12-08T11:14:20.7233465Z [36;1mimport sys[0m
+2026-12-08T11:14:20.7233691Z [36;1msys.path.insert(0, 'tools/ci')[0m
+2026-12-08T11:14:20.7234028Z [36;1mfrom prepare_historical_boost import PACKAGE_NAME, verify_archive[0m
+2026-12-08T11:14:20.7234619Z [36;1marchive = Path('.ci-support') / PACKAGE_NAME[0m
+2026-12-08T11:14:20.7234883Z [36;1mverify_archive(archive)[0m
+2026-12-08T11:14:20.7235171Z [36;1mprint(f'PASS exact historical Boost archive: {archive}')[0m
+2026-12-08T11:14:20.7235446Z [36;1mPY[0m
+2026-12-08T11:14:20.7408834Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:14:20.7409149Z ##[endgroup]
+2026-12-08T11:14:20.7837857Z PASS exact historical Boost archive: .ci-support/libboost1.74-dev_1.74.0-14ubuntu3_amd64.deb
+2026-12-08T11:14:20.7888975Z ##[end-action id=__self.__run_2;outcome=success;conclusion=success;duration_ms=69]
+2026-12-08T11:14:20.7930399Z ##[group]Run docker pull cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:14:20.7930774Z [36;1mdocker pull cyberbotics/webots:R2025a-ubuntu22.04[0m
+2026-12-08T11:14:20.7986777Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:14:20.7987014Z ##[endgroup]
+2026-12-08T11:14:21.7227220Z R2025a-ubuntu22.04: Pulling from cyberbotics/webots
+2026-12-08T11:14:21.7227781Z aece8493d397: Pulling fs layer
+2026-12-08T11:14:21.7229008Z 5e3b7ee77381: Pulling fs layer
+2026-12-08T11:14:21.7229370Z 5bd037f007fd: Pulling fs layer
+2026-12-08T11:14:21.7229672Z 4cda774ad2ec: Pulling fs layer
+2026-12-08T11:14:21.7229976Z 775f22adee62: Pulling fs layer
+2026-12-08T11:14:21.7230277Z e81fa9cf98c2: Pulling fs layer
+2026-12-08T11:14:21.7230567Z 4f4fb700ef54: Pulling fs layer
+2026-12-08T11:14:21.7230985Z 8ba59f54148c: Pulling fs layer
+2026-12-08T11:14:21.7231273Z b0a787cc3ad3: Pulling fs layer
+2026-12-08T11:14:21.7231578Z 4cda774ad2ec: Waiting
+2026-12-08T11:14:21.7231881Z 775f22adee62: Waiting
+2026-12-08T11:14:21.7232228Z 4f4fb700ef54: Waiting
+2026-12-08T11:14:21.7232489Z 8ba59f54148c: Waiting
+2026-12-08T11:14:21.7232749Z e81fa9cf98c2: Waiting
+2026-12-08T11:14:21.7233007Z b0a787cc3ad3: Waiting
+2026-12-08T11:14:21.9275976Z 5e3b7ee77381: Verifying Checksum
+2026-12-08T11:14:21.9277434Z 5e3b7ee77381: Download complete
+2026-12-08T11:14:21.9913308Z aece8493d397: Download complete
+2026-12-08T11:14:22.0627285Z 5bd037f007fd: Verifying Checksum
+2026-12-08T11:14:22.0627669Z 5bd037f007fd: Download complete
+2026-12-08T11:14:22.1167029Z 4cda774ad2ec: Verifying Checksum
+2026-12-08T11:14:22.1167482Z 4cda774ad2ec: Download complete
+2026-12-08T11:14:22.1807771Z 775f22adee62: Verifying Checksum
+2026-12-08T11:14:22.1808368Z 775f22adee62: Download complete
+2026-12-08T11:14:22.3044327Z 4f4fb700ef54: Verifying Checksum
+2026-12-08T11:14:22.3046351Z 4f4fb700ef54: Download complete
+2026-12-08T11:14:22.5003730Z b0a787cc3ad3: Verifying Checksum
+2026-12-08T11:14:22.5004495Z b0a787cc3ad3: Download complete
+2026-12-08T11:14:22.8534372Z 8ba59f54148c: Verifying Checksum
+2026-12-08T11:14:22.8534674Z 8ba59f54148c: Download complete
+2026-12-08T11:14:23.0723439Z e81fa9cf98c2: Verifying Checksum
+2026-12-08T11:14:23.0723789Z e81fa9cf98c2: Download complete
+2026-12-08T11:14:23.0836094Z aece8493d397: Pull complete
+2026-12-08T11:14:26.8832482Z 5e3b7ee77381: Pull complete
+2026-12-08T11:14:28.2003031Z 5bd037f007fd: Pull complete
+2026-12-08T11:14:28.2087310Z 4cda774ad2ec: Pull complete
+2026-12-08T11:14:28.2209150Z 775f22adee62: Pull complete
+2026-12-08T11:14:37.1510562Z e81fa9cf98c2: Pull complete
+2026-12-08T11:14:37.1607193Z 4f4fb700ef54: Pull complete
+2026-12-08T11:14:42.6192607Z 8ba59f54148c: Pull complete
+2026-12-08T11:14:42.6589070Z b0a787cc3ad3: Pull complete
+2026-12-08T11:14:42.6617388Z Digest: sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+2026-12-08T11:14:42.6631777Z Status: Downloaded newer image for cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:14:42.6642627Z docker.io/cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:14:42.6688292Z ##[group]Run bash tools/ci/build_historical_blockly_sidecar.sh
+2026-12-08T11:14:42.6688654Z [36;1mbash tools/ci/build_historical_blockly_sidecar.sh[0m
+2026-12-08T11:14:42.6739782Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:14:42.6740061Z ##[endgroup]
+2026-12-08T11:14:44.4609223Z g++  -std=c++17 -Wall -Wextra -Wpedantic blocklyServer.cpp -lpthread -o blocklyServer
+2026-12-08T11:14:49.5576699Z ##[group]Run python3 tools/ci/run_blockly_ui_sidecar_diagnostic.py
+2026-12-08T11:14:49.5577112Z [36;1mpython3 tools/ci/run_blockly_ui_sidecar_diagnostic.py[0m
+2026-12-08T11:14:49.5628109Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:14:49.5628333Z ##[endgroup]
+2026-12-08T11:14:49.6175933Z CI_UI_PROGRESS={"port": 47543, "probeMonotonic": 105.906315602, "stage": "server-started"}
+2026-12-08T11:14:49.6184185Z CI_UI_PROGRESS={"devtoolsPort": 55903, "pid": 2054, "probeMonotonic": 105.907222983, "stage": "chrome-spawned"}
+2026-12-08T11:14:50.5242863Z CI_UI_PROGRESS={"devtoolsPort": 55903, "probeMonotonic": 106.812902461, "stage": "chrome-devtools-ready"}
+2026-12-08T11:14:50.5551233Z CI_UI_PROGRESS={"path": "/ci-ui-2fi8ic5t.html", "probeMonotonic": 106.843397146, "stage": "harness-requested"}
+2026-12-08T11:14:50.5642452Z CI_UI_PROGRESS={"path": "/ci-ui-2fi8ic5t.html", "probeMonotonic": 106.84986633, "stage": "harness-response-sent"}
+2026-12-08T11:14:51.8144210Z CI_UI_PROGRESS={"probeMonotonic": 108.10311766, "stage": "harness-executed"}
+2026-12-08T11:14:51.8173905Z CI_UI_PROGRESS={"blocklyVersion": "uncompiled", "probeMonotonic": 108.106037663, "stage": "blockly-available"}
+2026-12-08T11:14:51.8196360Z CI_UI_PROGRESS={"probeMonotonic": 108.108374108, "stage": "wait-websocket"}
+2026-12-08T11:14:51.8237263Z CI_UI_PROGRESS={"probeMonotonic": 108.112089728, "stage": "wait-initial-restore", "websocketState": 1}
+2026-12-08T11:14:51.9004060Z CI_UI_PROGRESS={"currCommand": "RESTORE_SAVE", "payloadPreview": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><variables><variable id=\"Uj]MD~;e*C7LK@Me@!.c\">lm</variable><variable id=\"@ay)9jzhr4q?QtfiW.N0\">rm</varia", "payloadType": "String", "probeMonotonic": 108.188956782, "stage": "wait-initial-restore", "websocket": "message"}
+2026-12-08T11:14:51.9079690Z CI_UI_PROGRESS={"probeMonotonic": 108.196659912, "stage": "initial-restore-complete", "topBlocks": 1}
+2026-12-08T11:14:51.9098331Z CI_UI_PROGRESS={"probeMonotonic": 108.198614304, "stage": "save"}
+2026-12-08T11:14:51.9127203Z CI_UI_PROGRESS={"probeMonotonic": 108.201490965, "stage": "list-after-save"}
+2026-12-08T11:14:51.9147661Z CI_UI_PROGRESS={"probeMonotonic": 108.203544949, "stage": "saved-project-visible"}
+2026-12-08T11:14:51.9156248Z CI_UI_PROGRESS={"currCommand": "LIST_SAVES", "payloadPreview": "CrazyflieDirect\nCIUiRoundTrip\nCrazyflieGateMiss\nBoxWithEncoders\nmyFile\nCrazyflieShortcut85\nCrazyflieL\nBoxWithDistSensor\nBoxWithGyroGPS\nBoxWithLightSensor\nsensor", "payloadType": "String", "probeMonotonic": 108.20376325, "stage": "saved-project-visible", "websocket": "message"}
+2026-12-08T11:14:51.9157888Z CI_UI_PROGRESS={"probeMonotonic": 108.204501101, "stage": "submit"}
+2026-12-08T11:14:51.9196763Z CI_UI_PROGRESS={"probeMonotonic": 108.208459979, "stage": "restore"}
+2026-12-08T11:14:51.9468103Z CI_UI_PROGRESS={"browserError": "unhandledrejection: TypeError: Failed to fetch dynamically imported module: http://127.0.0.1:47543/blockly_v2/webots/RobotWindow.js", "probeMonotonic": 108.235480504, "stage": "restore"}
+2026-12-08T11:14:51.9777696Z CI_UI_PROGRESS={"currCommand": "RESTORE_SAVE", "payloadPreview": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><variables><variable id=\"Uj]MD~;e*C7LK@Me@!.c\">lm</variable><variable id=\"@ay)9jzhr4q?QtfiW.N0\">rm</varia", "payloadType": "String", "probeMonotonic": 108.266376509, "stage": "restore", "websocket": "message"}
+2026-12-08T11:14:51.9791101Z CI_UI_PROGRESS={"probeMonotonic": 108.267852953, "restoredTopBlocks": 1, "stage": "complete"}
+2026-12-08T11:14:52.4874118Z PASS: real blockly.html/main.js initial restore plus Save, Submit and Restore buttons worked against real blocklyServer; submitted BoxWithDistSensor.xml Python sha256 matched.
+2026-12-08T11:14:52.5071861Z Post job cleanup.
+2026-12-08T11:14:52.5823003Z [command]/usr/bin/git version
+2026-12-08T11:14:52.5861233Z git version 2.56.1
+2026-12-08T11:14:52.5893017Z Temporarily overriding HOME='/home/runner/work/_temp/3d8155af-9ed7-4ae3-88ac-c242c6ef8c20' before making global git config changes
+2026-12-08T11:14:52.5894333Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:14:52.5898144Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:14:52.5937572Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:14:52.5971673Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:14:52.6244413Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:14:52.6270435Z http.https://github.com/.extraheader
+2026-12-08T11:14:52.6281167Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-08T11:14:52.6315878Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:14:52.6570262Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:14:52.6610261Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:14:52.6978157Z Cleaning up orphan processes
+2026-12-08T11:14:52.7323669Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

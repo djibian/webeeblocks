@@ -1,0 +1,1161 @@
+﻿2026-12-08T11:14:36.4219901Z Current runner version: '2.338.2'
+2026-12-08T11:14:36.4241593Z ##[group]Runner Image Provisioner
+2026-12-08T11:14:36.4242295Z Hosted Compute Agent
+2026-12-08T11:14:36.4242890Z Version: 20261111.635
+2026-12-08T11:14:36.4243452Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-08T11:14:36.4244090Z Build Date: 2026-11-11T01:49:01Z
+2026-12-08T11:14:36.4244687Z Worker ID: {0235f727-5d27-4137-9224-e8574d202ccc}
+2026-12-08T11:14:36.4245271Z Region: westus3
+2026-12-08T11:14:36.4245847Z Cloud: Azure
+2026-12-08T11:14:36.4246335Z ##[endgroup]
+2026-12-08T11:14:36.4247679Z ##[group]Operating System
+2026-12-08T11:14:36.4248263Z Ubuntu
+2026-12-08T11:14:36.4248719Z 22.04.5
+2026-12-08T11:14:36.4249232Z LTS
+2026-12-08T11:14:36.4249702Z ##[endgroup]
+2026-12-08T11:14:36.4250159Z ##[group]Runner Image
+2026-12-08T11:14:36.4250755Z Image: ubuntu-22.04
+2026-12-08T11:14:36.4251255Z Version: 20261129.378.1
+2026-12-08T11:14:36.4252408Z Included Software: https://github.com/actions/runner-images/blob/ubuntu22/20261129.378/images/ubuntu/Ubuntu2204-Readme.md
+2026-12-08T11:14:36.4253660Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu22%2F20261129.378
+2026-12-08T11:14:36.4254544Z ##[endgroup]
+2026-12-08T11:14:36.4255483Z ##[group]GITHUB_TOKEN Permissions
+2026-12-08T11:14:36.4257339Z Contents: read
+2026-12-08T11:14:36.4258048Z Metadata: read
+2026-12-08T11:14:36.4258627Z ##[endgroup]
+2026-12-08T11:14:36.4260415Z Secret source: Actions
+2026-12-08T11:14:36.4261248Z Cache mode: write
+2026-12-08T11:14:36.4262188Z Prepare workflow directory
+2026-12-08T11:14:36.4532942Z Prepare all required actions
+2026-12-08T11:14:36.4588299Z Getting action download info
+2026-12-08T11:14:36.7864652Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-08T11:14:36.8673393Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-08T11:14:37.0972022Z Uses: djibian/webeeblocks/.github/workflows/ci-webots.yml@refs/pull/1209/merge (afe614cfb6a4debcf607d033c226cbfde971213e)
+2026-12-08T11:14:37.0976128Z ##[group] Inputs
+2026-12-08T11:14:37.0976646Z   target_sha: a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:37.0977166Z ##[endgroup]
+2026-12-08T11:14:37.0977710Z Complete job name: Webots suite / webots-smoke
+2026-12-08T11:14:37.1762889Z ##[group]Run actions/checkout@v4
+2026-12-08T11:14:37.1763569Z with:
+2026-12-08T11:14:37.1763960Z   ref: a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:37.1764451Z   repository: djibian/webeeblocks
+2026-12-08T11:14:37.1768036Z   token: ***
+2026-12-08T11:14:37.1768395Z   ssh-strict: true
+2026-12-08T11:14:37.1768754Z   ssh-user: git
+2026-12-08T11:14:37.1769113Z   persist-credentials: true
+2026-12-08T11:14:37.1769504Z   clean: true
+2026-12-08T11:14:37.1769862Z   sparse-checkout-cone-mode: true
+2026-12-08T11:14:37.1770283Z   fetch-depth: 1
+2026-12-08T11:14:37.1770634Z   fetch-tags: false
+2026-12-08T11:14:37.1770988Z   show-progress: true
+2026-12-08T11:14:37.1771351Z   lfs: false
+2026-12-08T11:14:37.1771705Z   submodules: false
+2026-12-08T11:14:37.1772062Z   set-safe-directory: true
+2026-12-08T11:14:37.1772463Z   allow-unsafe-pr-checkout: false
+2026-12-08T11:14:37.1773068Z ##[endgroup]
+2026-12-08T11:14:37.3381452Z Syncing repository: djibian/webeeblocks
+2026-12-08T11:14:37.3383499Z ##[group]Getting Git version info
+2026-12-08T11:14:37.3384284Z Working directory is '/home/runner/work/webeeblocks/webeeblocks'
+2026-12-08T11:14:37.3385370Z [command]/usr/bin/git version
+2026-12-08T11:14:37.3420029Z git version 2.56.1
+2026-12-08T11:14:37.3435852Z ##[endgroup]
+2026-12-08T11:14:37.3448263Z Temporarily overriding HOME='/home/runner/work/_temp/2e4cd3bc-fb7e-46f0-95f0-4e8f9c5863cd' before making global git config changes
+2026-12-08T11:14:37.3450408Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:14:37.3452757Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:14:37.3487719Z Deleting the contents of '/home/runner/work/webeeblocks/webeeblocks'
+2026-12-08T11:14:37.3495193Z ##[group]Initializing the repository
+2026-12-08T11:14:37.3496327Z [command]/usr/bin/git init /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:14:37.3566064Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-08T11:14:37.3568022Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-08T11:14:37.3569629Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-08T11:14:37.3570955Z hint: call:
+2026-12-08T11:14:37.3571748Z hint:
+2026-12-08T11:14:37.3572693Z hint: 	git config --global init.defaultBranch <name>
+2026-12-08T11:14:37.3573775Z hint:
+2026-12-08T11:14:37.3574799Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-08T11:14:37.3576471Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-08T11:14:37.3577971Z hint:
+2026-12-08T11:14:37.3579026Z hint: 	git branch -m <name>
+2026-12-08T11:14:37.3579990Z hint:
+2026-12-08T11:14:37.3580723Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-08T11:14:37.3582144Z Initialized empty Git repository in /home/runner/work/webeeblocks/webeeblocks/.git/
+2026-12-08T11:14:37.3585301Z [command]/usr/bin/git remote add origin https://github.com/djibian/webeeblocks
+2026-12-08T11:14:37.3612412Z ##[endgroup]
+2026-12-08T11:14:37.3613736Z ##[group]Disabling automatic garbage collection
+2026-12-08T11:14:37.3617319Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-08T11:14:37.3671344Z ##[endgroup]
+2026-12-08T11:14:37.3672269Z ##[group]Setting up auth
+2026-12-08T11:14:37.3673082Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:14:37.3715482Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:14:37.4028983Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:14:37.4068530Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:14:37.4308371Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:14:37.4343157Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:14:37.4565569Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-08T11:14:37.4606698Z ##[endgroup]
+2026-12-08T11:14:37.4607506Z ##[group]Fetching the repository
+2026-12-08T11:14:37.4614557Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:38.4465106Z From https://github.com/djibian/webeeblocks
+2026-12-08T11:14:38.4466745Z  * branch            a2f8f4493c33bece2f728bfd5e631fe1fa826f36 -> FETCH_HEAD
+2026-12-08T11:14:38.4470312Z ##[endgroup]
+2026-12-08T11:14:38.4471367Z ##[group]Determining the checkout info
+2026-12-08T11:14:38.4472489Z ##[endgroup]
+2026-12-08T11:14:38.4483310Z [command]/usr/bin/git sparse-checkout disable
+2026-12-08T11:14:38.4525410Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-08T11:14:38.4556530Z ##[group]Checking out the ref
+2026-12-08T11:14:38.4559166Z [command]/usr/bin/git checkout --progress --force a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:38.5676386Z Note: switching to 'a2f8f4493c33bece2f728bfd5e631fe1fa826f36'.
+2026-12-08T11:14:38.5677472Z 
+2026-12-08T11:14:38.5678353Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-08T11:14:38.5679887Z changes and commit them, and you can discard any commits you make in this
+2026-12-08T11:14:38.5681982Z state without impacting any branches by switching back to a branch.
+2026-12-08T11:14:38.5682948Z 
+2026-12-08T11:14:38.5683527Z If you want to create a new branch to retain commits you create, you may
+2026-12-08T11:14:38.5684764Z do so (now or later) by using -c with the switch command. Example:
+2026-12-08T11:14:38.5685510Z 
+2026-12-08T11:14:38.5685792Z   git switch -c <new-branch-name>
+2026-12-08T11:14:38.5686287Z 
+2026-12-08T11:14:38.5686566Z Or undo this operation with:
+2026-12-08T11:14:38.5687058Z 
+2026-12-08T11:14:38.5687285Z   git switch -
+2026-12-08T11:14:38.5688182Z 
+2026-12-08T11:14:38.5688859Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-08T11:14:38.5689618Z 
+2026-12-08T11:14:38.5690481Z HEAD is now at a2f8f44 Pin six authentic historical Python stimuli and separate native export from Blockly generation
+2026-12-08T11:14:38.5693600Z ##[endgroup]
+2026-12-08T11:14:38.5735753Z [command]/usr/bin/git log -1 --format=%H
+2026-12-08T11:14:38.5765018Z a2f8f4493c33bece2f728bfd5e631fe1fa826f36
+2026-12-08T11:14:38.6001679Z ##[group]Run actions/checkout@v4
+2026-12-08T11:14:38.6001977Z with:
+2026-12-08T11:14:38.6002214Z   repository: cyberbotics/webots
+2026-12-08T11:14:38.6002505Z   ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+2026-12-08T11:14:38.6002810Z   path: .ci-webots-r2025a
+2026-12-08T11:14:38.6003283Z   sparse-checkout: projects/appearances
+projects/default
+projects/objects
+projects/robots/adept/pioneer3
+
+2026-12-08T11:14:38.6003792Z   sparse-checkout-cone-mode: true
+2026-12-08T11:14:38.6004097Z   fetch-depth: 1
+2026-12-08T11:14:38.6006340Z   token: ***
+2026-12-08T11:14:38.6006563Z   ssh-strict: true
+2026-12-08T11:14:38.6006793Z   ssh-user: git
+2026-12-08T11:14:38.6007024Z   persist-credentials: true
+2026-12-08T11:14:38.6007282Z   clean: true
+2026-12-08T11:14:38.6007502Z   fetch-tags: false
+2026-12-08T11:14:38.6007861Z   show-progress: true
+2026-12-08T11:14:38.6008089Z   lfs: false
+2026-12-08T11:14:38.6008298Z   submodules: false
+2026-12-08T11:14:38.6008554Z   set-safe-directory: true
+2026-12-08T11:14:38.6008860Z   allow-unsafe-pr-checkout: false
+2026-12-08T11:14:38.6009139Z ##[endgroup]
+2026-12-08T11:14:38.6782280Z Syncing repository: cyberbotics/webots
+2026-12-08T11:14:38.6783106Z ##[group]Getting Git version info
+2026-12-08T11:14:38.6783850Z Working directory is '/home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a'
+2026-12-08T11:14:38.6806894Z [command]/usr/bin/git version
+2026-12-08T11:14:38.6845019Z git version 2.56.1
+2026-12-08T11:14:38.6861696Z ##[endgroup]
+2026-12-08T11:14:38.6874228Z Temporarily overriding HOME='/home/runner/work/_temp/c7f320e7-8e90-48f4-a64f-6adf39d24f43' before making global git config changes
+2026-12-08T11:14:38.6875553Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:14:38.6878569Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a
+2026-12-08T11:14:38.6917405Z ##[group]Initializing the repository
+2026-12-08T11:14:38.6918545Z [command]/usr/bin/git init /home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a
+2026-12-08T11:14:38.6960750Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-08T11:14:38.6962069Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-08T11:14:38.6963106Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-08T11:14:38.6963827Z hint: call:
+2026-12-08T11:14:38.6964249Z hint:
+2026-12-08T11:14:38.6964855Z hint: 	git config --global init.defaultBranch <name>
+2026-12-08T11:14:38.6965542Z hint:
+2026-12-08T11:14:38.6966257Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-08T11:14:38.6967357Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-08T11:14:38.6968297Z hint:
+2026-12-08T11:14:38.6968818Z hint: 	git branch -m <name>
+2026-12-08T11:14:38.6969373Z hint:
+2026-12-08T11:14:38.6970187Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-08T11:14:38.6972517Z Initialized empty Git repository in /home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a/.git/
+2026-12-08T11:14:38.6974789Z [command]/usr/bin/git remote add origin https://github.com/cyberbotics/webots
+2026-12-08T11:14:38.7004704Z ##[endgroup]
+2026-12-08T11:14:38.7005465Z ##[group]Disabling automatic garbage collection
+2026-12-08T11:14:38.7009241Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-08T11:14:38.7039825Z ##[endgroup]
+2026-12-08T11:14:38.7040450Z ##[group]Setting up auth
+2026-12-08T11:14:38.7046640Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:14:38.7080769Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:14:38.7337312Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:14:38.7375831Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:14:38.7622736Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:14:38.7661543Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:14:38.7889969Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-08T11:14:38.7930275Z ##[endgroup]
+2026-12-08T11:14:38.7937226Z ##[group]Fetching the repository
+2026-12-08T11:14:38.7938252Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none --depth=1 origin c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+2026-12-08T11:14:39.5304731Z From https://github.com/cyberbotics/webots
+2026-12-08T11:14:39.5305355Z  * branch            c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b -> FETCH_HEAD
+2026-12-08T11:14:39.5310125Z ##[endgroup]
+2026-12-08T11:14:39.5310599Z ##[group]Determining the checkout info
+2026-12-08T11:14:39.5312107Z ##[endgroup]
+2026-12-08T11:14:39.5312569Z ##[group]Setting up sparse checkout
+2026-12-08T11:14:39.5327095Z [command]/usr/bin/git sparse-checkout set projects/appearances projects/default projects/objects projects/robots/adept/pioneer3
+2026-12-08T11:14:39.5365990Z ##[endgroup]
+2026-12-08T11:14:39.5366449Z ##[group]Checking out the ref
+2026-12-08T11:14:39.5369328Z [command]/usr/bin/git checkout --progress --force c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+2026-12-08T11:14:54.0783722Z Updating files:   0% (1/3197)
+2026-12-08T11:14:54.0792633Z Updating files:   1% (32/3197)
+2026-12-08T11:14:54.0811308Z Updating files:   2% (64/3197)
+2026-12-08T11:14:54.0835331Z Updating files:   3% (96/3197)
+2026-12-08T11:14:54.1099263Z Updating files:   4% (128/3197)
+2026-12-08T11:14:54.1272675Z Updating files:   5% (160/3197)
+2026-12-08T11:14:54.1618383Z Updating files:   6% (192/3197)
+2026-12-08T11:14:54.2035253Z Updating files:   7% (224/3197)
+2026-12-08T11:14:54.2335011Z Updating files:   8% (256/3197)
+2026-12-08T11:14:54.2790589Z Updating files:   9% (288/3197)
+2026-12-08T11:14:54.3196737Z Updating files:  10% (320/3197)
+2026-12-08T11:14:54.3789356Z Updating files:  11% (352/3197)
+2026-12-08T11:14:54.4287368Z Updating files:  12% (384/3197)
+2026-12-08T11:14:54.4703913Z Updating files:  13% (416/3197)
+2026-12-08T11:14:54.5124759Z Updating files:  14% (448/3197)
+2026-12-08T11:14:54.5208232Z Updating files:  15% (480/3197)
+2026-12-08T11:14:54.5390738Z Updating files:  16% (512/3197)
+2026-12-08T11:14:54.5498964Z Updating files:  17% (544/3197)
+2026-12-08T11:14:54.5608189Z Updating files:  17% (561/3197)
+2026-12-08T11:14:54.5803462Z Updating files:  18% (576/3197)
+2026-12-08T11:14:54.6080966Z Updating files:  19% (608/3197)
+2026-12-08T11:14:54.6256638Z Updating files:  20% (640/3197)
+2026-12-08T11:14:54.6490143Z Updating files:  21% (672/3197)
+2026-12-08T11:14:54.6639812Z Updating files:  22% (704/3197)
+2026-12-08T11:14:54.6793122Z Updating files:  23% (736/3197)
+2026-12-08T11:14:54.7342354Z Updating files:  24% (768/3197)
+2026-12-08T11:14:54.7412882Z Updating files:  25% (800/3197)
+2026-12-08T11:14:54.7573230Z Updating files:  26% (832/3197)
+2026-12-08T11:14:54.7716518Z Updating files:  27% (864/3197)
+2026-12-08T11:14:54.7777242Z Updating files:  28% (896/3197)
+2026-12-08T11:14:54.7847039Z Updating files:  29% (928/3197)
+2026-12-08T11:14:54.8424166Z Updating files:  30% (960/3197)
+2026-12-08T11:14:54.8756141Z Updating files:  31% (992/3197)
+2026-12-08T11:14:54.8921501Z Updating files:  32% (1024/3197)
+2026-12-08T11:14:54.9055362Z Updating files:  33% (1056/3197)
+2026-12-08T11:14:54.9206138Z Updating files:  34% (1087/3197)
+2026-12-08T11:14:54.9917176Z Updating files:  35% (1119/3197)
+2026-12-08T11:14:55.0084405Z Updating files:  36% (1151/3197)
+2026-12-08T11:14:55.0733643Z Updating files:  37% (1183/3197)
+2026-12-08T11:14:55.0846547Z Updating files:  38% (1215/3197)
+2026-12-08T11:14:55.1408467Z Updating files:  39% (1247/3197)
+2026-12-08T11:14:55.1792218Z Updating files:  40% (1279/3197)
+2026-12-08T11:14:55.1833900Z Updating files:  41% (1311/3197)
+2026-12-08T11:14:55.1877504Z Updating files:  42% (1343/3197)
+2026-12-08T11:14:55.1924444Z Updating files:  43% (1375/3197)
+2026-12-08T11:14:55.1968090Z Updating files:  44% (1407/3197)
+2026-12-08T11:14:55.2039915Z Updating files:  45% (1439/3197)
+2026-12-08T11:14:55.2114982Z Updating files:  46% (1471/3197)
+2026-12-08T11:14:55.2184963Z Updating files:  47% (1503/3197)
+2026-12-08T11:14:55.2261287Z Updating files:  48% (1535/3197)
+2026-12-08T11:14:55.2328126Z Updating files:  49% (1567/3197)
+2026-12-08T11:14:55.2401952Z Updating files:  50% (1599/3197)
+2026-12-08T11:14:55.2470866Z Updating files:  51% (1631/3197)
+2026-12-08T11:14:55.2515408Z Updating files:  52% (1663/3197)
+2026-12-08T11:14:55.2558175Z Updating files:  53% (1695/3197)
+2026-12-08T11:14:55.2610308Z Updating files:  54% (1727/3197)
+2026-12-08T11:14:55.2647859Z Updating files:  55% (1759/3197)
+2026-12-08T11:14:55.2683628Z Updating files:  56% (1791/3197)
+2026-12-08T11:14:55.2717363Z Updating files:  57% (1823/3197)
+2026-12-08T11:14:55.3398633Z Updating files:  58% (1855/3197)
+2026-12-08T11:14:55.3429766Z Updating files:  59% (1887/3197)
+2026-12-08T11:14:55.4066302Z Updating files:  60% (1919/3197)
+2026-12-08T11:14:55.4154875Z Updating files:  61% (1951/3197)
+2026-12-08T11:14:55.4353433Z Updating files:  62% (1983/3197)
+2026-12-08T11:14:55.4441152Z Updating files:  63% (2015/3197)
+2026-12-08T11:14:55.4634104Z Updating files:  64% (2047/3197)
+2026-12-08T11:14:55.4903020Z Updating files:  65% (2079/3197)
+2026-12-08T11:14:55.5085593Z Updating files:  66% (2111/3197)
+2026-12-08T11:14:55.5134718Z Updating files:  67% (2142/3197)
+2026-12-08T11:14:55.5176690Z Updating files:  68% (2174/3197)
+2026-12-08T11:14:55.5262021Z Updating files:  69% (2206/3197)
+2026-12-08T11:14:55.5546924Z Updating files:  70% (2238/3197)
+2026-12-08T11:14:55.5651519Z Updating files:  70% (2255/3197)
+2026-12-08T11:14:55.6107349Z Updating files:  71% (2270/3197)
+2026-12-08T11:14:55.6243020Z Updating files:  72% (2302/3197)
+2026-12-08T11:14:55.6429807Z Updating files:  73% (2334/3197)
+2026-12-08T11:14:55.6466914Z Updating files:  74% (2366/3197)
+2026-12-08T11:14:55.6533229Z Updating files:  75% (2398/3197)
+2026-12-08T11:14:55.6599754Z Updating files:  76% (2430/3197)
+2026-12-08T11:14:55.6825707Z Updating files:  77% (2462/3197)
+2026-12-08T11:14:55.6865404Z Updating files:  78% (2494/3197)
+2026-12-08T11:14:55.9386521Z Updating files:  79% (2526/3197)
+2026-12-08T11:14:55.9420822Z Updating files:  80% (2558/3197)
+2026-12-08T11:14:55.9480691Z Updating files:  81% (2590/3197)
+2026-12-08T11:14:55.9508700Z Updating files:  82% (2622/3197)
+2026-12-08T11:14:55.9944346Z Updating files:  83% (2654/3197)
+2026-12-08T11:14:56.0487132Z Updating files:  84% (2686/3197)
+2026-12-08T11:14:56.1051927Z Updating files:  85% (2718/3197)
+2026-12-08T11:14:56.1383330Z Updating files:  86% (2750/3197)
+2026-12-08T11:14:56.1468041Z Updating files:  87% (2782/3197)
+2026-12-08T11:14:56.1730064Z Updating files:  88% (2814/3197)
+2026-12-08T11:14:56.1767467Z Updating files:  89% (2846/3197)
+2026-12-08T11:14:56.1793184Z Updating files:  90% (2878/3197)
+2026-12-08T11:14:56.1855237Z Updating files:  91% (2910/3197)
+2026-12-08T11:14:56.1955383Z Updating files:  92% (2942/3197)
+2026-12-08T11:14:56.1976913Z Updating files:  93% (2974/3197)
+2026-12-08T11:14:56.1999118Z Updating files:  94% (3006/3197)
+2026-12-08T11:14:56.2059306Z Updating files:  95% (3038/3197)
+2026-12-08T11:14:56.2445052Z Updating files:  96% (3070/3197)
+2026-12-08T11:14:56.2681809Z Updating files:  97% (3102/3197)
+2026-12-08T11:14:56.2739497Z Updating files:  98% (3134/3197)
+2026-12-08T11:14:56.2812635Z Updating files:  99% (3166/3197)
+2026-12-08T11:14:56.2812933Z Updating files: 100% (3197/3197)
+2026-12-08T11:14:56.2813182Z Updating files: 100% (3197/3197), done.
+2026-12-08T11:14:56.2928821Z Note: switching to 'c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b'.
+2026-12-08T11:14:56.2929192Z 
+2026-12-08T11:14:56.2929408Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-08T11:14:56.2929930Z changes and commit them, and you can discard any commits you make in this
+2026-12-08T11:14:56.2930440Z state without impacting any branches by switching back to a branch.
+2026-12-08T11:14:56.2930735Z 
+2026-12-08T11:14:56.2930957Z If you want to create a new branch to retain commits you create, you may
+2026-12-08T11:14:56.2931451Z do so (now or later) by using -c with the switch command. Example:
+2026-12-08T11:14:56.2931769Z 
+2026-12-08T11:14:56.2931872Z   git switch -c <new-branch-name>
+2026-12-08T11:14:56.2932025Z 
+2026-12-08T11:14:56.2932116Z Or undo this operation with:
+2026-12-08T11:14:56.2932257Z 
+2026-12-08T11:14:56.2932335Z   git switch -
+2026-12-08T11:14:56.2932444Z 
+2026-12-08T11:14:56.2932623Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-08T11:14:56.2932876Z 
+2026-12-08T11:14:56.2933021Z HEAD is now at c6793d8 Fix UpdateDialog changelog url (#6770)
+2026-12-08T11:14:56.3083045Z ##[endgroup]
+2026-12-08T11:14:56.3124678Z [command]/usr/bin/git log -1 --format=%H
+2026-12-08T11:14:56.3152738Z c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+2026-12-08T11:14:56.3291395Z ##[group]Run python3 tools/ci/localize_webots_world.py \
+2026-12-08T11:14:56.3291808Z [36;1mpython3 tools/ci/localize_webots_world.py \[0m
+2026-12-08T11:14:56.3292153Z [36;1m  worlds/empty.wbt worlds/.ci-empty-local.wbt --expected 5[0m
+2026-12-08T11:14:56.3292477Z [36;1mpython3 tools/ci/localize_webots_world.py \[0m
+2026-12-08T11:14:56.3292820Z [36;1m  worlds/boxChallenge.wbt worlds/.ci-boxChallenge-local.wbt --expected 5[0m
+2026-12-08T11:14:56.3455764Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:14:56.3456019Z ##[endgroup]
+2026-12-08T11:14:56.3745276Z PASS: localized exactly 5 Webots R2025a references in worlds/empty.wbt without changing world semantics.
+2026-12-08T11:14:56.3973421Z PASS: localized exactly 5 Webots R2025a references in worlds/boxChallenge.wbt without changing world semantics.
+2026-12-08T11:14:56.4065584Z ##[group]Run python3 tools/ci/check_historical_blockly_programs.py
+2026-12-08T11:14:56.4066066Z [36;1mpython3 tools/ci/check_historical_blockly_programs.py[0m
+2026-12-08T11:14:56.4120835Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:14:56.4121085Z ##[endgroup]
+2026-12-08T11:14:57.2083827Z Historical Blockly compatibility inventory
+2026-12-08T11:14:57.2084294Z   fixtures required: 6
+2026-12-08T11:14:57.2084599Z   fixtures parsed:   6
+2026-12-08T11:14:57.2084890Z   unique block types used: 32
+2026-12-08T11:14:57.2085246Z   JavaScript files loaded by blockly.html: 31
+2026-12-08T11:14:57.2085631Z   loaded block source files: 14
+2026-12-08T11:14:57.2085963Z   loaded Python generator files: 13
+2026-12-08T11:14:57.2087725Z   BoxWithDistSensor.xml: blob=790a65387c1694e9751873da4b093ed1fa89808a, 14 types -> controls_repeat_ext, controls_whileUntil, logic_compare, math_number, motors_getencoders, motors_resetencoders, motors_setspeed, motors_setupmotor, other_end, other_start, sensors_getdistvals, sensors_initializesensor, text_print, time_delay
+2026-12-08T11:14:57.2090421Z   BoxWithEncoders.xml: blob=c1a7275701cd9cecb6f3e4364b45ece87c13e0cd, 11 types -> controls_repeat_ext, controls_whileUntil, logic_compare, math_number, motors_getencoders, motors_resetencoders, motors_setspeed, motors_setupmotor, other_end, other_start, time_delay
+2026-12-08T11:14:57.2093291Z   BoxWithGyroGPS.xml: blob=0e4cc6d9a09c957cab88f927d289e66c07ebf8b4, 23 types -> controls_repeat_ext, controls_whileUntil, lists_create_with, lists_getIndex, logic_compare, math_abs, math_arithmetic, math_change, math_mod, math_number, motors_resetencoders, motors_setspeed, motors_setupmotor, other_end, other_start, sensors_getgpsvals, sensors_getgyrovals, sensors_initializegps, sensors_initializegyro, text_print, time_delay, variables_get, variables_set
+2026-12-08T11:14:57.2097007Z   BoxWithLightSensor.xml: blob=da68a043b7f18883a8e02748e531a0e1ce1d2b73, 19 types -> controls_repeat_ext, controls_whileUntil, logic_compare, math_arithmetic, math_mod, math_number, motors_setspeed, motors_setupmotor, other_end, other_start, sensors_getcolor, sensors_getgray, sensors_getgyrovals, sensors_initializegyro, sensors_initializesensor, text_print, time_delay, variables_get, variables_set
+2026-12-08T11:14:57.2099892Z   myFile.xml: blob=cd87c89464700deba7b900aee0baf615881730d5, 0 types
+2026-12-08T11:14:57.2101807Z   sensorProbing.xml: blob=e836921a2d81e7726375e2cedd98e9cf4a0b1816, 17 types -> concattext, concattext2, controls_whileUntil, lists_getIndex, math_number, math_round2, other_end, other_start, sensors_getcolor, sensors_getdistvals, sensors_getgpsvals, sensors_getgyrovals, sensors_initializegps, sensors_initializegyro, sensors_initializesensor, text, text_print
+2026-12-08T11:14:57.2103453Z 
+2026-12-08T11:14:57.2104251Z PASS: the six original XML fixtures are byte-for-byte preserved, well-formed, every loaded JavaScript file parses, and every used block type has a definition and Python generator loaded by blockly.html.
+2026-12-08T11:14:57.2165205Z ##[group]Run python3 tools/ci/run_historical_blockly_oracle.py
+2026-12-08T11:14:57.2165568Z [36;1mpython3 tools/ci/run_historical_blockly_oracle.py[0m
+2026-12-08T11:14:57.2218385Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:14:57.2218600Z ##[endgroup]
+2026-12-08T11:15:02.0686674Z Historical Blockly browser oracle
+2026-12-08T11:15:02.0687482Z   BoxWithDistSensor.xml: topBlocks=1, pythonBytes=3374, sha256=e1624142889a335b5fce174ac2b95253f471252cc486155a1d9aa08cca677345
+2026-12-08T11:15:02.0688369Z   BoxWithEncoders.xml: topBlocks=1, pythonBytes=3354, sha256=82428f9bbec590dcca8e4b4362c7ddafbb428632578700e9f63273f3766e5a01
+2026-12-08T11:15:02.0689033Z   BoxWithGyroGPS.xml: topBlocks=1, pythonBytes=3805, sha256=7c7caa50b8e8968bff5b531b98f4223eac73bd82947ca6cea4fbc00455ea40cf
+2026-12-08T11:15:02.0689684Z   BoxWithLightSensor.xml: topBlocks=1, pythonBytes=3619, sha256=a1951e9d2a530f99475aaa7cc88e1369439431c7c63a847ca9971f94a9fa95e7
+2026-12-08T11:15:02.0690386Z   myFile.xml: topBlocks=0, pythonBytes=0, sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+2026-12-08T11:15:02.0690973Z   sensorProbing.xml: topBlocks=1, pythonBytes=2740, sha256=b298bcbae88a2a141159ba17cb2e423ee8a691d440ab68f747d285d04f8a1050
+2026-12-08T11:15:02.0691635Z PASS: Blockly 2020 reproduced the exact historical Python byte output for all six preserved XML fixtures; the five non-empty outputs also compile.
+2026-12-08T11:15:02.0770308Z ##[group]Run mkdir -p ci-artifacts
+2026-12-08T11:15:02.0770599Z [36;1mmkdir -p ci-artifacts[0m
+2026-12-08T11:15:02.0822235Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:15:02.0822474Z ##[endgroup]
+2026-12-08T11:15:02.0930482Z ##[group]Run node --check plugins/robot_windows/blockly/main.js
+2026-12-08T11:15:02.0930883Z [36;1mnode --check plugins/robot_windows/blockly/main.js[0m
+2026-12-08T11:15:02.0931251Z [36;1mif grep -Fq 'webots.window(' plugins/robot_windows/blockly/main.js; then[0m
+2026-12-08T11:15:02.0931810Z [36;1m  echo "::error::Legacy Robot Window API is still present."[0m
+2026-12-08T11:15:02.0932084Z [36;1m  exit 1[0m
+2026-12-08T11:15:02.0932246Z [36;1mfi[0m
+2026-12-08T11:15:02.0982598Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:15:02.0982895Z ##[endgroup]
+2026-12-08T11:15:02.1309631Z ##[group]Run CAMERA=plugins/robot_windows/blockly/google-blockly-31ee4ea/generators/python/camera.js
+2026-12-08T11:15:02.1310330Z [36;1mCAMERA=plugins/robot_windows/blockly/google-blockly-31ee4ea/generators/python/camera.js[0m
+2026-12-08T11:15:02.1310721Z [36;1mnode --check "$CAMERA"[0m
+2026-12-08T11:15:02.1310996Z [36;1mif grep -Eq '\.get_(position|colors)\(' "$CAMERA"; then[0m
+2026-12-08T11:15:02.1311384Z [36;1m  echo "::error::Legacy CameraRecognitionObject snake_case API is still present."[0m
+2026-12-08T11:15:02.1311708Z [36;1m  exit 1[0m
+2026-12-08T11:15:02.1311880Z [36;1mfi[0m
+2026-12-08T11:15:02.1364528Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:15:02.1364829Z ##[endgroup]
+2026-12-08T11:15:02.1699773Z ##[group]Run python3 -m py_compile controllers/ci_restart_supervisor/*.py
+2026-12-08T11:15:02.1700189Z [36;1mpython3 -m py_compile controllers/ci_restart_supervisor/*.py[0m
+2026-12-08T11:15:02.1753260Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:15:02.1753490Z ##[endgroup]
+2026-12-08T11:15:02.2071657Z ##[group]Run docker pull cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:15:02.2072018Z [36;1mdocker pull cyberbotics/webots:R2025a-ubuntu22.04[0m
+2026-12-08T11:15:02.2124405Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:15:02.2124624Z ##[endgroup]
+2026-12-08T11:15:03.2192159Z R2025a-ubuntu22.04: Pulling from cyberbotics/webots
+2026-12-08T11:15:03.2193055Z aece8493d397: Pulling fs layer
+2026-12-08T11:15:03.2193788Z 5e3b7ee77381: Pulling fs layer
+2026-12-08T11:15:03.2194132Z 5bd037f007fd: Pulling fs layer
+2026-12-08T11:15:03.2194455Z 4cda774ad2ec: Pulling fs layer
+2026-12-08T11:15:03.2194761Z 775f22adee62: Pulling fs layer
+2026-12-08T11:15:03.2195090Z e81fa9cf98c2: Pulling fs layer
+2026-12-08T11:15:03.2195372Z 4f4fb700ef54: Pulling fs layer
+2026-12-08T11:15:03.2195647Z 8ba59f54148c: Pulling fs layer
+2026-12-08T11:15:03.2195947Z b0a787cc3ad3: Pulling fs layer
+2026-12-08T11:15:03.2196234Z e81fa9cf98c2: Waiting
+2026-12-08T11:15:03.2196499Z 4f4fb700ef54: Waiting
+2026-12-08T11:15:03.2196814Z 8ba59f54148c: Waiting
+2026-12-08T11:15:03.2197061Z b0a787cc3ad3: Waiting
+2026-12-08T11:15:03.2197329Z 4cda774ad2ec: Waiting
+2026-12-08T11:15:03.2197695Z 775f22adee62: Waiting
+2026-12-08T11:15:03.4241666Z 5e3b7ee77381: Download complete
+2026-12-08T11:15:03.4865239Z aece8493d397: Verifying Checksum
+2026-12-08T11:15:03.4866072Z aece8493d397: Download complete
+2026-12-08T11:15:03.5634986Z 5bd037f007fd: Verifying Checksum
+2026-12-08T11:15:03.5635474Z 5bd037f007fd: Download complete
+2026-12-08T11:15:03.6201433Z 4cda774ad2ec: Verifying Checksum
+2026-12-08T11:15:03.6201954Z 4cda774ad2ec: Download complete
+2026-12-08T11:15:03.6768349Z 775f22adee62: Verifying Checksum
+2026-12-08T11:15:03.6768880Z 775f22adee62: Download complete
+2026-12-08T11:15:03.8090431Z 4f4fb700ef54: Verifying Checksum
+2026-12-08T11:15:03.8091189Z 4f4fb700ef54: Download complete
+2026-12-08T11:15:04.0126488Z b0a787cc3ad3: Verifying Checksum
+2026-12-08T11:15:04.0127392Z b0a787cc3ad3: Download complete
+2026-12-08T11:15:04.3462437Z 8ba59f54148c: Verifying Checksum
+2026-12-08T11:15:04.3463437Z 8ba59f54148c: Download complete
+2026-12-08T11:15:04.5657494Z aece8493d397: Pull complete
+2026-12-08T11:15:04.5860217Z e81fa9cf98c2: Verifying Checksum
+2026-12-08T11:15:04.5877446Z e81fa9cf98c2: Download complete
+2026-12-08T11:15:11.3059873Z 5e3b7ee77381: Pull complete
+2026-12-08T11:15:12.5864653Z 5bd037f007fd: Pull complete
+2026-12-08T11:15:12.5941479Z 4cda774ad2ec: Pull complete
+2026-12-08T11:15:12.6766145Z 775f22adee62: Pull complete
+2026-12-08T11:15:21.2715428Z e81fa9cf98c2: Pull complete
+2026-12-08T11:15:21.2882016Z 4f4fb700ef54: Pull complete
+2026-12-08T11:15:26.6128700Z 8ba59f54148c: Pull complete
+2026-12-08T11:15:26.6438383Z b0a787cc3ad3: Pull complete
+2026-12-08T11:15:26.6467159Z Digest: sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+2026-12-08T11:15:26.6490876Z Status: Downloaded newer image for cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:15:26.6496499Z docker.io/cyberbotics/webots:R2025a-ubuntu22.04
+2026-12-08T11:15:26.6573990Z ##[group]Run set -o pipefail
+2026-12-08T11:15:26.6574270Z [36;1mset -o pipefail[0m
+2026-12-08T11:15:26.6574478Z [36;1mdocker run --rm \[0m
+2026-12-08T11:15:26.6574760Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks:/workspace" \[0m
+2026-12-08T11:15:26.6575113Z [36;1m  -w /workspace/controllers/supervisor/blocklyServer \[0m
+2026-12-08T11:15:26.6575419Z [36;1m  cyberbotics/webots:R2025a-ubuntu22.04 \[0m
+2026-12-08T11:15:26.6576288Z [36;1m  bash -lc 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libboost-dev python3-pip && python3 -m pip install --no-cache-dir websockets==10.4 && rm -f blocklyServer && make && python3 protocol_smoke.py && python3 execution_smoke.py prepare' \[0m
+2026-12-08T11:15:26.6577198Z [36;1m  2>&1 | tee ci-artifacts/blockly-server-protocol.log[0m
+2026-12-08T11:15:26.6627400Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:15:26.6627854Z ##[endgroup]
+2026-12-08T11:15:26.9023021Z Get:1 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64  InRelease [1,578 B]
+2026-12-08T11:15:26.9522563Z Get:2 https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64  Packages [3,332 kB]
+2026-12-08T11:15:26.9754034Z Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+2026-12-08T11:15:27.1142187Z Get:4 http://archive.ubuntu.com/ubuntu jammy InRelease [270 kB]
+2026-12-08T11:15:27.3445396Z Get:5 http://security.ubuntu.com/ubuntu jammy-security/multiverse amd64 Packages [110 kB]
+2026-12-08T11:15:27.4527827Z Get:6 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1,378 kB]
+2026-12-08T11:15:27.6890994Z Get:7 http://security.ubuntu.com/ubuntu jammy-security/restricted amd64 Packages [8,311 kB]
+2026-12-08T11:15:27.8327129Z Get:8 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+2026-12-08T11:15:27.9220760Z Get:9 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [4,652 kB]
+2026-12-08T11:15:28.0075414Z Get:10 http://archive.ubuntu.com/ubuntu jammy-backports InRelease [127 kB]
+2026-12-08T11:15:28.1834652Z Get:11 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages [1,792 kB]
+2026-12-08T11:15:28.5889612Z Get:12 http://archive.ubuntu.com/ubuntu jammy/multiverse amd64 Packages [266 kB]
+2026-12-08T11:15:28.6106356Z Get:13 http://archive.ubuntu.com/ubuntu jammy/restricted amd64 Packages [164 kB]
+2026-12-08T11:15:28.6231053Z Get:14 http://archive.ubuntu.com/ubuntu jammy/universe amd64 Packages [17.5 MB]
+2026-12-08T11:15:29.2296583Z Get:15 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1,677 kB]
+2026-12-08T11:15:29.2814107Z Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4,972 kB]
+2026-12-08T11:15:29.4422090Z Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/multiverse amd64 Packages [104 kB]
+2026-12-08T11:15:29.4427704Z Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [8,613 kB]
+2026-12-08T11:15:29.7180859Z Get:19 http://archive.ubuntu.com/ubuntu jammy-backports/universe amd64 Packages [35.6 kB]
+2026-12-08T11:15:29.7182622Z Get:20 http://archive.ubuntu.com/ubuntu jammy-backports/main amd64 Packages [82.9 kB]
+2026-12-08T11:15:30.1790007Z Fetched 53.6 MB in 3s (16.1 MB/s)
+2026-12-08T11:15:31.1702540Z Reading package lists...
+2026-12-08T11:15:32.1999692Z Reading package lists...
+2026-12-08T11:15:32.5277249Z Building dependency tree...
+2026-12-08T11:15:32.5278978Z Reading state information...
+2026-12-08T11:15:32.6841672Z The following additional packages will be installed:
+2026-12-08T11:15:32.6846661Z   libboost1.74-dev python3-distutils python3-lib2to3 python3-pkg-resources
+2026-12-08T11:15:32.6848603Z   python3-setuptools python3-wheel
+2026-12-08T11:15:32.6854910Z Suggested packages:
+2026-12-08T11:15:32.6855288Z   libboost-doc libboost1.74-doc libboost-atomic1.74-dev
+2026-12-08T11:15:32.6855710Z   libboost-chrono1.74-dev libboost-container1.74-dev libboost-context1.74-dev
+2026-12-08T11:15:32.6856492Z   libboost-contract1.74-dev libboost-coroutine1.74-dev
+2026-12-08T11:15:32.6857083Z   libboost-date-time1.74-dev libboost-exception1.74-dev libboost-fiber1.74-dev
+2026-12-08T11:15:32.6857781Z   libboost-filesystem1.74-dev libboost-graph1.74-dev
+2026-12-08T11:15:32.6858268Z   libboost-graph-parallel1.74-dev libboost-iostreams1.74-dev
+2026-12-08T11:15:32.6858819Z   libboost-locale1.74-dev libboost-log1.74-dev libboost-math1.74-dev
+2026-12-08T11:15:32.6859444Z   libboost-mpi1.74-dev libboost-mpi-python1.74-dev libboost-numpy1.74-dev
+2026-12-08T11:15:32.6860026Z   libboost-program-options1.74-dev libboost-python1.74-dev
+2026-12-08T11:15:32.6860496Z   libboost-random1.74-dev libboost-regex1.74-dev
+2026-12-08T11:15:32.6860978Z   libboost-serialization1.74-dev libboost-stacktrace1.74-dev
+2026-12-08T11:15:32.6861545Z   libboost-system1.74-dev libboost-test1.74-dev libboost-thread1.74-dev
+2026-12-08T11:15:32.6862189Z   libboost-timer1.74-dev libboost-type-erasure1.74-dev libboost-wave1.74-dev
+2026-12-08T11:15:32.6862684Z   libboost1.74-tools-dev libmpfrc++-dev libntl-dev libboost-nowide1.74-dev
+2026-12-08T11:15:32.6863010Z   python-setuptools-doc
+2026-12-08T11:15:32.6863207Z Recommended packages:
+2026-12-08T11:15:32.6863399Z   build-essential python3-dev
+2026-12-08T11:15:32.7466094Z The following NEW packages will be installed:
+2026-12-08T11:15:32.7471459Z   libboost-dev libboost1.74-dev python3-distutils python3-lib2to3 python3-pip
+2026-12-08T11:15:32.7472913Z   python3-pkg-resources python3-setuptools python3-wheel
+2026-12-08T11:15:32.9022736Z 0 upgraded, 8 newly installed, 0 to remove and 167 not upgraded.
+2026-12-08T11:15:32.9023099Z Need to get 11.6 MB of archives.
+2026-12-08T11:15:32.9023390Z After this operation, 152 MB of additional disk space will be used.
+2026-12-08T11:15:32.9023986Z Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 python3-pkg-resources all 59.6.0-1.2ubuntu0.22.04.3 [133 kB]
+2026-12-08T11:15:33.2069500Z Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libboost1.74-dev amd64 1.74.0-14ubuntu3 [9,609 kB]
+2026-12-08T11:15:33.7068929Z Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libboost-dev amd64 1.74.0.3ubuntu7 [3,490 B]
+2026-12-08T11:15:33.7069549Z Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 python3-lib2to3 all 3.10.8-1~22.04 [77.6 kB]
+2026-12-08T11:15:33.7075980Z Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 python3-distutils all 3.10.8-1~22.04 [139 kB]
+2026-12-08T11:15:33.7084713Z Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 python3-setuptools all 59.6.0-1.2ubuntu0.22.04.3 [340 kB]
+2026-12-08T11:15:33.7103048Z Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 python3-wheel all 0.37.1-2ubuntu0.22.04.1 [32.0 kB]
+2026-12-08T11:15:33.7106182Z Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 python3-pip all 22.0.2+dfsg-1ubuntu0.7 [1,306 kB]
+2026-12-08T11:15:33.8459272Z debconf: delaying package configuration, since apt-utils is not installed
+2026-12-08T11:15:33.8737214Z Fetched 11.6 MB in 1s (11.8 MB/s)
+2026-12-08T11:15:33.8886803Z Selecting previously unselected package python3-pkg-resources.
+2026-12-08T11:15:33.8944156Z (Reading database ... 
+2026-12-08T11:15:33.8944491Z (Reading database ... 5%
+2026-12-08T11:15:33.8944798Z (Reading database ... 10%
+2026-12-08T11:15:33.8945093Z (Reading database ... 15%
+2026-12-08T11:15:33.8945370Z (Reading database ... 20%
+2026-12-08T11:15:33.8945647Z (Reading database ... 25%
+2026-12-08T11:15:33.8945935Z (Reading database ... 30%
+2026-12-08T11:15:33.8946225Z (Reading database ... 35%
+2026-12-08T11:15:33.8946497Z (Reading database ... 40%
+2026-12-08T11:15:33.8946789Z (Reading database ... 45%
+2026-12-08T11:15:33.8954101Z (Reading database ... 50%
+2026-12-08T11:15:33.8966507Z (Reading database ... 55%
+2026-12-08T11:15:33.8975859Z (Reading database ... 60%
+2026-12-08T11:15:33.8986265Z (Reading database ... 65%
+2026-12-08T11:15:33.8994292Z (Reading database ... 70%
+2026-12-08T11:15:33.9001936Z (Reading database ... 75%
+2026-12-08T11:15:33.9012668Z (Reading database ... 80%
+2026-12-08T11:15:33.9018836Z (Reading database ... 85%
+2026-12-08T11:15:33.9025886Z (Reading database ... 90%
+2026-12-08T11:15:33.9036792Z (Reading database ... 95%
+2026-12-08T11:15:33.9037148Z (Reading database ... 100%
+2026-12-08T11:15:33.9037637Z (Reading database ... 16436 files and directories currently installed.)
+2026-12-08T11:15:33.9044975Z Preparing to unpack .../0-python3-pkg-resources_59.6.0-1.2ubuntu0.22.04.3_all.deb ...
+2026-12-08T11:15:33.9053829Z Unpacking python3-pkg-resources (59.6.0-1.2ubuntu0.22.04.3) ...
+2026-12-08T11:15:33.9303101Z Selecting previously unselected package libboost1.74-dev:amd64.
+2026-12-08T11:15:33.9320265Z Preparing to unpack .../1-libboost1.74-dev_1.74.0-14ubuntu3_amd64.deb ...
+2026-12-08T11:15:33.9326900Z Unpacking libboost1.74-dev:amd64 (1.74.0-14ubuntu3) ...
+2026-12-08T11:15:36.2370874Z Selecting previously unselected package libboost-dev:amd64.
+2026-12-08T11:15:36.2444399Z Preparing to unpack .../2-libboost-dev_1.74.0.3ubuntu7_amd64.deb ...
+2026-12-08T11:15:36.2453577Z Unpacking libboost-dev:amd64 (1.74.0.3ubuntu7) ...
+2026-12-08T11:15:36.2589636Z Selecting previously unselected package python3-lib2to3.
+2026-12-08T11:15:36.2619667Z Preparing to unpack .../3-python3-lib2to3_3.10.8-1~22.04_all.deb ...
+2026-12-08T11:15:36.2626122Z Unpacking python3-lib2to3 (3.10.8-1~22.04) ...
+2026-12-08T11:15:36.2950572Z Selecting previously unselected package python3-distutils.
+2026-12-08T11:15:36.2981270Z Preparing to unpack .../4-python3-distutils_3.10.8-1~22.04_all.deb ...
+2026-12-08T11:15:36.2986939Z Unpacking python3-distutils (3.10.8-1~22.04) ...
+2026-12-08T11:15:36.3288312Z Selecting previously unselected package python3-setuptools.
+2026-12-08T11:15:36.3331184Z Preparing to unpack .../5-python3-setuptools_59.6.0-1.2ubuntu0.22.04.3_all.deb ...
+2026-12-08T11:15:36.3336920Z Unpacking python3-setuptools (59.6.0-1.2ubuntu0.22.04.3) ...
+2026-12-08T11:15:36.3715742Z Selecting previously unselected package python3-wheel.
+2026-12-08T11:15:36.3745945Z Preparing to unpack .../6-python3-wheel_0.37.1-2ubuntu0.22.04.1_all.deb ...
+2026-12-08T11:15:36.3751971Z Unpacking python3-wheel (0.37.1-2ubuntu0.22.04.1) ...
+2026-12-08T11:15:36.3925782Z Selecting previously unselected package python3-pip.
+2026-12-08T11:15:36.3956447Z Preparing to unpack .../7-python3-pip_22.0.2+dfsg-1ubuntu0.7_all.deb ...
+2026-12-08T11:15:36.3962841Z Unpacking python3-pip (22.0.2+dfsg-1ubuntu0.7) ...
+2026-12-08T11:15:36.5252600Z Setting up python3-pkg-resources (59.6.0-1.2ubuntu0.22.04.3) ...
+2026-12-08T11:15:36.6504030Z Setting up libboost1.74-dev:amd64 (1.74.0-14ubuntu3) ...
+2026-12-08T11:15:36.6518728Z Setting up libboost-dev:amd64 (1.74.0.3ubuntu7) ...
+2026-12-08T11:15:36.6533294Z Setting up python3-lib2to3 (3.10.8-1~22.04) ...
+2026-12-08T11:15:36.7238238Z Setting up python3-distutils (3.10.8-1~22.04) ...
+2026-12-08T11:15:36.8044637Z Setting up python3-setuptools (59.6.0-1.2ubuntu0.22.04.3) ...
+2026-12-08T11:15:37.0287183Z Setting up python3-wheel (0.37.1-2ubuntu0.22.04.1) ...
+2026-12-08T11:15:37.1226773Z Setting up python3-pip (22.0.2+dfsg-1ubuntu0.7) ...
+2026-12-08T11:15:38.4678757Z Collecting websockets==10.4
+2026-12-08T11:15:38.5326314Z   Downloading websockets-10.4-cp310-cp310-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl (106 kB)
+2026-12-08T11:15:38.5550904Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 106.8/106.8 KB 5.0 MB/s eta 0:00:00
+2026-12-08T11:15:38.5594437Z Installing collected packages: websockets
+2026-12-08T11:15:38.5968671Z Successfully installed websockets-10.4
+2026-12-08T11:15:38.5970296Z WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+2026-12-08T11:15:38.6653492Z g++  -std=c++17 -Wall -Wextra -Wpedantic blocklyServer.cpp -lpthread -o blocklyServer
+2026-12-08T11:15:43.9379768Z PASS: LIST_SAVES, SAVE, RESTORE_SAVE and SEND_CODE
+2026-12-08T11:15:44.0532382Z PASS: SEND_CODE installed controller marker WEBEEBLOCKS_CI_SUBMITTED_CONTROLLER_EXECUTED
+2026-12-08T11:15:47.7720393Z ##[group]Run set -o pipefail
+2026-12-08T11:15:47.7720663Z [36;1mset -o pipefail[0m
+2026-12-08T11:15:47.7720870Z [36;1mdocker run --rm \[0m
+2026-12-08T11:15:47.7721158Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks:/workspace" \[0m
+2026-12-08T11:15:47.7721520Z [36;1m  -w /workspace/controllers/supervisor \[0m
+2026-12-08T11:15:47.7721811Z [36;1m  cyberbotics/webots:R2025a-ubuntu22.04 \[0m
+2026-12-08T11:15:47.7722074Z [36;1m  bash -lc 'make clean && make' \[0m
+2026-12-08T11:15:47.7722353Z [36;1m  2>&1 | tee ci-artifacts/supervisor-build.log[0m
+2026-12-08T11:15:47.7774092Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:15:47.7774406Z ##[endgroup]
+2026-12-08T11:15:48.0515270Z # updating supervisor.d
+2026-12-08T11:15:48.1494958Z # compiling supervisor.cpp
+2026-12-08T11:15:48.3422126Z supervisor.cpp: In function ‘int main(int, char**)’:
+2026-12-08T11:15:48.3422784Z supervisor.cpp:62:21: warning: ISO C++ forbids converting a string constant to ‘char*’ [-Wwrite-strings]
+2026-12-08T11:15:48.3423215Z    62 |     char *args[] = {"./blocklyServer/blocklyServer", NULL};
+2026-12-08T11:15:48.3423492Z       |                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+2026-12-08T11:15:48.3427510Z supervisor.cpp:72:10: warning: unused variable ‘controller’ [-Wunused-variable]
+2026-12-08T11:15:48.3428195Z    72 |   Field *controller = robot->getField("controller");
+2026-12-08T11:15:48.3428452Z       |          ^~~~~~~~~~
+2026-12-08T11:15:48.4193013Z # linking supervisor
+2026-12-08T11:15:48.4748574Z # copying to supervisor
+2026-12-08T11:15:48.5637228Z ##[group]Run set +e
+2026-12-08T11:15:48.5637477Z [36;1mset +e[0m
+2026-12-08T11:15:48.5637891Z [36;1mset -o pipefail[0m
+2026-12-08T11:15:48.5638091Z [36;1m[0m
+2026-12-08T11:15:48.5638254Z [36;1mdocker run --rm \[0m
+2026-12-08T11:15:48.5638451Z [36;1m  --network none \[0m
+2026-12-08T11:15:48.5638662Z [36;1m  -e LIBGL_ALWAYS_SOFTWARE=true \[0m
+2026-12-08T11:15:48.5638954Z [36;1m  -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \[0m
+2026-12-08T11:15:48.5639298Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks:/workspace" \[0m
+2026-12-08T11:15:48.5639772Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a/projects:/usr/local/webots/projects:ro" \[0m
+2026-12-08T11:15:48.5640180Z [36;1m  -w /workspace \[0m
+2026-12-08T11:15:48.5640401Z [36;1m  cyberbotics/webots:R2025a-ubuntu22.04 \[0m
+2026-12-08T11:15:48.5640677Z [36;1m  bash -lc 'timeout -k 5s 30s xvfb-run -a webots \[0m
+2026-12-08T11:15:48.5640927Z [36;1m    --stdout \[0m
+2026-12-08T11:15:48.5641133Z [36;1m    --stderr \[0m
+2026-12-08T11:15:48.5641337Z [36;1m    --batch \[0m
+2026-12-08T11:15:48.5641531Z [36;1m    --mode=fast \[0m
+2026-12-08T11:15:48.5641773Z [36;1m    /workspace/worlds/.ci-empty-local.wbt' \[0m
+2026-12-08T11:15:48.5642051Z [36;1m  2>&1 | tee ci-artifacts/webots-empty.log[0m
+2026-12-08T11:15:48.5642274Z [36;1m[0m
+2026-12-08T11:15:48.5642440Z [36;1mcode=${PIPESTATUS[0]}[0m
+2026-12-08T11:15:48.5642651Z [36;1mset -e[0m
+2026-12-08T11:15:48.5642816Z [36;1m[0m
+2026-12-08T11:15:48.5643019Z [36;1mecho "$code" | tee ci-artifacts/webots-exit-code.txt[0m
+2026-12-08T11:15:48.5643286Z [36;1mecho "Webots exit code: $code"[0m
+2026-12-08T11:15:48.5643500Z [36;1m[0m
+2026-12-08T11:15:48.5643661Z [36;1m# 124 = timeout normal.[0m
+2026-12-08T11:15:48.5643938Z [36;1m# 137 = Webots had to be killed after the diagnostic window.[0m
+2026-12-08T11:15:48.5644254Z [36;1mif [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then[0m
+2026-12-08T11:15:48.5644558Z [36;1m  echo "Webots remained alive for the diagnostic window."[0m
+2026-12-08T11:15:48.5645016Z [36;1m  exit 0[0m
+2026-12-08T11:15:48.5645183Z [36;1mfi[0m
+2026-12-08T11:15:48.5645341Z [36;1m[0m
+2026-12-08T11:15:48.5645535Z [36;1mexit "$code"[0m
+2026-12-08T11:15:48.5696431Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:15:48.5696724Z ##[endgroup]
+2026-12-08T11:15:49.1091948Z WARNING: It is not recommended to run Webots as root.
+2026-12-08T11:15:49.3707475Z WARNING: System below the minimal requirements.
+2026-12-08T11:15:49.3707996Z 
+2026-12-08T11:15:49.3709014Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:15:49.3710030Z 
+2026-12-08T11:15:49.3710173Z  - Shadows have been deactivated.
+2026-12-08T11:15:49.3710434Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:15:49.3710719Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:15:49.3711005Z  - Texture quality has been reduced.
+2026-12-08T11:15:49.3711156Z 
+2026-12-08T11:15:49.3711324Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:15:50.1678239Z WARNING: DEF ROBOT Pioneer3dx > DEF LEFT_WHEEL HingeJoint > RotationalMotor "left wheel": Cannot download 'https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/default/worlds/sounds/rotational_motor.wav', error code: 3: Host raw.githubusercontent.com not found
+2026-12-08T11:15:57.0881550Z WARNING: System below the minimal requirements.
+2026-12-08T11:15:57.0881905Z 
+2026-12-08T11:15:57.0885782Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:15:57.0886935Z 
+2026-12-08T11:15:57.0887050Z  - Shadows have been deactivated.
+2026-12-08T11:15:57.0887313Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:15:57.0887795Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:15:57.0888108Z  - Texture quality has been reduced.
+2026-12-08T11:15:57.0888264Z 
+2026-12-08T11:15:57.0888434Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:15:57.0888836Z WARNING: WARNING: System below the minimal requirements.
+2026-12-08T11:15:57.0889039Z 
+2026-12-08T11:15:57.0890492Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:15:57.0892045Z 
+2026-12-08T11:15:57.0892189Z  - Shadows have been deactivated.
+2026-12-08T11:15:57.0892445Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:15:57.0892849Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:15:57.0893276Z  - Texture quality has been reduced.
+2026-12-08T11:15:57.0893486Z 
+2026-12-08T11:15:57.0893724Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:15:57.2220491Z INFO: supervisor: Starting controller: /workspace/controllers/supervisor/supervisor
+2026-12-08T11:15:57.2336075Z INFO: my_controller: Starting controller: python3 -u my_controller.py
+2026-12-08T11:15:57.3250823Z WEBEEBLOCKS_CI_SUBMITTED_CONTROLLER_EXECUTED
+2026-12-08T11:15:57.3251896Z INFO: 'my_controller' controller exited successfully.
+2026-12-08T11:16:18.7717944Z 124
+2026-12-08T11:16:18.7720154Z Webots exit code: 124
+2026-12-08T11:16:18.7720563Z Webots remained alive for the diagnostic window.
+2026-12-08T11:16:18.7751196Z ##[group]Run python3 controllers/supervisor/blocklyServer/execution_smoke.py restore
+2026-12-08T11:16:18.7751679Z [36;1mpython3 controllers/supervisor/blocklyServer/execution_smoke.py restore[0m
+2026-12-08T11:16:18.7801673Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:16:18.7801892Z ##[endgroup]
+2026-12-08T11:16:18.8333423Z PASS: restored historical my_controller.py
+2026-12-08T11:16:18.8445711Z ##[group]Run LOG=ci-artifacts/webots-empty.log
+2026-12-08T11:16:18.8446127Z [36;1mLOG=ci-artifacts/webots-empty.log[0m
+2026-12-08T11:16:18.8446358Z [36;1m[0m
+2026-12-08T11:16:18.8446611Z [36;1mif grep -Fq 'has different size in shared object' "$LOG"; then[0m
+2026-12-08T11:16:18.8446952Z [36;1m  echo "::error::Supervisor ABI mismatch detected."[0m
+2026-12-08T11:16:18.8447253Z [36;1m  grep -F 'has different size in shared object' "$LOG"[0m
+2026-12-08T11:16:18.8447496Z [36;1m  exit 1[0m
+2026-12-08T11:16:18.8447880Z [36;1mfi[0m
+2026-12-08T11:16:18.8448029Z [36;1m[0m
+2026-12-08T11:16:18.8448237Z [36;1mif grep -Fq 'ERROR: Missing declaration for' "$LOG"; then[0m
+2026-12-08T11:16:18.8448581Z [36;1m  echo "::error::World still has unresolved EXTERNPROTO declarations."[0m
+2026-12-08T11:16:18.8448924Z [36;1m  grep -F 'ERROR: Missing declaration for' "$LOG"[0m
+2026-12-08T11:16:18.8449168Z [36;1m  exit 1[0m
+2026-12-08T11:16:18.8449323Z [36;1mfi[0m
+2026-12-08T11:16:18.8449493Z [36;1m[0m
+2026-12-08T11:16:18.8449726Z [36;1mif ! grep -Fq 'INFO: supervisor: Starting controller:' "$LOG"; then[0m
+2026-12-08T11:16:18.8450058Z [36;1m  echo "::error::Supervisor controller did not start."[0m
+2026-12-08T11:16:18.8450304Z [36;1m  exit 1[0m
+2026-12-08T11:16:18.8450459Z [36;1mfi[0m
+2026-12-08T11:16:18.8450603Z [36;1m[0m
+2026-12-08T11:16:18.8450833Z [36;1mif ! grep -Fq 'INFO: my_controller: Starting controller:' "$LOG"; then[0m
+2026-12-08T11:16:18.8451173Z [36;1m  echo "::error::Historical robot controller did not start."[0m
+2026-12-08T11:16:18.8451437Z [36;1m  exit 1[0m
+2026-12-08T11:16:18.8451601Z [36;1mfi[0m
+2026-12-08T11:16:18.8451742Z [36;1m[0m
+2026-12-08T11:16:18.8451986Z [36;1mif ! grep -Fq 'WEBEEBLOCKS_CI_SUBMITTED_CONTROLLER_EXECUTED' "$LOG"; then[0m
+2026-12-08T11:16:18.8452427Z [36;1m  echo "::error::Controller installed through historical SEND_CODE was not executed by Webots."[0m
+2026-12-08T11:16:18.8452771Z [36;1m  exit 1[0m
+2026-12-08T11:16:18.8452921Z [36;1mfi[0m
+2026-12-08T11:16:18.8453061Z [36;1m[0m
+2026-12-08T11:16:18.8453349Z [36;1mecho 'PASS: R2025a started both controllers and executed code installed through SEND_CODE.'[0m
+2026-12-08T11:16:18.8502998Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:18.8503279Z ##[endgroup]
+2026-12-08T11:16:18.8624985Z PASS: R2025a started both controllers and executed code installed through SEND_CODE.
+2026-12-08T11:16:18.8652830Z ##[group]Run cp controllers/my_controller/my_controller.py controllers/my_controller/.ci-controller-backup.py
+2026-12-08T11:16:18.8653446Z [36;1mcp controllers/my_controller/my_controller.py controllers/my_controller/.ci-controller-backup.py[0m
+2026-12-08T11:16:18.8653892Z [36;1mpython3 tools/ci/export_historical_blockly_program.py \[0m
+2026-12-08T11:16:18.8654179Z [36;1m  BoxWithDistSensor.xml \[0m
+2026-12-08T11:16:18.8654427Z [36;1m  controllers/my_controller/my_controller.py[0m
+2026-12-08T11:16:18.8701892Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:18.8702177Z ##[endgroup]
+2026-12-08T11:16:18.9023491Z PASS: exported exact BoxWithDistSensor.xml source (sha256=e1624142889a335b5fce174ac2b95253f471252cc486155a1d9aa08cca677345) to controllers/my_controller/my_controller.py; CI wrapper bytes=4553
+2026-12-08T11:16:18.9091203Z ##[group]Run set -euo pipefail
+2026-12-08T11:16:18.9091474Z [36;1mset -euo pipefail[0m
+2026-12-08T11:16:18.9091755Z [36;1m# BOX_DISTANCE_ISOLATED_V1: old exact non-PR subjects keep their[0m
+2026-12-08T11:16:18.9092316Z [36;1m# original smoke. The earlier sensor-probe helper alone does not[0m
+2026-12-08T11:16:18.9092669Z [36;1m# identify a subject that has adopted this second projection.[0m
+2026-12-08T11:16:18.9092987Z [36;1mif [ "$GITHUB_EVENT_NAME" = pull_request ] ||[0m
+2026-12-08T11:16:18.9093339Z [36;1m   grep -Fq BOX_DISTANCE_ISOLATED_V1 .github/workflows/ci-webots.yml; then[0m
+2026-12-08T11:16:18.9093729Z [36;1m  grep -Fq BOX_DISTANCE_ISOLATED_V1 .github/workflows/ci-webots.yml[0m
+2026-12-08T11:16:18.9094073Z [36;1m  test -f tools/ci/isolate_historical_sensor_probe.py[0m
+2026-12-08T11:16:18.9094406Z [36;1m  test -f tools/ci/test_isolate_historical_sensor_probe.py[0m
+2026-12-08T11:16:18.9094763Z [36;1m  python3 tools/ci/test_isolate_historical_sensor_probe.py[0m
+2026-12-08T11:16:18.9095177Z [36;1m  python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-boxChallenge-local.wbt[0m
+2026-12-08T11:16:18.9095630Z [36;1m  cp worlds/.ci-boxChallenge-local.wbt ci-artifacts/box-distance-world.wbt[0m
+2026-12-08T11:16:18.9095974Z [36;1m  echo "mode=isolated" >> "$GITHUB_OUTPUT"[0m
+2026-12-08T11:16:18.9096197Z [36;1melse[0m
+2026-12-08T11:16:18.9096389Z [36;1m  echo "mode=historical" >> "$GITHUB_OUTPUT"[0m
+2026-12-08T11:16:18.9096626Z [36;1mfi[0m
+2026-12-08T11:16:18.9146260Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:18.9146540Z ##[endgroup]
+2026-12-08T11:16:18.9611132Z .
+2026-12-08T11:16:18.9611431Z ----------------------------------------------------------------------
+2026-12-08T11:16:18.9611733Z Ran 1 test in 0.004s
+2026-12-08T11:16:18.9611847Z 
+2026-12-08T11:16:18.9611916Z OK
+2026-12-08T11:16:18.9881302Z PASS isolated historical sensor probe: sha256_before=bc23d6ea4e6161b0df788635f5884afffb6648a7bcc9390ad174f678bb241a2b sha256_after=ede05b9b15a855e5e5c0c49bcad3dffca1f7d425093b1babaab16272caf67582
+2026-12-08T11:16:18.9982934Z ##[group]Run set +e
+2026-12-08T11:16:18.9983160Z [36;1mset +e[0m
+2026-12-08T11:16:18.9983357Z [36;1mset -o pipefail[0m
+2026-12-08T11:16:18.9983574Z [36;1m[0m
+2026-12-08T11:16:18.9983755Z [36;1mdocker run --rm \[0m
+2026-12-08T11:16:18.9983964Z [36;1m  --network none \[0m
+2026-12-08T11:16:18.9984189Z [36;1m  -e LIBGL_ALWAYS_SOFTWARE=true \[0m
+2026-12-08T11:16:18.9984495Z [36;1m  -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \[0m
+2026-12-08T11:16:18.9984864Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks:/workspace" \[0m
+2026-12-08T11:16:18.9985368Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a/projects:/usr/local/webots/projects:ro" \[0m
+2026-12-08T11:16:18.9985793Z [36;1m  -w /workspace \[0m
+2026-12-08T11:16:18.9986027Z [36;1m  cyberbotics/webots:R2025a-ubuntu22.04 \[0m
+2026-12-08T11:16:18.9986327Z [36;1m  bash -lc 'timeout -k 5s 30s xvfb-run -a webots \[0m
+2026-12-08T11:16:18.9986599Z [36;1m    --stdout \[0m
+2026-12-08T11:16:18.9986824Z [36;1m    --stderr \[0m
+2026-12-08T11:16:18.9987022Z [36;1m    --batch \[0m
+2026-12-08T11:16:18.9987217Z [36;1m    --mode=fast \[0m
+2026-12-08T11:16:18.9987479Z [36;1m    /workspace/worlds/.ci-boxChallenge-local.wbt' \[0m
+2026-12-08T11:16:18.9987959Z [36;1m  2>&1 | tee ci-artifacts/webots-box-challenge.log[0m
+2026-12-08T11:16:18.9988242Z [36;1m[0m
+2026-12-08T11:16:18.9988426Z [36;1mcode=${PIPESTATUS[0]}[0m
+2026-12-08T11:16:18.9988668Z [36;1mset -e[0m
+2026-12-08T11:16:18.9988944Z [36;1mecho "$code" | tee ci-artifacts/webots-box-challenge-exit-code.txt[0m
+2026-12-08T11:16:18.9989241Z [36;1m[0m
+2026-12-08T11:16:18.9989449Z [36;1mif [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then[0m
+2026-12-08T11:16:18.9989832Z [36;1m  echo 'Generated historical controller remained active for the diagnostic window.'[0m
+2026-12-08T11:16:18.9990195Z [36;1m  exit 0[0m
+2026-12-08T11:16:18.9990372Z [36;1mfi[0m
+2026-12-08T11:16:18.9990540Z [36;1mexit "$code"[0m
+2026-12-08T11:16:19.0040563Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:19.0040864Z ##[endgroup]
+2026-12-08T11:16:19.5581170Z WARNING: It is not recommended to run Webots as root.
+2026-12-08T11:16:19.8232872Z WARNING: System below the minimal requirements.
+2026-12-08T11:16:19.8233226Z 
+2026-12-08T11:16:19.8234194Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:19.8235239Z 
+2026-12-08T11:16:19.8235347Z  - Shadows have been deactivated.
+2026-12-08T11:16:19.8235587Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:19.8235881Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:19.8236203Z  - Texture quality has been reduced.
+2026-12-08T11:16:19.8236360Z 
+2026-12-08T11:16:19.8236527Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:20.6267682Z WARNING: DEF ROBOT Pioneer3dx > DEF LEFT_WHEEL HingeJoint > RotationalMotor "left wheel": Cannot download 'https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/default/worlds/sounds/rotational_motor.wav', error code: 3: Host raw.githubusercontent.com not found
+2026-12-08T11:16:27.4994932Z WARNING: System below the minimal requirements.
+2026-12-08T11:16:27.4995282Z 
+2026-12-08T11:16:27.4996763Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:27.4998351Z 
+2026-12-08T11:16:27.4998799Z  - Shadows have been deactivated.
+2026-12-08T11:16:27.4999082Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:27.4999432Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:27.4999719Z  - Texture quality has been reduced.
+2026-12-08T11:16:27.4999901Z 
+2026-12-08T11:16:27.5000121Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:27.5000507Z WARNING: WARNING: System below the minimal requirements.
+2026-12-08T11:16:27.5000768Z 
+2026-12-08T11:16:27.5001790Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:27.5002901Z 
+2026-12-08T11:16:27.5003028Z  - Shadows have been deactivated.
+2026-12-08T11:16:27.5003372Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:27.5003759Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:27.5004233Z  - Texture quality has been reduced.
+2026-12-08T11:16:27.5004474Z 
+2026-12-08T11:16:27.5004696Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:27.6454978Z INFO: my_controller: Starting controller: python3 -u my_controller.py
+2026-12-08T11:16:27.9148498Z WEBEEBLOCKS_CI_BOX_DISTANCE_BEHAVIOR_EXECUTED
+2026-12-08T11:16:27.9150086Z 109.97613976532448
+2026-12-08T11:16:27.9161310Z 109.55585622818768
+2026-12-08T11:16:27.9169365Z 109.1491733460419
+2026-12-08T11:16:27.9177269Z 108.75588368647996
+2026-12-08T11:16:27.9184998Z 108.37578858871652
+2026-12-08T11:16:27.9192083Z 108.00869789296338
+2026-12-08T11:16:27.9199236Z 107.65442968409211
+2026-12-08T11:16:27.9206110Z 107.31281004891044
+2026-12-08T11:16:27.9213391Z 106.98367284642252
+2026-12-08T11:16:27.9220286Z 106.66685949048134
+2026-12-08T11:16:27.9226967Z 106.36221874428414
+2026-12-08T11:16:27.9233683Z 106.0696065261921
+2026-12-08T11:16:27.9944841Z 105.78888572639384
+2026-12-08T11:16:27.9949021Z 105.51992603396114
+2026-12-08T11:16:27.9968691Z 105.26260377387591
+2026-12-08T11:16:27.9975377Z 105.01680175363629
+2026-12-08T11:16:27.9982743Z 104.78240911907493
+2026-12-08T11:16:27.9990525Z 104.55932121904907
+2026-12-08T11:16:27.9997730Z 104.34743947868452
+2026-12-08T11:16:28.0005248Z 104.14667128087973
+2026-12-08T11:16:28.0013001Z 103.95692985579585
+2026-12-08T11:16:28.0020202Z 103.77813417808117
+2026-12-08T11:16:28.0027013Z 103.61020887159533
+2026-12-08T11:16:28.0033971Z 103.4530841214202
+2026-12-08T11:16:28.0040843Z 103.30669559295946
+2026-12-08T11:16:28.0047740Z 103.1709843579481
+2026-12-08T11:16:28.0053006Z 103.04589682720795
+2026-12-08T11:16:28.0058340Z 102.93138469000276
+2026-12-08T11:16:28.0063827Z 102.82740485986017
+2026-12-08T11:16:28.0069690Z 102.73391942674408
+2026-12-08T11:16:28.0075169Z 102.65089561547424
+2026-12-08T11:16:28.0080963Z 102.57830575030594
+2026-12-08T11:16:28.0086488Z 102.51612722559322
+2026-12-08T11:16:28.0091952Z 102.46434248247641
+2026-12-08T11:16:28.0097154Z 102.42293899154487
+2026-12-08T11:16:28.0102594Z 102.39190924144174
+2026-12-08T11:16:28.0838702Z 102.37125073338778
+2026-12-08T11:16:28.0845671Z 102.3609659816167
+2026-12-08T11:16:28.0853479Z 102.3610625197268
+2026-12-08T11:16:28.0861099Z 102.37155291296529
+2026-12-08T11:16:28.0866180Z 102.3924547764771
+2026-12-08T11:16:28.0872606Z 102.42379079956108
+2026-12-08T11:16:28.0878367Z 102.46558877599108
+2026-12-08T11:16:28.0884538Z 102.5178816404728
+2026-12-08T11:16:28.0890505Z 102.58070751132017
+2026-12-08T11:16:28.0896699Z 102.65410973945085
+2026-12-08T11:16:28.0902398Z 102.73813696381306
+2026-12-08T11:16:28.0908774Z 102.83284317337267
+2026-12-08T11:16:28.0914295Z 102.938287775803
+2026-12-08T11:16:28.0920626Z 103.05453567303735
+2026-12-08T11:16:28.0926389Z 103.18165734385987
+2026-12-08T11:16:28.0932270Z 103.31972893372762
+2026-12-08T11:16:28.0938792Z 103.46883235203478
+2026-12-08T11:16:28.0944246Z 103.62905537704854
+2026-12-08T11:16:28.0950212Z 103.80049176876568
+2026-12-08T11:16:28.0956386Z 103.98324138995977
+2026-12-08T11:16:28.0962120Z 104.17741033570952
+2026-12-08T11:16:28.0968356Z 104.3831110717228
+2026-12-08T11:16:28.0974013Z 104.60046258179376
+2026-12-08T11:16:28.0982923Z 104.8295905247559
+2026-12-08T11:16:28.0987375Z 105.07062740132191
+2026-12-08T11:16:28.0993790Z 105.32371273122654
+2026-12-08T11:16:28.0999697Z 105.58899324112303
+2026-12-08T11:16:28.1705184Z 105.86662306371068
+2026-12-08T11:16:28.1714695Z 106.15676394860965
+2026-12-08T11:16:28.1720774Z 106.45958548553173
+2026-12-08T11:16:28.1726747Z 106.77526534033576
+2026-12-08T11:16:28.1732931Z 107.10398950459813
+2026-12-08T11:16:28.1738500Z 107.44595255937037
+2026-12-08T11:16:28.1744556Z 107.80135795384527
+2026-12-08T11:16:28.1750564Z 108.17041829970087
+2026-12-08T11:16:28.1756449Z 108.55335568194664
+2026-12-08T11:16:28.1762585Z 108.95040198715344
+2026-12-08T11:16:28.1768265Z 109.36179925000914
+2026-12-08T11:16:28.1774144Z 109.78780001921082
+2026-12-08T11:16:28.1780094Z 110.22866774377178
+2026-12-08T11:16:28.1785769Z 110.68467718090166
+2026-12-08T11:16:28.1791877Z 111.1561148266971
+2026-12-08T11:16:28.1797461Z 111.64327937097126
+2026-12-08T11:16:28.1803372Z 112.14648217764456
+2026-12-08T11:16:28.1809210Z 112.6660477922223
+2026-12-08T11:16:28.1814899Z 113.20231447799523
+2026-12-08T11:16:28.1821236Z 113.75563478272117
+2026-12-08T11:16:28.1826726Z 114.32637613767245
+2026-12-08T11:16:28.1832709Z 114.91492149107584
+2026-12-08T11:16:28.1838357Z 115.521669978125
+2026-12-08T11:16:28.1844095Z 116.14703762990533
+2026-12-08T11:16:28.1849921Z 116.79145812375583
+2026-12-08T11:16:28.1855417Z 117.45538357778044
+2026-12-08T11:16:28.1861370Z 118.13928539243517
+2026-12-08T11:16:28.1866854Z 118.84365514234374
+2026-12-08T11:16:28.2568605Z 119.56900552174585
+2026-12-08T11:16:28.2578595Z 120.31587134724874
+2026-12-08T11:16:28.2584425Z 121.08481062185147
+2026-12-08T11:16:28.2590629Z 121.87640566453162
+2026-12-08T11:16:28.2595765Z 122.69126431003374
+2026-12-08T11:16:28.2601545Z 123.53002118388531
+2026-12-08T11:16:28.2606754Z 124.39333905808326
+2026-12-08T11:16:28.2612589Z 125.28191029335328
+2026-12-08T11:16:28.2617964Z 126.19645837438937
+2026-12-08T11:16:28.2623502Z 127.13773954502864
+2026-12-08T11:16:28.2628890Z 128.106544550926
+2026-12-08T11:16:28.2634267Z 129.10370049795466
+2026-12-08T11:16:28.2639757Z 130.13007283529282
+2026-12-08T11:16:28.2645222Z 131.186567472959
+2026-12-08T11:16:28.2650647Z 132.2741330444512
+2026-12-08T11:16:28.2656087Z 133.3937633261158
+2026-12-08T11:16:28.2661512Z 134.54649982596294
+2026-12-08T11:16:28.2666896Z 135.7334345558333
+2026-12-08T11:16:28.2672280Z 136.95571300214897
+2026-12-08T11:16:28.2677926Z 138.21453731194654
+2026-12-08T11:16:28.2683088Z 139.51116971251716
+2026-12-08T11:16:28.2688806Z 140.84693618478863
+2026-12-08T11:16:28.2693875Z 142.22323041259287
+2026-12-08T11:16:28.2699610Z 143.6415180322058
+2026-12-08T11:16:28.2704735Z 145.10334120903923
+2026-12-08T11:16:28.2710590Z 146.61032357115894
+2026-12-08T11:16:28.2715678Z 148.16417553241888
+2026-12-08T11:16:28.2721516Z 149.76670004149517
+2026-12-08T11:16:28.2726698Z 151.41979879702055
+2026-12-08T11:16:28.2732556Z 153.12547897341875
+2026-12-08T11:16:28.3437137Z 154.885860506984
+2026-12-08T11:16:28.3446320Z 156.70318399732912
+2026-12-08T11:16:28.3464478Z 158.57981928560986
+2026-12-08T11:16:28.3471168Z 160.51827477804423
+2026-12-08T11:16:28.3476827Z 162.52120759128996
+2026-12-08T11:16:28.3482928Z 164.5914346053741
+2026-12-08T11:16:28.3488522Z 166.73194452022975
+2026-12-08T11:16:28.3494462Z 168.94591102370146
+2026-12-08T11:16:28.3500219Z 171.2367071923359
+2026-12-08T11:16:28.3505357Z 173.60792126165094
+2026-12-08T11:16:28.3511138Z 176.06337392017642
+2026-12-08T11:16:28.3516484Z 178.60713730176323
+2026-12-08T11:16:28.3521970Z 181.24355587386287
+2026-12-08T11:16:28.3527246Z 183.97726944624915
+2026-12-08T11:16:28.3532636Z 186.81323855553362
+2026-12-08T11:16:28.3538472Z 189.75677251659909
+2026-12-08T11:16:28.3543579Z 192.81356047356866
+2026-12-08T11:16:28.3549893Z 195.98970583120624
+2026-12-08T11:16:28.3555185Z 199.2917645039382
+2026-12-08T11:16:28.3648402Z INFO: 'my_controller' controller exited successfully.
+2026-12-08T11:16:49.2406505Z 124
+2026-12-08T11:16:49.2407867Z Generated historical controller remained active for the diagnostic window.
+2026-12-08T11:16:49.2440214Z ##[group]Run if [ -f controllers/my_controller/.ci-controller-backup.py ]; then
+2026-12-08T11:16:49.2440675Z [36;1mif [ -f controllers/my_controller/.ci-controller-backup.py ]; then[0m
+2026-12-08T11:16:49.2441142Z [36;1m  mv controllers/my_controller/.ci-controller-backup.py controllers/my_controller/my_controller.py[0m
+2026-12-08T11:16:49.2441533Z [36;1mfi[0m
+2026-12-08T11:16:49.2491406Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:49.2491693Z ##[endgroup]
+2026-12-08T11:16:49.2624223Z ##[group]Run LOG=ci-artifacts/webots-box-challenge.log
+2026-12-08T11:16:49.2624586Z [36;1mLOG=ci-artifacts/webots-box-challenge.log[0m
+2026-12-08T11:16:49.2624828Z [36;1m[0m
+2026-12-08T11:16:49.2625007Z [36;1mif grep -Fq 'ERROR:' "$LOG"; then[0m
+2026-12-08T11:16:49.2625292Z [36;1m  echo '::error::Webots emitted an error in boxChallenge.wbt.'[0m
+2026-12-08T11:16:49.2625588Z [36;1m  grep -F 'ERROR:' "$LOG"[0m
+2026-12-08T11:16:49.2625797Z [36;1m  exit 1[0m
+2026-12-08T11:16:49.2625963Z [36;1mfi[0m
+2026-12-08T11:16:49.2626115Z [36;1m[0m
+2026-12-08T11:16:49.2626333Z [36;1mif grep -Fq 'Traceback (most recent call last)' "$LOG"; then[0m
+2026-12-08T11:16:49.2626695Z [36;1m  echo '::error::Generated historical Blockly Python raised an exception.'[0m
+2026-12-08T11:16:49.2627053Z [36;1m  grep -A20 -F 'Traceback (most recent call last)' "$LOG"[0m
+2026-12-08T11:16:49.2627306Z [36;1m  exit 1[0m
+2026-12-08T11:16:49.2627461Z [36;1mfi[0m
+2026-12-08T11:16:49.2627870Z [36;1m[0m
+2026-12-08T11:16:49.2628036Z [36;1mcase "$BOX_FIXTURE_MODE" in[0m
+2026-12-08T11:16:49.2628240Z [36;1m  isolated)[0m
+2026-12-08T11:16:49.2628480Z [36;1m    if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||[0m
+2026-12-08T11:16:49.2628791Z [36;1m       grep -Fq 'blocklyServer' "$LOG"; then[0m
+2026-12-08T11:16:49.2629358Z [36;1m      echo '::error::Legacy UI controller appeared in isolated BoxWithDistSensor witness.'[0m
+2026-12-08T11:16:49.2629694Z [36;1m      exit 1[0m
+2026-12-08T11:16:49.2629864Z [36;1m    fi[0m
+2026-12-08T11:16:49.2630122Z [36;1m    if ! grep -Fqx 'WEBEEBLOCKS_CI_BOX_DISTANCE_BEHAVIOR_EXECUTED' "$LOG"; then[0m
+2026-12-08T11:16:49.2630580Z [36;1m      echo '::error::Generated BoxWithDistSensor did not reach its real Blockly print behavior.'[0m
+2026-12-08T11:16:49.2630925Z [36;1m      exit 1[0m
+2026-12-08T11:16:49.2631083Z [36;1m    fi[0m
+2026-12-08T11:16:49.2631233Z [36;1m    ;;[0m
+2026-12-08T11:16:49.2631393Z [36;1m  historical)[0m
+2026-12-08T11:16:49.2631664Z [36;1m    if ! grep -Fq 'INFO: supervisor: Starting controller:' "$LOG"; then[0m
+2026-12-08T11:16:49.2632026Z [36;1m      echo '::error::Supervisor did not start in boxChallenge.wbt.'[0m
+2026-12-08T11:16:49.2632307Z [36;1m      exit 1[0m
+2026-12-08T11:16:49.2632475Z [36;1m    fi[0m
+2026-12-08T11:16:49.2632625Z [36;1m    ;;[0m
+2026-12-08T11:16:49.2632791Z [36;1m  *) exit 1 ;;[0m
+2026-12-08T11:16:49.2632968Z [36;1mesac[0m
+2026-12-08T11:16:49.2633136Z [36;1m[0m
+2026-12-08T11:16:49.2633384Z [36;1mif ! grep -Fq 'INFO: my_controller: Starting controller:' "$LOG"; then[0m
+2026-12-08T11:16:49.2633805Z [36;1m  echo '::error::Generated historical controller did not start in boxChallenge.wbt.'[0m
+2026-12-08T11:16:49.2634136Z [36;1m  exit 1[0m
+2026-12-08T11:16:49.2634309Z [36;1mfi[0m
+2026-12-08T11:16:49.2634463Z [36;1m[0m
+2026-12-08T11:16:49.2634893Z [36;1mecho 'PASS: Blockly-generated BoxWithDistSensor Python started in boxChallenge.wbt under R2025a without Webots or Python runtime errors.'[0m
+2026-12-08T11:16:49.2682149Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:49.2682427Z env:
+2026-12-08T11:16:49.2682598Z   BOX_FIXTURE_MODE: isolated
+2026-12-08T11:16:49.2682805Z ##[endgroup]
+2026-12-08T11:16:49.2820599Z PASS: Blockly-generated BoxWithDistSensor Python started in boxChallenge.wbt under R2025a without Webots or Python runtime errors.
+2026-12-08T11:16:49.2848034Z ##[group]Run python3 controllers/ci_restart_supervisor/restart_smoke.py prepare
+2026-12-08T11:16:49.2848502Z [36;1mpython3 controllers/ci_restart_supervisor/restart_smoke.py prepare[0m
+2026-12-08T11:16:49.2899123Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:16:49.2899337Z ##[endgroup]
+2026-12-08T11:16:49.3126032Z PASS: prepared ci_restart_smoke.wbt and initial controller marker
+2026-12-08T11:16:49.3181893Z ##[group]Run set +e
+2026-12-08T11:16:49.3182122Z [36;1mset +e[0m
+2026-12-08T11:16:49.3182308Z [36;1mset -o pipefail[0m
+2026-12-08T11:16:49.3182501Z [36;1m[0m
+2026-12-08T11:16:49.3182668Z [36;1mdocker run --rm \[0m
+2026-12-08T11:16:49.3182872Z [36;1m  --network none \[0m
+2026-12-08T11:16:49.3183093Z [36;1m  -e LIBGL_ALWAYS_SOFTWARE=true \[0m
+2026-12-08T11:16:49.3183396Z [36;1m  -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \[0m
+2026-12-08T11:16:49.3183750Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks:/workspace" \[0m
+2026-12-08T11:16:49.3184250Z [36;1m  -v "/home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a/projects:/usr/local/webots/projects:ro" \[0m
+2026-12-08T11:16:49.3184656Z [36;1m  -w /workspace \[0m
+2026-12-08T11:16:49.3184895Z [36;1m  cyberbotics/webots:R2025a-ubuntu22.04 \[0m
+2026-12-08T11:16:49.3185198Z [36;1m  bash -lc 'timeout -k 5s 30s xvfb-run -a webots \[0m
+2026-12-08T11:16:49.3185461Z [36;1m    --stdout \[0m
+2026-12-08T11:16:49.3185677Z [36;1m    --stderr \[0m
+2026-12-08T11:16:49.3185859Z [36;1m    --batch \[0m
+2026-12-08T11:16:49.3186045Z [36;1m    --mode=fast \[0m
+2026-12-08T11:16:49.3186273Z [36;1m    /workspace/worlds/ci_restart_smoke.wbt' \[0m
+2026-12-08T11:16:49.3186548Z [36;1m  2>&1 | tee ci-artifacts/webots-restart.log[0m
+2026-12-08T11:16:49.3186779Z [36;1m[0m
+2026-12-08T11:16:49.3186951Z [36;1mcode=${PIPESTATUS[0]}[0m
+2026-12-08T11:16:49.3187149Z [36;1mset -e[0m
+2026-12-08T11:16:49.3187401Z [36;1mecho "$code" | tee ci-artifacts/webots-restart-exit-code.txt[0m
+2026-12-08T11:16:49.3188012Z [36;1m[0m
+2026-12-08T11:16:49.3188184Z [36;1mif [ "$code" -ne 0 ]; then[0m
+2026-12-08T11:16:49.3188471Z [36;1m  echo "::error::Restart smoke Webots run exited with code $code."[0m
+2026-12-08T11:16:49.3188763Z [36;1m  exit "$code"[0m
+2026-12-08T11:16:49.3188940Z [36;1mfi[0m
+2026-12-08T11:16:49.3238120Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:49.3238408Z ##[endgroup]
+2026-12-08T11:16:50.0794485Z WARNING: It is not recommended to run Webots as root.
+2026-12-08T11:16:50.3060021Z WARNING: System below the minimal requirements.
+2026-12-08T11:16:50.3060266Z 
+2026-12-08T11:16:50.3061227Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:50.3062277Z 
+2026-12-08T11:16:50.3062379Z  - Shadows have been deactivated.
+2026-12-08T11:16:50.3062616Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:50.3062893Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:50.3063168Z  - Texture quality has been reduced.
+2026-12-08T11:16:50.3063308Z 
+2026-12-08T11:16:50.3063485Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:50.8328253Z WARNING: System below the minimal requirements.
+2026-12-08T11:16:50.8328571Z 
+2026-12-08T11:16:50.8330125Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:50.8331862Z 
+2026-12-08T11:16:50.8331998Z  - Shadows have been deactivated.
+2026-12-08T11:16:50.8332353Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:50.8332782Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:50.8333227Z  - Texture quality has been reduced.
+2026-12-08T11:16:50.8333455Z 
+2026-12-08T11:16:50.8334171Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:50.8335949Z WARNING: WARNING: System below the minimal requirements.
+2026-12-08T11:16:50.8336244Z 
+2026-12-08T11:16:50.8337838Z Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+2026-12-08T11:16:50.8339313Z 
+2026-12-08T11:16:50.8339427Z  - Shadows have been deactivated.
+2026-12-08T11:16:50.8339717Z  - Anti-aliasing has been deactivated.
+2026-12-08T11:16:50.8340081Z  - Main 3D view global ambient occlusion has been de-activated.
+2026-12-08T11:16:50.8340439Z  - Texture quality has been reduced.
+2026-12-08T11:16:50.8340648Z 
+2026-12-08T11:16:50.8340918Z You can try to re-activate some OpenGL features from the Webots preferences.
+2026-12-08T11:16:50.9783435Z INFO: ci_restart_supervisor: Starting controller: python3 -u ci_restart_supervisor.py
+2026-12-08T11:16:50.9879003Z INFO: ci_restart_target: Starting controller: python3 -u ci_restart_target.py
+2026-12-08T11:16:51.1055140Z WEBEEBLOCKS_CI_RESTART_SUPERVISOR_STARTED
+2026-12-08T11:16:51.1055637Z WEBEEBLOCKS_CI_RESTART_INITIAL
+2026-12-08T11:16:51.2028563Z INFO: ci_restart_target: Starting controller: python3 -u ci_restart_target.py
+2026-12-08T11:16:51.2760828Z WEBEEBLOCKS_CI_RESTARTED_CONTROLLER
+2026-12-08T11:16:51.2778706Z INFO: ci_restart_supervisor: Terminating.
+2026-12-08T11:16:51.2779631Z INFO: ci_restart_target: Terminating.
+2026-12-08T11:16:51.6929324Z 0
+2026-12-08T11:16:51.6960168Z ##[group]Run python3 controllers/ci_restart_supervisor/restart_smoke.py restore
+2026-12-08T11:16:51.6960621Z [36;1mpython3 controllers/ci_restart_supervisor/restart_smoke.py restore[0m
+2026-12-08T11:16:51.7011353Z shell: /usr/bin/bash -e {0}
+2026-12-08T11:16:51.7011579Z ##[endgroup]
+2026-12-08T11:16:51.7244408Z PASS: restored restart smoke fixtures
+2026-12-08T11:16:51.7296998Z ##[group]Run LOG=ci-artifacts/webots-restart.log
+2026-12-08T11:16:51.7297319Z [36;1mLOG=ci-artifacts/webots-restart.log[0m
+2026-12-08T11:16:51.7297734Z [36;1m[0m
+2026-12-08T11:16:51.7297962Z [36;1mfor marker in \[0m
+2026-12-08T11:16:51.7298286Z [36;1m  WEBEEBLOCKS_CI_RESTART_SUPERVISOR_STARTED \[0m
+2026-12-08T11:16:51.7298565Z [36;1m  WEBEEBLOCKS_CI_RESTART_INITIAL \[0m
+2026-12-08T11:16:51.7298810Z [36;1m  WEBEEBLOCKS_CI_RESTARTED_CONTROLLER; do[0m
+2026-12-08T11:16:51.7299064Z [36;1m  if ! grep -Fq "$marker" "$LOG"; then[0m
+2026-12-08T11:16:51.7299365Z [36;1m    echo "::error::Restart smoke marker missing: $marker"[0m
+2026-12-08T11:16:51.7299625Z [36;1m    exit 1[0m
+2026-12-08T11:16:51.7299791Z [36;1m  fi[0m
+2026-12-08T11:16:51.7299947Z [36;1mdone[0m
+2026-12-08T11:16:51.7300094Z [36;1m[0m
+2026-12-08T11:16:51.7300267Z [36;1mif grep -Fq 'ERROR:' "$LOG"; then[0m
+2026-12-08T11:16:51.7300578Z [36;1m  echo "::error::Webots emitted an error during restart smoke."[0m
+2026-12-08T11:16:51.7300857Z [36;1m  grep -F 'ERROR:' "$LOG"[0m
+2026-12-08T11:16:51.7301055Z [36;1m  exit 1[0m
+2026-12-08T11:16:51.7301212Z [36;1mfi[0m
+2026-12-08T11:16:51.7301362Z [36;1m[0m
+2026-12-08T11:16:51.7301698Z [36;1mecho 'PASS: simulationReset + restartController reloaded the updated Python controller in R2025a.'[0m
+2026-12-08T11:16:51.7351488Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-08T11:16:51.7351771Z ##[endgroup]
+2026-12-08T11:16:51.7461911Z PASS: simulationReset + restartController reloaded the updated Python controller in R2025a.
+2026-12-08T11:16:51.7514603Z ##[group]Run actions/upload-artifact@v4
+2026-12-08T11:16:51.7514828Z with:
+2026-12-08T11:16:51.7515001Z   name: webots-r2025a-smoke-logs
+2026-12-08T11:16:51.7515201Z   path: ci-artifacts/
+2026-12-08T11:16:51.7515381Z   if-no-files-found: error
+2026-12-08T11:16:51.7515565Z   compression-level: 6
+2026-12-08T11:16:51.7515742Z   overwrite: false
+2026-12-08T11:16:51.7515912Z   include-hidden-files: false
+2026-12-08T11:16:51.7516110Z ##[endgroup]
+2026-12-08T11:16:51.8921567Z (node:3949) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-08T11:16:51.8922317Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-08T11:16:51.8999271Z With the provided path, there will be 9 files uploaded
+2026-12-08T11:16:51.9033047Z Artifact name is valid!
+2026-12-08T11:16:51.9033780Z Root directory input is valid!
+2026-12-08T11:16:52.2494554Z Beginning upload of artifact content to blob storage
+2026-12-08T11:16:52.2728722Z (node:3949) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-08T11:16:52.5042735Z Uploaded bytes 7467
+2026-12-08T11:16:52.5692378Z Finished uploading artifact content to blob storage!
+2026-12-08T11:16:52.5693186Z SHA256 digest of uploaded artifact zip is 94bc94d8519cabd7f901cd97bf9e79d7f8e67c5af33839435ef3a0648b75a8a4
+2026-12-08T11:16:52.5694220Z Finalizing artifact upload
+2026-12-08T11:16:52.9728497Z Artifact webots-r2025a-smoke-logs.zip successfully finalized. Artifact ID 16159989992
+2026-12-08T11:16:52.9729451Z Artifact webots-r2025a-smoke-logs has been successfully uploaded! Final size is 7467 bytes. Artifact ID is 16159989992
+2026-12-08T11:16:52.9730453Z Artifact download URL: https://github.com/djibian/webeeblocks/actions/runs/48047594138/artifacts/16159989992
+2026-12-08T11:16:52.9915288Z Post job cleanup.
+2026-12-08T11:16:53.0654761Z [command]/usr/bin/git version
+2026-12-08T11:16:53.0691980Z git version 2.56.1
+2026-12-08T11:16:53.0728530Z Temporarily overriding HOME='/home/runner/work/_temp/ccad5294-f0bf-41d3-84dd-96468338e589' before making global git config changes
+2026-12-08T11:16:53.0729515Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:16:53.0734469Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks/.ci-webots-r2025a
+2026-12-08T11:16:53.0773174Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:16:53.0805959Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:16:53.1087997Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:16:53.1118085Z http.https://github.com/.extraheader
+2026-12-08T11:16:53.1132330Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-08T11:16:53.1164361Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:16:53.1436453Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:16:53.1518806Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:16:53.2967233Z Post job cleanup.
+2026-12-08T11:16:53.3762431Z [command]/usr/bin/git version
+2026-12-08T11:16:53.3801756Z git version 2.56.1
+2026-12-08T11:16:53.3839626Z Temporarily overriding HOME='/home/runner/work/_temp/64d319cd-bee5-40d5-9855-c609e160a7ef' before making global git config changes
+2026-12-08T11:16:53.3840556Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-08T11:16:53.3841267Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/webeeblocks/webeeblocks
+2026-12-08T11:16:53.3876535Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-08T11:16:53.3911074Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-08T11:16:53.4174005Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-08T11:16:53.4202717Z http.https://github.com/.extraheader
+2026-12-08T11:16:53.4212740Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-08T11:16:53.4259784Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-08T11:16:53.4512455Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-08T11:16:53.4552237Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-08T11:16:53.4912452Z Cleaning up orphan processes
+2026-12-08T11:16:53.5234994Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

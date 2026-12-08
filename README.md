@@ -1,42 +1,17 @@
-# 🐝 WebeeBlocks
+# Pioneer XML/WebSocket historical qualification archive
 
-**Apprendre à programmer un drone avec Blockly, en simulation Webots.**
+Owner disposition: [#1176 comment 7516280841](https://github.com/djibian/webeeblocks/issues/1176#issuecomment-7516280841).
 
-WebeeBlocks est un environnement pédagogique libre, en français, destiné notamment aux élèves de 4e et 3e. L'élève construit un algorithme, le teste, observe le drone, corrige son programme et recommence.
+Exact qualified source: [a2f8f449](https://github.com/djibian/webeeblocks/tree/a2f8f4493c33bece2f728bfd5e631fe1fa826f36); integrated identical tree at [5c8cbde3](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83). This archive commit is evidence only, not executable source. Recover the executable checkout using `git worktree add --detach ../webeeblocks-pioneer-archive 5c8cbde3aa0573e35414369437c8b0b7afb35f83`. Run the original workflow steps and pinned dependencies from that source, not a future main. External package/browser/image availability is not guaranteed by Git preservation.
 
-## Commencer
+Canonical [run 48047594138 attempt 1](https://github.com/djibian/webeeblocks/actions/runs/48047594138), direct [historical UI job 147413092012](https://github.com/djibian/webeeblocks/actions/runs/48047594138/job/147413092012), [webots-smoke job 147413092223](https://github.com/djibian/webeeblocks/actions/runs/48047594138/job/147413092223). The two direct job logs are archived as exact connector-returned UTF-8 text. The original smoke artifact ZIP 16159989992 was downloaded, SHA-256 recalculated against GitHub metadata, all nine ZIP entry CRCs checked, and native markers inspected. ZIP bytes are unmodified; the Git blob identity matches local git hash-object.
 
-- [Télécharger la version v0.1.0 pour Windows](https://github.com/djibian/webeeblocks/releases/tag/v0.1.0).
-- Installer Webots **R2025a**, extraire l'archive et lancer `Lancer-Progression.cmd`.
-- Suivre le [guide élève et enseignant](docs/GUIDE_UTILISATEUR.md).
+```bash
+sha256sum archives/webots-smoke-original.zip
+# 94bc94d8519cabd7f901cd97bf9e79d7f8e67c5af33839435ef3a0648b75a8a4
+unzip -t archives/webots-smoke-original.zip
+git hash-object archives/webots-smoke-original.zip
+# 7352389d184e7d02b8e3c9d1965b8b2f8e6d81a5
+```
 
-La première version distribuée propose **8 activités Grand Prix, 35 parcours et 8 projets de départ .wbb**. Elle fonctionne sans service Internet pendant l'activité, dans une session scolaire disposant de ses ressources locales. Aucun compte élève ni code textuel.
-
-La release a passé sa qualification automatisée ; la nouvelle acceptation enseignante n'a pas été effectuée. Cette version est **exclusivement destinée à la simulation**.
-
-## Le parcours Grand Prix
-
-| Activité | Apprentissage | Parcours |
-| --- | --- | ---: |
-| A1 — Parcourir un circuit | Séquences, déplacements | 1 |
-| A2 — Franchir un H ouvert | Altitude | 1 |
-| A3 — Répéter un trajet | Boucles de répétition | 1 |
-| A4 — Observer pour adapter le déplacement | Capteurs et calculs | 3 |
-| A5 — Mémoriser le virage | Conditions et variables | 5 |
-| A6 — Discriminer un H ouvert | Combiner des observations | 5 |
-| A7 — Mini Grand Prix | Boucles conditionnelles et procédures | 7 |
-| A8 — Grand Prix autonome | Synthèse des acquis | 12 |
-
-Pour chaque activité, un même programme doit pouvoir résoudre toutes ses variantes. Les règles de sécurité et les résultats de mission sont vérifiés par le simulateur, sans imposer une solution Blockly particulière.
-
-## Développement
-
-- [Vision produit](docs/PRODUCT_VISION.md) et [roadmap](docs/ROADMAP.md).
-- [Contrat pédagogique A1–A8](docs/GRAND_PRIX_PEDAGOGICAL_PROGRESSION_1-8.md).
-- [Architecture](docs/ARCHITECTURE.md), [contrat V5](AGENTS.md) et [développement](docs/DEVELOPMENT.md).
-- [Prévisualisation Linux depuis les sources](docs/GRAND_PRIX_A1_A8_LINUX.md).
-- [Historique et preuves](docs/HISTORIQUE.md).
-
-Les anomalies et retours de classe sont à signaler dans les [issues GitHub](https://github.com/djibian/webeeblocks/issues).
-
-Licence GPL-3.0 ; les composants tiers conservent leurs notices respectives.
+[Manifest](MANIFEST.json) records provenance and the two log blob identities. Evidence includes exact historical generator checks, UI round trip, protocol operations, actual installed SEND_CODE marker, Box and restart. It does not certify later subjects, Windows classroom, or physical flight. Other historical refutations remain in their original issue and archive records. No workflow, product source or checkpoint altered by this evidence commit.
