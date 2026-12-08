@@ -5,7 +5,6 @@
     <link rel = "stylesheet" href="main.css">
 
     <script src="google-blockly-31ee4ea/blockly_uncompressed.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python.js"></script>
     <script src="google-blockly-31ee4ea/msg/js/en.js"></script>
 
     <script src="google-blockly-31ee4ea/blocks/logic.js"></script>
@@ -23,19 +22,6 @@
 		<script src="google-blockly-31ee4ea/blocks/camera.js"></script>
     <script src="google-blockly-31ee4ea/blocks/crazyflie.js"></script>
     
-    <script src="google-blockly-31ee4ea/generators/python/logic.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/loops.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/math.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/text.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/lists.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/colour.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/variables.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/procedures.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/motors.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/time.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/sensors.js"></script>
-    <script src="google-blockly-31ee4ea/generators/python/other.js"></script>
-		<script src="google-blockly-31ee4ea/generators/python/camera.js"></script>
     
     <head>
         <div>
@@ -43,8 +29,6 @@
            <!-- <button onclick = "document.getElementById('projectTitle').focus()">rename</button>-->
             <div id = "editorButtons">
                 <button id = "submit">Submit</button>
-                <button id = "save">Save</button>
-                <button id = "restore">Restore</button>
             </div>
         </div>
 
@@ -62,18 +46,6 @@
             <div class="studentChallengeHint">Pour tourner : angle positif = gauche, angle négatif = droite.</div>
         </div>
 
-        <div id="myModal" class="modal">
-
-            <!-- Modal content -->
-            <div class="modal-content">
-                <span class="closeButton">&times;</span>
-                <div id = "saveList" style="margin-top: 50px;">
-               <a style = "display:block;">f</a>
-               <a style = "display:block;">f </a>
-                </div>
-            </div>
-
-        </div>
     </head>
     <body>
 
@@ -171,15 +143,6 @@
         <div id = "blocklyContainer">
         <div id="blocklyDiv" style="height:98%;"></div>
         </div>
-        <div id ="textCodeArea">
-            <h3>Text Output</h3>
-            <div id = "codeBox"> 
-                <code id="textCode">
-
-                </code>
-            </div>
-        </div>
-
     </body>
 </html>
 <script src="main.js"></script>
@@ -200,16 +163,10 @@
         var crazyflie = isCrazyflieRobotWindow() || isCrazyflieWorkspace();
         var brief = document.getElementById('studentChallengeBrief');
         var submitButton = document.getElementById('submit');
-        var saveButton = document.getElementById('save');
-        var restoreButton = document.getElementById('restore');
         if (brief)
             brief.style.display = crazyflie ? 'block' : 'none';
         if (submitButton)
             submitButton.textContent = crazyflie ? 'Lancer le vol' : 'Submit';
-        if (saveButton)
-            saveButton.textContent = crazyflie ? 'Enregistrer' : 'Save';
-        if (restoreButton)
-            restoreButton.textContent = crazyflie ? 'Ouvrir' : 'Restore';
         document.body.classList.toggle('crazyflieStudentMode', crazyflie);
     }
 

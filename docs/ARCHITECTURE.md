@@ -153,8 +153,11 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
   conservés ; leur existence ne justifie pas d'y ajouter du code produit.
   Les sept distributions compressées de Blockly 2020 et leurs sept cartes
   source ont été externalisées par l'ancêtre immuable [`main@a15bba48`](https://github.com/djibian/webeeblocks/tree/a15bba486e0dd76f4640c439e4e59a58321958f4/plugins/robot_windows/blockly/google-blockly-31ee4ea).
-  La fenêtre historique charge les sources non compressées (Closure, core,
-  blocs, générateur Python et messages anglais) ; la fenêtre moderne charge
+  La fenêtre Crazyflie V1 charge les sources non compressées (Closure, core,
+  blocs et messages anglais), mais n'ouvre plus le WebSocket Pioneer et ne
+  charge plus le générateur Python ; elle soumet uniquement par WWI. Les
+  anciennes fonctions Pioneer restent reproductibles dans le snapshot
+  archivé `5c8cbde3aa0573e35414369437c8b0b7afb35f83`. La fenêtre moderne charge
   les bundles npm 13.2.1 générés dans `blockly_v2/vendor/`. Les fichiers
   externalisés sont des sorties de construction upstream, et non des
   entrées des qualifications WebeeBlocks. Pour reproduire le packaging npm
@@ -174,7 +177,7 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
   `tools/ci/fixtures/historical-python/` ; ils conservent
   `controllers/my_controller/my_controller.py` comme cible de chargement
   et les mêmes oracles natifs. Les cinq XML Crazyflie V1, leur fenêtre,
-  leur générateur et leurs qualifications restent actifs. L'ouverture
+  leur pont sémantique WWI et leurs qualifications restent actifs. L'ouverture
   manuelle des anciens mondes Pioneer avec le sidecar exige le snapshot,
   tandis que les projections isolées demeurent les témoins natifs maintenus.
   Le provisionnement Boost pour les anciens sujets exacts reste disponible.
