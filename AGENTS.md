@@ -353,6 +353,49 @@ independent useful work when available.
   integration belongs in CI Gate; real-world evidence belongs at the human
   checkpoint boundary.
 
+## Qualification and architecture rationalisation
+
+The owner-approved [general rationalisation doctrine of 2026-12-08](https://github.com/djibian/webeeblocks/issues/1176#issuecomment-7530809881)
+authorizes recursive simplification of product and qualification towards a
+minimal sufficient, robust and evolvable architecture, grounded in the current
+product requirements and explicitly retained future goals.
+
+- A historical obligation has no standing merely because it once existed.
+  Distinguish product requirements, applicable technical invariants, means of
+  qualification and obsolete historical particulars. Justify active obligations
+  by their present contribution to the product or its retained goals.
+- Controllers may remove, replace, share or simplify qualification means only
+  with evidence that the applicable guarantees and necessary falsification
+  power are preserved. Prefer the least complex sufficient evidence at the
+  appropriate layer; native or real-world properties still require their
+  appropriate evidence. A new test must justify its marginal value too.
+- An obligation demonstrated to be exclusively specific to abandoned
+  architectures, protocols, interfaces, geometries or pedagogical scenarios
+  may be disposed of as ARCHIVE_ONLY without another individual owner decision.
+  Repair still-applicable historical refutations; demonstrate inapplicability
+  before disposing of any other refutation. Do not transplant obsolete
+  particulars into the modern product without a justified current or retained
+  future need.
+- Preserve useful historical sources, evidence, negatives, refutations and
+  procedures durably, accessible and reproducible from exact references.
+  Archival evidence is not a PASS for another subject. No blanket exemption
+  follows from a historical label, a passing run or architectural replacement.
+- Apply this doctrine recursively to tests, benches, worlds, controllers,
+  protocols, tools, dependencies and historical components until convergence.
+  Reconsider active elements lacking a sufficiently important identifiable
+  contribution; do not abandon product goals or reduce functional, physical,
+  pedagogical or safety guarantees.
+
+This authorization does not weaken any V5 integration or trunk-health rule.
+Document the bounded obligation, its applicability, retained evidence and
+archive references, and subject each reduction to exact-candidate CI under the
+obligations currently in force and independent review. An authority mutation
+cannot authorize itself. Unknown applicability or missing indispensable
+evidence does not authorize removal. Real flight and publication remain human
+decisions. For the rationalisation effort, the launcher, signing, managed
+deployment, CI selector and checkpoint #1179 are outside the mutation scope;
+checkpoint and notification mechanisms remain unchanged.
+
 ## Roadmap
 
 docs/ROADMAP.md expresses product intent, product priorities, justified
