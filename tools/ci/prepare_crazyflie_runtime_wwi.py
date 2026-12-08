@@ -66,7 +66,7 @@ script = r'''
 
     const xmlText = __FIXTURE__;
     workspace.clear();
-    Blockly.Xml.domToWorkspace(Blockly.Xml.textToDom(xmlText), workspace);
+    Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(xmlText), workspace);
     const validMessage = WebeeBlocksCrazyflie.workspaceToMissionMessage(workspace);
     await report('MISSION', validMessage.replace(/\n/g, '|'));
 

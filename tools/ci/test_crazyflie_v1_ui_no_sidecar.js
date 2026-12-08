@@ -18,7 +18,7 @@ function prove(ui, html, bridge) {
   const doc = {getElementById(name) {return nodes.get(name) || null;}};
   let top = [];
   const workspace = {getTopBlocks() {return top;}, addChangeListener() {}};
-  const Blockly = {Blocks:{}, Events:{UI:'ui'}, inject(){return workspace;}, svgResize() {}};
+  const Blockly = {VERSION:'13.2.1', Blocks:{}, Events:{UI:'ui'}, inject(){return workspace;}, svgResize() {}};
   Object.defineProperty(Blockly,'Python',{get(){throw new Error('Python access');}});
   let socketAttempts = 0;
   function WebSocket(){socketAttempts++; throw new Error('sidecar access');}
@@ -58,7 +58,9 @@ function prove(ui, html, bridge) {
   api.receiveMessage('WEBEEBLOCKS_MISSION_V1 DONE');
   check(api.state()==='RECOVERING'&&sent.length===2&&sent[1]==='WEBEEBLOCKS_MISSION_V1 DONE_ACK','terminal drain changed');
   check(api.challenge()==='FINISHED'&&nodes.get('webeeblocksChallengeTime').textContent==='1.50 s','terminal presentation changed');
-  api.realTimeUpdate({type:'change'});
+  api.realTimeUpdate({type:'selected',isUiEvent:true});
+  check(api.challenge()==='FINISHED'&&api.state()==='RECOVERING','UI-only event cleared terminal result');
+  api.realTimeUpdate({type:'change',isUiEvent:false});
   check(api.challenge()==='READY'&&api.state()==='RECOVERING','edit changed transport authority');
   api.convertCode();check(sent.length===2,'submit escaped while recovering');
   api.receiveMessage('WEBEEBLOCKS_MISSION_V1 RUNTIME_READY');
