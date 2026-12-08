@@ -1635,7 +1635,22 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Select exact maintenance fixture mode
+        id: pioneer-fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # PIONEER_MAINTENANCE_ISOLATED_V1: old exact checkpoint targets retain the original path.
+          if grep -Fq PIONEER_MAINTENANCE_ISOLATED_V1 .github/workflows/ci-webots.yml; then
+            test -f tools/ci/isolate_historical_sensor_probe.py
+            test -f tools/ci/test_isolate_historical_sensor_probe.py
+            echo "mode=isolated" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore exact historical Boost support
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         uses: ./.github/actions/historical-boost-support
 
       - name: Checkout pinned Webots R2025a projects
@@ -1675,11 +1690,21 @@ jobs:
         run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Rebuild sidecar and supervisor for R2025a
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
           bash tools/ci/build_historical_blockly_sidecar.sh --with-supervisor \
             2>&1 | tee ci-artifacts/encoders-build.log
+
+      - name: Isolate the preloaded Pioneer maintenance witness
+        if: steps.pioneer-fixture.outputs.mode == 'isolated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/ci/test_isolate_historical_sensor_probe.py
+          python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-boxChallenge-encoders-local.wbt
+          cp worlds/.ci-boxChallenge-encoders-local.wbt ci-artifacts/pioneer-maintenance-world.wbt
 
       - name: Execute historical encoder program in box challenge
         shell: bash
@@ -1721,9 +1746,23 @@ jobs:
           fi
 
       - name: Validate encoder historical behavior
+        env:
+          PIONEER_FIXTURE_MODE: ${{ steps.pioneer-fixture.outputs.mode }}
         shell: bash
         run: |
           LOG=ci-artifacts/webots-box-encoders.log
+
+          case "$PIONEER_FIXTURE_MODE" in
+            isolated)
+              if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||
+                 grep -Fq 'blocklyServer' "$LOG"; then
+                echo '::error::Legacy supervisor or sidecar appeared in isolated maintenance witness.'
+                exit 1
+              fi
+              ;;
+            historical) ;;
+            *) exit 1 ;;
+          esac
 
           if grep -F 'Cannot download' "$LOG" | grep -F 'rotational_motor.wav' >/dev/null; then
             echo '::error::The historical Pioneer wheel requested external audio despite offline qualification.'
@@ -1773,7 +1812,22 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Select exact maintenance fixture mode
+        id: pioneer-fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # PIONEER_MAINTENANCE_ISOLATED_V1: old exact checkpoint targets retain the original path.
+          if grep -Fq PIONEER_MAINTENANCE_ISOLATED_V1 .github/workflows/ci-webots.yml; then
+            test -f tools/ci/isolate_historical_sensor_probe.py
+            test -f tools/ci/test_isolate_historical_sensor_probe.py
+            echo "mode=isolated" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore exact historical Boost support
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         uses: ./.github/actions/historical-boost-support
 
       - name: Checkout pinned Webots R2025a projects
@@ -1818,11 +1872,21 @@ jobs:
           python3 tools/ci/check_gyro_gps_assets.py .ci-webots-r2025a
 
       - name: Rebuild sidecar and supervisor for R2025a
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
           bash tools/ci/build_historical_blockly_sidecar.sh --with-supervisor \
             2>&1 | tee ci-artifacts/gyro-gps-build.log
+
+      - name: Isolate the preloaded Pioneer maintenance witness
+        if: steps.pioneer-fixture.outputs.mode == 'isolated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/ci/test_isolate_historical_sensor_probe.py
+          python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-boxChallenge-gyro-gps-local.wbt
+          cp worlds/.ci-boxChallenge-gyro-gps-local.wbt ci-artifacts/pioneer-maintenance-world.wbt
 
       - name: Execute historical Gyro GPS program in box challenge
         shell: bash
@@ -1864,9 +1928,23 @@ jobs:
           fi
 
       - name: Validate Gyro GPS historical behavior
+        env:
+          PIONEER_FIXTURE_MODE: ${{ steps.pioneer-fixture.outputs.mode }}
         shell: bash
         run: |
           LOG=ci-artifacts/webots-box-gyro-gps.log
+
+          case "$PIONEER_FIXTURE_MODE" in
+            isolated)
+              if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||
+                 grep -Fq 'blocklyServer' "$LOG"; then
+                echo '::error::Legacy supervisor or sidecar appeared in isolated maintenance witness.'
+                exit 1
+              fi
+              ;;
+            historical) ;;
+            *) exit 1 ;;
+          esac
 
           if grep -Fq 'ERROR:' "$LOG"; then
             echo '::error::Webots emitted an error while running BoxWithGyroGPS.'
@@ -1913,7 +1991,22 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Select exact maintenance fixture mode
+        id: pioneer-fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # PIONEER_MAINTENANCE_ISOLATED_V1: old exact checkpoint targets retain the original path.
+          if grep -Fq PIONEER_MAINTENANCE_ISOLATED_V1 .github/workflows/ci-webots.yml; then
+            test -f tools/ci/isolate_historical_sensor_probe.py
+            test -f tools/ci/test_isolate_historical_sensor_probe.py
+            echo "mode=isolated" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore exact historical Boost support
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         uses: ./.github/actions/historical-boost-support
 
       - name: Checkout pinned Webots R2025a projects
@@ -1945,6 +2038,7 @@ jobs:
         run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Rebuild sidecar and supervisor for R2025a
+        if: steps.pioneer-fixture.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
@@ -2002,6 +2096,15 @@ jobs:
           print('PASS: disabled only the two non-semantic Pioneer wheel sounds for deterministic offline execution.')
           PY
 
+      - name: Isolate the preloaded Pioneer maintenance witness
+        if: steps.pioneer-fixture.outputs.mode == 'isolated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/ci/test_isolate_historical_sensor_probe.py
+          python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-lightSensorBoxChallenge-local.wbt
+          cp worlds/.ci-lightSensorBoxChallenge-local.wbt ci-artifacts/pioneer-maintenance-world.wbt
+
       - name: Execute historical light sensor program offline
         shell: bash
         run: |
@@ -2043,9 +2146,23 @@ jobs:
           rm -f worlds/.ci-lightSensorBoxChallenge-local.wbt
 
       - name: Validate historical light sensor behavior
+        env:
+          PIONEER_FIXTURE_MODE: ${{ steps.pioneer-fixture.outputs.mode }}
         shell: bash
         run: |
           LOG=ci-artifacts/webots-light-sensor.log
+
+          case "$PIONEER_FIXTURE_MODE" in
+            isolated)
+              if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||
+                 grep -Fq 'blocklyServer' "$LOG"; then
+                echo '::error::Legacy supervisor or sidecar appeared in isolated maintenance witness.'
+                exit 1
+              fi
+              ;;
+            historical) ;;
+            *) exit 1 ;;
+          esac
 
           if grep -F 'Cannot download' "$LOG" | grep -F 'rotational_motor.wav' >/dev/null; then
             echo '::error::The historical Pioneer wheel requested external audio despite offline qualification.'
