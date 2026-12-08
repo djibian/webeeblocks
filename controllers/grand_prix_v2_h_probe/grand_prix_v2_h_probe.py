@@ -46,8 +46,8 @@ def witness():
         device.enable(step)
         sensors[direction] = device
 
-    def sample(leg, along, height, *, yaw_offset=0.):
-        x, y = leg.at(along)
+    def sample(leg, along, height, *, yaw_offset=0., lateral=0.):
+        x, y = leg.at(along, lateral)
         yaw = leg.direction * math.pi / 2 + yaw_offset
         translation.setSFVec3f([x, y, height])
         rotation.setSFRotation([0, 0, 1, yaw])
@@ -114,6 +114,21 @@ def witness():
             gate, = course.gates
             discrimination["open"] = sample(leg, gate.along - .16, .90)
             discrimination["after"] = sample(leg, gate.along + LOW_AFTER, .75)
+    # #1196: the frontal pencil ray can miss a solid that the body hits.
+    # This is a separate unpowered perception sample, not a flight verdict.
+    blind_edge = None
+    if course.identifier == reference_course(5).identifier:
+        gate = next(g for g in course.gates if g.leg_index == 0)
+        incoming = course.route.legs[0]
+        target = robot.getFromDef("GP_V2_H_0_LEFT")
+        if target is None or incoming.direction != 0:
+            raise RuntimeError("blind-edge fixture identity mismatch")
+        readings = sample(incoming, gate.along - .36, .40, lateral=.245)
+        blind_edge = dict(target="GP_V2_H_0_LEFT", target_node_id=target.getId(),
+                          time_ms=round(robot.getTime()*1000),
+                          position=list(self_node.getPosition()),
+                          orientation=list(self_node.getOrientation()),
+                          readings=readings)
     # Physical counter-test on the same pinned, unpowered full course: an
     # open H passage at 0.4 m must have NO real contact, while its overhead
     # beam at its actual height, and the closed terminal panel at 0.4 m,
@@ -243,6 +258,8 @@ def witness():
                     contact_source="Robot+Solid.getContactPoints R2025a",
                     contact_witnesses=contact_witnesses,
                     post_witnesses=post_witnesses)
+    if blind_edge is not None:
+        evidence["blind_edge"] = blind_edge
     if memory is not None:
         evidence["a5_memory"] = memory
     if discrimination is not None:
