@@ -1,4 +1,5 @@
 name: CI Webots Suite
+# PIONEER_XML_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -13,6 +14,39 @@ permissions:
   contents: read
 
 jobs:
+  pioneer-archive-scope:
+    # Owner disposition #1176 comment 7516280841. Scope is bound to the exact
+    # checked-out subject, not the current caller or the test profile name.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha || github.sha }}
+          persist-credentials: false
+      - name: Resolve exact Pioneer XML qualification scope
+        id: scope
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          if grep -Fxq '# PIONEER_XML_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            echo "mode=archive_only" >> "$GITHUB_OUTPUT"
+            echo "PIONEER_XML_WEBSOCKET: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the owner-authorized archive scope marker."
+            exit 1
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+            echo "PIONEER_XML_WEBSOCKET: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+
   c-world-z-research:
     # Only the canonical caller; historical Human checkpoints may target older trees.
     if: github.workflow == 'CI Gate'
@@ -1599,7 +1633,8 @@ jobs:
           path: ci-artifacts/crazyflie-strategy-timing/
           if-no-files-found: error
   historical-blockly-ui:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    if: needs.pioneer-archive-scope.outputs.mode == 'historical' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     timeout-minutes: 6
 
@@ -2509,6 +2544,7 @@ jobs:
           if-no-files-found: error
   webots-smoke:
     if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     # CI 39809565629: the original 7-min job budget cancelled the unchanged
     # Blockly sidecar protocol at apt-get update: external Ubuntu archive
@@ -2520,6 +2556,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_sha || github.sha }}
+
+      - name: Require explicit Pioneer XML qualification scope
+        shell: bash
+        env:
+          PIONEER_XML_MODE: ${{ needs.pioneer-archive-scope.outputs.mode }}
+        run: |
+          set -euo pipefail
+          case "$PIONEER_XML_MODE" in
+            historical|archive_only) ;;
+            *) echo "::error::Missing or invalid Pioneer XML qualification scope."; exit 1 ;;
+          esac
 
       - name: Checkout pinned Webots R2025a projects
         uses: actions/checkout@v4
@@ -2543,9 +2590,11 @@ jobs:
             worlds/boxChallenge.wbt worlds/.ci-boxChallenge-local.wbt --expected 5
 
       - name: Validate historical Blockly programs
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         run: python3 tools/ci/check_historical_blockly_programs.py
 
       - name: Execute historical Blockly browser oracle
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         run: python3 tools/ci/run_historical_blockly_oracle.py
 
       - name: Prepare diagnostics directory
@@ -2561,6 +2610,7 @@ jobs:
           fi
 
       - name: Validate camera generator API
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         shell: bash
         run: |
           CAMERA=plugins/robot_windows/blockly/google-blockly-31ee4ea/generators/python/camera.js
@@ -2577,6 +2627,7 @@ jobs:
         run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
 
       - name: Rebuild and exercise Blockly sidecar protocol
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
@@ -2588,6 +2639,7 @@ jobs:
             2>&1 | tee ci-artifacts/blockly-server-protocol.log
 
       - name: Rebuild supervisor for Webots R2025a
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
@@ -2599,6 +2651,7 @@ jobs:
             2>&1 | tee ci-artifacts/supervisor-build.log
 
       - name: Run historical empty world in Webots R2025a
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         shell: bash
         run: |
           set +e
@@ -2636,10 +2689,11 @@ jobs:
           exit "$code"
 
       - name: Restore historical robot controller
-        if: always()
+        if: always() && needs.pioneer-archive-scope.outputs.mode == 'historical'
         run: python3 controllers/supervisor/blocklyServer/execution_smoke.py restore
 
       - name: Validate Webots runtime diagnostics
+        if: needs.pioneer-archive-scope.outputs.mode == 'historical'
         shell: bash
         run: |
           LOG=ci-artifacts/webots-empty.log
