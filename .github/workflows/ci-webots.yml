@@ -2096,7 +2096,25 @@ jobs:
         with:
           ref: ${{ inputs.target_sha || github.sha }}
 
+      - name: Select exact sensor-probing fixture mode
+        id: sensor-fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # SENSOR_PROBE_ISOLATED_V1: old exact non-PR targets keep their original fixture.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+             grep -Fq SENSOR_PROBE_ISOLATED_V1 .github/workflows/ci-webots.yml ||
+             git cat-file -e HEAD:tools/ci/isolate_historical_sensor_probe.py 2>/dev/null; then
+            grep -Fq SENSOR_PROBE_ISOLATED_V1 .github/workflows/ci-webots.yml
+            test -f tools/ci/isolate_historical_sensor_probe.py
+            test -f tools/ci/test_isolate_historical_sensor_probe.py
+            echo "mode=isolated" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=historical" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore exact historical Boost support
+        if: steps.sensor-fixture.outputs.mode == 'historical'
         uses: ./.github/actions/historical-boost-support
 
       - name: Checkout pinned Webots R2025a projects
@@ -2123,6 +2141,22 @@ jobs:
             worlds/.ci-empty-sensor-probing-local.wbt \
             --expected 5
 
+      - name: Isolate the preloaded sensor program from the legacy UI robot
+        env:
+          SENSOR_FIXTURE_MODE: ${{ steps.sensor-fixture.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SENSOR_FIXTURE_MODE" in
+            isolated)
+              python3 tools/ci/test_isolate_historical_sensor_probe.py
+              python3 tools/ci/isolate_historical_sensor_probe.py worlds/.ci-empty-sensor-probing-local.wbt
+              cp worlds/.ci-empty-sensor-probing-local.wbt ci-artifacts/sensor-probing-world.wbt
+              ;;
+            historical) ;;
+            *) exit 1 ;;
+          esac
+
       - name: Neutralize optional Pioneer wheel sounds in pinned PROTO
         run: python3 tools/ci/historical_pioneer_audio.py .ci-webots-r2025a/projects
 
@@ -2138,6 +2172,7 @@ jobs:
         run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Rebuild sidecar and supervisor for R2025a
+        if: steps.sensor-fixture.outputs.mode == 'historical'
         shell: bash
         run: |
           set -o pipefail
@@ -2184,9 +2219,23 @@ jobs:
           fi
 
       - name: Validate multi-sensor historical behavior
+        env:
+          SENSOR_FIXTURE_MODE: ${{ steps.sensor-fixture.outputs.mode }}
         shell: bash
         run: |
           LOG=ci-artifacts/webots-sensor-probing.log
+
+          case "$SENSOR_FIXTURE_MODE" in
+            isolated)
+              if grep -Fq 'INFO: supervisor: Starting controller:' "$LOG" ||
+                 grep -Fq 'blocklyServer' "$LOG"; then
+                echo '::error::Legacy supervisor or sidecar appeared in isolated sensor witness.'
+                exit 1
+              fi
+              ;;
+            historical) ;;
+            *) exit 1 ;;
+          esac
 
           if grep -F 'Cannot download' "$LOG" | grep -F 'rotational_motor.wav' >/dev/null; then
             echo '::error::The historical Pioneer wheel requested external audio despite offline qualification.'
