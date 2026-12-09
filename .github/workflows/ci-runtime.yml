@@ -1,4 +1,5 @@
 name: CI Runtime Suite
+# RUNTIME_CORE_SINGLE_QUALIFICATION_V1
 
 on:
   workflow_call:
@@ -990,7 +991,22 @@ jobs:
           fi
 
       - name: Re-prove Runtime v2 semantic core
-        run: python3 tools/ci/run_runtime_v2_core_harness.py
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if grep -Fxq '# RUNTIME_CORE_SINGLE_QUALIFICATION_V1' <<< "$target_workflow"; then
+            echo "RUNTIME_CORE: DELEGATED to required runtime-v2-core and progression matrix; NOT_EXECUTED here; target=$TARGET_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified single Runtime core scope marker."
+            exit 1
+          else
+            python3 tools/ci/run_runtime_v2_core_harness.py
+          fi
 
       - name: Prepare actual Runtime v2 Robot Window
         run: python3 tools/ci/prepare_runtime_v2_webots.py
@@ -1394,7 +1410,22 @@ jobs:
           test "$(cat plugins/robot_windows/blockly_v2/vendor/VERSION)" = "13.2.1"
 
       - name: Re-prove unchanged Runtime v2 semantic core
-        run: python3 tools/ci/run_runtime_v2_core_harness.py
+        shell: bash
+        env:
+          TARGET_SHA: ${{ inputs.target_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if grep -Fxq '# RUNTIME_CORE_SINGLE_QUALIFICATION_V1' <<< "$target_workflow"; then
+            echo "RUNTIME_CORE: DELEGATED to required runtime-v2-core and progression matrix; NOT_EXECUTED here; target=$TARGET_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified single Runtime core scope marker."
+            exit 1
+          else
+            python3 tools/ci/run_runtime_v2_core_harness.py
+          fi
 
       - name: Validate UI experiment sources and canonical fixture
         run: |

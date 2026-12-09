@@ -761,6 +761,81 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", challenge)
         self.assertNotIn("if: false", challenge)
 
+    def test_runtime_semantic_core_is_qualified_once_on_exact_subject(self):
+        suite = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        marker = "# RUNTIME_CORE_SINGLE_QUALIFICATION_V1"
+        self.assertEqual(suite.splitlines().count(marker), 1)
+        core = suite.split("\n  runtime-v2-core:\n", 1)[1].split(
+            "\n  runtime-v2-progression:\n", 1)[0]
+        self.assertIn("uses: ./.github/workflows/ci-progression-a4-core.yml", core)
+        self.assertIn("target_sha: ${{ inputs.target_sha || github.sha }}", core)
+        self.assertIn("diagnostic: false", core)
+        self.assertNotRegex(core, r"(?m)^    (?:if|needs|continue-on-error):")
+        shards = suite.split("\n  runtime-v2-progression:\n", 1)[1].split(
+            "\n  runtime-v2-windows-assets:\n", 1)[0]
+        self.assertIn("fail-fast: false", shards)
+        self.assertIn("shard: [0, 1, 2, 3, 4, 5, 6]", shards)
+        self.assertNotRegex(shards, r"(?m)^    (?:if|needs|continue-on-error):")
+        scripts = []
+        for name in ("Re-prove Runtime v2 semantic core",
+                     "Re-prove unchanged Runtime v2 semantic core"):
+            block = suite.split("      - name: " + name + "\n", 1)[1].split(
+                "\n      - name: ", 1)[0]
+            self.assertIn("TARGET_SHA: ${{ inputs.target_sha || github.sha }}", block)
+            self.assertNotIn("continue-on-error:", block)
+            scripts.append(textwrap.dedent(block.split("        run: |\n", 1)[1]).strip())
+        self.assertEqual(scripts[0], scripts[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            workflow = root / ".github/workflows/ci-runtime.yml"
+            workflow.parent.mkdir(parents=True)
+            harness = root / "tools/ci/run_runtime_v2_core_harness.py"
+            harness.parent.mkdir(parents=True)
+            harness.write_text(
+                "import os\nprint('HISTORICAL_CORE_RAN')\n"
+                "raise SystemExit(int(os.environ.get('CORE_EXIT', '0')))\n",
+                encoding="utf-8")
+            def commit(text):
+                workflow.write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+                subprocess.run(["git", "-C", tmp, "-c", "user.name=CI", "-c",
+                                "user.email=ci@example.invalid", "-c", "commit.gpgsign=false",
+                                "commit", "-qm", "runtime scope fixture"], check=True)
+                return subprocess.check_output(["git", "-C", tmp, "rev-parse", "HEAD"],
+                                               text=True).strip()
+            old = commit("name: old\n")
+            modern = commit("name: current\n" + marker + "\n")
+            def check(sha, event, expected, target=None, core_exit=0):
+                subprocess.run(["git", "-C", tmp, "checkout", "-q", "--detach", sha], check=True)
+                env = dict(os.environ, TARGET_SHA=sha if target is None else target,
+                           GITHUB_EVENT_NAME=event, CORE_EXIT=str(core_exit))
+                result = subprocess.run(["bash", "-c", scripts[0]], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                ran = "HISTORICAL_CORE_RAN" in result.stdout
+                delegated = "RUNTIME_CORE: DELEGATED" in result.stdout
+                if expected == "delegated":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(delegated)
+                    self.assertIn("target=" + sha, result.stdout)
+                    self.assertFalse(ran)
+                elif expected == "historical":
+                    self.assertEqual(result.returncode, core_exit, result.stderr)
+                    self.assertTrue(ran)
+                    self.assertFalse(delegated)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(ran)
+                    self.assertFalse(delegated)
+            for event in ("pull_request", "schedule", "workflow_dispatch", "issues"):
+                check(modern, event, "delegated", core_exit=17)
+            for event in ("schedule", "workflow_dispatch", "issues"):
+                check(old, event, "historical")
+                check(old, event, "historical", core_exit=17)
+            check(old, "pull_request", None)
+            check(modern, "workflow_dispatch", None, target=old)
+            check(modern, "workflow_dispatch", None, target="bad")
+
     def test_runtime_v2_webots_dynamic_evidence_retained_after_outer_budget_adjustment(self):
         # Run 39798558609: the original 12-minute runner envelope cancelled
         # the dynamic Blockly/Webots proof, despite intact native timeouts.
