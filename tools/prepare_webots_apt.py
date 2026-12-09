@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exclude only unused NVIDIA/CUDA APT source from software-rendered Webots CI.
+"""Prepare authenticated APT indexes for software-rendered Webots CI.
 
 APT's ordinary verification remains mandatory. This modifies an ephemeral CI
 container's source list, not the pinned Webots image or installed packages.
@@ -96,19 +96,22 @@ def refresh_index() -> None:
 
 
 def main() -> None:
-    if sys.argv[1:] == ['--refresh-index']:
-        try:
-            refresh_index()
-        except subprocess.CalledProcessError as error:
-            raise SystemExit(error.returncode) from error
-        return
-    if len(sys.argv) != 1:
+    refresh = sys.argv[1:] == ['--refresh-index']
+    if sys.argv[1:] and not refresh:
         raise SystemExit('usage: prepare_webots_apt.py [--refresh-index]')
+    # All callers of strict refresh explicitly use software rendering. Apply
+    # the existing exact CUDA-only isolation before requiring every index.
+    # Otherwise an irrelevant CUDA mirror could block a native witness.
     edits = prepare(Path('/etc/apt'), software_rendering=os.environ.get('LIBGL_ALWAYS_SOFTWARE') == 'true')
     for path, before, after in edits:
         print(f'WEBEEBLOCKS_APT_NVIDIA_DISABLED path={path} sha256_before={before} sha256_after={after}')
     if not edits:
         print('WEBEEBLOCKS_APT_NVIDIA_NOT_PRESENT_OR_ALREADY_DISABLED')
+    if refresh:
+        try:
+            refresh_index()
+        except subprocess.CalledProcessError as error:
+            raise SystemExit(error.returncode) from error
 
 
 if __name__ == '__main__':

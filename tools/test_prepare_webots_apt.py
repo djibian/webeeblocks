@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
-from prepare_webots_apt import prepare, refresh_index
+from prepare_webots_apt import main, prepare, refresh_index
 
 
 class AptSourceIsolationTests(unittest.TestCase):
@@ -115,6 +115,29 @@ class AptStrictRefreshTests(unittest.TestCase):
                 refresh_index()
         self.assertEqual(failed.exception.returncode, 100)
         self.assertEqual(run.call_count, 1)
+
+
+    def test_refresh_mode_isolates_only_existing_cuda_source_first(self):
+        calls = mock.Mock()
+        with (mock.patch('prepare_webots_apt.sys.argv', ['prepare_webots_apt.py', '--refresh-index']),
+              mock.patch.dict('os.environ', {'LIBGL_ALWAYS_SOFTWARE': 'true'}),
+              mock.patch('prepare_webots_apt.prepare', return_value=[]) as isolate,
+              mock.patch('prepare_webots_apt.refresh_index') as refresh):
+            calls.attach_mock(isolate, 'isolate')
+            calls.attach_mock(refresh, 'refresh')
+            main()
+        self.assertEqual(calls.mock_calls, [
+            mock.call.isolate(Path('/etc/apt'), software_rendering=True),
+            mock.call.refresh(),
+        ])
+
+    def test_refresh_mode_refuses_without_software_rendering(self):
+        with (mock.patch('prepare_webots_apt.sys.argv', ['prepare_webots_apt.py', '--refresh-index']),
+              mock.patch.dict('os.environ', {'LIBGL_ALWAYS_SOFTWARE': 'false'}),
+              mock.patch('prepare_webots_apt.refresh_index') as refresh):
+            with self.assertRaisesRegex(RuntimeError, 'software rendering'):
+                main()
+            refresh.assert_not_called()
 
 
 if __name__ == '__main__':

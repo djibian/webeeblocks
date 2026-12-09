@@ -88,7 +88,6 @@ set -e
 phase=apt_index
 trap 'rc=$?; printf "WEBEEBLOCKS_OUTCOME_PROBE_STEP_FAILED phase=%s exit=%d\n" "$phase" "$rc" >&2; exit "$rc"' ERR
 python3 /workspace/tools/test_prepare_webots_apt.py
-python3 /workspace/tools/prepare_webots_apt.py
 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
 phase=apt_packages
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
