@@ -1238,6 +1238,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(conditions.get(name), old_ready, name)
         self.assertEqual(conditions.get("historical-blockly-ui"),
                          "needs.pioneer-archive-scope.outputs.mode == 'historical' && (" + old_ready + ")")
+        self.assertEqual(conditions.get("strategy-timing"),
+                         "needs.pioneer-archive-scope.outputs.strategy_timing_mode != 'archive_only' && (" + old_ready + ")")
 
     def test_pioneer_xml_archive_scope_and_native_obligations(self):
         suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
@@ -1247,6 +1249,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("TARGET_SHA: ${{ inputs.target_sha || github.sha }}", scope)
         self.assertIn("mode: ${{ steps.scope.outputs.mode }}", scope)
         self.assertEqual(suite.splitlines().count("# PIONEER_XML_ARCHIVE_ONLY_V1"), 1)
+        self.assertEqual(suite.splitlines().count("# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1"), 1)
+        self.assertIn("strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}", scope)
+        strategy_job = suite.split("\n  strategy-timing:\n", 1)[1].split("\n  historical-blockly-ui:\n", 1)[0]
+        self.assertIn("needs: pioneer-archive-scope", strategy_job)
         script = textwrap.dedent(scope.split("        run: |\n", 1)[1]).strip()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1261,8 +1267,10 @@ class WorkflowTests(unittest.TestCase):
                                 "commit", "-qm", "scope fixture"], check=True)
                 return subprocess.check_output(["git", "-C", tmp, "rev-parse", "HEAD"], text=True).strip()
             old = commit("name: old\n")
-            new = commit("name: new\n# PIONEER_XML_ARCHIVE_ONLY_V1\n")
-            def check(sha, event, expected, target=None):
+            pioneer_only = commit("name: transitional\n# PIONEER_XML_ARCHIVE_ONLY_V1\n")
+            strategy_only = commit("name: partial\n# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1\n")
+            new = commit("name: new\n# PIONEER_XML_ARCHIVE_ONLY_V1\n# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1\n")
+            def check(sha, event, expected, target=None, strategy="archive_only"):
                 subprocess.run(["git", "-C", tmp, "checkout", "-q", "--detach", sha], check=True)
                 output = root / "scope-output"
                 output.unlink(missing_ok=True)
@@ -1275,14 +1283,21 @@ class WorkflowTests(unittest.TestCase):
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(output.read_text(), "mode=" + expected + "\n")
+                    self.assertEqual(output.read_text(), "mode=" + expected + "\n" +
+                                     "strategy_timing_mode=" + strategy + "\n")
+                    if strategy == "archive_only":
+                        self.assertIn("CRAZYFLIE_V1_STRATEGY_TIMING: ARCHIVE_ONLY, NOT_EXECUTED", result.stdout)
                     if expected == "archive_only":
                         self.assertIn("ARCHIVE_ONLY, NOT_EXECUTED", result.stdout)
             for event in ("pull_request", "schedule", "workflow_dispatch", "issues"):
                 check(new, event, "archive_only")
             for event in ("schedule", "workflow_dispatch", "issues"):
-                check(old, event, "historical")
+                check(old, event, "historical", strategy="historical")
+                check(pioneer_only, event, "archive_only", strategy="historical")
+                check(strategy_only, event, "historical")
             check(old, "pull_request", None)
+            check(pioneer_only, "pull_request", None)
+            check(strategy_only, "pull_request", None)
             check(new, "workflow_dispatch", None, target=old)
             check(new, "workflow_dispatch", None, target="bad")
 
