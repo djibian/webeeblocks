@@ -846,14 +846,16 @@ class WorkflowTests(unittest.TestCase):
             "tools/ci/run_progression_combined_decisions_mission.py",
             "tools/ci/run_progression_memory_mission.py",
             "tools/ci/run_progression_memory_overwrite.py",
-            "tools/ci/run_progression_autonomous_mission.py",
         )
+        archived = "tools/ci/run_progression_autonomous_mission.py"
+        self.assertEqual(probe.ARCHIVED_AUTONOMOUS, archived)
+        self.assertTrue((ROOT / archived).is_file())
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
         self.assertEqual(probe.proofs_for_job("runtime-v2-webots"), (probe.FRESHNESS,))
         self.assertEqual(probe.proofs_for_job("student-ui"), (probe.FRESHNESS,))
-        expected_groups = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), (8,))
+        expected_groups = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), ())
         self.assertEqual(probe.SHARD_INDICES, expected_groups)
         visited = []
         for shard in range(len(expected_groups)):
@@ -861,7 +863,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(actual[0], probe.FRESHNESS)
             self.assertEqual(actual[1:], tuple(exact_scripts[i] for i in expected_groups[shard]))
             visited.extend(actual[1:])
-        self.assertEqual(len(visited), 9)
+        self.assertEqual(len(visited), len(exact_scripts))
         self.assertEqual(set(visited), set(exact_scripts))
         for invalid in (-1, len(expected_groups), 99):
             with self.assertRaises(ValueError):
@@ -877,6 +879,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(runner.call_count, 2)
         self.assertEqual(runner.call_args_list[0].args[0][1], probe.FRESHNESS)
         self.assertEqual(runner.call_args_list[1].args[0][1], exact_scripts[1])
+
+        # Shard 6 must still execute the native provider proof. A successful
+        # attestation may list the historical maze only as not executed.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            sha = "a" * 40
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "6"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=0)) as runner):
+                self.assertEqual(probe.main(), 0)
+            runner.assert_called_once_with([sys.executable, probe.FRESHNESS],
+                                           cwd=tmp_root, check=False)
+            manifest = tmp_root / "ci-artifacts/runtime-v2-progression-shard-6/manifest.json"
+            attestation = json.loads(manifest.read_text())
+            self.assertEqual(attestation["head_sha"], sha)
+            self.assertEqual(attestation["required_proofs"], [probe.FRESHNESS])
+            self.assertEqual([p["script"] for p in attestation["completed_proofs"]],
+                             [probe.FRESHNESS])
+            self.assertEqual(attestation["historical_autonomous"], {
+                "script": archived,
+                "disposition": "ARCHIVE_ONLY",
+                "execution": "NOT_EXECUTED",
+            })
 
     def test_ci_targets_main_only(self):
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
