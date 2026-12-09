@@ -860,25 +860,29 @@ class WorkflowTests(unittest.TestCase):
         visited = []
         for shard in range(len(expected_groups)):
             actual = probe.proofs_for_shard(shard)
-            self.assertEqual(actual[0], probe.FRESHNESS)
-            self.assertEqual(actual[1:], tuple(exact_scripts[i] for i in expected_groups[shard]))
-            visited.extend(actual[1:])
-        self.assertEqual(len(visited), len(exact_scripts))
-        self.assertEqual(set(visited), set(exact_scripts))
+            expected = ((probe.FRESHNESS,) if shard == 6 else
+                        tuple(exact_scripts[i] for i in expected_groups[shard]))
+            self.assertEqual(actual, expected)
+            self.assertTrue(actual)
+            visited.extend(actual)
+        self.assertEqual(visited.count(probe.FRESHNESS), 1)
+        self.assertEqual(len(visited), len(exact_scripts) + 1)
+        self.assertEqual(set(visited), {probe.FRESHNESS, *exact_scripts})
         for invalid in (-1, len(expected_groups), 99):
             with self.assertRaises(ValueError):
                 probe.proofs_for_shard(invalid)
 
         # An exit code from any native mission is never converted to PASS and
         # subsequent missions are not executed after a failed dependency.
-        with patch.object(probe.sys, "argv", [str(path), "--shard", "1"]):
-            with patch.object(probe.subprocess, "run",
-                              side_effect=[SimpleNamespace(returncode=0),
-                                           SimpleNamespace(returncode=17)]) as runner:
+        for codes in ((17,), (0, 17)):
+            with (patch.object(probe.sys, "argv", [str(path), "--shard", "0"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": ""}),
+                  patch.object(probe.subprocess, "run",
+                               side_effect=[SimpleNamespace(returncode=code) for code in codes]) as runner):
                 self.assertEqual(probe.main(), 17)
-        self.assertEqual(runner.call_count, 2)
-        self.assertEqual(runner.call_args_list[0].args[0][1], probe.FRESHNESS)
-        self.assertEqual(runner.call_args_list[1].args[0][1], exact_scripts[1])
+            self.assertEqual(runner.call_count, len(codes))
+            self.assertEqual([call.args[0][1] for call in runner.call_args_list],
+                             [exact_scripts[i] for i in expected_groups[0]][:len(codes)])
 
         # Shard 6 must still execute the native provider proof. A successful
         # attestation may list the historical maze only as not executed.
@@ -905,6 +909,17 @@ class WorkflowTests(unittest.TestCase):
                 "disposition": "ARCHIVE_ONLY",
                 "execution": "NOT_EXECUTED",
             })
+            manifest.unlink()
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "6"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=17)) as runner):
+                self.assertEqual(probe.main(), 17)
+            runner.assert_called_once_with([sys.executable, probe.FRESHNESS],
+                                           cwd=tmp_root, check=False)
+            self.assertFalse(manifest.exists())
 
     def test_ci_targets_main_only(self):
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
