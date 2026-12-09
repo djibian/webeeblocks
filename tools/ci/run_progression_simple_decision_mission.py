@@ -84,17 +84,12 @@ def main() -> int:
         if built.returncode:
             return fail("Runtime v2/Activity 4 evaluator build failed", (built.stdout or "")[-6000:])
 
+        browser_image = subprocess.check_output(
+            [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+        ).strip()
         inner = r'''
 set -e
-echo ACTIVITY4_PREPARE_STAGE=apt-update
-apt-get update >/dev/null
-echo ACTIVITY4_PREPARE_STAGE=download-tools
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-echo ACTIVITY4_PREPARE_STAGE=chrome-download
-wget -nv -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-echo ACTIVITY4_PREPARE_STAGE=chrome-install
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
-echo ACTIVITY4_PREPARE_STAGE=browser-bootstrap
+echo ACTIVITY4_PREPARE_STAGE=locked-browser-ready
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 artifact_dir=/workspace/ci-artifacts/progression-simple-decision-mission
 events="$artifact_dir/browser-events.jsonl"
@@ -136,7 +131,7 @@ exit "$runner_rc"
             "-e", "LIBGL_ALWAYS_SOFTWARE=true",
             "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
             "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-simple-decision-mission",
-            "-v", f"{ROOT}:/workspace", "-w", "/workspace", WEBOTS_IMAGE,
+            "-v", f"{ROOT}:/workspace", "-w", "/workspace", browser_image,
             "bash", "-lc", inner,
         ], cwd=ROOT, env=os.environ.copy(), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         webots_log = result.stdout or ""

@@ -389,19 +389,31 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-clean-checkout \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" \
@@ -505,19 +517,31 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-observability/step \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-observability/step /root/.config/Cyberbotics
               printf "%s\n" \
@@ -608,19 +632,31 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-observability/unsafe \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-observability/unsafe /root/.config/Cyberbotics
               printf "%s\n" \
@@ -724,19 +760,31 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-project-files \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-project-files /root/.config/Cyberbotics
               printf "%s\n" \
@@ -852,18 +900,30 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-reset /root/.config/Cyberbotics
               printf "%s\n" \
@@ -1005,18 +1065,30 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts/runtime-v2-webots/native-pause
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "$PWD:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates x11-utils python3-pyqt5 >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates x11-utils python3-pyqt5 >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               python3 /workspace/tools/ci/test_pause_wwi_evidence.py
               python3 /workspace/tools/ci/run_webots_pause_wwi_probe.py
@@ -1075,18 +1147,30 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" \
@@ -1460,12 +1544,19 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-websocket)" || exit $?
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash /workspace/experiments/runtime-v2-student-ui/run.sh
 
       - name: Validate visual shell, strict AST and keyboard path
