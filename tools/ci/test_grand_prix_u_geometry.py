@@ -177,11 +177,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(layout.landing_target(2), (.7,1.5))
         self.assertEqual(layout.landing_target(3), (.7,2.5))
 
-    def test_evaluator_campaign_envelope_does_not_truncate_sixth_native_flight(self):
-        # CI #43640756100: the sixth 8-ms airborne window was started after
-        # ~900 s of preceding mandatory proofs; its ACK appeared 2 s before
-        # the overall 900-s kill (exit 124), not after a 420-s per-case hang.
-        # Keep the outer budget separate from physics and native safety guards.
+    def test_current_evaluator_campaign_preserves_native_static_obligations(self):
+        # The old A/B comparison is archived, not converted to a PASS.
+        # Keep the existing per-case and campaign bounds, and make the
+        # active dispatch inventory explicit on the actual Python AST.
+        import ast
         root = Path(__file__).resolve().parents[2]
         entry = (root / "tools/ci/run_grand_prix_u_geometry.py").read_text()
         runner = (root / "tools/ci/run_grand_prix_route_evaluator_native.py").read_text()
@@ -195,8 +195,27 @@ class Tests(unittest.TestCase):
             "process.wait(timeout=420 if mode in "
             "('flight-reset', 'flight-window', 'flight-course-negative', 'flight-vertical-preflight') else 120)",
             runner)
-        self.assertIn("flight_orders = (policies, policies[::-1], policies)", runner)
-        self.assertIn("for pair_number, pair_order in enumerate(flight_orders, start=1):", runner)
+        native = next(node for node in ast.parse(runner).body
+                      if isinstance(node, ast.FunctionDef) and node.name == "run_native")
+        cases = {}
+        for call in ast.walk(native):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "run_case"):
+                mode = ast.literal_eval(call.args[2])
+                self.assertNotIn(mode, cases)
+                cases[mode] = call
+        self.assertEqual(set(cases), {
+            "idle", "flight-reset", "classroom-startup", "classroom-switch",
+            "classroom-switch-invalid", "classroom-invalid", "session-benchmark",
+            "flight-course-negative", "flight-vertical-preflight", "flight-window",
+        })
+        for mode in ("session-benchmark", "flight-window"):
+            call = cases[mode]
+            self.assertEqual(ast.literal_eval(call.args[3]), 5)
+            self.assertEqual({kw.arg: ast.literal_eval(kw.value) for kw in call.keywords},
+                             {"profile_policy": "classroom-static-v1"})
+        self.assertIn("for index in range(12):", runner)
+        self.assertIn("for index in (0, 5, 11):", runner)
 
     def test_bad_inputs_and_nonrepresentable_deadline_step(self):
         for seed in (-1,65536,True,1.5):
