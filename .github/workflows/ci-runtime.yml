@@ -10,6 +10,9 @@ permissions:
 jobs:
   browser-closure:
     if: github.repository == 'djibian/webeeblocks' && github.ref == 'refs/heads/work/r4-native-package-closure-proof'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-22.04
     timeout-minutes: 18
     env:
@@ -65,11 +68,45 @@ jobs:
             cmp "$RUNNER_TEMP/closure-report/chrome.$identity" "$RUNNER_TEMP/closure-report/chrome-replay.$identity"
           done
           reconstruct check chrome
-          sudo mv "$(find "$RUNNER_TEMP/closure/chrome" -maxdepth 1 -name '*.deb' -print -quit)" "$RUNNER_TEMP/missing.deb"
+          removed="$RUNNER_TEMP/closure/chrome/$(awk 'NR==1 {print $2}' "$RUNNER_TEMP/closure/chrome.sha256")"
+          sudo mv "$removed" "$RUNNER_TEMP/missing.deb"
           status=0
           reconstruct check chrome || status=$?
           test "$status" -eq 1
           printf '%s\n' 'Missing package refused before installation' > "$RUNNER_TEMP/closure-report/negative.txt"
+          sudo mv "$RUNNER_TEMP/missing.deb" "$removed"
+          reconstruct check chrome
+      - name: Publish only the validated Ubuntu closure as an OCI data image
+        if: github.actor == 'djibian'
+        env:
+          PACKAGE_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          carrier="$RUNNER_TEMP/carrier"
+          install -d -m 0755 "$carrier"
+          docker run --rm --pull=never --network none --platform linux/amd64 --user 0:0 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/tools,dst=/scripts,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/closure,dst=/proof,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/closure-report,dst=/report,readonly" \
+            --mount "type=bind,src=$carrier,dst=/carrier" \
+            --entrypoint bash "$WEBOTS_BASE" /scripts/webots-browser-closure-proof.sh export-ubuntu
+          test -z "$(find "$carrier/debs" -name 'google-chrome*' -print -quit)"
+          package=ghcr.io/djibian/webeeblocks-qt665-r2025a
+          tag="$package:jammy-apt-closure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cp "$RUNNER_TEMP/closure-report/"{base-image,recipe-commit} "$carrier/"
+          docker build --network=none --tag "$tag" --file - "$carrier" <<'DOCKERFILE'
+          FROM scratch
+          LABEL org.opencontainers.image.source="https://github.com/djibian/webeeblocks"
+          COPY . /closure/
+          DOCKERFILE
+          echo "$PACKAGE_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$tag" | tee "$RUNNER_TEMP/closure-report/oci-push.txt"
+          docker logout ghcr.io
+          digest="$(awk '$2=="digest:" {print $3}' "$RUNNER_TEMP/closure-report/oci-push.txt")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker pull "$package@$digest"
+          printf '%s\n' "$package@$digest" > "$RUNNER_TEMP/closure-report/oci-reference"
       - name: Preserve provenance and phase logs
         if: always()
         uses: actions/upload-artifact@v4

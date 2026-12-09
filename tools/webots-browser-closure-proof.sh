@@ -76,6 +76,9 @@ case "$1" in
     done
     echo 'PHASE=AUTHENTICATED_DOWNLOAD'
     apt_packages --download-only acquisition "$version"
+    apt-cache show "google-chrome-stable=$version" \
+      | awk '/^(Filename|Size|SHA256): /' > "$report/chrome-origin"
+    test "$(wc -l < "$report/chrome-origin")" -eq 3
     for profile in chrome chrome-websocket chrome-qt; do
       install -d "$proof/$profile"
       while IFS= read -r filename; do
@@ -116,6 +119,22 @@ case "$1" in
     timeout 20s google-chrome --headless --no-sandbox --disable-dev-shm-usage \
       --user-data-dir=/tmp/wbb-chrome-proof --dump-dom 'data:text/html,<title>closure-ok</title>' | grep -F '<title>closure-ok</title>'
     echo "PHASE=OFFLINE_INSTALL_COMPLETE PROFILE=$profile"
+    ;;
+  export-ubuntu)
+    test "$(ls /sys/class/net)" = lo
+    install -d /carrier/debs
+    cp -a "$proof/lists" /carrier/
+    cp "$proof/"{base-status.sha256,lists.sha256,version,google.gpg} /carrier/
+    cp "$report/chrome-origin" /carrier/
+    for profile in chrome chrome-websocket chrome-qt; do
+      cmp "$proof/$profile.sha256" <(deb_manifest "$proof/$profile")
+      cp "$proof/$profile.sha256" /carrier/
+      for package in "$proof/$profile/"*.deb; do
+        if [[ "$(dpkg-deb -f "$package" Package)" != google-chrome-stable ]]; then
+          cp "$package" /carrier/debs/
+        fi
+      done
+    done
     ;;
   check)
     cmp "$proof/$2.sha256" <(deb_manifest "$proof/$2")
