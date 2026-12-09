@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Host-only adversarial contracts for the software-rendering APT isolation."""
+from datetime import datetime, timezone
 import subprocess
 import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
-from prepare_webots_apt import main, prepare, refresh_index
+from prepare_webots_apt import main, prepare, refresh_index, recent_snapshot_id, SNAPSHOT_ROOT
 
 
 class AptSourceIsolationTests(unittest.TestCase):
@@ -103,9 +104,11 @@ class AptStrictRefreshTests(unittest.TestCase):
             mock.call(['apt-get', '--error-on=any',
                        '-o', 'Acquire::http::No-Cache=true',
                        '-o', 'Acquire::https::No-Cache=true',
+                       '-o', 'Acquire::Check-Date=true',
+                       '-o', 'Acquire::Check-Valid-Until=true',
                        'update'], check=True),
             mock.call(['apt-cache', 'policy', 'dbus', 'libdbus-1-3',
-                       'dbus-user-session'], check=True),
+                       'dbus-user-session', 'libcups2'], check=True),
         ])
 
     def test_failed_index_does_not_observe_stale_candidates_or_retry(self):
@@ -121,13 +124,14 @@ class AptStrictRefreshTests(unittest.TestCase):
         calls = mock.Mock()
         with (mock.patch('prepare_webots_apt.sys.argv', ['prepare_webots_apt.py', '--refresh-index']),
               mock.patch.dict('os.environ', {'LIBGL_ALWAYS_SOFTWARE': 'true'}),
+              mock.patch('prepare_webots_apt.recent_snapshot_id', return_value='20261208T120000Z'),
               mock.patch('prepare_webots_apt.prepare', return_value=[]) as isolate,
               mock.patch('prepare_webots_apt.refresh_index') as refresh):
             calls.attach_mock(isolate, 'isolate')
             calls.attach_mock(refresh, 'refresh')
             main()
         self.assertEqual(calls.mock_calls, [
-            mock.call.isolate(Path('/etc/apt'), software_rendering=True),
+            mock.call.isolate(Path('/etc/apt'), software_rendering=True, snapshot_id='20261208T120000Z'),
             mock.call.refresh(),
         ])
 
@@ -138,6 +142,75 @@ class AptStrictRefreshTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'software rendering'):
                 main()
             refresh.assert_not_called()
+
+
+class AptCoherentSnapshotTests(unittest.TestCase):
+    SNAPSHOT = '20261208T120000Z'
+    SOURCE = (
+        'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] '
+        'http://archive.ubuntu.com/ubuntu/ jammy main restricted\n'
+        'deb http://archive.ubuntu.com/ubuntu jammy-updates universe main # retain\n'
+        'deb http://archive.ubuntu.com/ubuntu jammy-backports main universe\n'
+        'deb http://security.ubuntu.com/ubuntu jammy-security main restricted\n'
+        '# untouched comment\n'
+    )
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.main = self.root / 'sources.list'
+        self.main.write_text(self.SOURCE)
+        (self.root / 'sources.list.d').mkdir()
+        self.cuda = self.root / 'sources.list.d/cuda.list'
+        self.cuda.write_text('deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/ /\n')
+
+    def test_one_recent_snapshot_preserves_suites_components_and_keyring(self):
+        changes = prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT)
+        expected = (self.SOURCE.replace('http://archive.ubuntu.com/ubuntu/', SNAPSHOT_ROOT + self.SNAPSHOT + '/')
+                    .replace('http://archive.ubuntu.com/ubuntu', SNAPSHOT_ROOT + self.SNAPSHOT + '/')
+                    .replace('http://security.ubuntu.com/ubuntu', SNAPSHOT_ROOT + self.SNAPSHOT + '/'))
+        self.assertEqual(self.main.read_text(), expected)
+        self.assertEqual(len(changes), 2)
+        self.assertTrue(self.cuda.read_text().startswith('# WEBEEBLOCKS_SOFTWARE_RENDERING_ONLY '))
+        self.assertEqual(prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT), [])
+
+    def assert_rejected_without_writes(self, pattern, snapshot=None):
+        before = self.main.read_bytes(), self.cuda.read_bytes()
+        with self.assertRaisesRegex((RuntimeError, ValueError), pattern):
+            prepare(self.root, software_rendering=True,
+                    snapshot_id=self.SNAPSHOT if snapshot is None else snapshot)
+        self.assertEqual((self.main.read_bytes(), self.cuda.read_bytes()), before)
+
+    def test_missing_security_rejected_without_partial_edits(self):
+        self.main.write_text(self.SOURCE.replace('deb http://security.ubuntu.com/ubuntu jammy-security main restricted\n', ''))
+        self.assert_rejected_without_writes('incomplete Ubuntu Jammy snapshot suite set')
+
+    def test_unexpected_source_or_trust_override_rejected(self):
+        for changed in (
+            self.SOURCE.replace('security.ubuntu.com', 'other.example'),
+            self.SOURCE.replace('arch=amd64', 'trusted=yes arch=amd64'),
+            self.SOURCE.replace('arch=amd64', 'check-valid-until=no arch=amd64'),
+        ):
+            with self.subTest(changed=changed):
+                self.main.write_text(changed)
+                self.assert_rejected_without_writes('unexpected Ubuntu|unsupported APT source option')
+
+    def test_no_live_or_other_snapshot_fallback(self):
+        prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT)
+        self.assert_rejected_without_writes('unexpected Ubuntu', '20261209T120000Z')
+
+    def test_active_deb822_rejected_before_edits(self):
+        (self.root / 'sources.list.d/z.sources').write_text('Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: jammy\nComponents: main\n')
+        self.assert_rejected_without_writes('unsupported active Deb822')
+
+    def test_snapshot_clock_is_previous_utc_noon(self):
+        for hour in (0, 12, 23):
+            self.assertEqual(recent_snapshot_id(datetime(2026, 12, 9, hour, tzinfo=timezone.utc)), self.SNAPSHOT)
+        self.assertEqual(recent_snapshot_id(datetime(2027, 1, 1, tzinfo=timezone.utc)), '20261231T120000Z')
+        with self.assertRaisesRegex(ValueError, 'timezone aware'):
+            recent_snapshot_id(datetime(2026, 12, 9))
+        self.assert_rejected_without_writes('invalid Ubuntu snapshot', 'invalid')
 
 
 if __name__ == '__main__':
