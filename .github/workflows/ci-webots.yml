@@ -1,5 +1,6 @@
 name: CI Webots Suite
 # PIONEER_XML_ARCHIVE_ONLY_V1
+# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -21,6 +22,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
+      strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +38,16 @@ jobs:
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          # #1176 / owner doctrine #1217: the relative S0/S1 timing goal
+          # is historical. Older exact targets still require the full bench.
+          if grep -Fxq '# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            strategy_timing_mode=archive_only
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified strategy timing archive scope marker."
+            exit 1
+          else
+            strategy_timing_mode=historical
+          fi
           if grep -Fxq '# PIONEER_XML_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
             echo "mode=archive_only" >> "$GITHUB_OUTPUT"
             echo "PIONEER_XML_WEBSOCKET: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
@@ -45,6 +57,12 @@ jobs:
           else
             echo "mode=historical" >> "$GITHUB_OUTPUT"
             echo "PIONEER_XML_WEBSOCKET: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+          echo "strategy_timing_mode=$strategy_timing_mode" >> "$GITHUB_OUTPUT"
+          if [ "$strategy_timing_mode" = archive_only ]; then
+            echo "CRAZYFLIE_V1_STRATEGY_TIMING: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          else
+            echo "CRAZYFLIE_V1_STRATEGY_TIMING: historical exact-target qualification required; target=$TARGET_SHA"
           fi
 
   c-world-z-research:
@@ -1523,7 +1541,9 @@ jobs:
             ci-artifacts/crazyflie-handoff-CHAIN-result.txt
           if-no-files-found: error
   strategy-timing:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # Only an explicit archive decision can exempt an otherwise eligible run.
+    if: needs.pioneer-archive-scope.outputs.strategy_timing_mode != 'archive_only' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     # CI 39809565629: the original 12-min job budget cancelled the two real
     # Webots/Blockly strategies while Docker apt/Chrome preparation was still

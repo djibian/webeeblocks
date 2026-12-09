@@ -97,6 +97,8 @@ R1B_UI_JOB = "Webots suite / historical-blockly-ui"
 R1B_JOB_PROFILE = A4_SHARED_JOB_PROFILE | {R1B_SCOPE_JOB}
 R1B_PR_SKIPS = R1A_PR_SKIPS | {R1B_UI_JOB}
 R1B_NON_PR_SKIPS = frozenset({R1B_UI_JOB})
+# R4: distinct advisory timing cohort; never used for CI admission.
+R4_STRATEGY_JOB = "Webots suite / strategy-timing"
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 
@@ -297,6 +299,8 @@ def summarize_run(run: dict, jobs: list[dict]) -> dict:
     archive_inventory = unique_names and names.keys() == R1B_JOB_PROFILE
     archive_skips = (R1B_PR_SKIPS if run.get("event") == "pull_request"
                      else R1B_NON_PR_SKIPS)
+    if R4_STRATEGY_JOB in skipped:
+        archive_skips = archive_skips | {R4_STRATEGY_JOB}
     archive_profile = (
         archive_inventory
         and skipped == sorted(archive_skips)

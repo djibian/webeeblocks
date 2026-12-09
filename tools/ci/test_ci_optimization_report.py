@@ -282,7 +282,10 @@ class MetricsTests(TestCase):
                 changed = [dict(j, conclusion=("success" if j["conclusion"] == "skipped"
                                                else "skipped")) if i == index else j.copy()
                            for i, j in enumerate(observed)]
-                self.assertFalse(audit.summarize_run(record, changed)["full_success"])
+                # Flipping only strategy timing selects the other authorized
+                # advisory cohort; every other unexpected result is rejected.
+                self.assertEqual(audit.summarize_run(record, changed)["full_success"],
+                                 observed[index]["name"] == audit.R4_STRATEGY_JOB)
             self.assertFalse(audit.summarize_run(record, observed + [observed[0]])["full_success"])
             for job_name in (audit.R1B_SCOPE_JOB, "CI Gate"):
                 for bad in ("failure", "cancelled"):
@@ -297,6 +300,40 @@ class MetricsTests(TestCase):
         data, _ = audit.build_report("example/repo", records, {}, days=21,
             now=datetime(2026, 12, 8, tzinfo=timezone.utc))
         self.assertEqual(data["qualification"]["evidence"]["run_ids"], [71, 72])
+        self.assertEqual(data["eligible_before_cohort_filter"], 3)
+
+    def test_r4_strategy_timing_archive_cohort_is_exact(self):
+        full = full_jobs(shared_a4=True, archive=True)
+        for event, baseline in (
+                ("pull_request", audit.R1B_PR_SKIPS),
+                ("schedule", audit.R1B_NON_PR_SKIPS),
+                ("workflow_dispatch", audit.R1B_NON_PR_SKIPS)):
+            record = dict(run(), event=event)
+            skips = baseline | {audit.R4_STRATEGY_JOB}
+            observed = [dict(j, conclusion="skipped") if j["name"] in skips
+                        else j.copy() for j in full]
+            self.assertTrue(audit.summarize_run(record, observed)["full_success"])
+            for index in range(len(observed)):
+                self.assertFalse(audit.summarize_run(
+                    record, observed[:index] + observed[index + 1:])["full_success"])
+                changed = [dict(j, conclusion=("success" if j["conclusion"] == "skipped"
+                                               else "skipped")) if i == index else j.copy()
+                           for i, j in enumerate(observed)]
+                self.assertEqual(audit.summarize_run(record, changed)["full_success"],
+                                 observed[index]["name"] == audit.R4_STRATEGY_JOB)
+            for name in (audit.R4_STRATEGY_JOB, audit.R1B_SCOPE_JOB, "CI Gate"):
+                self.assertFalse(audit.summarize_run(record, [
+                    dict(j, conclusion="failure") if j["name"] == name else j
+                    for j in observed])["full_success"])
+        old = [dict(j, conclusion="skipped") if j["name"] in audit.R1B_PR_SKIPS
+               else j.copy() for j in full]
+        new = [dict(j, conclusion="skipped") if j["name"] == audit.R4_STRATEGY_JOB
+               else j.copy() for j in old]
+        records = [audit.summarize_run(run(ident=n), jobs)
+                   for n, jobs in ((81, new), (82, new), (83, old))]
+        data, _ = audit.build_report("example/repo", records, {}, days=21,
+            now=datetime(2026, 12, 8, tzinfo=timezone.utc))
+        self.assertEqual(data["qualification"]["evidence"]["run_ids"], [81, 82])
         self.assertEqual(data["eligible_before_cohort_filter"], 3)
 
     def test_inventory_includes_extracted_a7_body_once(self):
