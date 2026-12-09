@@ -398,10 +398,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -521,10 +521,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -631,10 +631,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -754,10 +754,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -888,10 +888,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -1048,10 +1048,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null
@@ -1125,10 +1125,10 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1" /workspace/tools/prepare_webots_apt.py; then
+              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
                 python3 /workspace/tools/prepare_webots_apt.py --refresh-index
               elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks coherent APT snapshot support" >&2
+                echo "Current PR lacks authenticated APT mirror support" >&2
                 exit 1
               else
                 apt-get update >/dev/null

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Host-only adversarial contracts for the software-rendering APT isolation."""
-from datetime import datetime, timezone
 import subprocess
 import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
-from prepare_webots_apt import main, prepare, refresh_index, recent_snapshot_id, SNAPSHOT_ROOT
+from prepare_webots_apt import main, prepare, refresh_index, MIRROR_LISTS
 
 
 class AptSourceIsolationTests(unittest.TestCase):
@@ -104,6 +103,7 @@ class AptStrictRefreshTests(unittest.TestCase):
             mock.call(['apt-get', '--error-on=any',
                        '-o', 'Acquire::http::No-Cache=true',
                        '-o', 'Acquire::https::No-Cache=true',
+                       '-o', 'Acquire::By-Hash=force',
                        '-o', 'Acquire::Check-Date=true',
                        '-o', 'Acquire::Check-Valid-Until=true',
                        'update'], check=True),
@@ -124,14 +124,13 @@ class AptStrictRefreshTests(unittest.TestCase):
         calls = mock.Mock()
         with (mock.patch('prepare_webots_apt.sys.argv', ['prepare_webots_apt.py', '--refresh-index']),
               mock.patch.dict('os.environ', {'LIBGL_ALWAYS_SOFTWARE': 'true'}),
-              mock.patch('prepare_webots_apt.recent_snapshot_id', return_value='20261208T120000Z'),
               mock.patch('prepare_webots_apt.prepare', return_value=[]) as isolate,
               mock.patch('prepare_webots_apt.refresh_index') as refresh):
             calls.attach_mock(isolate, 'isolate')
             calls.attach_mock(refresh, 'refresh')
             main()
         self.assertEqual(calls.mock_calls, [
-            mock.call.isolate(Path('/etc/apt'), software_rendering=True, snapshot_id='20261208T120000Z'),
+            mock.call.isolate(Path('/etc/apt'), software_rendering=True, authenticated_mirrors=True),
             mock.call.refresh(),
         ])
 
@@ -144,8 +143,7 @@ class AptStrictRefreshTests(unittest.TestCase):
             refresh.assert_not_called()
 
 
-class AptCoherentSnapshotTests(unittest.TestCase):
-    SNAPSHOT = '20261208T120000Z'
+class AptAuthenticatedMirrorTests(unittest.TestCase):
     SOURCE = (
         'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] '
         'http://archive.ubuntu.com/ubuntu/ jammy main restricted\n'
@@ -165,26 +163,34 @@ class AptCoherentSnapshotTests(unittest.TestCase):
         self.cuda = self.root / 'sources.list.d/cuda.list'
         self.cuda.write_text('deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/ /\n')
 
-    def test_one_recent_snapshot_preserves_suites_components_and_keyring(self):
-        changes = prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT)
-        expected = (self.SOURCE.replace('http://archive.ubuntu.com/ubuntu/', SNAPSHOT_ROOT + self.SNAPSHOT + '/')
-                    .replace('http://archive.ubuntu.com/ubuntu', SNAPSHOT_ROOT + self.SNAPSHOT + '/')
-                    .replace('http://security.ubuntu.com/ubuntu', SNAPSHOT_ROOT + self.SNAPSHOT + '/'))
+    def test_fixed_mirrors_preserve_suites_components_and_keyring(self):
+        changes = prepare(self.root, software_rendering=True, authenticated_mirrors=True)
+        archive = 'mirror+file:' + str(self.root / MIRROR_LISTS['archive.ubuntu.com'][0])
+        security = 'mirror+file:' + str(self.root / MIRROR_LISTS['security.ubuntu.com'][0])
+        expected = (self.SOURCE.replace('http://archive.ubuntu.com/ubuntu/', archive)
+                    .replace('http://archive.ubuntu.com/ubuntu', archive)
+                    .replace('http://security.ubuntu.com/ubuntu', security))
         self.assertEqual(self.main.read_text(), expected)
-        self.assertEqual(len(changes), 2)
+        self.assertEqual(len(changes), 4)
         self.assertTrue(self.cuda.read_text().startswith('# WEBEEBLOCKS_SOFTWARE_RENDERING_ONLY '))
-        self.assertEqual(prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT), [])
+        for host, (filename, raw) in MIRROR_LISTS.items():
+            lines = (self.root / filename).read_bytes().splitlines()
+            self.assertEqual(b'\n'.join(lines) + b'\n', raw)
+            self.assertEqual(lines[0], ('https://' + host + '/ubuntu/\tpriority:1').encode())
+            self.assertTrue(all(b'type:deb' in line for line in lines[1:]))
+        self.assertEqual(prepare(self.root, software_rendering=True, authenticated_mirrors=True), [])
 
-    def assert_rejected_without_writes(self, pattern, snapshot=None):
+    def assert_rejected_without_writes(self, pattern):
         before = self.main.read_bytes(), self.cuda.read_bytes()
-        with self.assertRaisesRegex((RuntimeError, ValueError), pattern):
-            prepare(self.root, software_rendering=True,
-                    snapshot_id=self.SNAPSHOT if snapshot is None else snapshot)
+        mirrors = [(self.root / name).exists() for name, _ in MIRROR_LISTS.values()]
+        with self.assertRaisesRegex(RuntimeError, pattern):
+            prepare(self.root, software_rendering=True, authenticated_mirrors=True)
         self.assertEqual((self.main.read_bytes(), self.cuda.read_bytes()), before)
+        self.assertEqual([(self.root / name).exists() for name, _ in MIRROR_LISTS.values()], mirrors)
 
     def test_missing_security_rejected_without_partial_edits(self):
         self.main.write_text(self.SOURCE.replace('deb http://security.ubuntu.com/ubuntu jammy-security main restricted\n', ''))
-        self.assert_rejected_without_writes('incomplete Ubuntu Jammy snapshot suite set')
+        self.assert_rejected_without_writes('incomplete Ubuntu Jammy mirror suite set')
 
     def test_unexpected_source_or_trust_override_rejected(self):
         for changed in (
@@ -196,21 +202,30 @@ class AptCoherentSnapshotTests(unittest.TestCase):
                 self.main.write_text(changed)
                 self.assert_rejected_without_writes('unexpected Ubuntu|unsupported APT source option')
 
-    def test_no_live_or_other_snapshot_fallback(self):
-        prepare(self.root, software_rendering=True, snapshot_id=self.SNAPSHOT)
-        self.assert_rejected_without_writes('unexpected Ubuntu', '20261209T120000Z')
+    def test_unknown_or_tampered_mirrorlist_is_not_overwritten(self):
+        name, raw = MIRROR_LISTS['security.ubuntu.com']
+        path = self.root / name
+        path.write_bytes(b'https://untrusted.example/ubuntu/\n')
+        self.assert_rejected_without_writes('unexpected APT mirrorlist')
+        self.assertEqual(path.read_bytes(), b'https://untrusted.example/ubuntu/\n')
+        path.unlink()
+        path.symlink_to(self.root / 'missing')
+        self.assert_rejected_without_writes('unexpected APT mirrorlist')
+        self.assertTrue(path.is_symlink())
 
     def test_active_deb822_rejected_before_edits(self):
         (self.root / 'sources.list.d/z.sources').write_text('Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: jammy\nComponents: main\n')
         self.assert_rejected_without_writes('unsupported active Deb822')
 
-    def test_snapshot_clock_is_previous_utc_noon(self):
-        for hour in (0, 12, 23):
-            self.assertEqual(recent_snapshot_id(datetime(2026, 12, 9, hour, tzinfo=timezone.utc)), self.SNAPSHOT)
-        self.assertEqual(recent_snapshot_id(datetime(2027, 1, 1, tzinfo=timezone.utc)), '20261231T120000Z')
-        with self.assertRaisesRegex(ValueError, 'timezone aware'):
-            recent_snapshot_id(datetime(2026, 12, 9))
-        self.assert_rejected_without_writes('invalid Ubuntu snapshot', 'invalid')
+    def test_wrong_mirror_or_snapshot_source_is_rejected(self):
+        for changed in (
+            self.SOURCE.replace('http://archive.ubuntu.com/ubuntu/',
+                                'https://snapshot.ubuntu.com/ubuntu/20261208T120000Z/'),
+            self.SOURCE.replace('http://security.ubuntu.com/ubuntu',
+                                'https://azure.archive.ubuntu.com/ubuntu'),
+        ):
+            self.main.write_text(changed)
+            self.assert_rejected_without_writes('unexpected Ubuntu')
 
 
 if __name__ == '__main__':

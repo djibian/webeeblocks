@@ -761,8 +761,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", challenge)
         self.assertNotIn("if: false", challenge)
 
-    def test_current_chrome_preparation_uses_one_coherent_apt_source(self):
-        marker = "# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1"
+    def test_current_chrome_preparation_uses_authenticated_apt_mirrors(self):
+        marker = "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1"
         helper = (ROOT / "tools/prepare_webots_apt.py").read_text(encoding="utf-8")
         self.assertEqual(helper.splitlines().count(marker), 1)
         guard = 'if grep -Fxq "' + marker + '" /workspace/tools/prepare_webots_apt.py; then'
@@ -773,7 +773,7 @@ class WorkflowTests(unittest.TestCase):
         ):
             source = (WORKFLOWS / path).read_text(encoding="utf-8")
             self.assertEqual(source.count(guard), count, path)
-            self.assertEqual(source.count("Current PR lacks coherent APT snapshot support"), count)
+            self.assertEqual(source.count("Current PR lacks authenticated APT mirror support"), count)
             for block in source.split(guard)[1:]:
                 scoped = block.split("\n              fi\n", 1)[0]
                 self.assertIn("python3 /workspace/tools/prepare_webots_apt.py --refresh-index", scoped)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Prepare authenticated APT indexes for software-rendered Webots CI.
 
-The explicit refresh mode binds Ubuntu indexes AND package downloads to one
-recent official archive snapshot in the ephemeral container. No live-mirror
-fallback and no relaxation of Release, TLS or package verification.
+The explicit refresh mode keeps the original official Ubuntu index authorities,
+requests by-hash indexes, and lets APT fetch the same authenticated package
+bytes from a bounded HTTPS mirror list. No relaxation of Release, TLS or
+package verification; no retry of a native stimulus.
 
 APT's ordinary verification remains mandatory. This modifies an ephemeral CI
 container's source list, not the pinned Webots image or installed packages.
@@ -11,9 +12,8 @@ Unknown formats are refused rather than disabling other package repositories.
 """
 from __future__ import annotations
 
-# WEBEEBLOCKS_COHERENT_APT_SNAPSHOT_V1
+# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1
 
-from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -29,7 +29,15 @@ CUDA_LINE = re.compile(
 )
 
 
-SNAPSHOT_ROOT = 'https://snapshot.ubuntu.com/ubuntu/'
+MIRROR_LISTS = {
+    'archive.ubuntu.com': ('webeeblocks-archive-mirrors.txt',
+                           b'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
+                           b'https://azure.archive.ubuntu.com/ubuntu/\tpriority:2 type:deb\n'),
+    'security.ubuntu.com': ('webeeblocks-security-mirrors.txt',
+                            b'https://security.ubuntu.com/ubuntu/\tpriority:1\n'
+                            b'https://archive.ubuntu.com/ubuntu/\tpriority:2 type:deb\n'
+                            b'https://azure.archive.ubuntu.com/ubuntu/\tpriority:3 type:deb\n'),
+}
 UBUNTU_SUITES = frozenset({'jammy', 'jammy-updates', 'jammy-security', 'jammy-backports'})
 UBUNTU_LINE = re.compile(
     r'^(?P<prefix>[ \t]*(?P<kind>deb(?:-src)?)[ \t]+'
@@ -39,44 +47,32 @@ UBUNTU_LINE = re.compile(
 )
 
 
-def recent_snapshot_id(now: datetime) -> str:
-    """Previous UTC day at noon: a completed archive state, 12–36h old.
-
-    Selection is per preparation, not a forever pin. Record the ID; all Ubuntu
-    sources in this transaction use it. APT still enforces metadata validity.
-    """
-    if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError('snapshot clock must be timezone aware')
-    previous = now.astimezone(timezone.utc).date() - timedelta(days=1)
-    return previous.strftime('%Y%m%dT120000Z')
-
-
-def snapshot_source(line: str, snapshot_id: str) -> tuple[str, str | None]:
+def mirror_source(line: str, sources_root: Path) -> tuple[str, str | None]:
     """Rewrite only an understood Ubuntu Jammy binary/source declaration."""
     if not line.strip() or line.lstrip().startswith('#'):
         return line, None
     match = UBUNTU_LINE.fullmatch(line)
     if not match:
-        raise RuntimeError('unsupported APT source in coherent snapshot mode')
+        raise RuntimeError('unsupported APT source in authenticated mirror mode')
     uri = match['uri'].rstrip('/')
     suite = match['suite']
-    snapshot_uri = SNAPSHOT_ROOT + snapshot_id
     expected_host = 'security.ubuntu.com' if suite == 'jammy-security' else 'archive.ubuntu.com'
+    mirror_uri = 'mirror+file:' + str(sources_root / MIRROR_LISTS[expected_host][0])
     allowed = {f'http://{expected_host}/ubuntu', f'https://{expected_host}/ubuntu',
-               snapshot_uri}
+               mirror_uri}
     if suite not in UBUNTU_SUITES or uri not in allowed:
-        raise RuntimeError('unexpected Ubuntu APT source in coherent snapshot mode: ' + uri + ' ' + suite)
+        raise RuntimeError('unexpected Ubuntu APT source in authenticated mirror mode: ' + uri + ' ' + suite)
     # Preserve ordinary architecture/keyring restrictions; reject unfamiliar
-    # options instead of potentially retaining a trust or snapshot override.
+    # options instead of potentially retaining a trust or acquisition override.
     for option in (match['options'] or '').split():
         if not re.fullmatch(r'(?:arch=[a-z0-9,-]+|signed-by=/[A-Za-z0-9_./-]+)', option):
             raise RuntimeError('unsupported APT source option: ' + option)
-    rewritten = line[:match.start('uri')] + snapshot_uri + '/' + line[match.end('uri'):]
+    rewritten = line[:match.start('uri')] + mirror_uri + line[match.end('uri'):]
     return rewritten, suite if match['kind'] == 'deb' else None
 
 
 def prepare(sources_root: Path, *, software_rendering: bool,
-            snapshot_id: str | None = None) -> list[tuple[str, str, str]]:
+            authenticated_mirrors: bool = False) -> list[tuple[str, str, str]]:
     """Return path/before/after hashes; reject ambiguity before any write."""
     if not software_rendering:
         raise RuntimeError('NVIDIA source may only be disabled with software rendering')
@@ -90,10 +86,19 @@ def prepare(sources_root: Path, *, software_rendering: bool,
         if parts.is_symlink() or not parts.is_dir():
             raise RuntimeError('invalid APT sourceparts directory')
         paths.extend(sorted(p for p in parts.iterdir() if p.suffix in ('.list', '.sources')))
-    if snapshot_id is not None:
-        if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', snapshot_id):
-            raise ValueError('invalid Ubuntu snapshot identifier')
-        datetime.strptime(snapshot_id, '%Y%m%dT%H%M%SZ')
+    # The mirrorlists live outside sources.list.d and are fixed local policy.
+    # Refuse pre-existing unexpected bytes (including a dangling symlink).
+    mirror_edits = []
+    if authenticated_mirrors:
+        if not sources_root.is_absolute() or re.search(r'\s', str(sources_root)):
+            raise RuntimeError('invalid APT mirrorlist root')
+        for filename, expected in MIRROR_LISTS.values():
+            path = sources_root / filename
+            if path.is_symlink() or (path.exists() and
+                                     (not path.is_file() or path.read_bytes() != expected)):
+                raise RuntimeError('unexpected APT mirrorlist: ' + str(path))
+            if not path.exists():
+                mirror_edits.append((path, expected))
     suites = set()
     edits = []
     for path in paths:
@@ -105,14 +110,14 @@ def prepare(sources_root: Path, *, software_rendering: bool,
             raise RuntimeError('unsafe APT configuration file: ' + str(path))
         original = path.read_bytes()
         text = original.decode('utf-8')
-        if snapshot_id is None and CUDA_HOST not in text:
+        if not authenticated_mirrors and CUDA_HOST not in text:
             continue
         if path.suffix == '.sources':
             if CUDA_HOST in text:
                 raise RuntimeError('unsupported NVIDIA Deb822 source: ' + str(path))
-            if snapshot_id is not None and any(line.strip() and not line.lstrip().startswith('#')
+            if authenticated_mirrors and any(line.strip() and not line.lstrip().startswith('#')
                                                for line in text.splitlines()):
-                raise RuntimeError('unsupported active Deb822 source in coherent snapshot mode: ' + str(path))
+                raise RuntimeError('unsupported active Deb822 source in authenticated mirror mode: ' + str(path))
             continue
         changed = []
         for line in text.splitlines(keepends=True):
@@ -120,8 +125,8 @@ def prepare(sources_root: Path, *, software_rendering: bool,
                 if not CUDA_LINE.fullmatch(line.rstrip('\r\n')):
                     raise RuntimeError('unexpected NVIDIA repository declaration: ' + str(path))
                 changed.append('# WEBEEBLOCKS_SOFTWARE_RENDERING_ONLY ' + line)
-            elif snapshot_id is not None:
-                rewritten, suite = snapshot_source(line, snapshot_id)
+            elif authenticated_mirrors:
+                rewritten, suite = mirror_source(line, sources_root)
                 changed.append(rewritten)
                 if suite is not None:
                     suites.add(suite)
@@ -130,13 +135,18 @@ def prepare(sources_root: Path, *, software_rendering: bool,
         replacement = ''.join(changed).encode('utf-8')
         if replacement != original:
             edits.append((path, original, replacement))
-    if snapshot_id is not None and suites != UBUNTU_SUITES:
-        raise RuntimeError('incomplete Ubuntu Jammy snapshot suite set: ' + repr(sorted(suites)))
+    if authenticated_mirrors and suites != UBUNTU_SUITES:
+        raise RuntimeError('incomplete Ubuntu Jammy mirror suite set: ' + repr(sorted(suites)))
     # No partial disabling if a later entry is unrecognizable.
     for path, original, replacement in edits:
         if path.read_bytes() != original:
             raise RuntimeError('APT source changed during validation: ' + str(path))
     result = []
+    for path, expected in mirror_edits:
+        # Exclusive creation: never replace an unexpected concurrent file.
+        with path.open('xb') as stream:
+            stream.write(expected)
+        result.append((str(path), 'absent', hashlib.sha256(expected).hexdigest()))
     for path, original, replacement in edits:
         path.write_bytes(replacement)
         digest = lambda value: hashlib.sha256(value).hexdigest()
@@ -156,6 +166,7 @@ def refresh_index() -> None:
         'apt-get', '--error-on=any',
         '-o', 'Acquire::http::No-Cache=true',
         '-o', 'Acquire::https::No-Cache=true',
+        '-o', 'Acquire::By-Hash=force',
         '-o', 'Acquire::Check-Date=true',
         '-o', 'Acquire::Check-Valid-Until=true',
         'update',
@@ -175,13 +186,12 @@ def main() -> None:
     # All callers of strict refresh explicitly use software rendering. Apply
     # the existing exact CUDA-only isolation before requiring every index.
     # Otherwise an irrelevant CUDA mirror could block a native witness.
-    snapshot_id = recent_snapshot_id(datetime.now(timezone.utc)) if refresh else None
     # The no-argument historical mode still performs CUDA isolation only.
     edits = prepare(Path('/etc/apt'),
                     software_rendering=os.environ.get('LIBGL_ALWAYS_SOFTWARE') == 'true',
-                    snapshot_id=snapshot_id)
+                    authenticated_mirrors=refresh)
     if refresh:
-        print(f'WEBEEBLOCKS_APT_UBUNTU_SNAPSHOT id={snapshot_id}', flush=True)
+        print('WEBEEBLOCKS_APT_AUTHENTICATED_MIRRORS index=official-https package_fallback=bounded', flush=True)
     label = 'WEBEEBLOCKS_APT_SOURCE_PREPARED' if refresh else 'WEBEEBLOCKS_APT_NVIDIA_DISABLED'
     for path, before, after in edits:
         print(f'{label} path={path} sha256_before={before} sha256_after={after}')
