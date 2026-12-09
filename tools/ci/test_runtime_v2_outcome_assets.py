@@ -178,28 +178,34 @@ class OutcomeAssetsTests(unittest.TestCase):
                 patch.object(runner, "ARTIFACT_ROOT", self.root / "artifacts"), \
                 patch.object(runner, "run", return_value=result), \
                 patch.object(runner, "prepare_assets", side_effect=ValueError("corrupt")), \
+                patch.object(runner, "prepare_browser") as browser, \
                 patch.object(runner.subprocess, "run") as native, \
                 contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(runner.main(), 1)
         native.assert_not_called()
+        browser.assert_not_called()
         self.assertIn("preparation / Webots assets (no native launch)", errors.getvalue())
 
     def test_real_native_argv_keeps_world_perspective_rendering_and_35_seconds(self):
         result = runner.subprocess.CompletedProcess([], 0, "")
         world, projects = self.root / "local.wbt", self.root / "projects"
+        browser_image = "sha256:" + "a" * 64
         class StopBeforeNative(Exception):
             pass
         with patch.object(runner.shutil, "which", return_value="docker"), \
                 patch.object(runner, "ARTIFACT_ROOT", self.root / "artifacts"), \
-                patch.object(runner, "run", return_value=result), \
+                patch.object(runner, "run", return_value=result) as base, \
                 patch.object(runner, "prepare_assets", return_value=(world, projects)), \
+                patch.object(runner, "prepare_browser", return_value=browser_image) as browser, \
                 patch.object(runner.subprocess, "run", side_effect=StopBeforeNative) as native:
             with self.assertRaises(StopBeforeNative):
                 runner.main()
         argv = native.call_args.args[0]
         self.assertIn(f"{projects}:/usr/local/webots/projects:ro", argv)
         self.assertIn(f"{world}:/workspace/worlds/runtime_v2_outcome_probe.wbt:ro", argv)
-        self.assertIn(runner.WEBOTS_IMAGE, argv)
+        self.assertIn(runner.WEBOTS_IMAGE, base.call_args.args[0])
+        browser.assert_called_once_with("chrome")
+        self.assertIn(browser_image, argv)
         inner = argv[-1]
         self.assertEqual(inner.count("timeout -k 5s 35s xvfb-run -a webots"), 1)
         self.assertIn("--batch --mode=realtime /workspace/worlds/runtime_v2_outcome_probe.wbt", inner)

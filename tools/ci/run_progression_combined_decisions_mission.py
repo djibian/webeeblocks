@@ -89,12 +89,11 @@ def main() -> int:
         if built.returncode:
             return fail("Runtime v2/Activity 6 evaluator build failed", (built.stdout or "")[-6000:])
 
+        browser_image = subprocess.check_output(
+            [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+        ).strip()
         inner = r'''
 set -e
-python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 artifact_dir=/workspace/ci-artifacts/progression-combined-decisions-mission
 events="$artifact_dir/browser-events.jsonl"
@@ -132,7 +131,7 @@ exit "$runner_rc"
             "-e", "LIBGL_ALWAYS_SOFTWARE=true",
             "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
             "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-combined-decisions-mission",
-            "-v", f"{ROOT}:/workspace", "-w", "/workspace", WEBOTS_IMAGE,
+            "-v", f"{ROOT}:/workspace", "-w", "/workspace", browser_image,
             "bash", "-lc", inner,
         ], cwd=ROOT, env=os.environ.copy(), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         webots_log = result.stdout or ""

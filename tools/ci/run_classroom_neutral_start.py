@@ -11,7 +11,6 @@ import subprocess
 import sys
 
 ROOT=Path(__file__).resolve().parents[2]
-IMAGE='cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099'
 
 def main()->int:
     # Preserve original Activity 1/2 native proof and its exit code.
@@ -34,13 +33,12 @@ def main()->int:
     # R2025a campaign. Reuse their exact bytes; no source or runtime rebuilding.
     # A separate container makes the A3 physics test independent of A2's probe,
     # with its own Webots world, browser events, native outcome and artifact.
+    browser_image = subprocess.check_output(
+        [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+    ).strip()
     script=r'''
 set -e
 python3 /workspace/tools/test_prepare_webots_apt.py
-python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 mkdir -p /root/.config/Cyberbotics /workspace/ci-artifacts/progression-neutral-start
 printf "%s\n" "[RobotWindow]" "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
@@ -53,7 +51,7 @@ python3 /workspace/tools/ci/run_classroom_orientation_pupil.py
         '-e','WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true',
         '-e','WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-neutral-start',
         '-v',str(ROOT)+':/workspace','-w','/workspace',
-        IMAGE,'bash','-lc',script
+        browser_image,'bash','-lc',script
     ],cwd=ROOT,check=False).returncode
 
 if __name__=='__main__':

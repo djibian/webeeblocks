@@ -521,25 +521,30 @@ jobs:
           rm -f ci-artifacts/crazyflie-obstacle-contact.txt
           rm -f ci-artifacts/crazyflie-l-course-result.txt
           rm -f ci-artifacts/crazyflie-runtime-mission-result.txt
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
-                python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-              elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks authenticated APT mirror support" >&2
-                exit 1
-              else
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
                 apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
               fi
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
               chmod +x /workspace/tools/ci/webots_runtime_wwi_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" "[RobotWindow]" "browser=/workspace/tools/ci/webots_runtime_wwi_browser.sh" "newBrowserWindow=false" > /root/.config/Cyberbotics/Webots-R2025a.conf
@@ -2642,25 +2647,30 @@ jobs:
           echo "CI_BEFORE_WEBOTS" | tee ci-artifacts/robot-window.log
           echo "Command: Webots R2025a + explicit Google Chrome Robot Window browser" | tee -a ci-artifacts/robot-window.log
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              if grep -Fxq "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1" /workspace/tools/prepare_webots_apt.py; then
-                python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-              elif [ "${{ github.event_name }}" = pull_request ]; then
-                echo "Current PR lacks authenticated APT mirror support" >&2
-                exit 1
-              else
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
                 apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
               fi
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
               chmod +x /workspace/tools/ci/webots_robot_window_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" \

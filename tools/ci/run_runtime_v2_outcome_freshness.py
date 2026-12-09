@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from observe_outcome_startup import validate_capture
+from prepare_webots_browser import prepare as prepare_browser
 from runtime_v2_outcome_assets import prepare as prepare_assets
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,19 +84,9 @@ def main() -> int:
 
     inner = r'''
 set -e
-# Fail closed with the failing phase named. wget -q otherwise hides HTTP errors
-# and a pre-Webots exit can be mistaken for an outcome freshness failure.
-phase=apt_index
+phase=webots_setup
 trap 'rc=$?; printf "WEBEEBLOCKS_OUTCOME_PROBE_STEP_FAILED phase=%s exit=%d\n" "$phase" "$rc" >&2; exit "$rc"' ERR
 python3 /workspace/tools/test_prepare_webots_apt.py
-python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-phase=apt_packages
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-phase=chrome_download
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-phase=chrome_install
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
-phase=webots_setup
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 mkdir -p /workspace/ci-artifacts/runtime-v2-outcome-provider /root/.config/Cyberbotics
 printf "%s\n" \
@@ -129,6 +120,10 @@ timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /
             )
         except Exception as exc:
             return fail(f"CI environment preparation / Webots assets (no native launch): {exc}")
+        try:
+            browser_image = prepare_browser("chrome")
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            return fail(f"CI environment preparation / locked browser (no native launch): {exc}")
         run_result = subprocess.run(
             [
                 "docker", "run", "--rm",
@@ -139,7 +134,7 @@ timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /
                 "-v", f"{projects}:/usr/local/webots/projects:ro",
                 "-v", f"{local_world}:/workspace/worlds/runtime_v2_outcome_probe.wbt:ro",
                 "-w", "/workspace",
-                WEBOTS_IMAGE,
+                browser_image,
                 "bash", "-lc", inner,
             ],
             cwd=ROOT,

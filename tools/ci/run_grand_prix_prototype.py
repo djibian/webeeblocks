@@ -34,6 +34,9 @@ def main():
     if commit!='c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b':raise RuntimeError('unexpected R2025a asset source')
     subprocess.run(['docker','pull',IMAGE],check=True)
     subprocess.run(['docker','run','--rm','-v',f'{ROOT}:/workspace','-w','/workspace/controllers/grand_prix_flight',IMAGE,'bash','-lc','make clean && make'],check=True)
+    browser_image = subprocess.check_output(
+        [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+    ).strip()
     witness=ROOT/'plugins/robot_windows/grand_prix_probe/reference_program.js'
     witness.write_text((ROOT/'tools/grand_prix/reference_program.js').read_text())
     html=ROOT/'plugins/robot_windows/grand_prix_probe/grand_prix_probe.html'
@@ -64,10 +67,6 @@ def main():
             (out/'layout.json').write_text(json.dumps(dataclasses.asdict(layout),indent=2)+'\n')
             events=out/'events.jsonl';events.unlink(missing_ok=True)
             inner=f'''set -e
-python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 mkdir -p /root/.config/Cyberbotics
 printf '%s\\n' '[RobotWindow]' 'browser=/workspace/tools/ci/webots_runtime_v2_browser.sh' 'newBrowserWindow=false' > /root/.config/Cyberbotics/Webots-R2025a.conf
@@ -76,7 +75,7 @@ trap 'kill $! 2>/dev/null || true' EXIT
 xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/ci_gp_{seed}.wbt'''
             with tempfile.TemporaryDirectory(prefix='gp-container-') as container_dir, (out/'webots.log').open('w') as log:
                 cid_path=Path(container_dir)/'container.cid'
-                proc=subprocess.Popen(['docker','run','--rm','--cidfile',str(cid_path),'-e','LIBGL_ALWAYS_SOFTWARE=true','-e','WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true','-e',f'WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/grand-prix/{out.name}','-v',f'{ROOT}:/workspace','-v',f'{source / "projects"}:/usr/local/webots/projects:ro','-w','/workspace',IMAGE,'bash','-lc',inner],stdout=log,stderr=subprocess.STDOUT)
+                proc=subprocess.Popen(['docker','run','--rm','--cidfile',str(cid_path),'-e','LIBGL_ALWAYS_SOFTWARE=true','-e','WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true','-e',f'WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/grand-prix/{out.name}','-v',f'{ROOT}:/workspace','-v',f'{source / "projects"}:/usr/local/webots/projects:ro','-w','/workspace',browser_image,'bash','-lc',inner],stdout=log,stderr=subprocess.STDOUT)
                 end=time.monotonic()+1100
                 found=[]
                 try:

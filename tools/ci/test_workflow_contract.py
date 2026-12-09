@@ -761,43 +761,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", challenge)
         self.assertNotIn("if: false", challenge)
 
-    def test_current_chrome_preparation_uses_authenticated_apt_mirrors(self):
-        marker = "# WEBEEBLOCKS_AUTHENTICATED_APT_MIRRORS_V1"
-        helper = (ROOT / "tools/prepare_webots_apt.py").read_text(encoding="utf-8")
-        self.assertEqual(helper.splitlines().count(marker), 1)
-        guard = 'if grep -Fxq "' + marker + '" /workspace/tools/prepare_webots_apt.py; then'
-        for path, count in (
-            ("ci-runtime.yml", 7), ("ci-webots.yml", 2),
-            ("ci-progression-a4-core.yml", 1), ("ci-progression-a7-native.yml", 1),
-            ("ci-progression-a2-draft.yml", 1),
-        ):
-            source = (WORKFLOWS / path).read_text(encoding="utf-8")
-            self.assertEqual(source.count(guard), count, path)
-            self.assertEqual(source.count("Current PR lacks authenticated APT mirror support"), count)
-            for block in source.split(guard)[1:]:
-                scoped = block.split("\n              fi\n", 1)[0]
-                self.assertIn("python3 /workspace/tools/prepare_webots_apt.py --refresh-index", scoped)
-                self.assertIn('elif [ "${{ github.event_name }}" = pull_request ]; then', scoped)
-                self.assertIn("exit 1", scoped)
-                self.assertIn("else\n", scoped)
-                self.assertIn("apt-get update >/dev/null", scoped)
-        for path in (
-            "experiments/runtime-v2-student-ui/run.sh",
-            "tools/ci/run_grand_prix_prototype.py",
-            "tools/ci/run_runtime_v2_outcome_freshness.py",
-            "tools/ci/run_classroom_neutral_start.py",
-            "tools/ci/run_progression_sequence_mission.py",
-            "tools/ci/run_progression_repeat_mission.py",
-            "tools/ci/run_progression_simple_decision_mission.py",
-            "tools/ci/run_progression_reactive_mission.py",
-            "tools/ci/run_progression_combined_decisions_mission.py",
-            "tools/ci/run_progression_memory_mission.py",
-            "tools/ci/run_progression_memory_overwrite.py",
-        ):
-            source = (ROOT / path).read_text(encoding="utf-8")
-            self.assertIn("python3 /workspace/tools/prepare_webots_apt.py --refresh-index", source, path)
-            self.assertNotIn("apt-get update >/dev/null", source, path)
-
     def test_runtime_v2_webots_dynamic_evidence_retained_after_outer_budget_adjustment(self):
         # Run 39798558609: the original 12-minute runner envelope cancelled
         # the dynamic Blockly/Webots proof, despite intact native timeouts.

@@ -63,10 +63,10 @@ def native_context(world_name: str, source_world: str, prepared_world: str, *, n
         'prepared_world_path': 'worlds/ci_progression_sequence.wbt',
         'prepared_world_sha256': digest(prepared_world),
         'webots_container_image': WEBOTS_IMAGE,
-        'browser_package': 'downloaded-at-runtime-unpinned',
+        'browser_package': 'sha256-locked-ci-package',
         'unattested': [
             'host-kernel-and-runner', 'ODE-contact-solver-initial-state',
-            'runtime-resolved-PROTO-assets-and-browser-version',
+            'runtime-resolved-PROTO-assets',
         ],
     }
 
@@ -418,13 +418,13 @@ def main() -> int:
             return fail("Runtime v2 diagnostic progression build failed",
                         (built.stdout or "")[-6000:])
 
+        browser_image = subprocess.check_output(
+            [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+        ).strip()
+        (ARTIFACT_ROOT / 'browser-image.txt').write_text(browser_image + '\n', encoding='ascii')
         inner = r'''
 set -e
 python3 /workspace/tools/test_prepare_webots_apt.py
-python3 /workspace/tools/prepare_webots_apt.py --refresh-index
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
 # Independent real-Webots process loading witness, *only* in normal shard 0.
 # It is neither a flight PASS nor an SCENE ACK/RESET/Save/Open assertion.
 if [ "WB_ALTITUDE_NATIVE_SMOKE_ENABLED" = "1" ]; then
@@ -580,7 +580,7 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
                 "-e", f"WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/{ARTIFACT_ROOT.name}",
                 "-v", f"{ROOT}:/workspace",
                 "-w", "/workspace",
-                WEBOTS_IMAGE,
+                browser_image,
                 "bash", "-lc", inner,
             ],
             cwd=ROOT,
