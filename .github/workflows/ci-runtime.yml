@@ -236,7 +236,7 @@ jobs:
       target_sha: ${{ inputs.target_sha || github.sha }}
       diagnostic: false
 
-  # Seven bounded native runners preserve all nine complete R2025a missions.
+  # Seven bounded runners retain freshness and the exact target's active native missions.
   # The former three 30-min runners were all cancelled at deadline (run
   # 39768379510), leaving their final scripts unproven. 60 min is an outer
   # CI budget, NOT a change to any native physical probe's timeouts or oracles.

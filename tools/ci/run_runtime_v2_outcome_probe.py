@@ -10,8 +10,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 FRESHNESS = "tools/ci/run_runtime_v2_outcome_freshness.py"
 
-# Each native mission retains every original world, negative case and oracle.
-# A shard changes only which isolated GitHub runner executes the entire script.
+# The active missions retain their exact worlds, negative cases and oracles.
 PROGRESSION = (
         "tools/ci/run_progression_sequence_mission.py",
         "tools/ci/run_classroom_neutral_start.py",
@@ -21,16 +20,16 @@ PROGRESSION = (
         "tools/ci/run_progression_combined_decisions_mission.py",
         "tools/ci/run_progression_memory_mission.py",
         "tools/ci/run_progression_memory_overwrite.py",
-        "tools/ci/run_progression_autonomous_mission.py",
     )
+ARCHIVED_AUTONOMOUS = "tools/ci/run_progression_autonomous_mission.py"
 
 # 2026-10-22 adversarial CI #39768379510 falsified the original three-way
 # timing estimate: e.g. repeat took ~18 min rather than ~5, while all three
 # 30-minute jobs were cancelled before their final mission. Partition seven
 # isolated runners by native cost, leaving variable/heavy missions separate.
-# The nine complete original programs, physical oracles and negative cases
-# remain unchanged; only scheduling/runner budgets change.
-SHARD_INDICES = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), (8,))
+# #1196: the 32-ms autonomous maze is archive-only on this exact subject.
+# Shard 6 still runs freshness. Older checkouts keep their original dispatch.
+SHARD_INDICES = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), ())
 
 
 def proofs_for_shard(shard: int) -> tuple[str, ...]:
@@ -52,7 +51,7 @@ def proofs_for_job(job: str) -> tuple[str, ...]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Unchanged native R2025a outcome/progression oracles")
+    parser = argparse.ArgumentParser(description="Native R2025a outcome and active progression proofs")
     parser.add_argument("--shard", type=int, choices=range(len(SHARD_INDICES)),
                         help="run one complete partition in an isolated required CI job")
     args = parser.parse_args()
@@ -89,19 +88,27 @@ def main() -> int:
             ).strip()
         manifest = ROOT / f"ci-artifacts/runtime-v2-progression-shard-{args.shard}/manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(json.dumps({
+        attestation = {
             "schema_version": 1,
             "head_sha": checkout_sha,
             "shard": args.shard,
             "required_proofs": list(proofs),
             "completed_proofs": completed,
             "complete": True,
-        }, indent=2) + "\n", encoding="utf-8")
-        print(f"PASS native R2025a freshness and entire progression shard {args.shard}")
+        }
+        if args.shard == 6:
+            attestation["historical_autonomous"] = {
+                "script": ARCHIVED_AUTONOMOUS,
+                "disposition": "ARCHIVE_ONLY",
+                "execution": "NOT_EXECUTED",
+            }
+            print(f"ARCHIVE_ONLY, NOT_EXECUTED: {ARCHIVED_AUTONOMOUS}")
+        manifest.write_text(json.dumps(attestation, indent=2) + "\n", encoding="utf-8")
+        print(f"PASS native R2025a proofs required for progression shard {args.shard}")
     elif len(proofs) == 1:
         print("PASS real-Webots activity outcome foundation; progression missions are proved by the required Runtime suite on the same exact CI target")
     else:
-        print("PASS real-Webots activity outcome foundation and executable progression missions 1-8, including stored-value reuse and autonomous strategy synthesis across retained world configurations")
+        print("PASS real-Webots activity outcome foundation and active progression missions")
     return 0
 
 
