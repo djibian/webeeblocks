@@ -1,116 +1,65 @@
-name: Prove Webots browser dependency closure (non-decision)
+name: Exact Webots browser and static evaluator proofs (non-decision)
 on:
   push:
     branches: [work/r4-native-package-closure-proof]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  browser-closure:
-    if: github.repository == 'djibian/webeeblocks' && github.ref == 'refs/heads/work/r4-native-package-closure-proof'
-    permissions:
-      contents: read
-      packages: write
+  browser-consumer:
     runs-on: ubuntu-22.04
-    timeout-minutes: 18
-    env:
-      WEBOTS_BASE: cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 29762c00616d8b3ba3e3b873645ad3850ce3da0b
           persist-credentials: false
-      - name: Acquire authenticated packages on exact image
+      - name: Fetch locked inputs once and build each exact profile without network
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          install -d -m 0755 "$RUNNER_TEMP/closure" "$RUNNER_TEMP/closure-report"
-          install -d -m 0700 "$RUNNER_TEMP/google-gnupg"
-          curl --fail --silent --show-error --proto '=https' \
-            https://dl.google.com/linux/linux_signing_key.pub -o "$RUNNER_TEMP/google.pub"
-          gpg --batch --homedir "$RUNNER_TEMP/google-gnupg" --import "$RUNNER_TEMP/google.pub"
-          gpg --batch --homedir "$RUNNER_TEMP/google-gnupg" \
-            --export EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 > "$RUNNER_TEMP/closure/google.gpg"
-          test -s "$RUNNER_TEMP/closure/google.gpg"
-          gpg --batch --show-keys --with-colons "$RUNNER_TEMP/closure/google.gpg" \
-            | awk -F: '$1=="pub"{next_is_primary=1; next} next_is_primary && $1=="fpr"{print $10; next_is_primary=0}' \
-            | tee "$RUNNER_TEMP/closure-report/google-primary-fingerprint"
-          test "$(cat "$RUNNER_TEMP/closure-report/google-primary-fingerprint")" = EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
-          docker pull --platform linux/amd64 "$WEBOTS_BASE"
-          docker image inspect --format='{{.Id}} {{.Os}}/{{.Architecture}} {{json .RepoDigests}}' "$WEBOTS_BASE" \
-            > "$RUNNER_TEMP/closure-report/base-image"
-          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/closure-report/recipe-commit"
-          docker run --rm --pull=never --platform linux/amd64 --user 0:0 \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/tools,dst=/scripts,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/closure,dst=/proof" \
-            --mount "type=bind,src=$RUNNER_TEMP/closure-report,dst=/report" \
-            --entrypoint bash "$WEBOTS_BASE" /scripts/webots-browser-closure-proof.sh acquire \
-            2>&1 | tee "$RUNNER_TEMP/closure-report/acquire.log"
-      - name: Install three profiles in fresh containers without networking
-        shell: bash
-        run: |
-          set -euo pipefail
-          reconstruct() {
-            docker run --rm --pull=never --network none --platform linux/amd64 --user 0:0 \
-              --mount "type=bind,src=$GITHUB_WORKSPACE/tools,dst=/scripts,readonly" \
-              --mount "type=bind,src=$RUNNER_TEMP/closure,dst=/proof,readonly" \
-              --mount "type=bind,src=$RUNNER_TEMP/closure-report,dst=/report" \
-              --entrypoint bash "$WEBOTS_BASE" /scripts/webots-browser-closure-proof.sh "$@"
-          }
+          test "$(git rev-parse HEAD)" = "29762c00616d8b3ba3e3b873645ad3850ce3da0b"
+          lock=tools/ci/webots_browser/inputs.json
+          base="$(jq -er .webots_image "$lock")"
+          closure="$(jq -er .closure_image "$lock")"
+          path="$(jq -er .chrome.path "$lock")"
+          digest="$(jq -er .chrome.sha256 "$lock")"
+          browser="$RUNNER_TEMP/google-chrome.deb"
+          mkdir -p ci-artifacts/browser-consumer
+          docker pull --platform linux/amd64 "$base"
+          docker pull --platform linux/amd64 "$closure"
+          curl --fail --silent --show-error --proto '=https' --output "$browser" "https://dl.google.com/linux/chrome/deb/$path"
+          printf '%s  %s\n' "$digest" "$browser" | sha256sum -c
           for profile in chrome chrome-websocket chrome-qt; do
-            reconstruct install "$profile" "$profile" 2>&1 | tee "$RUNNER_TEMP/closure-report/$profile.log"
+            image="$(python3 tools/ci/prepare_webots_browser.py "$profile" --offline --chrome-deb "$browser" 2> >(tee "ci-artifacts/browser-consumer/$profile.build.log" >&2))"
+            printf '%s\n' "$image" > "ci-artifacts/browser-consumer/$profile.image"
+            docker run --rm --pull=never --network none "$image" bash -lc \
+              'test "$(ls /sys/class/net)" = lo && test -z "$(dpkg --audit)" && google-chrome --version && sha256sum /opt/google/chrome/chrome'
           done
-          reconstruct install chrome chrome-replay 2>&1 | tee "$RUNNER_TEMP/closure-report/chrome-replay.log"
-          for identity in installed.tsv chrome.sha256 chrome.version; do
-            cmp "$RUNNER_TEMP/closure-report/chrome.$identity" "$RUNNER_TEMP/closure-report/chrome-replay.$identity"
-          done
-          reconstruct check chrome
-          removed="$RUNNER_TEMP/closure/chrome/$(awk 'NR==1 {print $2}' "$RUNNER_TEMP/closure/chrome.sha256")"
-          sudo mv "$removed" "$RUNNER_TEMP/missing.deb"
-          status=0
-          reconstruct check chrome || status=$?
-          test "$status" -eq 1
-          printf '%s\n' 'Missing package refused before installation' > "$RUNNER_TEMP/closure-report/negative.txt"
-          sudo mv "$RUNNER_TEMP/missing.deb" "$removed"
-          reconstruct check chrome
-      - name: Publish only the validated Ubuntu closure as an OCI data image
-        if: github.actor == 'djibian'
-        env:
-          PACKAGE_TOKEN: ${{ github.token }}
-        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r4-exact-webots-browser-consumer
+          path: ci-artifacts/browser-consumer/
+          if-no-files-found: warn
+  static-evaluator:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e71a35d0bccd7997aaf7cc229d2237e03bce0a93
+          persist-credentials: false
+      - name: Prove native variable Grand Prix READY and pilot LAND RESET
         run: |
-          set -euo pipefail
-          carrier="$RUNNER_TEMP/carrier"
-          install -d -m 0755 "$carrier"
-          docker run --rm --pull=never --network none --platform linux/amd64 --user 0:0 \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/tools,dst=/scripts,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/closure,dst=/proof,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/closure-report,dst=/report,readonly" \
-            --mount "type=bind,src=$carrier,dst=/carrier" \
-            --entrypoint bash "$WEBOTS_BASE" /scripts/webots-browser-closure-proof.sh export-ubuntu
-          test -z "$(find "$carrier/debs" -name 'google-chrome*' -print -quit)"
-          package=ghcr.io/djibian/webeeblocks-qt665-r2025a
-          tag="$package:jammy-apt-closure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          cp "$RUNNER_TEMP/closure-report/"{base-image,recipe-commit} "$carrier/"
-          docker build --network=none --tag "$tag" --file - "$carrier" <<'DOCKERFILE'
-          FROM scratch
-          LABEL org.opencontainers.image.source="https://github.com/djibian/webeeblocks"
-          COPY . /closure/
-          DOCKERFILE
-          echo "$PACKAGE_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$tag" | tee "$RUNNER_TEMP/closure-report/oci-push.txt"
-          docker logout ghcr.io
-          digest="$(awk '$2=="digest:" {print $3}' "$RUNNER_TEMP/closure-report/oci-push.txt")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker pull "$package@$digest"
-          printf '%s\n' "$package@$digest" > "$RUNNER_TEMP/closure-report/oci-reference"
-      - name: Preserve provenance and phase logs
+          test "$(git rev-parse HEAD)" = "e71a35d0bccd7997aaf7cc229d2237e03bce0a93"
+          python3 tools/ci/run_grand_prix_u_geometry.py --evaluator-only
+      - name: Upload exact native route evaluator evidence and Docker diagnosis
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: webots-closure-proof-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/closure-report/
+          name: r4-exact-static-route-evaluator
+          path: |
+            ci-artifacts/grand-prix-u-geometry/route-evaluator-native/
+            ci-artifacts/grand-prix-u-geometry/docker.log
           if-no-files-found: error
