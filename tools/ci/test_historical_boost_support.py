@@ -423,8 +423,29 @@ class HistoricalBoostSupportTests(unittest.TestCase):
                 self.assertEqual(blob, digest)
         self.assertTrue((ROOT / "controllers/my_controller/my_controller.py").is_file())
         for name in ("CrazyflieDetourOffset.xml", "CrazyflieDirect.xml",
-                     "CrazyflieGateMiss.xml", "CrazyflieL.xml", "CrazyflieShortcut85.xml"):
+                     "CrazyflieGateMiss.xml", "CrazyflieL.xml"):
             self.assertTrue((ROOT / "controllers/Blockly_Programs" / name).is_file())
+
+    def test_archived_v1_strategy_and_runtime_wwi_sources(self) -> None:
+        # #1218/#1221 retired these two exact historical obligations. Their
+        # unchanged native jobs still run against older, unmarked checkouts.
+        # Keep the original bytes reachable; no active fixture is replaced.
+        snapshot = "aaef690b9bbc71b2bb2a45e2b465d3699f677966"
+        archived = {
+            "controllers/Blockly_Programs/CrazyflieShortcut85.xml": "50ac961844bf688980ea29f8de314d48e68f76f8",
+            "tools/ci/prepare_crazyflie_runtime_wwi.py": "df4c5532ff252c0ea931466c637fbdfaf22f322e",
+            "tools/ci/test_crazyflie_v1_modern_blockly.js": "6e6e890332cfa621d3883db701b70ac4f51b4865",
+            "worlds/crazyflie_runtime_wwi.wbt": "f610f673b6d8eab242262b0746fb0a7818a85e0d",
+            "worlds/.crazyflie_runtime_wwi.wbproj": "60635df16bb0d93d21d554af5684e95fb50a17ed",
+        }
+        for path, digest in archived.items():
+            with self.subTest(path=path):
+                self.assertFalse((ROOT / path).exists())
+                blob = subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    text=True,
+                ).strip()
+                self.assertEqual(blob, digest)
 
 
 if __name__ == "__main__":
