@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Host-only adversarial contracts for the software-rendering APT isolation."""
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
-from prepare_webots_apt import prepare
+from prepare_webots_apt import prepare, refresh_index
 
 
 class AptSourceIsolationTests(unittest.TestCase):
@@ -91,6 +93,28 @@ class AptSourceIsolationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'unsafe APT configuration file'):
             prepare(self.root, software_rendering=True)
         self.assertEqual(self.cuda.read_bytes(), before)
+
+
+class AptStrictRefreshTests(unittest.TestCase):
+    def test_strict_authenticated_update_precedes_candidate_observation(self):
+        with mock.patch('prepare_webots_apt.subprocess.run') as run:
+            refresh_index()
+        self.assertEqual(run.call_args_list, [
+            mock.call(['apt-get', '--error-on=any',
+                       '-o', 'Acquire::http::No-Cache=true',
+                       '-o', 'Acquire::https::No-Cache=true',
+                       'update'], check=True),
+            mock.call(['apt-cache', 'policy', 'dbus', 'libdbus-1-3',
+                       'dbus-user-session'], check=True),
+        ])
+
+    def test_failed_index_does_not_observe_stale_candidates_or_retry(self):
+        with mock.patch('prepare_webots_apt.subprocess.run',
+                        side_effect=subprocess.CalledProcessError(100, 'apt-get')) as run:
+            with self.assertRaises(subprocess.CalledProcessError) as failed:
+                refresh_index()
+        self.assertEqual(failed.exception.returncode, 100)
+        self.assertEqual(run.call_count, 1)
 
 
 if __name__ == '__main__':

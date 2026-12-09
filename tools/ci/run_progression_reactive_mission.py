@@ -88,7 +88,7 @@ def main() -> int:
 
         inner = r'''
 set -e
-apt-get update >/dev/null
+python3 /workspace/tools/prepare_webots_apt.py --refresh-index
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
 wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
 DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null

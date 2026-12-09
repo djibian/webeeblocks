@@ -87,7 +87,7 @@ def main() -> int:
         inner = r'''
 set -e
 echo ACTIVITY4_PREPARE_STAGE=apt-update
-apt-get update >/dev/null
+python3 /workspace/tools/prepare_webots_apt.py --refresh-index
 echo ACTIVITY4_PREPARE_STAGE=download-tools
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
 echo ACTIVITY4_PREPARE_STAGE=chrome-download

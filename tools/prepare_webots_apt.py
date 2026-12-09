@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 CUDA_HOST = 'developer.download.nvidia.com'
@@ -72,9 +73,37 @@ def prepare(sources_root: Path, *, software_rendering: bool) -> list[tuple[str, 
     return result
 
 
+def refresh_index() -> None:
+    """Refresh authenticated indexes strictly, and retain evidence for #965.
+
+    No source is disabled here. In particular, retain Ubuntu security and
+    APT signature/expiry checks. No-Cache is a request to compliant proxies,
+    not proof that a mirror has a coherent current package inventory.
+    """
+    print('WEBEEBLOCKS_APT_STRICT_REFRESH_BEGIN', flush=True)
+    subprocess.run([
+        'apt-get', '--error-on=any',
+        '-o', 'Acquire::http::No-Cache=true',
+        '-o', 'Acquire::https::No-Cache=true',
+        'update',
+    ], check=True)
+    # #965: all five observed 404s selected the same dbus package versions.
+    # Record the effective candidates and their origin before installation.
+    subprocess.run([
+        'apt-cache', 'policy', 'dbus', 'libdbus-1-3', 'dbus-user-session',
+    ], check=True)
+    print('WEBEEBLOCKS_APT_STRICT_REFRESH_COMPLETE', flush=True)
+
+
 def main() -> None:
+    if sys.argv[1:] == ['--refresh-index']:
+        try:
+            refresh_index()
+        except subprocess.CalledProcessError as error:
+            raise SystemExit(error.returncode) from error
+        return
     if len(sys.argv) != 1:
-        raise SystemExit('usage: prepare_webots_apt.py')
+        raise SystemExit('usage: prepare_webots_apt.py [--refresh-index]')
     edits = prepare(Path('/etc/apt'), software_rendering=os.environ.get('LIBGL_ALWAYS_SOFTWARE') == 'true')
     for path, before, after in edits:
         print(f'WEBEEBLOCKS_APT_NVIDIA_DISABLED path={path} sha256_before={before} sha256_after={after}')
