@@ -1,6 +1,7 @@
 name: CI Webots Suite
 # PIONEER_XML_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1
+# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -23,6 +24,7 @@ jobs:
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
       strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}
+      runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +40,16 @@ jobs:
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          # #1176 / owner doctrine #1217: the V1 parser/Submit/DONE_ACK
+          # exchange is historical; older exact subjects still run it.
+          if grep -Fxq '# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            runtime_wwi_mode=archive_only
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified V1 runtime WWI archive scope marker."
+            exit 1
+          else
+            runtime_wwi_mode=historical
+          fi
           # #1176 / owner doctrine #1217: the relative S0/S1 timing goal
           # is historical. Older exact targets still require the full bench.
           if grep -Fxq '# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
@@ -63,6 +75,12 @@ jobs:
             echo "CRAZYFLIE_V1_STRATEGY_TIMING: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
           else
             echo "CRAZYFLIE_V1_STRATEGY_TIMING: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+          echo "runtime_wwi_mode=$runtime_wwi_mode" >> "$GITHUB_OUTPUT"
+          if [ "$runtime_wwi_mode" = archive_only ]; then
+            echo "CRAZYFLIE_V1_RUNTIME_WWI: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          else
+            echo "CRAZYFLIE_V1_RUNTIME_WWI: historical exact-target qualification required; target=$TARGET_SHA"
           fi
 
   c-world-z-research:
@@ -1035,7 +1053,9 @@ jobs:
           path: ci-artifacts/crazyflie-primitive-matrix/
           if-no-files-found: error
   crazyflie-runtime-wwi:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # Only an explicit archive decision can exempt an otherwise eligible run.
+    if: needs.pioneer-archive-scope.outputs.runtime_wwi_mode != 'archive_only' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
