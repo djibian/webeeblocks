@@ -28,14 +28,18 @@ ARCHIVED_AUTONOMOUS = "tools/ci/run_progression_autonomous_mission.py"
 # 30-minute jobs were cancelled before their final mission. Partition seven
 # isolated runners by native cost, leaving variable/heavy missions separate.
 # #1196: the 32-ms autonomous maze is archive-only on this exact subject.
-# Shard 6 still runs freshness. Older checkouts keep their original dispatch.
+# Shard 6 owns the single required freshness proof. Mission shards build
+# their own controllers and do not consume its evidence or binaries.
+# Older checkouts keep their original dispatch.
 SHARD_INDICES = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), ())
 
 
 def proofs_for_shard(shard: int) -> tuple[str, ...]:
     if shard not in range(len(SHARD_INDICES)):
         raise ValueError(f"invalid progression shard: {shard}")
-    return (FRESHNESS, *(PROGRESSION[i] for i in SHARD_INDICES[shard]))
+    if shard == 6:
+        return (FRESHNESS,)
+    return tuple(PROGRESSION[i] for i in SHARD_INDICES[shard])
 
 
 def proofs_for_job(job: str) -> tuple[str, ...]:
