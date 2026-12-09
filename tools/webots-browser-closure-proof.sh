@@ -92,12 +92,14 @@ case "$1" in
   install)
     profile="$2"
     result="$3"
+    echo "PHASE=VERIFY_OFFLINE_INPUTS PROFILE=$profile"
     test "$(dpkg --print-architecture)" = amd64
     test "$(ls /sys/class/net)" = lo
     sha256sum -c "$proof/base-status.sha256"
     cmp "$proof/$profile.sha256" <(deb_manifest "$proof/$profile")
     (cd "$proof/lists" && sha256sum -- * | cmp "$proof/lists.sha256" -)
     configure_sources
+    install -d -m 0755 /var/lib/apt/lists /var/cache/apt/archives
     rm -f /var/lib/apt/lists/*_InRelease /var/lib/apt/lists/*_Release /var/lib/apt/lists/*_Packages*
     cp "$proof/lists/"* /var/lib/apt/lists/
     rm -f /var/cache/apt/archives/*.deb
