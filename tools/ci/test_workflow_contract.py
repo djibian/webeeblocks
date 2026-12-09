@@ -1257,6 +1257,8 @@ class WorkflowTests(unittest.TestCase):
                          "needs.pioneer-archive-scope.outputs.strategy_timing_mode != 'archive_only' && (" + old_ready + ")")
         self.assertEqual(conditions.get("crazyflie-runtime-wwi"),
                          "needs.pioneer-archive-scope.outputs.runtime_wwi_mode != 'archive_only' && (" + old_ready + ")")
+        self.assertEqual(conditions.get("parametric-blockly-obstacle"),
+                         "needs.pioneer-archive-scope.outputs.parametric_mode != 'archive_only' && (" + old_ready + ")")
 
     def test_pioneer_xml_archive_scope_and_native_obligations(self):
         suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
@@ -1270,6 +1272,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}", scope)
         self.assertEqual(suite.splitlines().count("# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1"), 1)
         self.assertIn("runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}", scope)
+        self.assertEqual(suite.splitlines().count("# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1"), 1)
+        self.assertIn("parametric_mode: ${{ steps.scope.outputs.parametric_mode }}", scope)
+        parametric_job = suite.split("\n  parametric-blockly-obstacle:\n", 1)[1]
+        parametric_job = re.split(r"(?m)^  [a-z][a-z0-9-]+:$", parametric_job, maxsplit=1)[0]
+        self.assertIn("needs: pioneer-archive-scope", parametric_job)
+        self.assertIn("CrazyflieDirect.xml", parametric_job)
+        self.assertIn("CrazyflieL.xml", parametric_job)
+        self.assertIn("controller-before.sha256", parametric_job)
         wwi_job = suite.split("\n  crazyflie-runtime-wwi:\n", 1)[1]
         wwi_job = re.split(r"(?m)^  [a-z][a-z0-9-]+:$", wwi_job, maxsplit=1)[0]
         self.assertIn("needs: pioneer-archive-scope", wwi_job)
@@ -1291,11 +1301,12 @@ class WorkflowTests(unittest.TestCase):
                 return subprocess.check_output(["git", "-C", tmp, "rev-parse", "HEAD"], text=True).strip()
             markers = ("# PIONEER_XML_ARCHIVE_ONLY_V1",
                        "# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1",
-                       "# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1")
+                       "# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1",
+                       "# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1")
             subjects = {
                 mask: commit("name: fixture\n" + "".join(
                     marker + "\n" for i, marker in enumerate(markers) if mask & (1 << i)))
-                for mask in range(8)
+                for mask in range(1 << len(markers))
             }
             def check(sha, event, expected, target=None):
                 subprocess.run(["git", "-C", tmp, "checkout", "-q", "--detach", sha], check=True)
@@ -1310,24 +1321,27 @@ class WorkflowTests(unittest.TestCase):
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    pioneer, strategy, wwi = expected
+                    pioneer, strategy, wwi, parametric = expected
                     self.assertEqual(output.read_text(), "mode=" + pioneer + "\n" +
                                      "strategy_timing_mode=" + strategy + "\n" +
-                                     "runtime_wwi_mode=" + wwi + "\n")
+                                     "runtime_wwi_mode=" + wwi + "\n" +
+                                     "parametric_mode=" + parametric + "\n")
                     for mode, name in zip(expected, ("PIONEER_XML_WEBSOCKET",
                                                    "CRAZYFLIE_V1_STRATEGY_TIMING",
-                                                   "CRAZYFLIE_V1_RUNTIME_WWI")):
+                                                   "CRAZYFLIE_V1_RUNTIME_WWI",
+                                                   "CRAZYFLIE_V1_PARAMETRIC")):
                         detail = ("ARCHIVE_ONLY, NOT_EXECUTED" if mode == "archive_only"
                                   else "historical exact-target qualification required")
                         self.assertIn(f"{name}: {detail}; target={sha}", result.stdout)
             for mask, sha in subjects.items():
                 expected = tuple("archive_only" if mask & (1 << i) else "historical"
-                                 for i in range(3))
+                                 for i in range(len(markers)))
                 for event in ("schedule", "workflow_dispatch", "issues"):
                     check(sha, event, expected)
-                check(sha, "pull_request", expected if mask == 7 else None)
-            check(subjects[7], "workflow_dispatch", None, target=subjects[0])
-            check(subjects[7], "workflow_dispatch", None, target="bad")
+                check(sha, "pull_request", expected if mask == (1 << len(markers)) - 1 else None)
+            modern = subjects[(1 << len(markers)) - 1]
+            check(modern, "workflow_dispatch", None, target=subjects[0])
+            check(modern, "workflow_dispatch", None, target="bad")
 
         ui = suite.split("\n  historical-blockly-ui:\n", 1)[1].split(
             "\n  encoders-historical:\n", 1)[0]

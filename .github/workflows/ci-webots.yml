@@ -2,6 +2,7 @@ name: CI Webots Suite
 # PIONEER_XML_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1
+# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -25,6 +26,7 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}
       runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}
+      parametric_mode: ${{ steps.scope.outputs.parametric_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +42,15 @@ jobs:
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          # #1176 / #1217: exact V1 Direct/L XML contrast is historical.
+          if grep -Fxq '# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            parametric_mode=archive_only
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified V1 parametric archive scope marker."
+            exit 1
+          else
+            parametric_mode=historical
+          fi
           # #1176 / owner doctrine #1217: the V1 parser/Submit/DONE_ACK
           # exchange is historical; older exact subjects still run it.
           if grep -Fxq '# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
@@ -81,6 +92,13 @@ jobs:
             echo "CRAZYFLIE_V1_RUNTIME_WWI: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
           else
             echo "CRAZYFLIE_V1_RUNTIME_WWI: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+
+          echo "parametric_mode=$parametric_mode" >> "$GITHUB_OUTPUT"
+          if [ "$parametric_mode" = archive_only ]; then
+            echo "CRAZYFLIE_V1_PARAMETRIC: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          else
+            echo "CRAZYFLIE_V1_PARAMETRIC: historical exact-target qualification required; target=$TARGET_SHA"
           fi
 
   c-world-z-research:
@@ -775,7 +793,9 @@ jobs:
             ci-artifacts/crazyflie-l-course-result.txt
           if-no-files-found: error
   parametric-blockly-obstacle:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # Only an explicit archive decision can exempt an otherwise eligible run.
+    if: needs.pioneer-archive-scope.outputs.parametric_mode != 'archive_only' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     # Direct native collision proof can consume >13min of cold preparation.
     # Preserve the independent 45s/60s Webots budgets and L-detour oracles.
