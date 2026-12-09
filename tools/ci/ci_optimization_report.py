@@ -100,7 +100,8 @@ R1B_NON_PR_SKIPS = frozenset({R1B_UI_JOB})
 # R4: distinct advisory timing cohort; never used for CI admission.
 R4_STRATEGY_JOB = "Webots suite / strategy-timing"
 R4_WWI_JOB = "Webots suite / crazyflie-runtime-wwi"
-R4_ARCHIVE_JOBS = frozenset({R4_STRATEGY_JOB, R4_WWI_JOB})
+R4_PARAMETRIC_JOB = "Webots suite / parametric-blockly-obstacle"
+R4_ARCHIVE_JOBS = frozenset({R4_STRATEGY_JOB, R4_WWI_JOB, R4_PARAMETRIC_JOB})
 SETUP_KINDS = ("webots_pull", "blockly_assets")
 
 

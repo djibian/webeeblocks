@@ -304,8 +304,9 @@ class MetricsTests(TestCase):
 
     def test_r4_archive_cohorts_are_exact(self):
         full = full_jobs(shared_a4=True, archive=True)
-        scopes = (frozenset(), frozenset({audit.R4_STRATEGY_JOB}),
-                  frozenset({audit.R4_WWI_JOB}), audit.R4_ARCHIVE_JOBS)
+        jobs = (audit.R4_STRATEGY_JOB, audit.R4_WWI_JOB, audit.R4_PARAMETRIC_JOB)
+        scopes = tuple(frozenset(job for i, job in enumerate(jobs) if mask & (1 << i))
+                       for mask in range(1 << len(jobs)))
         for event, baseline in (
                 ("pull_request", audit.R1B_PR_SKIPS),
                 ("schedule", audit.R1B_NON_PR_SKIPS),
@@ -335,7 +336,7 @@ class MetricsTests(TestCase):
             return [dict(j, conclusion="skipped") if j["name"] in scope
                     else j.copy() for j in old]
         records = [audit.summarize_run(run(ident=n), jobs)
-                   for n, jobs in ((81, cohort(scopes[3])), (82, cohort(scopes[3])),
+                   for n, jobs in ((81, cohort(scopes[-1])), (82, cohort(scopes[-1])),
                                    (83, cohort(scopes[1])), (84, cohort(scopes[2])),
                                    (85, old))]
         data, _ = audit.build_report("example/repo", records, {}, days=21,
