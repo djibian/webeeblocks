@@ -1,15 +1,9 @@
-# WebeeBlocks — native evidence snapshot (2026-12-07)
+# R4 — réfutation historique d'allocator dans le labyrinthe autonome
 
-Original byte-identical GitHub Actions ZIPs for the open native issues #637, #665, #1065, #1196 and #1199. This archive is a separate Git root commit, not part of main or a product release. The archive stores positive contrasts alongside negative observations without transferring their scope or resolving any issue. No code, workflow, test selection, product or checkpoint is modified. No artifact belonging to #1179 is included.
+ZIP original 15260787149, 702 536 octets. SHA-256 `97411934b1f2f101c1122530e1bc788fc14f30990438a7b19bbedf390599b91e`. Les 29 CRC et les 20 empreintes internes sont conformes. Expiration Actions 2027-02-26T11:16:31Z.
 
-`MANIFEST.json` binds each file to the original run, artifact, source HEAD, expiration date, length and SHA-256. `SHA256SUMS` verifies the original ZIPs offline. All ZIP CRCs and every recognized flat SHA-256 JSON manifest entry were checked before packaging. The original LAND s3 native_trace.csv is included, unlike the supplementary archive identified in experiments/ARCHIVED_EVIDENCE.md on main. The artifact expiry dates describe the original Actions objects, not a Git archive retention policy. The archive is not a comprehensive backup of all Actions runs.
+[Run 46139100157 / job 140960945568](https://github.com/djibian/webeeblocks/actions/runs/46139100157/job/140960945568), tentative 1. [Source exacte et procédure](https://github.com/djibian/webeeblocks/blob/929339febb908a1fd85f9bc47ae2d4f141e9b683/.github/workflows/ci-runtime.yml), checkout `929339febb908a1fd85f9bc47ae2d4f141e9b683`, arbre `6519630707c8a57d2569861935328cd9029be6e8`. Ce checkout historique est ancré par le second parent de ce commit d'archive. Sa provenance originale est également conservée dans `progression-autonomous-mission/incident-provenance.json` dans le ZIP.
 
-## Offline verification
+Après READY, le dernier RANGE observable est suivi de `malloc(): smallbin double linked list corrupted`. Pas d'achèvement navigateur, retraite normale refusée et stdout conservé. Le signal et la cause amont demeurent inconnus. [Constat original dans #665](https://github.com/djibian/webeeblocks/issues/665#issuecomment-7238794768). Il est distinct du crash U pré-READY et du contact géométrique nominal #1196.
 
-```sh
-sha256sum -c SHA256SUMS
-```
-
-Refer to the original issues, exact source commits and run metadata for the scope of each observation. For historical replay use the original source HEAD separately, not this archive-only snapshot. An absent, modified or corrupted source is a failure, never an implied success. This is preservation of observed bytes, not a new experiment or a proof that a defect is fixed.
-
-The `archive/native-refutations-2026-12-07` tag is intended to be published without force only after checking the destination and provenance. Do not merge this archive-only commit into main. Do not use a product-release tag or create a release. Retain the exact commit and annotated tag identity in the audit issue. The snapshot contains no workflows. A tag can still be removed by an authorized actor; its hash must remain the reference, not a mutable name alone.
+Hors main. L'archive conserve le rouge et son rejeu exact. Aucun PASS moderne, aucune conclusion de causalité commune, aucun changement de #665 ou du retrait actif.
