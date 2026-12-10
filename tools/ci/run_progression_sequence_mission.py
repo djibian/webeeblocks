@@ -338,7 +338,6 @@ def main() -> int:
         ["python3", "tools/ci/test_progression_land_instrumentation.py"],
         ["python3", "tools/ci/test_land_contact_summary.py"],
         [sys.executable, "tools/ci/test_classroom_altitude_smoke_world.py"],
-        [sys.executable, "tools/ci/test_classroom_orientation_smoke_world.py"],
         [sys.executable, "tools/ci/test_classroom_altitude_scene_ack.py"],
         ["node", "--check", "plugins/robot_windows/altitude_scene_ack_probe/altitude_scene_ack_probe.js"],
         [sys.executable, "tools/ci/test_progression_sequence_3d_native.py"],
@@ -511,40 +510,8 @@ WB_A2_WRONG_STEP
   }
   echo "PASS Activity 2 native 64ms timestep rejected before READY (Webots exit $wrong_step_status)"
 fi
-# Independent native loading of the 3D orientation evaluator alongside the
-# school flight controller. No flight, student program or scene selection proof.
-if [ "WB_ORIENTATION_NATIVE_SMOKE_ENABLED" = "1" ]; then
-  mkdir -p /workspace/ci-artifacts/progression-sequence-mission
-  python3 /workspace/tools/ci/prepare_classroom_orientation_smoke.py prepare
-  set +e
-  timeout -k 5s 75s xvfb-run -a webots --stdout --stderr --batch --mode=fast \
-    /workspace/worlds/ci_classroom_orientation_smoke.wbt \
-    > /workspace/ci-artifacts/progression-sequence-mission/orientation-native-smoke.log 2>&1
-  orientation_status=$?
-  set -e
-  python3 /workspace/tools/ci/prepare_classroom_orientation_smoke.py clean
-  test "$orientation_status" -eq 0 -o "$orientation_status" -eq 124 || {
-    cat /workspace/ci-artifacts/progression-sequence-mission/orientation-native-smoke.log
-    echo "FAIL native orientation startup Webots exited $orientation_status" >&2
-    exit 1
-  }
-  grep -Fq 'WEBEEBLOCKS_RUNTIME_V2 READY' \
-    /workspace/ci-artifacts/progression-sequence-mission/orientation-native-smoke.log || {
-    echo 'FAIL missing school flight controller READY in orientation startup' >&2
-    exit 1
-  }
-  grep -Fq 'WEBEEBLOCKS_ORIENTATION_3D_READY scene=orientation-v1 oracle=progression-orientation-3d-v1' \
-    /workspace/ci-artifacts/progression-sequence-mission/orientation-native-smoke.log || {
-    echo 'FAIL missing native orientation evaluator READY' >&2
-    exit 1
-  }
-  ! grep -E 'WEBEEBLOCKS_RUNTIME_V2 (FATAL|ERROR)|WEBEEBLOCKS_ORIENTATION_3D_(FATAL|ERROR)' \
-    /workspace/ci-artifacts/progression-sequence-mission/orientation-native-smoke.log || {
-    echo 'FAIL native orientation startup fatal result' >&2
-    exit 1
-  }
-  echo 'PASS two independent native R2025a controllers started with Activity 3 geometry'
-fi
+# Historical preassembled orientation startup (#990): actual SCENE import
+# and two native READY witnesses remain below; real pupil flight is shard 1.
 WB_SHARED_NATIVE_REGRESSION_COMMANDS
 # Configure native Robot Window BEFORE the scene-ACK witness.
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
@@ -579,7 +546,6 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
                               shared_native_regression_commands(delegated_sha))
         inner = inner.replace('WB_ALTITUDE_NATIVE_SMOKE_ENABLED', '0' if NEUTRAL_START else '1')
         inner = inner.replace('WB_CANOPY_NATIVE_FLIGHT_ENABLED', '1' if NEUTRAL_START else '0')
-        inner = inner.replace('WB_ORIENTATION_NATIVE_SMOKE_ENABLED', '0' if NEUTRAL_START else '1')
         inner = inner.replace('progression-sequence-mission', ARTIFACT_ROOT.name)
 
         env = os.environ.copy()
