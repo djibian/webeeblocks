@@ -915,7 +915,6 @@ class WorkflowTests(unittest.TestCase):
         exact_scripts = (
             "tools/ci/run_progression_sequence_mission.py",
             "tools/ci/run_classroom_neutral_start.py",
-            "tools/ci/run_progression_repeat_mission.py",
             "tools/ci/run_progression_simple_decision_mission.py",
             "tools/ci/run_progression_reactive_mission.py",
             "tools/ci/run_progression_combined_decisions_mission.py",
@@ -930,12 +929,19 @@ class WorkflowTests(unittest.TestCase):
             ["git", "-C", str(ROOT), "rev-parse", f"{probe.ARCHIVED_AUTONOMOUS_SHA}:{archived}"],
             text=True,
         ).strip(), "81da479b7a48d28153cab4e62bc0e9df26df6c03")
+        self.assertEqual(probe.ARCHIVED_REPEAT, "tools/ci/run_progression_repeat_mission.py")
+        self.assertEqual(probe.ARCHIVED_REPEAT_SHA, "aff3eec25373b00047eb13163a88857040ae1dd5")
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", f"{probe.ARCHIVED_REPEAT_SHA}:{probe.ARCHIVED_REPEAT}"],
+            text=True,
+        ).strip(), "3433f11c7b171004c9df8fff2111647484a7aa5c")
+        self.assertNotIn(probe.ARCHIVED_REPEAT, exact_scripts)
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
         self.assertEqual(probe.proofs_for_job("runtime-v2-webots"), (probe.FRESHNESS,))
         self.assertEqual(probe.proofs_for_job("student-ui"), (probe.FRESHNESS,))
-        expected_groups = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), ())
+        expected_groups = ((0, 2), (1,), (6,), (3,), (4,), (5,), ())
         self.assertEqual(probe.SHARD_INDICES, expected_groups)
         visited = []
         for shard in range(len(expected_groups)):
@@ -995,6 +1001,42 @@ class WorkflowTests(unittest.TestCase):
                         })
                     else:
                         self.assertNotIn("shared_native_regressions", attestation)
+
+        # The repeat disposition must never impersonate a native PASS. Shard 2
+        # now executes the independent memory-overwrite proof, not repeat.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            sha = "a" * 40
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "2"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=0)) as runner):
+                self.assertEqual(probe.main(), 0)
+            memory = "tools/ci/run_progression_memory_overwrite.py"
+            runner.assert_called_once_with([sys.executable, memory], cwd=tmp_root, check=False)
+            manifest = tmp_root / "ci-artifacts/runtime-v2-progression-shard-2/manifest.json"
+            attestation = json.loads(manifest.read_text())
+            self.assertEqual(attestation["head_sha"], sha)
+            self.assertEqual(attestation["required_proofs"], [memory])
+            self.assertEqual([p["script"] for p in attestation["completed_proofs"]], [memory])
+            self.assertEqual(attestation["historical_repeat"], {
+                "script": probe.ARCHIVED_REPEAT,
+                "source_sha": probe.ARCHIVED_REPEAT_SHA,
+                "disposition": "ARCHIVE_ONLY",
+                "execution": "NOT_EXECUTED",
+            })
+            manifest.unlink()
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "2"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=17)) as runner):
+                self.assertEqual(probe.main(), 17)
+            runner.assert_called_once_with([sys.executable, memory], cwd=tmp_root, check=False)
+            self.assertFalse(manifest.exists())
 
         # Shard 6 must still execute the native provider proof. A successful
         # attestation may list the historical maze only as not executed.

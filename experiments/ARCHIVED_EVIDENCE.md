@@ -191,3 +191,62 @@ and the original `tools/ci/run_progression_sequence_mission.py` blob
 Its temporary world and cleanup rules belong to that replay only.
 Historical artifacts remain at their original references; no new
 download or byte verification of the old ZIP is claimed.
+
+
+## Archived three-beacon repeat campaign — #516
+
+The old 32-ms three-beacon delivery world is not Grand Prix A3 (three
+directed H on 2.50-m sides, 8 ms). The owner decision
+[#587, 2026-11-19](https://github.com/djibian/webeeblocks/issues/587#issuecomment-7016042309)
+supersedes the old pedagogical scenario. The dedicated repeat campaign is
+ARCHIVE_ONLY, not a PASS transferred to the modern mission.
+
+Applicable guarantees remain active, not merely assumed from a green gate:
+- Actual A3 saved Blockly 13.2.1 repeat(3) project through AST/preflight/
+  interpreter, real R2025a route evaluator, positive native LAND, wrong
+  turn/course-boundary, STOP and fresh RESET. The observer takes native
+  pose/velocity/contact, time and attempt-bound completion, not pupil AST.
+  Its directed cursor and terminal dwell require every H and the last leg
+  before achievement, regardless of syntax. The required geometry job
+  executes the pure gate/coupled course adversaries via
+  `CompleteCourseFootprintTests`, and the pure attempt/terminal dwell tests
+  (incomplete H, reversed or unarmed crossing, wrong pad/contact). These
+  are host proofs, not new native A3 negatives.
+- Real A4 legacy alternative/bypass/collision and reactive unrolled/bypass/
+  no-collision FAILURE refusal remain; native C++ broker tests exercise
+  exact-attempt/exact-oracle FAILURE without COMPLETE, including the repeat
+  oracle, and actual UI recovery tests keep missing/mismatch/stale/nonnegative
+  evidence fail-closed. Shared native freshness, #637 shell, browser collision
+  RESET and Reset Replay remain required; no intermittent cause is declared
+  repaired. #157 exact .wbb, native runtime and lock are unchanged.
+
+The old positive unrolled trace and isolated skipped/order/wrong-distance/
+collision trajectories remain valid **only for that historical mission**.
+In particular [NO_GO 5793360138](https://github.com/djibian/webeeblocks/pull/516#issuecomment-5793360138)
+and [repair 5793498627](https://github.com/djibian/webeeblocks/pull/516#issuecomment-5793498627)
+show why a distance error must actually miss the historical inspection zones.
+The retained modern proof does not claim that those same paths were rerun.
+Exact historical CI [48600069128](https://github.com/djibian/webeeblocks/actions/runs/48600069128),
+job 149343948260: PASS all six cases/scoping/RESET, exit 0 in 337.71 s.
+Artifact 16431951016, SHA256
+d8a6356b7c1274f947ba2c3c6c6d11cb750536643a69696fc0516e1c2a9e5a2e
+(metadata, retention-bound; ZIP not opened). Original sources, negatives and
+procedure recoverable at exact ancestor
+[aff3eec25373b00047eb13163a88857040ae1dd5](https://github.com/djibian/webeeblocks/tree/aff3eec25373b00047eb13163a88857040ae1dd5):
+`tools/ci/run_progression_repeat_mission.py` blob
+`3433f11c7b171004c9df8fff2111647484a7aa5c`,
+`plugins/robot_windows/repeat_probe/repeat_probe.js` blob
+`2e8af5f0390deb1e14613bc2e4f34259222e3603`,
+`plugins/robot_windows/repeat_probe/repeat_probe.html` blob
+`2b915ad66468cedcd577c4dfe44152dd936f9fc3`.
+Replay only when a new applicable decision requires it, from this detached
+ancestor with the original procedure. This tranche retains the replay files
+pending source closure, and changes no native oracle or profile.
+
+All seven required shard jobs remain. Independent memory-overwrite moves from
+shard 3 to shard 2: it builds its own Runtime, generates a fresh separate world
+and artifact root and verifies real native retirement; it consumes no reactive
+campaign state. Shard 3 keeps reactive. Each retained proof executes once
+on the exact subject. The shard 2 manifest records repeat only as
+ARCHIVE_ONLY/NOT_EXECUTED, never completed. No claimed wall-time saving,
+statistical equivalence, physical PASS or authorization.

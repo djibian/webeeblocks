@@ -14,13 +14,14 @@ FRESHNESS = "tools/ci/run_runtime_v2_outcome_freshness.py"
 PROGRESSION = (
         "tools/ci/run_progression_sequence_mission.py",
         "tools/ci/run_classroom_neutral_start.py",
-        "tools/ci/run_progression_repeat_mission.py",
         "tools/ci/run_progression_simple_decision_mission.py",
         "tools/ci/run_progression_reactive_mission.py",
         "tools/ci/run_progression_combined_decisions_mission.py",
         "tools/ci/run_progression_memory_mission.py",
         "tools/ci/run_progression_memory_overwrite.py",
     )
+ARCHIVED_REPEAT = "tools/ci/run_progression_repeat_mission.py"
+ARCHIVED_REPEAT_SHA = "aff3eec25373b00047eb13163a88857040ae1dd5"
 ARCHIVED_AUTONOMOUS = "tools/ci/run_progression_autonomous_mission.py"
 ARCHIVED_AUTONOMOUS_SHA = "d60438e004835be5d44f988ac02e19f15485cd46"
 
@@ -32,7 +33,9 @@ ARCHIVED_AUTONOMOUS_SHA = "d60438e004835be5d44f988ac02e19f15485cd46"
 # Shard 6 owns the single required freshness proof. Mission shards build
 # their own controllers and do not consume its evidence or binaries.
 # Older checkouts keep their original dispatch.
-SHARD_INDICES = ((0, 3), (1,), (2,), (4, 7), (5,), (6,), ())
+# The historical three-beacon repeat mission is archive-only; retain all
+# seven required jobs and run independent memory-overwrite in shard 2.
+SHARD_INDICES = ((0, 2), (1,), (6,), (3,), (4,), (5,), ())
 
 
 def proofs_for_shard(shard: int) -> tuple[str, ...]:
@@ -114,6 +117,14 @@ def main() -> int:
                 "execution": "NOT_EXECUTED",
                 "disposition": "DELEGATED",
             }
+        if args.shard == 2:
+            attestation["historical_repeat"] = {
+                "script": ARCHIVED_REPEAT,
+                "source_sha": ARCHIVED_REPEAT_SHA,
+                "disposition": "ARCHIVE_ONLY",
+                "execution": "NOT_EXECUTED",
+            }
+            print(f"ARCHIVE_ONLY, NOT_EXECUTED: {ARCHIVED_REPEAT_SHA}:{ARCHIVED_REPEAT}")
         if args.shard == 6:
             attestation["historical_autonomous"] = {
                 "script": ARCHIVED_AUTONOMOUS,
