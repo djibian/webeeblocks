@@ -83,14 +83,11 @@ def main() -> int:
         if built.returncode:
             return fail("Runtime v2/Activity 7 evaluator build failed", (built.stdout or "")[-6000:])
 
+        browser_image = subprocess.check_output(
+            [sys.executable, str(ROOT / "tools/ci/prepare_webots_browser.py"), "chrome"], text=True,
+        ).strip()
         inner = r'''
 set -e
-# The native witness uses Mesa software rendering; CUDA is not a dependency.
-python3 /workspace/tools/prepare_webots_apt.py
-apt-get update >/dev/null
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 artifact_dir=/workspace/ci-artifacts/progression-memory-overwrite
 events="$artifact_dir/browser-events.jsonl"
@@ -117,7 +114,7 @@ xvfb-run -a python3 -u /workspace/tools/ci/progression_native_retirement.py \
             "-e", "LIBGL_ALWAYS_SOFTWARE=true",
             "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
             "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/progression-memory-overwrite",
-            "-v", f"{ROOT}:/workspace", "-w", "/workspace", WEBOTS_IMAGE,
+            "-v", f"{ROOT}:/workspace", "-w", "/workspace", browser_image,
             "bash", "-lc", inner,
         ], cwd=ROOT, env=os.environ.copy(), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
         runner_log = result.stdout or ""

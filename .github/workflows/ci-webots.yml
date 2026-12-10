@@ -3,6 +3,7 @@ name: CI Webots Suite
 # CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1
+# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -27,6 +28,7 @@ jobs:
       strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}
       runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}
       parametric_mode: ${{ steps.scope.outputs.parametric_mode }}
+      timed_ux_mode: ${{ steps.scope.outputs.timed_ux_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +44,15 @@ jobs:
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          # #1176 / #1217: the V1 challenge panel and rearming are historical.
+          if grep -Fxq '# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            timed_ux_mode=archive_only
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified V1 timed UX archive scope marker."
+            exit 1
+          else
+            timed_ux_mode=historical
+          fi
           # #1176 / #1217: exact V1 Direct/L XML contrast is historical.
           if grep -Fxq '# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
             parametric_mode=archive_only
@@ -99,6 +110,13 @@ jobs:
             echo "CRAZYFLIE_V1_PARAMETRIC: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
           else
             echo "CRAZYFLIE_V1_PARAMETRIC: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+
+          echo "timed_ux_mode=$timed_ux_mode" >> "$GITHUB_OUTPUT"
+          if [ "$timed_ux_mode" = archive_only ]; then
+            echo "CRAZYFLIE_V1_TIMED_UX: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          else
+            echo "CRAZYFLIE_V1_TIMED_UX: historical exact-target qualification required; target=$TARGET_SHA"
           fi
 
   c-world-z-research:
@@ -420,7 +438,9 @@ jobs:
             ci-artifacts/crazyflie-l-course-result.txt
           if-no-files-found: error
   timed-challenge-ux:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # Only an explicit archive decision can exempt an otherwise eligible run.
+    if: needs.pioneer-archive-scope.outputs.timed_ux_mode != 'archive_only' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     # Run 39782202176: Docker/Chrome preparation and full three-attempt
     # physical challenge exceeded 12-min external runner envelope.
@@ -521,18 +541,30 @@ jobs:
           rm -f ci-artifacts/crazyflie-obstacle-contact.txt
           rm -f ci-artifacts/crazyflie-l-course-result.txt
           rm -f ci-artifacts/crazyflie-runtime-mission-result.txt
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_runtime_wwi_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" "[RobotWindow]" "browser=/workspace/tools/ci/webots_runtime_wwi_browser.sh" "newBrowserWindow=false" > /root/.config/Cyberbotics/Webots-R2025a.conf
@@ -2635,18 +2667,30 @@ jobs:
           echo "CI_BEFORE_WEBOTS" | tee ci-artifacts/robot-window.log
           echo "Command: Webots R2025a + explicit Google Chrome Robot Window browser" | tee -a ci-artifacts/robot-window.log
           set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -f tools/ci/prepare_webots_browser.py ]; then
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            "$browser_image" \
             bash -lc '
               set -e
-              apt-get update >/dev/null
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
-              wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-              DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
               chmod +x /workspace/tools/ci/webots_robot_window_browser.sh
               mkdir -p /root/.config/Cyberbotics
               printf "%s\n" \
