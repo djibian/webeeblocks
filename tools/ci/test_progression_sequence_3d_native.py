@@ -330,21 +330,20 @@ class NativeSequence3D(unittest.TestCase):
                           "parse_ast", "controllerArgs", "crazyflie_runtime_v2.c"):
             self.assertNotIn(forbidden, source)
         self.assertIn("C_SOURCES = progression_sequence_3d.c", makefile)
-        self.assertIn("mktemp -d /tmp/wb-a1-native-", runner)
-        # Webots R2025a Makefile.include computes BUILD_TYPE from the parent
-        # folder name. A random /tmp basename would build lib*.so instead of
-        # the expected executable, even with all the right source files.
-        self.assertIn('proof_root=$(mktemp -d /tmp/wb-a1-native-', runner)
-        self.assertIn('proof_dir=\\"$proof_root/controllers/progression_sequence_3d\\"', runner)
-        self.assertIn('mkdir -p \\"$proof_dir\\"', runner)
-        self.assertNotIn('proof_dir=$(mktemp -d /tmp/wb-a1-native-', runner)
-        self.assertIn("cp Makefile progression_sequence_3d.c sequence_core.h", runner)
-        self.assertIn('make -C \\"$proof_dir\\"', runner)
-        self.assertIn('test -s \\"$proof_dir/progression_sequence_3d\\"', runner)
-        self.assertNotIn('"make clean && make && test -s progression_sequence_3d"', runner)
+        # The real R2025a native controller build is now the sole full build.
+        # Its path is the canonical Webots controllers/<name> directory, and
+        # its executable is the one consumed by the native mission below.
         self.assertIn("test_progression_sequence_3d_native.py", runner)
-        self.assertIn("make -C ../progression_sequence_3d", runner)
-        self.assertIn("test -s ../progression_sequence_3d/progression_sequence_3d", runner)
+        begin = runner.index("classroom_built = run([")
+        end = runner.index("if classroom_built.returncode:", begin)
+        build = runner[begin:end]
+        self.assertIn("WEBOTS_IMAGE", build)
+        self.assertIn("make -C ../progression_sequence_3d clean && "
+                      "make -C ../progression_sequence_3d && "
+                      "test -s ../progression_sequence_3d/progression_sequence_3d", build)
+        self.assertIn("classroom-original-build.log", build)
+        self.assertLess(end, runner.index("controller.write_bytes(diagnostic)"))
+        self.assertNotIn("mktemp -d /tmp/wb-a1-native-", runner)
         self.assertIn("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY", runner)
         self.assertIn("prepare_progression_world(source_world, neutral=NEUTRAL_START)", runner)
         self.assertIn('crazyflie_classroom_v2', runner)

@@ -352,24 +352,6 @@ def main() -> int:
         if pull.returncode:
             return fail("pinned Webots image could not be prepared", pull.stdout)
 
-        # Real Webots R2025a C API compile of the *separate* Activity 1
-        # supervisor. Compile in an isolated temp dir, never into the actual
-        # scene controller folder: the active Python oracle stays unchanged.
-        # This is not a startup, ACK or student-flight proof.
-        native_sequence_build = run([
-            "docker", "run", "--rm",
-            "-v", f"{ROOT}:/workspace",
-            "-w", "/workspace/controllers/progression_sequence_3d",
-            WEBOTS_IMAGE,
-            "bash", "-lc",
-            "set -e; proof_root=$(mktemp -d /tmp/wb-a1-native-XXXXXX); trap 'rm -rf \"$proof_root\"' EXIT; proof_dir=\"$proof_root/controllers/progression_sequence_3d\"; mkdir -p \"$proof_dir\"; cp Makefile progression_sequence_3d.c sequence_core.h \"$proof_dir\"; make -C \"$proof_dir\" clean && make -C \"$proof_dir\" && test -s \"$proof_dir/progression_sequence_3d\"",
-        ], capture=True)
-        (ARTIFACT_ROOT / "activity1-native-build.log").write_text(
-            native_sequence_build.stdout or "", encoding="utf-8")
-        if native_sequence_build.returncode:
-            return fail("Activity 1 full native R2025a controller build failed",
-                        (native_sequence_build.stdout or "")[-6000:])
-
         controller = ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c"
         original = controller.read_bytes()
         diagnostic_source = instrument_position(original.decode("utf-8"))
@@ -383,6 +365,10 @@ def main() -> int:
         }, indent=2) + "\n", encoding="utf-8")
         # Compile the school executable from the ORIGINAL flight C bytes,
         # not from the temporary CI diagnostics inserted for the legacy probe.
+        # The same clean native build also produces the independent sequence
+        # observer in its real controllers/progression_sequence_3d directory.
+        # The earlier throwaway build was only a compile check, not a flight.
+        # The actual observer is executed below, with its native READY oracle.
         # This is a distinct, executable artifact; the physical runtime's
         # generated-input hash lock is never weakened or rewritten.
         classroom_built = run([
