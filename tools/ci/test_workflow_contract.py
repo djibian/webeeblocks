@@ -924,7 +924,12 @@ class WorkflowTests(unittest.TestCase):
         )
         archived = "tools/ci/run_progression_autonomous_mission.py"
         self.assertEqual(probe.ARCHIVED_AUTONOMOUS, archived)
-        self.assertTrue((ROOT / archived).is_file())
+        self.assertFalse((ROOT / archived).exists())
+        self.assertEqual(probe.ARCHIVED_AUTONOMOUS_SHA, "d60438e004835be5d44f988ac02e19f15485cd46")
+        self.assertEqual(subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", f"{probe.ARCHIVED_AUTONOMOUS_SHA}:{archived}"],
+            text=True,
+        ).strip(), "81da479b7a48d28153cab4e62bc0e9df26df6c03")
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
@@ -981,6 +986,7 @@ class WorkflowTests(unittest.TestCase):
                              [probe.FRESHNESS])
             self.assertEqual(attestation["historical_autonomous"], {
                 "script": archived,
+                "source_sha": probe.ARCHIVED_AUTONOMOUS_SHA,
                 "disposition": "ARCHIVE_ONLY",
                 "execution": "NOT_EXECUTED",
             })
