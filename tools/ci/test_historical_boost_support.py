@@ -449,7 +449,8 @@ class HistoricalBoostSupportTests(unittest.TestCase):
         # #1223/#1225 retired the remaining V1 XML/UX obligations.
         # Only the historical jobs use these fixtures, preparers and tracer.
         # The original checkout preserves the exact bytes for native replay.
-        snapshot = "fe373cb442eee848e747b4334c10eecef9326615"
+        # Use the reachable main ancestor, not the off-main CI subject.
+        snapshot = "aaef690b9bbc71b2bb2a45e2b465d3699f677966"
         archived = {
             "controllers/Blockly_Programs/CrazyflieDetourOffset.xml": "f9684ae0baea29d419a20c679226d79d493f06de",
             "controllers/Blockly_Programs/CrazyflieDirect.xml": "0d1b77e25cfce19a9d0166bee0d9e506f67ddbcc",
