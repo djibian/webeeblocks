@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Test-only Blockly Activity 3 world; reuse already-qualified native A3 composition.
+"""Test-only Blockly Activity 3 world from the strict classroom scene composition.
 
 No student catalogue activation or modified physical runtime is involved.
 """
 from __future__ import annotations
 import hashlib
 from pathlib import Path
-import prepare_classroom_orientation_flight as flight
+import prepare_classroom_altitude_scene_ack as ack
 
-ROOT=flight.ROOT
+ROOT=ack.ROOT
 WORLD=ROOT/'worlds/ci_classroom_orientation_pupil.wbt'
 PROJECT=ROOT/'worlds/.ci_classroom_orientation_pupil.wbproj'
 MARKER='# WEBEEBLOCKS_ORIENTATION_PUPIL_BLOCKLY_CI_ONLY'
-PROJECT_BYTES=flight.PROJECT_BYTES
+PROJECT_BYTES='Webots Project File version R2025a\nrobotWindow: Crazyflie WebeeBlocks\n'
 
 def compose(source:str)->str:
-    original=flight.compose(source)
-    if original.count(flight.MARKER)!=1 or original.count('window "orientation_flight_probe"')!=1:
-        raise ValueError('unexpected source native Activity 3 flight world')
-    result=original.replace(flight.MARKER,MARKER).replace(
-        'window "orientation_flight_probe"','window "orientation_pupil_probe"')
+    original=ack.compose(source)
+    if original.count(ack.MARKER)!=1 or original.count('window "altitude_scene_ack_probe"')!=1:
+        raise ValueError('ambiguous original classroom scene-ACK world')
+    result=original.replace(ack.MARKER,MARKER).replace(
+        'window "altitude_scene_ack_probe"','window "orientation_pupil_probe"')
     if (result.count(MARKER)!=1 or
         result.count('window "orientation_pupil_probe"')!=1 or
         result.count('controller "crazyflie_classroom_v2"')!=1 or
@@ -33,7 +33,7 @@ def compose(source:str)->str:
 def prepare()->None:
     if WORLD.exists() or PROJECT.exists():
         raise FileExistsError('refusing to overwrite existing A3 pupil witness files')
-    created=compose(flight.ack.SOURCE.read_text(encoding='utf-8'))
+    created=compose(ack.SOURCE.read_text(encoding='utf-8'))
     WORLD.write_text(created,encoding='utf-8')
     PROJECT.write_text(PROJECT_BYTES,encoding='utf-8')
     print('WEBEEBLOCKS_ORIENTATION_PUPIL_WORLD_SHA256 '+

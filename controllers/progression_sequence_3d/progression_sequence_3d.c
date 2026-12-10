@@ -45,30 +45,6 @@ static WbNodeRef unique_craft(void) {
   return found;
 }
 
-static int parse_attempt(const char *data, unsigned long long *out) {
-  unsigned long long identity = 0;
-  char trailing = '\0';
-  if (!data || !out || sscanf(data, "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 %llu%c",
-                              &identity, &trailing) != 1 || identity == 0)
-    return 0;
-  char canonical[120];
-  const int size = snprintf(canonical, sizeof(canonical),
-                            "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 %llu", identity);
-  if (size < 1 || (size_t)size >= sizeof(canonical) ||
-      strcmp(data, canonical) != 0) return 0;
-  *out = identity;
-  return 1;
-}
-
-static int parse_completion(const char *data, unsigned long long identity) {
-  char canonical[180];
-  const int size = snprintf(canonical, sizeof(canonical),
-      "WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=%llu oracle=%s",
-      identity, WB_SEQ_ORACLE);
-  return data && size > 0 && (size_t)size < sizeof(canonical) &&
-         strcmp(data, canonical) == 0;
-}
-
 /* In the simple Activity 1 scene the only physical surface at low height
  * is the z=0 floor. Colors and targets are visual-only. Do not confuse
  * hovering near the floor with an actual physics contact on that floor. */
@@ -147,14 +123,14 @@ int main(void) {
   wb_seq_mission mission = {0};
   unsigned long long last_attempt = 0;
   printf("WEBEEBLOCKS_SEQUENCE_3D_READY target_x=0.350 target_y=0.280\n");
-  // Distinct from the Python compatibility observer: release and CI must
-  // demonstrate that Webots actually launched the shipped native C engine.
+  // Release and CI must demonstrate that Webots actually launched
+  // the shipped native C engine, not merely an available scene.
   printf("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY oracle=%s scene=sequence-v1\n", WB_SEQ_ORACLE);
   fflush(stdout);
   while (wb_robot_step(step) != -1) {
     const char *data = wb_supervisor_field_get_sf_string(channel);
     unsigned long long identity = 0;
-    if (parse_attempt(data, &identity) && identity > last_attempt) {
+    if (wb_seq_parse_attempt(data, &identity) && identity > last_attempt) {
       wb_seq_reset(&mission, identity, origin_z);
       last_attempt = identity;
       printf("WEBEEBLOCKS_SEQUENCE_3D_ATTEMPT attempt=%llu\n", identity);
@@ -165,7 +141,7 @@ int main(void) {
     const double *velocity = wb_supervisor_node_get_velocity(craft);
     wb_seq_sample sample = {0};
     sample.time = wb_robot_get_time();
-    sample.completed = parse_completion(data, mission.attempt);
+    sample.completed = wb_seq_parse_completion(data, mission.attempt);
     sample.floor_contact = observe_floor_contact(craft);
     if (!pose || !velocity) {
       sample.x = NAN; /* A missing native observation cannot authorize success. */

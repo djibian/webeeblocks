@@ -146,11 +146,11 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
   `crazyflie_runtime_v2/`, mondes et scènes actuellement sélectionnés,
   et backend physique soumis à son autorité distincte.
 - **Fournisseur unique :** Blockly 13.2.1 / Zelos est servi depuis
-  `blockly_v2/vendor/`, préparé par le même outil pour le produit A1–A8
-  et les quatre bancs Crazyflie V1. Leurs ponts sémantiques distincts sont
-  `blockly/webeeblocks/crazyflie_v2.js` et `blockly/crazyflie_v1.js`.
-  Ce dernier est le blob V1 original déplacé sans modification, pas un
-  second fournisseur ni une nouvelle chaîne de commande.
+  `blockly_v2/vendor/`, avec le pont partagé
+  `blockly/webeeblocks/crazyflie_v2.js`. Les quatre bancs Crazyflie V1,
+  leur interface et leur pont V1 sont ARCHIVE_ONLY ; les sources exactes
+  sont disponibles dans [l'ancêtre aaef690b](https://github.com/djibian/webeeblocks/tree/aaef690b9bbc71b2bb2a45e2b465d3699f677966).
+  Les modules partagés sous `blockly/webeeblocks/` restent actifs.
   Les sources Blockly 2020, licences et ressources historiques sont
   récupérables dans le [snapshot exact 5c8cbde3](https://github.com/djibian/webeeblocks/tree/5c8cbde3aa0573e35414369437c8b0b7afb35f83/plugins/robot_windows/blockly/google-blockly-31ee4ea)
   et les sorties amont plus anciennes dans
@@ -173,10 +173,12 @@ Aucun vol, flash ou TEST_REQUIRED automatique.
   Les cinq bancs Python utilisent les stimuli attestés dans
   `tools/ci/fixtures/historical-python/` ; ils conservent
   `controllers/my_controller/my_controller.py` comme cible de chargement
-  et les mêmes oracles natifs. Les cinq XML Crazyflie V1, leur fenêtre,
-  leur pont sémantique WWI et leurs qualifications restent actifs. L'ouverture
-  manuelle des anciens mondes Pioneer avec le sidecar exige le snapshot,
-  tandis que les projections isolées demeurent les témoins natifs maintenus.
+  et les mêmes oracles natifs. Les XML, la fenêtre et le monde
+  `crazyflie_runtime_obstacle.wbt` des bancs V1 sont historiques. Le nom de
+  ce monde reste une identité logique de compatibilité des profils anciens,
+  pas une instruction d'ouverture de fichier. Les projections Pioneer
+  isolées demeurent les témoins natifs maintenus ; l'ouverture manuelle
+  des anciens mondes avec leur fenêtre historique exige le snapshot.
   Le provisionnement Boost pour les anciens sujets exacts reste disponible.
 - **Recherche/archives :** `experiments/` conserve données et hypothèses ;
   les variantes Grand Prix sont des témoins techniques et non une acceptation

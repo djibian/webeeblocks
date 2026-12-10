@@ -6,6 +6,7 @@
  * All dimensions are meters, velocities meters per second.
  */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #define WB_SEQ_ORACLE "progression-sequence-3d-v1"
@@ -28,6 +29,32 @@
 /* Activity 1 classroom WorldInfo uses 32-ms physics steps. A 64-ms gap
  * cannot certify an unobserved interval of physical floor contact. */
 #define WB_SEQ_MAX_LAND_SAMPLE_GAP 0.048
+
+/* Exact native attempt/completion wire grammar, shared by the real supervisor
+ * and the compiled pure-C adversarial driver. */
+static inline int wb_seq_parse_attempt(const char *data, unsigned long long *out) {
+  unsigned long long identity = 0;
+  char trailing = '\0';
+  if (!data || !out || sscanf(data, "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 %llu%c",
+                              &identity, &trailing) != 1 || identity == 0)
+    return 0;
+  char canonical[120];
+  const int size = snprintf(canonical, sizeof(canonical),
+                            "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 %llu", identity);
+  if (size < 1 || (size_t)size >= sizeof(canonical) ||
+      strcmp(data, canonical) != 0) return 0;
+  *out = identity;
+  return 1;
+}
+
+static inline int wb_seq_parse_completion(const char *data, unsigned long long identity) {
+  char canonical[180];
+  const int size = snprintf(canonical, sizeof(canonical),
+      "WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=%llu oracle=%s",
+      identity, WB_SEQ_ORACLE);
+  return data && size > 0 && (size_t)size < sizeof(canonical) &&
+         strcmp(data, canonical) == 0;
+}
 
 typedef enum {
   WB_SEQ_WAIT = 0,
