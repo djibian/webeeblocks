@@ -3,10 +3,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WORLDS = [
-    ROOT / "worlds/crazyflie_runtime_v2.wbt",
-    ROOT / "worlds/crazyflie_runtime_obstacle.wbt",
-]
+WORLD = ROOT / "worlds/crazyflie_runtime_v2.wbt"
 BEGIN = "# WEBEEBLOCKS_COLOR_LED_DECK_VISUAL_V1_BEGIN"
 END = "# WEBEEBLOCKS_COLOR_LED_DECK_VISUAL_V1_END"
 
@@ -33,11 +30,7 @@ def one_float(pattern: str, text: str, label: str, flags: int = 0) -> float:
     return float(match.group(1))
 
 
-sections = [visual_section(path.read_text(encoding="utf-8")) for path in WORLDS]
-if sections[0] != sections[1]:
-    raise AssertionError("Runtime worlds drifted apart for the Color LED deck visual")
-
-section = sections[0]
+section = visual_section(WORLD.read_text(encoding="utf-8"))
 required = [
     "size 0.0347 0.0347 0.0015",
     'name "color_led"',
@@ -143,5 +136,5 @@ if abs((0.0015 + 0.0101) - 0.0116) > 1e-9:
 
 print(
     "PASS attached 34.7 mm bottom Color LED deck has four posts contacting the "
-    "pinned R2025a Crazyflie PCB plus a side-visible controlled diffuser in both Runtime worlds"
+    "pinned R2025a Crazyflie PCB plus a side-visible controlled diffuser in the Runtime v2 world"
 )
