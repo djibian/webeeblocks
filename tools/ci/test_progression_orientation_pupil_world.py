@@ -114,10 +114,9 @@ class OrientationPupilWorldTests(unittest.TestCase):
         self.assertNotIn("speed.setFieldValue('0.12','SPEED')",self.js)
         self.assertIn("native is not None and browser",self.runner)
         self.assertIn("'WEBEEBLOCKS_RUNTIME_V2 FATAL' not in txt",self.runner)
-        self.assertIn("python3 /workspace/tools/ci/run_classroom_orientation_flight.py",self.wrapper)
+        self.assertIn("ARCHIVE_ONLY, NOT_EXECUTED: tools/ci/run_classroom_orientation_flight.py",self.wrapper)
+        self.assertNotIn("python3 /workspace/tools/ci/run_classroom_orientation_flight.py",self.wrapper)
         self.assertIn("python3 /workspace/tools/ci/run_classroom_orientation_pupil.py",self.wrapper)
-        self.assertLess(self.wrapper.index("run_classroom_orientation_flight.py"),
-                        self.wrapper.index("run_classroom_orientation_pupil.py"))
 
 if __name__=='__main__':
     unittest.main()

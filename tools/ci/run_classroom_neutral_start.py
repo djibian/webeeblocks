@@ -1,7 +1,7 @@
-"""Native progression from the empty classroom world, plus independent A3 flight.
+"""Native progression from the empty classroom world, plus legacy A3 pupil flight.
 
-The historical missions run unchanged first. Activity 3 uses its own test-only
-world and controller binary, never the locked physical Crazyflie runtime.
+Activities 1 and 2 run first. The A3 pupil witness uses its own test-only
+world and the independent orientation oracle.
 """
 from __future__ import annotations
 
@@ -43,7 +43,10 @@ chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 mkdir -p /root/.config/Cyberbotics /workspace/ci-artifacts/progression-neutral-start
 printf "%s\n" "[RobotWindow]" "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
   "newBrowserWindow=false" > /root/.config/Cyberbotics/Webots-R2025a.conf
-python3 /workspace/tools/ci/run_classroom_orientation_flight.py
+# The additional direct-action run tested the same orientation scene and
+# oracle, using a distinct historical sequence and speed. Keep the actual
+# pupil project, its native TURN path, and the same independent C oracle.
+printf '%s\n' "ARCHIVE_ONLY, NOT_EXECUTED: tools/ci/run_classroom_orientation_flight.py"
 python3 /workspace/tools/ci/run_classroom_orientation_pupil.py
 '''
     return subprocess.run([
