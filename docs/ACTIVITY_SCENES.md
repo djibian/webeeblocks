@@ -137,3 +137,23 @@ y compris le Group d'évaluateurs lors de la restauration, garde `ready=false`.
 Le test natif injecte ces deux cas, puis vérifie la récupération vers legacy.
 Ce contrôle ne constitue pas une validation de fichiers de scène arbitraires :
 seuls l'asset versionné et les exports Webots capturés sont pris en charge.
+
+
+## Disposition R5 — ancien contrat statique repeat
+
+`tools/ci/test_progression_repeat_contract.js` is a historical, uninvoked
+standalone script, not a current CI gate. Its local function `assert` has no
+`deepStrictEqual` method although the script calls it. Preserve its exact
+source and original assertions at
+[124d409c727f9ab40ec2d8844e35dbade6cc9883](https://github.com/djibian/webeeblocks/blob/124d409c727f9ab40ec2d8844e35dbade6cc9883/tools/ci/test_progression_repeat_contract.js)
+(blob `05c986485dbdbccb5029d629da05f965aead724a`); the original test should not be represented as a
+successful executable proof. Its removal does **not** retire the real native
+repeat campaign: the current shard 2 still runs
+`run_progression_repeat_mission.py`, including loop-shaped and unrolled
+success, wrong order/distance, skipped checkpoints, collision-scoped failure
+and fresh RESET. Profile and old project validation remain in
+`test_progression_sequence_contract.js`, `test_runtime_v2_preflight.js`
+and `test_runtime_v2_project_files.js`; the shared mission failure path
+continues to have native adversaries. No legacy scene, native evaluator,
+profile, archive project, physical package, or current Grand Prix obligation
+is retired by this source-only cleanup. See #1176 for the consumer analysis.
