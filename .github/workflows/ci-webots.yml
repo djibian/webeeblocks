@@ -2804,9 +2804,32 @@ jobs:
 
       - name: Validate Robot Window JavaScript
         shell: bash
+        env:
+          PIONEER_XML_MODE: ${{ needs.pioneer-archive-scope.outputs.mode }}
+          V1_STRATEGY_MODE: ${{ needs.pioneer-archive-scope.outputs.strategy_timing_mode }}
+          V1_WWI_MODE: ${{ needs.pioneer-archive-scope.outputs.runtime_wwi_mode }}
+          V1_PARAMETRIC_MODE: ${{ needs.pioneer-archive-scope.outputs.parametric_mode }}
+          V1_TIMED_UX_MODE: ${{ needs.pioneer-archive-scope.outputs.timed_ux_mode }}
         run: |
-          node --check plugins/robot_windows/blockly/main.js
-          if grep -Fq 'webots.window(' plugins/robot_windows/blockly/main.js; then
+          set -euo pipefail
+          historical=false
+          for scope in "$PIONEER_XML_MODE" "$V1_STRATEGY_MODE" "$V1_WWI_MODE" "$V1_PARAMETRIC_MODE" "$V1_TIMED_UX_MODE"; do
+            case "$scope" in
+              historical) historical=true ;;
+              archive_only) ;;
+              *) echo "::error::Missing or invalid exact Robot Window qualification scope."; exit 1 ;;
+            esac
+          done
+          legacy=plugins/robot_windows/blockly/main.js
+          # Keep the original smoke for historical subjects, including older
+          # archive-only subjects that still contain the V1 window.
+          if [ "$historical" = true ] || [ -f "$legacy" ]; then
+            subject="$legacy"
+          else
+            subject=plugins/robot_windows/blockly_v2/main.js
+          fi
+          node --check "$subject"
+          if grep -Fq 'webots.window(' "$subject"; then
             echo "::error::Legacy Robot Window API is still present."
             exit 1
           fi

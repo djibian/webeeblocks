@@ -1702,6 +1702,51 @@ esac
         self.assertIn("--network none", sensor)
         self.assertIn("/usr/local/webots/projects:ro", sensor)
 
+    def test_robot_window_smoke_scope_preserves_historical_subjects(self) -> None:
+        suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
+        step = suite.split("      - name: Validate Robot Window JavaScript\n", 1)[1].split(
+            "\n      - name:", 1)[0]
+        modes = {
+            "PIONEER_XML_MODE": "mode",
+            "V1_STRATEGY_MODE": "strategy_timing_mode",
+            "V1_WWI_MODE": "runtime_wwi_mode",
+            "V1_PARAMETRIC_MODE": "parametric_mode",
+            "V1_TIMED_UX_MODE": "timed_ux_mode",
+        }
+        for var, output in modes.items():
+            self.assertIn(f"{var}: ${{{{ needs.pioneer-archive-scope.outputs.{output} }}}}", step)
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            legacy = root / "plugins/robot_windows/blockly/main.js"
+            modern = root / "plugins/robot_windows/blockly_v2/main.js"
+            for path in (legacy, modern):
+                path.parent.mkdir(parents=True)
+            env = {**os.environ, **dict.fromkeys(modes, "archive_only")}
+
+            def run(success, overrides=None):
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=root,
+                    env={**env, **(overrides or {})}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+
+            modern.write_text("const modern = true;\n", encoding="utf-8")
+            run(True)
+            for name in modes:
+                with self.subTest(historical=name):
+                    run(False, {name: "historical"})
+                with self.subTest(invalid=name):
+                    run(False, {name: ""})
+            legacy.write_text("const historical = true;\n", encoding="utf-8")
+            modern.write_text("invalid javascript !\n", encoding="utf-8")
+            run(True)
+            run(True, {name: "historical" for name in modes})
+            legacy.write_text("webots.window();\n", encoding="utf-8")
+            run(False)
+            legacy.unlink()
+            run(False)
+
     def test_webots_smoke_runtime_is_offline(self) -> None:
         suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
         smoke = suite.split("\n  webots-smoke:\n", 1)[1]
