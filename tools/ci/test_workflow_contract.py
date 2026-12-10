@@ -935,6 +935,19 @@ class WorkflowTests(unittest.TestCase):
             ["git", "-C", str(ROOT), "rev-parse", f"{probe.ARCHIVED_REPEAT_SHA}:{probe.ARCHIVED_REPEAT}"],
             text=True,
         ).strip(), "3433f11c7b171004c9df8fff2111647484a7aa5c")
+        self.assertFalse((ROOT / probe.ARCHIVED_REPEAT).exists())
+        self.assertFalse((ROOT / "plugins/robot_windows/repeat_probe").exists())
+        for archived_path, archived_blob in (
+            ("plugins/robot_windows/repeat_probe/repeat_probe.js",
+             "2e8af5f0390deb1e14613bc2e4f34259222e3603"),
+            ("plugins/robot_windows/repeat_probe/repeat_probe.html",
+             "2b915ad66468cedcd577c4dfe44152dd936f9fc3"),
+        ):
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse",
+                 f"{probe.ARCHIVED_REPEAT_SHA}:{archived_path}"],
+                text=True,
+            ).strip(), archived_blob)
         self.assertNotIn(probe.ARCHIVED_REPEAT, exact_scripts)
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),

@@ -240,8 +240,10 @@ procedure recoverable at exact ancestor
 `plugins/robot_windows/repeat_probe/repeat_probe.html` blob
 `2b915ad66468cedcd577c4dfe44152dd936f9fc3`.
 Replay only when a new applicable decision requires it, from this detached
-ancestor with the original procedure. This tranche retains the replay files
-pending source closure, and changes no native oracle or profile.
+ancestor with the original procedure. Following #1242 and #1243, source
+closure removes only the three replay-only files listed above. The archive
+contract checks their original blobs and absence from the active tree.
+No active dispatch, native oracle, profile, scene, package or lock changes.
 
 All seven required shard jobs remain. Independent memory-overwrite moves from
 shard 3 to shard 2: it builds its own Runtime, generates a fresh separate world
