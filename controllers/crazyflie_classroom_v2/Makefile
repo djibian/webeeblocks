@@ -3,7 +3,7 @@
 # the qualification physical binary, its Makefile, all source blobs and its
 # generated-input SHA256 lock must remain byte-for-byte unchanged.
 # This adapter is NOT the default product controller until native qualification.
-C_SOURCES = ../crazyflie_runtime_v2/crazyflie_runtime_v2.c ../crazyflie_runtime_v2/runtime_entry.c ../crazyflie_runtime_v2/progression_sequence_evaluator.c ../crazyflie_runtime_v2/progression_precise_evaluator.c ../crazyflie_runtime_v2/progression_repeat_evaluator.c ../crazyflie_runtime_v2/progression_simple_decision_evaluator.c ../crazyflie_runtime_v2/progression_reactive_evaluator.c ../crazyflie_runtime_v2/progression_combined_decisions_evaluator.c ../crazyflie_runtime_v2/progression_autonomous_evaluator.c ../crazyflie_square/pid_controller.c
+C_SOURCES = ../crazyflie_runtime_v2/crazyflie_runtime_v2.c classroom_entry.c ../crazyflie_square/pid_controller.c
 CFLAGS = -I../crazyflie_square -I../crazyflie_runtime_v2 -Dmain=webeeblocks_runtime_flight_main
 
 # Firefox direct project files use the local Qt broker on supported desktop

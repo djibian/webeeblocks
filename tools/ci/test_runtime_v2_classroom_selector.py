@@ -428,6 +428,46 @@ class ClassroomRuntimeSelectorTest(unittest.TestCase):
         self.assertIn("C_SOURCES = ../crazyflie_runtime_v2/crazyflie_runtime_v2.c", make)
         self.assertIn("CXX_SOURCES = ../crazyflie_runtime_v2/file_broker.cpp", make)
 
+    def test_school_entry_links_only_flight_and_rejects_all_evaluator_roles(self):
+        # The school pilot never runs historical evaluator Robots. Test the
+        # actual entrypoint with only a distinctive flight stub: no Webots or
+        # evaluator implementation is needed to link this dispatch boundary.
+        expected = ["../crazyflie_runtime_v2/crazyflie_runtime_v2.c",
+                    "classroom_entry.c", "../crazyflie_square/pid_controller.c"]
+        sources = [line.split("=", 1)[1].split()
+                   for line in MAKE.read_text().splitlines()
+                   if line.startswith("C_SOURCES =")]
+        self.assertEqual(sources, [expected])
+        cc = shutil.which("cc")
+        self.assertIsNotNone(cc, "C compiler required for school entry qualification")
+        with tempfile.TemporaryDirectory(prefix="wb-classroom-entry-") as tmp:
+            root = Path(tmp)
+            stub = root / "flight.c"
+            stub.write_text("int webeeblocks_runtime_flight_main(void) { return 73; }\n")
+            binary = root / "entry"
+            subprocess.run(
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                 "-Dmain=webeeblocks_runtime_flight_main",
+                 str(MAKE.parent / "classroom_entry.c"), str(stub),
+                 "-o", str(binary)], check=True, capture_output=True, timeout=30)
+            roles = ("sequence", "precise", "repeat", "simple-decision",
+                     "reactive", "combined-decisions", "autonomous")
+            for args in ([role + "-evaluator-v1"] for role in roles):
+                with self.subTest(args=args):
+                    refused = subprocess.run([str(binary), *args], capture_output=True,
+                                             text=True, timeout=5)
+                    self.assertEqual(refused.returncode, 2)
+                    self.assertEqual(refused.stderr,
+                                     "WEBEEBLOCKS_RUNTIME_V2 FATAL invalid controllerArgs\n")
+            for args in (["unexpected"], ["sequence-evaluator-v1", "extra"]):
+                refused = subprocess.run([str(binary), *args], capture_output=True,
+                                         text=True, timeout=5)
+                self.assertEqual(refused.returncode, 2)
+            accepted = subprocess.run([str(binary)], capture_output=True,
+                                      text=True, timeout=5)
+            self.assertEqual(accepted.returncode, 73)
+            self.assertEqual(accepted.stderr, "")
+
     def test_real_cpp_selector_accepts_only_complete_typed_scene(self):
         gpp = shutil.which("g++")
         self.assertIsNotNone(gpp, "C++17 compiler required for CI qualification")
