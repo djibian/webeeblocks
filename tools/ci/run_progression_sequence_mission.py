@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import json
 import hashlib
 import os
@@ -286,7 +287,43 @@ def cleanup_temp_world() -> None:
             pass
 
 
+def shared_native_regression_commands(delegated_sha: str | None) -> str:
+    """Independent mechanical shell tests, never a scene-specific flight."""
+    if delegated_sha is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", delegated_sha):
+            raise ValueError("invalid delegated native regression subject")
+        return ("printf '%s\\n' 'DELEGATED, NOT_EXECUTED: shared native LAND, "
+                "airborne-idle, idle-stop; required shard 0; " + delegated_sha + "'")
+    return r'''
+# Additional #637 regression; the complete browser campaign below is unchanged.
+python3 /workspace/tools/ci/run_land_contact_regression.py \
+  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
+  --out /workspace/ci-artifacts/progression-sequence-mission/land-contact-regression
+# Separate adversarial native attitude fail-safe; original LAND oracle above unchanged.
+python3 /workspace/tools/ci/run_land_contact_regression.py \
+  --case airborne-idle \
+  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
+  --out /workspace/ci-artifacts/progression-sequence-mission/airborne-idle-failsafe
+# Completed TAKEOFF followed by STOP must not re-emit an error for the old ID.
+python3 /workspace/tools/ci/run_land_contact_regression.py \
+  --case idle-stop \
+  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
+  --out /workspace/ci-artifacts/progression-sequence-mission/idle-stop-response
+'''.strip()
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Native sequence and precision missions")
+    parser.add_argument("--delegate-shared-regressions", action="store_true",
+                        help="canonical exact-subject shard 1; shard 0 remains required")
+    args = parser.parse_args()
+    delegated_sha = None
+    if args.delegate_shared_regressions:
+        delegated_sha = os.environ.get("WEBEEBLOCKS_CI_TARGET_SHA", "")
+        if (not NEUTRAL_START or not re.fullmatch(r"[0-9a-f]{40}", delegated_sha)
+                or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                           text=True).strip() != delegated_sha):
+            return fail("shared native regression delegation requires exact neutral shard subject")
     timing_selection = os.environ.get("WEBEEBLOCKS_SEQUENCE_CI_STEP_TIMING", "0")
     if timing_selection not in ("0", "1"):
         return fail("invalid native sequence step timing selection")
@@ -475,20 +512,7 @@ WB_A2_WRONG_STEP
 fi
 # Historical preassembled orientation startup (#990): actual SCENE import
 # and two native READY witnesses remain below; real pupil flight is shard 1.
-# Additional #637 regression; the complete browser campaign below is unchanged.
-python3 /workspace/tools/ci/run_land_contact_regression.py \
-  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
-  --out /workspace/ci-artifacts/progression-sequence-mission/land-contact-regression
-# Separate adversarial native attitude fail-safe; original LAND oracle above unchanged.
-python3 /workspace/tools/ci/run_land_contact_regression.py \
-  --case airborne-idle \
-  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
-  --out /workspace/ci-artifacts/progression-sequence-mission/airborne-idle-failsafe
-# Completed TAKEOFF followed by STOP must not re-emit an error for the old ID.
-python3 /workspace/tools/ci/run_land_contact_regression.py \
-  --case idle-stop \
-  --home /usr/local/webots --xvfb /usr/bin/Xvfb \
-  --out /workspace/ci-artifacts/progression-sequence-mission/idle-stop-response
+WB_SHARED_NATIVE_REGRESSION_COMMANDS
 # Configure native Robot Window BEFORE the scene-ACK witness.
 chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
 mkdir -p /workspace/ci-artifacts/progression-sequence-mission /root/.config/Cyberbotics
@@ -518,6 +542,8 @@ sleep 0.5
 # Keep the actual Robot Window, real-time physics, complete mission oracles and wall budget.
 timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/ci_progression_sequence.wbt
 '''.strip()
+        inner = inner.replace("WB_SHARED_NATIVE_REGRESSION_COMMANDS",
+                              shared_native_regression_commands(delegated_sha))
         inner = inner.replace('WB_ALTITUDE_NATIVE_SMOKE_ENABLED', '0' if NEUTRAL_START else '1')
         inner = inner.replace('WB_CANOPY_NATIVE_FLIGHT_ENABLED', '1' if NEUTRAL_START else '0')
         inner = inner.replace('progression-sequence-mission', ARTIFACT_ROOT.name)
@@ -546,6 +572,12 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
         (ARTIFACT_ROOT / "exit-code.txt").write_text(str(run_result.returncode) + "\n", encoding="utf-8")
         if run_result.returncode not in (0, 124):
             return fail(f"Webots progression mission exited with {run_result.returncode}", webots_log[-14000:])
+        if delegated_sha is not None:
+            marker = ("DELEGATED, NOT_EXECUTED: shared native LAND, airborne-idle, "
+                      "idle-stop; required shard 0; " + delegated_sha)
+            if webots_log.splitlines().count(marker) != 1:
+                return fail("missing exact shared native regression delegation marker", webots_log[-14000:])
+            print(marker, flush=True)
         # The school-only flight binary does not carry the temporary legacy
         # diagnostic marker. Refuse preloaded scenes in the prepared world;
         # the exact browser SCENE_UNAVAILABLE refusal is checked below.

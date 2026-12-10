@@ -215,6 +215,37 @@ class LandInstrumentationTests(unittest.TestCase):
         self.assertEqual(self.original.count("WEBEEBLOCKS_SEQUENCE_CI_LAND"), 0)
 
 
+class SharedNativeRegressionTests(unittest.TestCase):
+    def test_shell_commands_keep_all_cases_and_propagate_first_failure(self):
+        import subprocess
+        from tools.ci.run_progression_sequence_mission import shared_native_regression_commands
+
+        commands = shared_native_regression_commands(None)
+        stub = 'python3() { printf "%s\\n" "$*"; return "${STUB_EXIT:-0}"; }\n'
+        successful = subprocess.run(["bash", "-ec", stub + commands],
+                                    text=True, capture_output=True, check=True)
+        lines = successful.stdout.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("/land-contact-regression", lines[0])
+        self.assertIn("--case airborne-idle", lines[1])
+        self.assertIn("--case idle-stop", lines[2])
+        for line in lines:
+            self.assertIn("run_land_contact_regression.py --home", line.replace(
+                "--case airborne-idle ", "").replace("--case idle-stop ", ""))
+        failed = subprocess.run(["bash", "-ec", "STUB_EXIT=17\n" + stub + commands],
+                                text=True, capture_output=True)
+        self.assertEqual(failed.returncode, 17)
+        self.assertEqual(len(failed.stdout.splitlines()), 1)
+        sha = "a" * 40
+        delegated = subprocess.run(["bash", "-ec", stub + shared_native_regression_commands(sha)],
+                                   text=True, capture_output=True, check=True)
+        self.assertEqual(delegated.stdout.splitlines(), [
+            "DELEGATED, NOT_EXECUTED: shared native LAND, airborne-idle, idle-stop; required shard 0; " + sha
+        ])
+        with self.assertRaises(ValueError):
+            shared_native_regression_commands("invalid")
+
+
 class NativeContextTests(unittest.TestCase):
     """Inputs are reproducible; identical contact dynamics are not asserted."""
 

@@ -74,11 +74,16 @@ def main() -> int:
             print(f"FAIL native shard checkout {checkout_sha} != {expected_sha}", file=sys.stderr)
             return 2
 
+    # Only the required exact-subject shard may omit the duplicate shell runs.
+    delegate_shared = args.shard == 1 and checkout_sha is not None
     completed = []
     for proof in proofs:
         began = time.monotonic()
         print(f"BEGIN native R2025a proof {proof}", flush=True)
-        result = subprocess.run([sys.executable, proof], cwd=ROOT, check=False)
+        command = [sys.executable, proof]
+        if delegate_shared and proof == PROGRESSION[1]:
+            command.append("--delegate-shared-regressions")
+        result = subprocess.run(command, cwd=ROOT, check=False)
         seconds = round(time.monotonic() - began, 2)
         print(f"END native R2025a proof {proof}: exit={result.returncode} elapsed={seconds}s", flush=True)
         if result.returncode:
@@ -101,6 +106,14 @@ def main() -> int:
             "completed_proofs": completed,
             "complete": True,
         }
+        if delegate_shared:
+            attestation["shared_native_regressions"] = {
+                "cases": ["land", "airborne-idle", "idle-stop"],
+                "head_sha": checkout_sha,
+                "required_shard": 0,
+                "execution": "NOT_EXECUTED",
+                "disposition": "DELEGATED",
+            }
         if args.shard == 6:
             attestation["historical_autonomous"] = {
                 "script": ARCHIVED_AUTONOMOUS,
