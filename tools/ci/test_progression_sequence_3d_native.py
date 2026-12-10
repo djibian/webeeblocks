@@ -172,24 +172,26 @@ int main(void) {
     assert(step(&m,2.0+.032*tick,.39,.34,.02,0,0,0,0)==WB_SEQ_WAIT);
   assert(step(&m,2.256,.39,.34,.02,0,0,0,0)==WB_SEQ_ACHIEVED);
 
-  /* Brief stillness cannot pass: any movement must restart the dwell. */
-  airborne(&m, 11);
-  assert(step(&m, 2, .35, .28, .02, 0, 0, 0, 1) == WB_SEQ_WAIT);
-  assert(step(&m, 2.20, .35, .28, .02, 0, 0, 0, 0) == WB_SEQ_WAIT);
-  assert(step(&m, 2.23, .35, .28, .02, .3, 0, 0, 0) == WB_SEQ_WAIT);
-  assert(step(&m, 2.32, .35, .28, .02, 0, 0, 0, 0) == WB_SEQ_WAIT);
-  for (int tick=1;tick<=7;++tick)
-    assert(step(&m,2.32+.032*tick,.35,.28,.02,0,0,0,0)==WB_SEQ_WAIT);
-  assert(step(&m,2.576,.35,.28,.02,0,0,0,0)==WB_SEQ_ACHIEVED);
-
-  /* A brief on-pad sample followed by a pad exit is not sustained landing. */
-  airborne(&m, 12);
-  assert(step(&m, 2, .35, .28, .02, 0, 0, 0, 1) == WB_SEQ_WAIT);
-  assert(step(&m, 2.15, .43, .28, .02, 0, 0, 0, 0) == WB_SEQ_WAIT);
-  assert(step(&m, 2.20, .35, .28, .02, 0, 0, 0, 0) == WB_SEQ_WAIT);
-  for (int tick=1;tick<=7;++tick)
-    assert(step(&m,2.20+.032*tick,.35,.28,.02,0,0,0,0)==WB_SEQ_WAIT);
-  assert(step(&m,2.456,.35,.28,.02,0,0,0,0)==WB_SEQ_ACHIEVED);
+  /* Independent dwell invalidation contrasts. Consecutive 32-ms samples
+   * are below the 48-ms gap guard; contact and altitude remain valid.
+   * Change only velocity (case 0) or pad containment (case 1) at tick 6. */
+  for (unsigned int kind=0;kind<2;++kind) {
+    airborne(&m,11+kind);
+    for (int tick=0;tick<=5;++tick) {
+      assert(step_contact(&m,2.0+.032*tick,.35,.28,.02,0,0,0,
+                          tick==0,1)==WB_SEQ_WAIT);
+      assert(m.stable_since_valid && fabs(m.stable_since-2.0)<1e-8);
+    }
+    assert(step_contact(&m,2.192,kind ? .43 : .35,.28,.02,
+                        kind ? 0 : .30,0,0,0,1)==WB_SEQ_WAIT);
+    assert(!m.stable_since_valid);
+    for (int tick=7;tick<=15;++tick) {
+      const wb_seq_verdict v = step_contact(&m,2.0+.032*tick,
+                                          .35,.28,.02,0,0,0,0,1);
+      assert(v==(tick==15?WB_SEQ_ACHIEVED:WB_SEQ_WAIT));
+      assert(m.stable_since_valid && fabs(m.stable_since-2.224)<1e-8);
+    }
+  }
 
   /* Adversarial 8-ms boundary: landing dwell completes 4 ms too late. */
   airborne(&m, 24);
@@ -208,10 +210,16 @@ int main(void) {
   assert(step(&m, 2, .35, .28, .02, 0, 0, 0, 1) == WB_SEQ_WAIT);
   assert(step(&m, 3.6, .43, .28, .02, 0, 0, 0, 0) == WB_SEQ_NOT_ACHIEVED);
 
-  /* Moving after completion cannot pass. */
+  /* Persistent motion must not admit a dwell, even after 250 ms and
+   * before the deadline. The 47th 32-ms interval crosses 1.5 s. */
   airborne(&m, 6);
-  assert(step(&m, 2, .35, .28, .02, .3, 0, 0, 1) == WB_SEQ_WAIT);
-  assert(step(&m, 3.6, .35, .28, .02, .3, 0, 0, 0) == WB_SEQ_NOT_ACHIEVED);
+  for (int tick=0;tick<=47;++tick) {
+    const wb_seq_verdict v = step_contact(&m,2.0+.032*tick,
+                                        .35,.28,.02,.30,0,0,tick==0,1);
+    assert(v==(tick==47?WB_SEQ_NOT_ACHIEVED:WB_SEQ_WAIT));
+    assert(!m.stable_since_valid);
+  }
+  assert(m.reason == WB_SEQ_REASON_LANDING_TIMEOUT);
 
   /* Never landed; terminal negative cannot turn into positive later. */
   airborne(&m, 7);
