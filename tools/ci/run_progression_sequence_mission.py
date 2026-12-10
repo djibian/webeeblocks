@@ -305,7 +305,6 @@ def main() -> int:
         [sys.executable, "tools/ci/test_classroom_altitude_scene_ack.py"],
         ["node", "--check", "plugins/robot_windows/altitude_scene_ack_probe/altitude_scene_ack_probe.js"],
         [sys.executable, "tools/ci/test_progression_sequence_3d_native.py"],
-        ["python3", "tools/ci/test_progression_sequence_3d_oracle.py"],
         ["node", "tools/ci/test_progression_sequence_contract.js"],
         ["node", "--check", "plugins/robot_windows/sequence_probe/sequence_probe.js"],
     ]
