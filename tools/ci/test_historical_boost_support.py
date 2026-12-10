@@ -422,9 +422,6 @@ class HistoricalBoostSupportTests(unittest.TestCase):
                 ).strip()
                 self.assertEqual(blob, digest)
         self.assertTrue((ROOT / "controllers/my_controller/my_controller.py").is_file())
-        for name in ("CrazyflieDetourOffset.xml", "CrazyflieDirect.xml",
-                     "CrazyflieGateMiss.xml", "CrazyflieL.xml"):
-            self.assertTrue((ROOT / "controllers/Blockly_Programs" / name).is_file())
 
     def test_archived_v1_strategy_and_runtime_wwi_sources(self) -> None:
         # #1218/#1221 retired these two exact historical obligations. Their
@@ -437,6 +434,31 @@ class HistoricalBoostSupportTests(unittest.TestCase):
             "tools/ci/test_crazyflie_v1_modern_blockly.js": "6e6e890332cfa621d3883db701b70ac4f51b4865",
             "worlds/crazyflie_runtime_wwi.wbt": "f610f673b6d8eab242262b0746fb0a7818a85e0d",
             "worlds/.crazyflie_runtime_wwi.wbproj": "60635df16bb0d93d21d554af5684e95fb50a17ed",
+        }
+        for path, digest in archived.items():
+            with self.subTest(path=path):
+                self.assertFalse((ROOT / path).exists())
+                blob = subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    text=True,
+                ).strip()
+                self.assertEqual(blob, digest)
+
+
+    def test_archived_v1_parametric_and_timed_ux_sources(self) -> None:
+        # #1223/#1225 retired the remaining V1 XML/UX obligations.
+        # Only the historical jobs use these fixtures, preparers and tracer.
+        # The original checkout preserves the exact bytes for native replay.
+        # Use the reachable main ancestor, not the off-main CI subject.
+        snapshot = "aaef690b9bbc71b2bb2a45e2b465d3699f677966"
+        archived = {
+            "controllers/Blockly_Programs/CrazyflieDetourOffset.xml": "f9684ae0baea29d419a20c679226d79d493f06de",
+            "controllers/Blockly_Programs/CrazyflieDirect.xml": "0d1b77e25cfce19a9d0166bee0d9e506f67ddbcc",
+            "controllers/Blockly_Programs/CrazyflieGateMiss.xml": "e9e1f75efbbf7128580c1fee0ec42712c5c5ce8b",
+            "controllers/Blockly_Programs/CrazyflieL.xml": "c5fa378140234f447d05177d2dfde6db8e90a2f6",
+            "tools/ci/prepare_crazyflie_challenge_ux.py": "00ef7f1df6450a56ed0b7893b9a783f24a7c8084",
+            "tools/ci/prepare_crazyflie_parametric_obstacle.py": "f97fea4a8b4a74de7c58cae6dea8e62d67b0435e",
+            "tools/ci/instrument_runtime_done_ack.py": "6d291c4c75e6f5cc5c155893b92ff2cac0707524",
         }
         for path, digest in archived.items():
             with self.subTest(path=path):
