@@ -25,11 +25,6 @@ class RepositoryHygieneTests(unittest.TestCase):
         ).strip(), "3838adae31d397e0537ec205df86cbad3645e9d8")
         # The pinned Git tree preserves every archived path, blob and mode,
         # including all fifteen Python generator sources.
-        relocated = LEGACY_BLOCKLY.parent / "crazyflie_v1.js"
-        self.assertEqual(subprocess.check_output(
-            ["git", "-C", str(ROOT), "hash-object", str(relocated)],
-            text=True,
-        ).strip(), "8b81bfce700cf06f76a4fed2547a9405e7b9b637")
         self.assertEqual(subprocess.check_output(
             ["git", "-C", str(ROOT), "rev-parse",
              f"{snapshot}:{relative}/blocks/crazyflie.js"],
@@ -51,11 +46,6 @@ class RepositoryHygieneTests(unittest.TestCase):
                     ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{relative}/{old}"],
                     text=True,
                 ).strip(), blob)
-        for path in (LEGACY_BLOCKLY.parent / "blockly.html",
-                     LEGACY_BLOCKLY.parent / "main.js"):
-            self.assertNotIn("google-blockly-31ee4ea", path.read_text(encoding="utf-8"))
-        self.assertIn('src="crazyflie_v1.js"',
-                      (LEGACY_BLOCKLY.parent / "blockly.html").read_text(encoding="utf-8"))
 
     def test_modern_sprite_preparation_without_legacy_tree(self) -> None:
         """Exercise the real preparer in isolation, not a textual dependency check."""
@@ -136,11 +126,24 @@ class RepositoryHygieneTests(unittest.TestCase):
             check=True,
         )
 
-    def test_crazyflie_v1_ui_without_pioneer_sidecar(self) -> None:
-        subprocess.run(
-            ["node", "tools/ci/test_crazyflie_v1_ui_no_sidecar.js"],
-            cwd=ROOT, check=True,
-        )
+    def test_archived_v1_window_and_obstacle_world_are_recoverable(self) -> None:
+        snapshot = "aaef690b9bbc71b2bb2a45e2b465d3699f677966"
+        archived = {
+            "plugins/robot_windows/blockly/blockly.html": "3834d95a7da331a2e5c655c51dbf4dae8157a603",
+            "plugins/robot_windows/blockly/crazyflie_v1.js": "8b81bfce700cf06f76a4fed2547a9405e7b9b637",
+            "plugins/robot_windows/blockly/main.css": "bf2e2dc9adda2c4913e4f66222ba9e6e5ac2af90",
+            "plugins/robot_windows/blockly/main.js": "06fb1946b36c4fb82dfcea4bc293a5993999d6a5",
+            "tools/ci/test_crazyflie_v1_ui_no_sidecar.js": "05b77011373bbab06c07a4c1f3cefcf18a205f60",
+            "worlds/.crazyflie_runtime_obstacle.wbproj": "60635df16bb0d93d21d554af5684e95fb50a17ed",
+            "worlds/crazyflie_runtime_obstacle.wbt": "1db4f94568b929aff4be6dea4e24f70ba1852a33",
+        }
+        for path, digest in archived.items():
+            with self.subTest(path=path):
+                self.assertFalse((ROOT / path).exists())
+                self.assertEqual(subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", f"{snapshot}:{path}"],
+                    text=True,
+                ).strip(), digest)
 
     def test_python_cache_is_not_tracked(self) -> None:
         result = subprocess.run(

@@ -19,7 +19,7 @@ spec.loader.exec_module(pupil)
 class OrientationPupilWorldTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.start=pupil.flight.ack.SOURCE.read_text(encoding='utf-8')
+        cls.start=pupil.ack.SOURCE.read_text(encoding='utf-8')
         cls.js=(ROOT/'plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.js').read_text(encoding='utf-8')
         cls.runner=(ROOT/'tools/ci/run_classroom_orientation_pupil.py').read_text(encoding='utf-8')
         cls.wrapper=(ROOT/'tools/ci/run_classroom_neutral_start.py').read_text(encoding='utf-8')
@@ -48,6 +48,7 @@ class OrientationPupilWorldTests(unittest.TestCase):
         for forbidden in ('controller "crazyflie_runtime_v2"',
                           'DEF WEBEEBLOCKS_ORIENTATION_SCENE',
                           'DEF WEBEEBLOCKS_ALTITUDE_SCENE',
+                          'DEF WEBEEBLOCKS_LEGACY_SCENE',
                           'WEBEEBLOCKS_SEQUENCE_EVALUATOR_V1_BEGIN'):
             self.assertNotIn(forbidden,world)
         self.assertEqual(pupil.PROJECT_BYTES,
