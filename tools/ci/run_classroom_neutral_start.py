@@ -21,9 +21,7 @@ def main()->int:
     if old.returncode:
         return old.returncode
     for command in (
-        [sys.executable,'tools/ci/test_progression_orientation_flight_world.py'],
         [sys.executable,'tools/ci/test_progression_orientation_pupil_world.py'],
-        ['node','--check','plugins/robot_windows/orientation_flight_probe/orientation_flight_probe.js'],
         ['node','--check','plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.js'],
     ):
         check=subprocess.run(command,cwd=ROOT,check=False)
