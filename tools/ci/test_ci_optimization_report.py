@@ -304,7 +304,7 @@ class MetricsTests(TestCase):
 
     def test_r4_archive_cohorts_are_exact(self):
         full = full_jobs(shared_a4=True, archive=True)
-        jobs = (audit.R4_STRATEGY_JOB, audit.R4_WWI_JOB, audit.R4_PARAMETRIC_JOB)
+        jobs = (audit.R4_STRATEGY_JOB, audit.R4_WWI_JOB, audit.R4_PARAMETRIC_JOB, audit.R4_TIMED_UX_JOB)
         scopes = tuple(frozenset(job for i, job in enumerate(jobs) if mask & (1 << i))
                        for mask in range(1 << len(jobs)))
         for event, baseline in (

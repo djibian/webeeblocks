@@ -1259,6 +1259,8 @@ class WorkflowTests(unittest.TestCase):
                          "needs.pioneer-archive-scope.outputs.runtime_wwi_mode != 'archive_only' && (" + old_ready + ")")
         self.assertEqual(conditions.get("parametric-blockly-obstacle"),
                          "needs.pioneer-archive-scope.outputs.parametric_mode != 'archive_only' && (" + old_ready + ")")
+        self.assertEqual(conditions.get("timed-challenge-ux"),
+                         "needs.pioneer-archive-scope.outputs.timed_ux_mode != 'archive_only' && (" + old_ready + ")")
 
     def test_pioneer_xml_archive_scope_and_native_obligations(self):
         suite = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
@@ -1274,6 +1276,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}", scope)
         self.assertEqual(suite.splitlines().count("# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1"), 1)
         self.assertIn("parametric_mode: ${{ steps.scope.outputs.parametric_mode }}", scope)
+        self.assertEqual(suite.splitlines().count("# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1"), 1)
+        self.assertIn("timed_ux_mode: ${{ steps.scope.outputs.timed_ux_mode }}", scope)
+        ux_job = suite.split("\n  timed-challenge-ux:\n", 1)[1]
+        ux_job = re.split(r"(?m)^  [a-z][a-z0-9-]+:$", ux_job, maxsplit=1)[0]
+        self.assertIn("needs: pioneer-archive-scope", ux_job)
+        self.assertIn("Run three student attempts in one Robot Window session", ux_job)
+        self.assertIn("Prove causal states timer results and same-session resubmission", ux_job)
         parametric_job = suite.split("\n  parametric-blockly-obstacle:\n", 1)[1]
         parametric_job = re.split(r"(?m)^  [a-z][a-z0-9-]+:$", parametric_job, maxsplit=1)[0]
         self.assertIn("needs: pioneer-archive-scope", parametric_job)
@@ -1302,7 +1311,8 @@ class WorkflowTests(unittest.TestCase):
             markers = ("# PIONEER_XML_ARCHIVE_ONLY_V1",
                        "# CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1",
                        "# CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1",
-                       "# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1")
+                       "# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1",
+                       "# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1")
             subjects = {
                 mask: commit("name: fixture\n" + "".join(
                     marker + "\n" for i, marker in enumerate(markers) if mask & (1 << i)))
@@ -1321,15 +1331,17 @@ class WorkflowTests(unittest.TestCase):
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    pioneer, strategy, wwi, parametric = expected
+                    pioneer, strategy, wwi, parametric, ux = expected
                     self.assertEqual(output.read_text(), "mode=" + pioneer + "\n" +
                                      "strategy_timing_mode=" + strategy + "\n" +
                                      "runtime_wwi_mode=" + wwi + "\n" +
-                                     "parametric_mode=" + parametric + "\n")
+                                     "parametric_mode=" + parametric + "\n" +
+                                     "timed_ux_mode=" + ux + "\n")
                     for mode, name in zip(expected, ("PIONEER_XML_WEBSOCKET",
                                                    "CRAZYFLIE_V1_STRATEGY_TIMING",
                                                    "CRAZYFLIE_V1_RUNTIME_WWI",
-                                                   "CRAZYFLIE_V1_PARAMETRIC")):
+                                                   "CRAZYFLIE_V1_PARAMETRIC",
+                                                   "CRAZYFLIE_V1_TIMED_UX")):
                         detail = ("ARCHIVE_ONLY, NOT_EXECUTED" if mode == "archive_only"
                                   else "historical exact-target qualification required")
                         self.assertIn(f"{name}: {detail}; target={sha}", result.stdout)

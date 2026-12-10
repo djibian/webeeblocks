@@ -3,6 +3,7 @@ name: CI Webots Suite
 # CRAZYFLIE_V1_STRATEGY_TIMING_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_RUNTIME_WWI_ARCHIVE_ONLY_V1
 # CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1
+# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1
 
 on:
   workflow_call:
@@ -27,6 +28,7 @@ jobs:
       strategy_timing_mode: ${{ steps.scope.outputs.strategy_timing_mode }}
       runtime_wwi_mode: ${{ steps.scope.outputs.runtime_wwi_mode }}
       parametric_mode: ${{ steps.scope.outputs.parametric_mode }}
+      timed_ux_mode: ${{ steps.scope.outputs.timed_ux_mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +44,15 @@ jobs:
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           target_workflow="$(git show HEAD:.github/workflows/ci-webots.yml)"
+          # #1176 / #1217: the V1 challenge panel and rearming are historical.
+          if grep -Fxq '# CRAZYFLIE_V1_TIMED_UX_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
+            timed_ux_mode=archive_only
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Current PR lacks the qualified V1 timed UX archive scope marker."
+            exit 1
+          else
+            timed_ux_mode=historical
+          fi
           # #1176 / #1217: exact V1 Direct/L XML contrast is historical.
           if grep -Fxq '# CRAZYFLIE_V1_PARAMETRIC_ARCHIVE_ONLY_V1' <<< "$target_workflow"; then
             parametric_mode=archive_only
@@ -99,6 +110,13 @@ jobs:
             echo "CRAZYFLIE_V1_PARAMETRIC: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
           else
             echo "CRAZYFLIE_V1_PARAMETRIC: historical exact-target qualification required; target=$TARGET_SHA"
+          fi
+
+          echo "timed_ux_mode=$timed_ux_mode" >> "$GITHUB_OUTPUT"
+          if [ "$timed_ux_mode" = archive_only ]; then
+            echo "CRAZYFLIE_V1_TIMED_UX: ARCHIVE_ONLY, NOT_EXECUTED; target=$TARGET_SHA"
+          else
+            echo "CRAZYFLIE_V1_TIMED_UX: historical exact-target qualification required; target=$TARGET_SHA"
           fi
 
   c-world-z-research:
@@ -420,7 +438,9 @@ jobs:
             ci-artifacts/crazyflie-l-course-result.txt
           if-no-files-found: error
   timed-challenge-ux:
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false
+    # Only an explicit archive decision can exempt an otherwise eligible run.
+    if: needs.pioneer-archive-scope.outputs.timed_ux_mode != 'archive_only' && (github.event_name != 'pull_request' || github.event.action == 'ready_for_review' || github.event.pull_request.draft == false)
+    needs: pioneer-archive-scope
     runs-on: ubuntu-22.04
     # Run 39782202176: Docker/Chrome preparation and full three-attempt
     # physical challenge exceeded 12-min external runner envelope.
