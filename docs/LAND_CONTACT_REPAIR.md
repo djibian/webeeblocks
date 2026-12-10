@@ -123,11 +123,21 @@ historical large slide even if LAND acknowledges. These are additional
 regression checks, not replacement product success predicates.
 
 Source, driver, world, original C, binary provenance, complete logs and digests
-are archived after direct producers stop. The regression is mandatory in
-both sequence/neutral-start canonical campaigns in addition to every existing
-browser-based positive/negative case. Their launch arguments, rendering,
-budgets and oracles remain unchanged. Headless rendering is used only for
-the new mechanical shell. --runtime-source is an explicit historical diagnostic;
+are archived after direct producers stop. The original qualification ran the
+same three independent mechanical-shell regressions (LAND, airborne idle and
+idle STOP) in both sequence and neutral-start. On modern canonical exact-subject
+CI, shard 0 executes all three, and required shard 1 explicitly records
+DELEGATED / NOT_EXECUTED for that exact SHA. Neither uses the other's artifacts
+or compiled binaries. The shell reads the restored original shared C/PID and
+its own driver and PROTO, with the same 32 ms physics/control, Webots image,
+transport and oracles; the path difference is only the evidence directory.
+Both distinct browser-based positive/negative campaigns and their scene/role
+stimuli, launch arguments, rendering, budgets and oracles remain mandatory.
+Direct standalone sequence/neutral-start runs retain the three regressions.
+This removes an untargeted repetition, not an intermittent-failure diagnosis
+or a statistical equivalence claim. Historical checkouts retain their own
+execution contract. Headless rendering is used only for the mechanical shell.
+--runtime-source is an explicit historical diagnostic;
 CI supplies no override and proves the current checkout. --step 8 is an optional
 separate diagnosis; the default regression remains 32 ms physics/control.
 

@@ -964,6 +964,38 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual([call.args[0][1] for call in runner.call_args_list],
                              [exact_scripts[i] for i in expected_groups[0]][:len(codes)])
 
+        # Only exact-subject shard 1 delegates the identical independent shell
+        # regression runs. A standalone neutral run still executes them.
+        for shard, expected_sha, delegated in ((1, "a" * 40, True),
+                                               (1, "", False), (0, "a" * 40, False)):
+            with self.subTest(shard=shard, exact=bool(expected_sha)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_root = Path(tmp)
+                    sha = "a" * 40
+                    with (patch.object(probe, "ROOT", tmp_root),
+                          patch.object(probe.sys, "argv", [str(path), "--shard", str(shard)]),
+                          patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": expected_sha}),
+                          patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                          patch.object(probe.subprocess, "run",
+                                       return_value=SimpleNamespace(returncode=0)) as runner):
+                        self.assertEqual(probe.main(), 0)
+                    commands = [call.args[0] for call in runner.call_args_list]
+                    self.assertEqual(commands, [
+                        [sys.executable, script] +
+                        (["--delegate-shared-regressions"] if delegated else [])
+                        for script in probe.proofs_for_shard(shard)
+                    ])
+                    manifest = tmp_root / f"ci-artifacts/runtime-v2-progression-shard-{shard}/manifest.json"
+                    attestation = json.loads(manifest.read_text())
+                    if delegated:
+                        self.assertEqual(attestation["shared_native_regressions"], {
+                            "cases": ["land", "airborne-idle", "idle-stop"],
+                            "head_sha": sha, "required_shard": 0,
+                            "execution": "NOT_EXECUTED", "disposition": "DELEGATED",
+                        })
+                    else:
+                        self.assertNotIn("shared_native_regressions", attestation)
+
         # Shard 6 must still execute the native provider proof. A successful
         # attestation may list the historical maze only as not executed.
         with tempfile.TemporaryDirectory() as tmp:
