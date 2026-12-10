@@ -93,43 +93,42 @@ int main(void) {
  for (int tick=1;tick<=7;++tick)
   assert(step(&m,4.0+.032*tick,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
  assert(step(&m,4.256,.90,-.90,.03,0,0,0)==WB_ORIENT_ACHIEVED);
- // A momentary low-speed sample does not pass; movement restarts the dwell.
- wb_orient_reset(&m,13,0);
- route(&m);
- assert(step(&m,4,.90,-.90,.03,0,0,1)==WB_ORIENT_WAIT);
- assert(step(&m,4.20,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,4.23,.90,-.90,.03,0,.30,0)==WB_ORIENT_WAIT);
- assert(step(&m,4.32,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- for (int tick=1;tick<=7;++tick)
-  assert(step(&m,4.32+.032*tick,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,4.576,.90,-.90,.03,0,0,0)==WB_ORIENT_ACHIEVED);
- // Leaving the full-pad area resets the dwell even if velocity is low.
- wb_orient_reset(&m,14,0);
- route(&m);
- assert(step(&m,4,.90,-.90,.03,0,0,1)==WB_ORIENT_WAIT);
- assert(step(&m,4.15,1.01,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,4.20,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- for (int tick=1;tick<=7;++tick)
-  assert(step(&m,4.20+.032*tick,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,4.456,.90,-.90,.03,0,0,0)==WB_ORIENT_ACHIEVED);
- // Native 8-ms cadence: reaching 250 ms only at completion+1.504 s
- // cannot grant success after the absolute 1.5-s terminal deadline.
+ // Isolate interruption by motion or pad exit: no missing sample may
+ // independently reset the dwell. Contact and height stay valid.
+ for (int kind=0;kind<2;++kind) {
+  wb_orient_reset(&m,13+kind,0);
+  route(&m);
+  for (int tick=0;tick<=15;++tick) {
+   const double x=kind==1 && tick==6 ? 1.01 : .90;
+   const double vx=kind==0 && tick==6 ? .30 : 0;
+   const wb_orient_verdict outcome=step(&m,4.0+.032*tick,x,-.90,.03,0,vx,tick==0);
+   assert(outcome==(tick==15?WB_ORIENT_ACHIEVED:WB_ORIENT_WAIT));
+   if (tick==5) assert(m.stable_since_valid && fabs(m.stable_since-4.0)<1e-8);
+   if (tick==6) assert(!m.stable_since_valid);
+   if (tick>=7) assert(m.stable_since_valid && fabs(m.stable_since-4.224)<1e-8);
+  }
+ }
+ // Continuous 8-ms observations would establish 256 ms of dwell only at
+ // completion+1.504 s; the absolute deadline must take precedence.
  wb_orient_reset(&m,15,0);
  route(&m);
  assert(step(&m,4,1.2,-.90,.03,0,0,1)==WB_ORIENT_WAIT);
- assert(step(&m,5.240,1.2,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,5.248,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
- assert(step(&m,5.496,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
+ for (int tick=0;tick<32;++tick)
+  assert(step(&m,5.248+.008*tick,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
+ assert(m.stable_since_valid && fabs(m.stable_since-5.248)<1e-8);
  assert(step(&m,5.504,.90,-.90,.03,0,0,0)==WB_ORIENT_NOT_ACHIEVED);
  assert(m.reason==WB_ORIENT_REASON_LANDING_TIMEOUT);
  assert(strcmp(wb_orient_reason_name(&m),"landing-timeout")==0);
  assert(step(&m,5.512,.90,-.90,.03,0,0,0)==WB_ORIENT_NOT_ACHIEVED);
- // Exact deadline equality refuses a new success.
+ // At exact deadline equality even a full uninterrupted dwell is too late.
  wb_orient_reset(&m,16,0);
  route(&m);
  assert(step(&m,4,1.2,-.90,.03,0,0,1)==WB_ORIENT_WAIT);
- assert(step(&m,5.25,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
+ for (int tick=0;tick<8;++tick)
+  assert(step(&m,5.244+.032*tick,.90,-.90,.03,0,0,0)==WB_ORIENT_WAIT);
+ assert(m.stable_since_valid && fabs(m.stable_since-5.244)<1e-8);
  assert(step(&m,5.50,.90,-.90,.03,0,0,0)==WB_ORIENT_NOT_ACHIEVED);
+ assert(m.reason==WB_ORIENT_REASON_LANDING_TIMEOUT);
  // A stationary low hover is NOT a landing, even with a valid route
  // and a successful pupil completion marker. Contact is independent evidence.
  wb_orient_reset(&m,17,.035);
@@ -190,22 +189,21 @@ int main(void) {
  assert(step(&m,1,.45,0,.63,-WB_ORIENT_PI/2,0,0)==WB_ORIENT_WAIT);
  assert(step(&m,2,.45,-.45,.63,0,0,0)==WB_ORIENT_WAIT && m.stage==1);
  assert(step(&m,4,.9,-.9,.03,0,0,1)==WB_ORIENT_NOT_ACHIEVED);
- // Moving landing, hovering over arrival or landing elsewhere cannot pass.
- for (int kind=0;kind<3;++kind) {
-  wb_orient_reset(&m,(unsigned long long)kind+6,0);
+ // Persistent motion, hovering or landing elsewhere cannot accumulate
+ // dwell at any native tick; timeout alone would not prove these guards.
+ for (int kind=0;kind<4;++kind) {
+  wb_orient_reset(&m,kind+6,0);
   route(&m);
-  double x=kind==2?1.2:.9;
-  double z=kind==1?.4:.03;
-  double vx=kind==0?.5:0;
-  assert(step(&m,4,x,-.9,z,0,vx,1)==WB_ORIENT_WAIT);
-  assert(step(&m,6,x,-.9,z,0,vx,0)==WB_ORIENT_NOT_ACHIEVED);
+  const double x=kind==2?1.2:kind==3?.99:.9;
+  const double z=kind==1?.4:.03;
+  const double vx=kind==0?.5:0;
+  // kind 3: center near the pad but whole craft extends outside.
+  for (int tick=0;tick<=47;++tick) {
+   assert(step(&m,4.0+.032*tick,x,-.9,z,0,vx,tick==0)==
+          (tick==47?WB_ORIENT_NOT_ACHIEVED:WB_ORIENT_WAIT));
+   assert(!m.stable_since_valid);
+  }
  }
-
- // Near-pad center is NOT sufficient if the drone's envelope extends outside.
- wb_orient_reset(&m,9,0);
- route(&m);
- assert(step(&m,4,.99,-.9,.03,0,0,1)==WB_ORIENT_WAIT);
- assert(step(&m,6,.99,-.9,.03,0,0,0)==WB_ORIENT_NOT_ACHIEVED);
  // The drone can land fully and stably, but OUTSIDE the marked damier.
  // The public reason must not say "unstable landing" for this physical case.
  wb_orient_reset(&m,23,0);
