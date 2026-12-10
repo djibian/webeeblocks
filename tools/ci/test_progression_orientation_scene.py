@@ -83,7 +83,7 @@ class OrientationSceneStaticTest(unittest.TestCase):
                                         self.text, re.MULTILINE)), 3)
         self.assertRegex(self.text, r"Pose \{ translation 0 0 0\.002 children")
         self.assertEqual(len(re.findall(r"0\.0042 children", self.text)), 16)
-        self.assertIn("geometry Box { size 0.32 0.32 0.004 }", self.text)
+        self.assertEqual(self.text.count("geometry Box { size 0.32 0.32 0.004 }"), 1)
         # Each elevated checkpoint has a visible 18 cm target and heading glyph.
         self.assertEqual(self.text.count("geometry Box { size 0.18 0.18 0.008 }"), 3)
         self.assertEqual(self.text.count("geometry Box { size 0.14 0.018 0.004 }"), 3)
