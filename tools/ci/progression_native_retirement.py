@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""M1b: direct native webots-bin retirement for the two FAST progression oracles.
+"""M1b: direct native webots-bin retirement for the memory-overwrite oracle.
 
 The browser authorizes consideration of retirement, not success. This CI-only
 host owns the real Linux Webots GUI PID and reuses the #793 log/PGID mechanisms.
@@ -25,24 +25,15 @@ from tools.ci.webots_startup_diagnostics import cgroup_processes
 
 COMPLETE = {
     'memory': 'MEMORY_OVERWRITE_TEST_COMPLETE',
-    'autonomous': 'AUTONOMOUS_MISSION_TEST_COMPLETE',
 }
 SUMMARY = {
     'memory': {
         'overwritten_large': 'not-achieved', 'collision': 'not-achieved',
         'lateral_reread_small': 'not-achieved', 'wrong_final_bay': 'not-achieved',
     },
-    'autonomous': {
-        'integrated': ['achieved'] * 4, 'fixed_route': 'not-achieved',
-        'no_memory': 'not-achieved', 'front_only': 'not-achieved',
-        'incomplete': 'not-achieved',
-        'downstream_inference': ['achieved', 'not-achieved'],
-        'alternate': ['achieved'] * 4,
-    },
 }
 SCRIPTS = {
     'memory': ROOT / 'tools/ci/run_progression_memory_overwrite.py',
-    'autonomous': ROOT / 'tools/ci/run_progression_autonomous_mission.py',
 }
 
 def required_events(mode):
@@ -65,38 +56,13 @@ def validate_browser_oracles(mode, by_name, required):
     if any(n.endswith('_FRESH') and by_name[n] != {'code': 'OUTCOME_UNAVAILABLE'}
            for n in required if n.endswith('_FRESH')):
         raise RuntimeError('an old outcome survived RESET before retirement')
-    if mode == 'memory':
-        for name in required:
-            if name.endswith('_NOT_ACHIEVED'):
-                allowed = ({'status': 'not-achieved'},) if name == 'MEMORY_FINAL_BAY_NOT_ACHIEVED' else (
-                    {'status': 'not-achieved'},
-                    {'status': 'not-achieved', 'runtime_code': 'UNSAFE_OR_TIMEOUT'})
-                if by_name[name] not in allowed:
-                    raise RuntimeError('memory negative oracle mismatch: ' + name)
-    else:
-        if by_name['AUTONOMOUS_FAILURE_PROBE_WITHOUT_FAILURE_UNAVAILABLE'] != {
-                'code': 'OUTCOME_UNAVAILABLE'}:
-            raise RuntimeError('autonomous failure without evidence was accepted')
-        for name in required:
-            if name.endswith('_ACHIEVED') and not name.endswith('_NOT_ACHIEVED'):
-                if by_name[name] != {'status': 'achieved'}:
-                    raise RuntimeError('autonomous achieved oracle mismatch: ' + name)
-            if name.endswith('_NOT_ACHIEVED'):
-                allowed = ({'status': 'not-achieved'},
-                           {'status': 'not-achieved', 'runtime_code': 'UNSAFE_OR_TIMEOUT'}) \
-                    if name in ('AUTONOMOUS_FIXED_ROUTE_NOT_ACHIEVED',
-                                'AUTONOMOUS_FRONT_ONLY_RIGHT_NOT_ACHIEVED') else (
-                                    {'status': 'not-achieved'},)
-                if by_name[name] not in allowed:
-                    raise RuntimeError('autonomous negative oracle mismatch: ' + name)
-        small = by_name['AUTONOMOUS_DEPARTURE_SMALL_RANGE']
-        large = by_name['AUTONOMOUS_DEPARTURE_LARGE_RANGE']
-        if not isinstance(small, dict) or not isinstance(large, dict):
-            raise RuntimeError('missing autonomous departure observation')
-        lo, hi = small.get('meters'), large.get('meters')
-        if (type(lo) not in (int, float) or type(hi) not in (int, float)
-                or not (lo > 1.0 and hi < 1.0 and lo > hi + 0.5)):
-            raise RuntimeError('autonomous departure readings do not discriminate parcels')
+    for name in required:
+        if name.endswith('_NOT_ACHIEVED'):
+            allowed = ({'status': 'not-achieved'},) if name == 'MEMORY_FINAL_BAY_NOT_ACHIEVED' else (
+                {'status': 'not-achieved'},
+                {'status': 'not-achieved', 'runtime_code': 'UNSAFE_OR_TIMEOUT'})
+            if by_name[name] not in allowed:
+                raise RuntimeError('memory negative oracle mismatch: ' + name)
 
 def native_mission_markers(mode):
     """Extract existing native markers from the final host oracle, not a new list."""
@@ -104,19 +70,13 @@ def native_mission_markers(mode):
     candidates = []
     for node in ast.walk(tree):
         values = None
-        if (mode == 'memory' and isinstance(node, ast.For) and
-                isinstance(node.target, ast.Name) and node.target.id == 'marker' and
-                isinstance(node.iter, (ast.Tuple, ast.List))):
+        if (isinstance(node, ast.For) and isinstance(node.target, ast.Name) and
+                node.target.id == 'marker' and isinstance(node.iter, (ast.Tuple, ast.List))):
             values = node.iter.elts
-        if (mode == 'autonomous' and isinstance(node, ast.Assign) and
-                len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and
-                node.targets[0].id == 'markers' and isinstance(node.value, (ast.Tuple, ast.List))):
-            values = node.value.elts
         if values is not None and all(isinstance(v, ast.Constant) and isinstance(v.value, str)
                                       for v in values):
             native = [v.value for v in values]
-            prefix = 'WEBEEBLOCKS_MEMORY_' if mode == 'memory' else 'WEBEEBLOCKS_AUTONOMOUS_'
-            if len(native) >= 10 and all(v.startswith(prefix) for v in native):
+            if len(native) >= 10 and all(v.startswith('WEBEEBLOCKS_MEMORY_') for v in native):
                 candidates.append(native)
     if len(candidates) != 1:
         raise RuntimeError('ambiguous native marker inventory')
@@ -127,12 +87,11 @@ def require_native_mission_oracles(mode, path, native):
         raise RuntimeError('native mission result missing before retirement')
     if 'ERROR:' in native:
         raise RuntimeError('native Webots reported ERROR before retirement')
-    if mode == 'memory':
-        line = next((s for s in native.splitlines()
-                     if 'WEBEEBLOCKS_MEMORY_TIMEOUT attempt=3' in s), '')
-        if not line or any(token not in line
-                           for token in ('collision=0', 'landed=1', 'stationary=1', 'arrival=0')):
-            raise RuntimeError('wrong-final-bay native terminal oracle missing')
+    line = next((s for s in native.splitlines()
+                 if 'WEBEEBLOCKS_MEMORY_TIMEOUT attempt=3' in s), '')
+    if not line or any(token not in line
+                       for token in ('collision=0', 'landed=1', 'stationary=1', 'arrival=0')):
+        raise RuntimeError('wrong-final-bay native terminal oracle missing')
 
 def complete_evidence(mode, path, required):
     if not path.is_file():
@@ -158,16 +117,16 @@ def complete_evidence(mode, path, required):
     if set(required) != set(by_name):
         raise RuntimeError('browser COMPLETE preceded required mission proofs')
     if by_name[COMPLETE[mode]] != SUMMARY[mode] or by_name.get(
-            'MEMORY_OVERWRITE_PROBE_READY' if mode == 'memory' else 'AUTONOMOUS_PROBE_READY'
+            'MEMORY_OVERWRITE_PROBE_READY'
     ) != {'ready': True}:
         raise RuntimeError('browser final mission evidence wrong')
     validate_browser_oracles(mode, by_name, required)
     return hashlib.sha256(raw).hexdigest()
 
 def require_container_processes_retired(before, after):
-    """The two callers own a private Docker PID namespace and one trial.
+    """The caller owns a private Docker PID namespace and one trial.
 
-    Keep their pre-existing host/server/Xvfb supports, but reject new processes
+    Keep its pre-existing host/server/Xvfb supports, but reject new processes
     even when Webots launched them detached with stdout/stderr redirected.
     Never infer this property from a PGID, EOF, or Docker's later cleanup.
     """
@@ -203,23 +162,6 @@ def require_container_processes_retired(before, after):
         raise RuntimeError('owned container process remains after native exit')
 
 
-def finish_failed_autonomous_log(kind, log, report):
-    """Try bounded EOF drainage after the existing cleanup, never turn a failure into success.
-
-    Only the autonomous failure path gains this forensic step. The shared
-    NativeLogCapture and normal-retirement proof remain unchanged.
-    """
-    if kind != 'autonomous' or log is None:
-        return
-    try:
-        log.finish(timeout=8)
-    except Exception as exc:
-        report['failure_log_capture'] = 'partial_or_unknown'
-        report['failure_log_capture_error'] = repr(exc)
-    else:
-        report['failure_log_capture'] = 'stdout_eof'
-
-
 def native_main(args):
     directory = Path(args.artifacts)
     if not directory.is_dir() or not Path(args.world).is_file():
@@ -245,12 +187,6 @@ def native_main(args):
               'fallback_used': False}
     command = [str(native), '--stdout', '--stderr', '--batch', '--mode=fast',
                '--minimize']
-    # The autonomous witness asserts native state and real Robot Window
-    # commands, not the continuous 3D viewport. Reduce software-renderer
-    # exposure after #665's allocator failure; keep startup and retirement
-    # gates, the memory witness and separate graphical tests unchanged.
-    if args.kind == 'autonomous':
-        command.append('--no-rendering')
     command.append(str(Path(args.world).resolve()))
     child = None
     log = None
@@ -343,7 +279,6 @@ def native_main(args):
                 stop_groups([child])  # #793: TERM then KILL, NEVER normal success.
             except Exception as cleanup_exc:
                 report['cleanup_error'] = repr(cleanup_exc)
-        finish_failed_autonomous_log(args.kind, log, report)
         raise
     finally:
         (directory / 'normal-quit.json').write_text(
@@ -352,6 +287,8 @@ def native_main(args):
 
 def verify_native_report(directory, kind):
     """Outer host rejects any synthetic Docker/wrapper success."""
+    if kind not in COMPLETE:
+        raise RuntimeError('unsupported native retirement kind')
     directory = Path(directory)
     report = json.loads((directory / 'normal-quit.json').read_text(encoding='utf-8'))
     if (report.get('schema') != 1 or report.get('kind') != kind or

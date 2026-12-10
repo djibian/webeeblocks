@@ -22,6 +22,7 @@ PROGRESSION = (
         "tools/ci/run_progression_memory_overwrite.py",
     )
 ARCHIVED_AUTONOMOUS = "tools/ci/run_progression_autonomous_mission.py"
+ARCHIVED_AUTONOMOUS_SHA = "d60438e004835be5d44f988ac02e19f15485cd46"
 
 # 2026-10-22 adversarial CI #39768379510 falsified the original three-way
 # timing estimate: e.g. repeat took ~18 min rather than ~5, while all three
@@ -103,10 +104,11 @@ def main() -> int:
         if args.shard == 6:
             attestation["historical_autonomous"] = {
                 "script": ARCHIVED_AUTONOMOUS,
+                "source_sha": ARCHIVED_AUTONOMOUS_SHA,
                 "disposition": "ARCHIVE_ONLY",
                 "execution": "NOT_EXECUTED",
             }
-            print(f"ARCHIVE_ONLY, NOT_EXECUTED: {ARCHIVED_AUTONOMOUS}")
+            print(f"ARCHIVE_ONLY, NOT_EXECUTED: {ARCHIVED_AUTONOMOUS_SHA}:{ARCHIVED_AUTONOMOUS}")
         manifest.write_text(json.dumps(attestation, indent=2) + "\n", encoding="utf-8")
         print(f"PASS native R2025a proofs required for progression shard {args.shard}")
     elif len(proofs) == 1:

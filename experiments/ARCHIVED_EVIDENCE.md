@@ -71,14 +71,10 @@ run historical analysis.
 
 ## What remains current
 
-- [RESET phase](runtime-reset-phase/README.md): all acquisition/analyzer/
-  verifier scripts, results, original provenance and interpretation. The
-  offline verifier is a historical consumer of the two removed archives;
-  its original invocation is preserved in the detached checkout.
-  Current CI imports instrument.py, analyze.py and optionally defer.py;
-  those are not moved.
-- [RESET contact](runtime-reset-contact/README.md): all scripts, cases, tests,
-  results and VALIDATION.json; new acquisition uses a fresh output directory.
+- RESET phase/contact acquisition and analysis are now historical; see the
+  exact replay source index below. Current sequence CI still imports
+  `runtime-reset-phase/instrument.py` for read-only native step timing.
+  That shared source is unchanged.
 - [LAND touchdown](land-touchdown-637/README.md): all scripts, results and
   original limitations; the mandatory native regression generates new evidence.
 - Physical raw evidence, including #180/#236/#251/#561, is not in this tranche:
@@ -102,3 +98,60 @@ and the ancestor's Git blobs and sizes. #561 remains fully in the current tree
 because the world-Z canonical CI replay consumes its raw data and manifest.
 No physical verdict, exclusion, acquisition SHA, oracle, stimulus or flight
 authority changes. #70 remains suspended.
+
+## Archived autonomous host replay and RESET diagnostic front ends — #1196 / #637
+
+The active autonomous-maze obligation was disposed of by #1219; #637's
+RESET_TIMEOUT and #665/#1065 remain separate unresolved findings. This tranche
+archives the **replay implementation**, not the underlying RESET/contact
+obligation or a claimed fix. The memory-overwrite native retirement guard,
+sequence/precision contact and fresh RESET, canopy contact and reflight, modern
+A7/A8 and Reset Replay remain active. The actual native evaluator, legacy scene,
+shared Blockly profiles and the physical binary lock are intentionally unchanged.
+
+Complete last current replay source (including the old two-mode retirement
+host and tests, all 14 cases, acquisition/analysis scripts, results and README):
+[d60438e004835be5d44f988ac02e19f15485cd46](https://github.com/djibian/webeeblocks/tree/d60438e004835be5d44f988ac02e19f15485cd46).
+This is an exact main ancestor; original observations retain their own source
+and image identity. To reproduce the historical host procedure, make a detached
+worktree at this commit and follow its original README / run instructions.
+Use the earlier archive checkout above for original offline trace verification,
+and the durable [native-refutations tag](https://github.com/djibian/webeeblocks/tree/archive/native-refutations-2026-12-07)
+and [grouped native evidence tag](https://github.com/djibian/webeeblocks/tree/archive/r4-native-evidence-2026-12-08)
+for the original ZIPs. Do not rerun an experiment without a new applicable
+refutation or a concrete decision need; neither replay nor a successful run
+transfers PASS to a later subject. No new acquisition is claimed.
+
+Archived path inventory at the replay source:
+
+| Path | Git blob |
+| --- | --- |
+| `experiments/runtime-reset-contact/RESULTS.json` | `5362b2d9a2a81ca98b3efaa95317405e266e320f` |
+| `experiments/runtime-reset-contact/VALIDATION.json` | `d9860ee47b4b901b245b43d1414bdd0a107a5499` |
+| `experiments/runtime-reset-contact/cases.json` | `95d54fac243436cda2f31fa7e090097d3e14182d` |
+| `experiments/runtime-reset-contact/contact_observer.py` | `bec40aacaa147a542886cf72339cb7163c6c8eaa` |
+| `experiments/runtime-reset-contact/probe.js` | `f8200e13c48b27bba8d6ea4461d6f6ed94a26298` |
+| `experiments/runtime-reset-contact/run.py` | `cff6c06a2ebef1d88c4a1b67ca7f6c1f90726b2b` |
+| `experiments/runtime-reset-contact/test_evidence.py` | `55895be2a268b0eb98834be8432cfb4812aae012` |
+| `experiments/runtime-reset-phase/BROWSER_EXPERIMENT.md` | `452b9ce0435098a4e27f3583b8671f4d271c6304` |
+| `experiments/runtime-reset-phase/BROWSER_RESULTS.json` | `4209e2d7428d75537ed23fc930cb7109324a371c` |
+| `experiments/runtime-reset-phase/RESULTS.json` | `df6463b3adef0fab9e1d3b85560bbe0dbc6877f3` |
+| `experiments/runtime-reset-phase/after-impact.cjs` | `8a203cbf732f3c35bf8b0a5838780b1db5c6a872` |
+| `experiments/runtime-reset-phase/analyze.py` | `cb7132ea17eefa4d3f53443bcb999cc433de4d97` |
+| `experiments/runtime-reset-phase/campaign.py` | `a608e3cca736848e2cc3e0ff0caad8ec83ac058c` |
+| `experiments/runtime-reset-phase/defer.py` | `fc66f9ece921249383a97a32a3d95a599359c7cc` |
+| `experiments/runtime-reset-phase/run.py` | `15374337de1f454dbb53e4903b321232206e5f19` |
+| `experiments/runtime-reset-phase/test_analysis.py` | `0b3a41a934a26a00ace798ea600cedbc42b9d4c5` |
+| `experiments/runtime-reset-phase/test_defer.py` | `84438a8f6dd3ca9f6c21a29ec6536e3c54e3b9c5` |
+| `experiments/runtime-reset-phase/verify.py` | `cb83e93fb851928f96674881fdd3f54497b3c8ec` |
+| `plugins/robot_windows/autonomous_probe/autonomous_probe.html` | `70014d1c22bcb3dd25b97bfc3e3ecfab888ff90f` |
+| `plugins/robot_windows/autonomous_probe/autonomous_probe.js` | `14c9c443d265e8c0eef8ad05e4474f15573ee663` |
+| `tools/ci/autonomous_incident_evidence.py` | `20f4ee8d31ab4897c83f53ea92a9351d56046c67` |
+| `tools/ci/fixtures/autonomous_reset_observer.py` | `b8255ac4a50bf2d758968c2fac1170ff0363c9ba` |
+| `tools/ci/reset_native_summary.py` | `e7be75aba00c88cab8b17f3ff96d163ee0e45eb6` |
+| `tools/ci/reset_post_teleport.py` | `4a331a7766e6f9122c1f42e60e45ab5b3f4d6183` |
+| `tools/ci/run_progression_autonomous_mission.py` | `81da479b7a48d28153cab4e62bc0e9df26df6c03` |
+| `tools/ci/test_progression_autonomous_contract.js` | `a27404d85b49aa3e3cfc2c02af5fd55951222b9a` |
+| `tools/ci/test_reset_native_summary.py` | `d72b1025221e738d276a798045e5ff84114250dd` |
+| `tools/ci/test_reset_post_teleport.py` | `420815f6af37340138c60b08876b9f3c2d71b17f` |
+| `tools/ci/test_runtime_v2_autonomous_observer.py` | `45c7332e1fd1f969ffc11fcc56e3bb02bb37101c` |

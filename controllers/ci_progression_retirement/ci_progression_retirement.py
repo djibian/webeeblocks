@@ -16,7 +16,7 @@ while supervisor.step(step) != -1:
     if not path.is_file():
         continue
     request = path.read_text(encoding='ascii')
-    if not re.fullmatch(r'(memory|autonomous) [0-9a-f]{32}\n', request):
+    if not re.fullmatch(r'memory [0-9a-f]{32}\n', request):
         raise RuntimeError('invalid CI normal-quit request identity')
     (root / 'normal-quit.ack').write_text(request, encoding='ascii')
     print('PROGRESSION_NORMAL_QUIT accepted=' + request.split()[0], flush=True)
