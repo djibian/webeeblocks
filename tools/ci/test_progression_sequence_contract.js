@@ -351,15 +351,18 @@ assert.match(preciseEvaluatorSource, /collision_seen[\s\S]*precise_publish_outco
 assert.doesNotMatch(preciseEvaluatorSource, /Blockly|workspace|allowedStatementKinds|webeeblocks_v2_/);
 
 const sequenceSceneSource = fs.readFileSync(path.join(ROOT, 'worlds/scenes/sequence-v1.wbo'), 'utf8');
-const sequenceEvaluatorSource = fs.readFileSync(path.join(ROOT, 'controllers/progression_sequence_3d/progression_sequence_3d.py'), 'utf8');
+const sequenceEvaluatorSource = fs.readFileSync(path.join(ROOT, 'controllers/progression_sequence_3d/progression_sequence_3d.c'), 'utf8');
+const sequenceCore = fs.readFileSync(path.join(ROOT, 'controllers/progression_sequence_3d/sequence_core.h'), 'utf8');
 const lockedSequenceEvaluatorSource = fs.readFileSync(path.join(ROOT, 'controllers/crazyflie_runtime_v2/progression_sequence_evaluator.c'), 'utf8');
 assert.match(lockedSequenceEvaluatorSource, /#define SEQUENCE_TARGET_X 0\.25/,
   'hash-locked shared physical controller must retain the historical evaluator');
-assert.match(sequenceEvaluatorSource, /ORACLE = "progression-sequence-3d-v1"/);
+assert.match(sequenceCore, /#define WB_SEQ_ORACLE "progression-sequence-3d-v1"/);
 assert.match(sequenceSceneSource, /controller "progression_sequence_3d"[\s\S]*?supervisor TRUE/);
-assert.match(sequenceEvaluatorSource, /from controller import Supervisor/);
-assert.match(sequenceEvaluatorSource, /getVelocity\(\)/);
-assert.doesNotMatch(sequenceEvaluatorSource, /Blockly|workspace|allowedStatementKinds/);
+assert.match(sequenceEvaluatorSource, /#include <webots\/supervisor\.h>/);
+assert.match(sequenceEvaluatorSource, /wb_supervisor_node_get_velocity\(craft\)/);
+assert.match(sequenceEvaluatorSource, /wb_supervisor_node_get_contact_points\(craft,/);
+assert.doesNotMatch(sequenceEvaluatorSource.replace(/\/\*[\s\S]*?\*\//g, ''), /Blockly|workspace|allowedStatementKinds/);
+assert.doesNotMatch(sequenceCore.replace(/\/\*[\s\S]*?\*\//g, ''), /Blockly|workspace|allowedStatementKinds/);
 const sequencePad = sequenceSceneSource.match(
   /Pose \{ translation (0\.35) (0\.28) 0\.002[^\n]*baseColor 0\.10 0\.72 0\.28[^\n]*geometry Box \{ size ([0-9.]+) ([0-9.]+) 0\.004 \}/);
 assert.ok(sequencePad, 'Activity 1 green receiving pad must be loaded from the actual isolated scene');
@@ -389,15 +392,10 @@ function numberDefine(source, name) {
   assert.ok(match, 'missing evaluator constant ' + name);
   return Number(match[1]);
 }
-function pythonNumber(source, name) {
-  const match = source.match(new RegExp('^' + name + ' = ([0-9.]+)$', 'm'));
-  assert.ok(match, 'missing isolated scene-oracle constant ' + name);
-  return Number(match[1]);
-}
-const sequenceX = pythonNumber(sequenceEvaluatorSource, 'TARGET_X');
-const sequenceY = pythonNumber(sequenceEvaluatorSource, 'TARGET_Y');
-const sequenceXTolerance = pythonNumber(sequenceEvaluatorSource, 'TARGET_X_TOLERANCE');
-const sequenceYTolerance = pythonNumber(sequenceEvaluatorSource, 'TARGET_Y_TOLERANCE');
+const sequenceX = numberDefine(sequenceCore, 'WB_SEQ_X');
+const sequenceY = numberDefine(sequenceCore, 'WB_SEQ_Y');
+const sequenceXTolerance = numberDefine(sequenceCore, 'WB_SEQ_X_TOL');
+const sequenceYTolerance = numberDefine(sequenceCore, 'WB_SEQ_Y_TOL');
 assert.strictEqual(sequenceX, sequencePadX);
 assert.strictEqual(sequenceY, sequencePadY);
 assert.ok(Math.abs(sequenceXTolerance - (sequencePadW / 2 - 0.09)) < 1e-12,

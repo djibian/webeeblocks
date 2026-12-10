@@ -43,7 +43,42 @@ static void airborne(wb_seq_mission *m, unsigned long long attempt) {
   assert(m->airborne);
 }
 int main(void) {
+  /* Exercise the actual supervisor wire parser, not a second implementation. */
+  unsigned long long id = 0;
+  assert(wb_seq_parse_attempt("WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 9", &id) && id == 9);
+  const char *invalid_attempt[] = {
+    NULL, "", "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 0",
+    "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 -1", "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 01",
+    "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 +9", "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1  9",
+    "WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 4 trailing",
+    "WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=2 oracle=" WB_SEQ_ORACLE
+  };
+  for (size_t i = 0; i < sizeof(invalid_attempt) / sizeof(invalid_attempt[0]); ++i) {
+    assert(!wb_seq_parse_attempt(invalid_attempt[i], &id));
+    assert(id == 9);
+  }
+  assert(!wb_seq_parse_attempt("WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 9", NULL));
+  const char *complete = "WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=9 oracle=" WB_SEQ_ORACLE;
+  assert(wb_seq_parse_completion(complete, 9));
+  assert(!wb_seq_parse_completion(complete, 8));
+  assert(!wb_seq_parse_completion(NULL, 9));
+  assert(!wb_seq_parse_completion("WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=9 oracle=" WB_SEQ_ORACLE " trailing", 9));
+  assert(!wb_seq_parse_completion("WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=9 oracle=progression-sequence-v1", 9));
+  assert(!wb_seq_parse_completion("WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=09 oracle=" WB_SEQ_ORACLE, 9));
+
   wb_seq_mission m;
+  /* The historical wrong-axis and just-outside-pad contrasts remain tests
+   * of the authoritative native core. */
+  const double misses[][2] = {{.35,0}, {0,.28}, {.45,.28}, {.35,.41}};
+  for (size_t i = 0; i < sizeof(misses) / sizeof(misses[0]); ++i) {
+    airborne(&m, 100+i);
+    assert(step(&m, 2, misses[i][0], misses[i][1], .02, 0, 0, 0, 1) == WB_SEQ_WAIT);
+    assert(step(&m, 3.6, misses[i][0], misses[i][1], .02, 0, 0, 0, 0) == WB_SEQ_NOT_ACHIEVED);
+    assert(m.reason == WB_SEQ_REASON_WRONG_PAD);
+  }
+  /* A fresh attempt cannot inherit success or a terminal failure. */
+  wb_seq_reset(&m, 105, 0);
+  assert(m.result == WB_SEQ_WAIT && !m.airborne && !m.completion_seen);
   airborne(&m, 1);
   assert(step(&m, 2, .35, .28, .02, 0, 0, 0, 0) == WB_SEQ_WAIT);
   assert(step(&m, 3, .35, .28, .02, 0, 0, 0, 1) == WB_SEQ_WAIT);
@@ -256,8 +291,12 @@ class NativeSequence3D(unittest.TestCase):
             self.assertNotIn(token, route)
         self.assertNotIn(oracle, physical)
         self.assertNotIn(oracle, route)
-        self.assertNotIn("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY",
-                         (NATIVE / "progression_sequence_3d.py").read_text(encoding="utf8"))
+        # The weaker Python compatibility implementation is historical only.
+        self.assertFalse((NATIVE / "progression_sequence_3d.py").exists())
+        self.assertFalse((ROOT / "tools/ci/test_progression_sequence_3d_oracle.py").exists())
+        self.assertNotIn("test_progression_sequence_3d_oracle.py", runner)
+        self.assertIn("wb_seq_parse_attempt(data, &identity) && identity > last_attempt", source)
+        self.assertIn("wb_seq_parse_completion(data, mission.attempt)", source)
         self.assertIn("wb_supervisor_node_get_position(craft)", source)
         self.assertIn("wb_supervisor_node_get_velocity(craft)", source)
         self.assertIn("wb_supervisor_node_enable_contact_points_tracking", source)
@@ -335,10 +374,9 @@ class NativeSequence3D(unittest.TestCase):
         self.assertIn("Cannot connect to Webots instance", validator)
         self.assertIn("Windows release still depends on an Activity 1 Python observer.", validator)
 
-    def test_oracle_constants_match_real_pad_and_python_reference(self):
+    def test_oracle_constants_match_real_pad(self):
         header = CORE.read_text(encoding="utf8")
         scene = SCENE.read_text(encoding="utf8")
-        python = (NATIVE / "progression_sequence_3d.py").read_text(encoding="utf8")
         self.assertIn("geometry Box { size 0.28 0.34 0.004 }", scene)
         self.assertIn("Pose { translation 0.35 0.28 0.002", scene)
         for name, expected in {
@@ -351,8 +389,6 @@ class NativeSequence3D(unittest.TestCase):
         }.items():
             self.assertRegex(header, rf"(?m)^#define {re.escape(name)} {re.escape(expected)}$")
         self.assertIn('WB_SEQ_ORACLE "progression-sequence-3d-v1"', header)
-        self.assertIn("TARGET_X_TOLERANCE = 0.05", python)
-        self.assertIn("TARGET_Y_TOLERANCE = 0.08", python)
         self.assertAlmostEqual(0.05 + 0.09, 0.28 / 2)
         self.assertAlmostEqual(0.08 + 0.09, 0.34 / 2)
 
