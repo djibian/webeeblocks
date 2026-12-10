@@ -154,7 +154,8 @@ def run() -> int:
     fatal = ("WEBEEBLOCKS_ALTITUDE_FATAL" in transcript or
              "WEBEEBLOCKS_ORIENTATION_3D_FATAL" in transcript or
              "WEBEEBLOCKS_ORIENTATION_3D_ERROR" in transcript or
-             "WEBEEBLOCKS_RUNTIME_V2 FATAL" in transcript)
+             "WEBEEBLOCKS_RUNTIME_V2 FATAL" in transcript or
+             "WEBEEBLOCKS_RUNTIME_V2 ERROR" in transcript)
     # Two successive imports genuinely start the scene-local evaluator twice.
     two_evaluators = transcript.count(
         "WEBEEBLOCKS_ALTITUDE_READY scene=altitude-v1 oracle=progression-altitude-3d-v1") >= 2

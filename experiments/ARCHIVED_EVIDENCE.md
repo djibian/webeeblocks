@@ -155,3 +155,39 @@ Archived path inventory at the replay source:
 | `tools/ci/test_reset_native_summary.py` | `d72b1025221e738d276a798045e5ff84114250dd` |
 | `tools/ci/test_reset_post_teleport.py` | `420815f6af37340138c60b08876b9f3c2d71b17f` |
 | `tools/ci/test_runtime_v2_autonomous_observer.py` | `45c7332e1fd1f969ffc11fcc56e3bb02bb37101c` |
+
+
+## Archived preassembled orientation startup — #990
+
+The preassembled CI-only world of #990 is ARCHIVE_ONLY: the retained
+orientation scene is imported by the actual classroom selector. The original
+bounded obligation was both native processes reaching READY, without a
+student command, SCENE ACK, flight, or packaged Windows claim.
+[Original GO 6855597800](https://github.com/djibian/webeeblocks/issues/990#issuecomment-6855597800),
+canonical run [43437692319](https://github.com/djibian/webeeblocks/actions/runs/43437692319),
+artifact 14046020187. The old observation remains limited to its exact subject.
+
+On current exact-subject CI the required shard 0 runs the real
+`run_classroom_altitude_scene_ack.py`: native school READY, correlated
+SCENE ACKs, two native orientation READY markers, restoration/reimport and
+fail-closed errors; shard 1 runs the actual pupil Blockly roundtrip,
+preflight/interpreter and independent C three-checkpoint LAND outcome.
+Each shard independently builds the school controller from the original
+sources and imports the same versioned orientation-v1.wbo; no preloaded
+orientation group or cross-shard binary reuse is involved. The Windows builder packages the
+scene asset, not the preassembled smoke world. The native C oracle, real
+scene identity/geometry tests, distinct negative cases, altitude startup
+and physical qualification package smoke remain active. No equivalence
+with #450's exact packaged world is claimed.
+
+Complete original startup procedure is recoverable on a detached worktree
+at [93912a413f728f13e9bc1a6aaf808a0d548851c7](https://github.com/djibian/webeeblocks/tree/93912a413f728f13e9bc1a6aaf808a0d548851c7):
+`tools/ci/prepare_classroom_orientation_smoke.py` blob
+`1e481103e0b263d5331263cf1533d4a541f42dea`,
+`tools/ci/test_classroom_orientation_smoke_world.py` blob
+`251972a4f16bdc25149410fc0753e0e909b7fb5f`,
+and the original `tools/ci/run_progression_sequence_mission.py` blob
+`a6f6deaf0b9444ec567a61f51d5db16ba0bb9a19`.
+Its temporary world and cleanup rules belong to that replay only.
+Historical artifacts remain at their original references; no new
+download or byte verification of the old ZIP is claimed.
