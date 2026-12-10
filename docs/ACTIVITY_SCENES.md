@@ -147,11 +147,13 @@ standalone script, not a current CI gate. Its local function `assert` has no
 source and original assertions at
 [124d409c727f9ab40ec2d8844e35dbade6cc9883](https://github.com/djibian/webeeblocks/blob/124d409c727f9ab40ec2d8844e35dbade6cc9883/tools/ci/test_progression_repeat_contract.js)
 (blob `05c986485dbdbccb5029d629da05f965aead724a`); the original test should not be represented as a
-successful executable proof. Its removal does **not** retire the real native
-repeat campaign: the current shard 2 still runs
-`run_progression_repeat_mission.py`, including loop-shaped and unrolled
-success, wrong order/distance, skipped checkpoints, collision-scoped failure
-and fresh RESET. Profile and old project validation remain in
+successful executable proof. At #1242 this removal did not retire the
+native campaign. The later independently reviewed #1243 separately placed
+the three-beacon repeat campaign in ARCHIVE_ONLY; shard 2 now runs
+memory-overwrite. The original loop/unrolled, skipped/order/distance/contact
+and RESET proof remains recoverable from the exact ancestor documented in
+[ARCHIVED_EVIDENCE.md](../experiments/ARCHIVED_EVIDENCE.md#archived-three-beacon-repeat-campaign--516).
+Profile and old project validation remain in
 `test_progression_sequence_contract.js`, `test_runtime_v2_preflight.js`
 and `test_runtime_v2_project_files.js`; the shared mission failure path
 continues to have native adversaries. No legacy scene, native evaluator,
