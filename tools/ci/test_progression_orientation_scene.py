@@ -42,6 +42,7 @@ class OrientationSceneStaticTest(unittest.TestCase):
 
     def test_standalone_visual_scene_has_no_hidden_physics_or_authority(self):
         self.assertTrue(self.text.startswith("DEF WEBEEBLOCKS_ORIENTATION_SCENE Group {"))
+        self.assertEqual(self.text.count("DEF WEBEEBLOCKS_ORIENTATION_SCENE Group {"), 1)
         self.assertIsNone(re.search(r"\bSolid\s*\{", self.text))
         self.assertEqual(len(re.findall(r"\bRobot\s*\{", self.text)), 1)
         self.assertRegex(self.text, r'Robot \{\s*name "Progression orientation 3D evaluator"'
@@ -74,6 +75,12 @@ class OrientationSceneStaticTest(unittest.TestCase):
             self.assertTrue(isclose(angle, heading, abs_tol=1e-6))
 
     def test_all_targets_are_visible_noncolliding_marks(self):
+        # Preserve the former startup-world fixture's distinct hierarchy checks
+        # on the actual imported scene, not a second preassembled world.
+        self.assertEqual(len(re.findall(r"^    Pose \{ translation ", self.text, re.MULTILINE)), 24)
+        self.assertEqual(len(re.findall(r"^      Pose \{ translation ", self.text, re.MULTILINE)), 9)
+        self.assertEqual(len(re.findall(r"^      Pose \{ translation 0 0 0\.170",
+                                        self.text, re.MULTILINE)), 3)
         self.assertRegex(self.text, r"Pose \{ translation 0 0 0\.002 children")
         self.assertEqual(len(re.findall(r"0\.0042 children", self.text)), 16)
         self.assertIn("geometry Box { size 0.32 0.32 0.004 }", self.text)

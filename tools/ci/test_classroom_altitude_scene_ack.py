@@ -94,6 +94,7 @@ class NativeSceneAckContract(unittest.TestCase):
         self.assertIn("WEBEEBLOCKS_ALTITUDE_READY scene=altitude-v1", runner)
         self.assertIn("WEBEEBLOCKS_ORIENTATION_3D_READY scene=orientation-v1", runner)
         self.assertIn("WEBEEBLOCKS_RUNTIME_V2 READY", runner)
+        self.assertIn('"WEBEEBLOCKS_RUNTIME_V2 ERROR" in transcript', runner)
         self.assertIn("world_probe.cleanup()", runner)
         self.assertNotIn("assertTrue(True)", runner)
 
