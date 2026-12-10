@@ -110,7 +110,11 @@ def _canonical_ci_runtime_smoke_enabled() -> bool:
 
 
 def run_packaged_runtime_smoke(bundle: Path) -> None:
-    """Prove the exact package controller reaches the R2025a runtime without hardware."""
+    """Prove the exact packaged physical host world boots Runtime v2 without hardware.
+
+    This is only a loader/device/READY smoke, not the physical launcher,
+    an execution of hover_range_comparison.wbb, or a radio qualification.
+    """
 
     if not _canonical_ci_runtime_smoke_enabled():
         return
@@ -133,7 +137,7 @@ def run_packaged_runtime_smoke(bundle: Path) -> None:
             PACKAGED_RUNTIME_READY in webots_log.read_text(encoding="utf-8", errors="replace"),
             "packaged Runtime smoke reuse lacks the exact READY evidence",
         )
-        print("PASS: exact packaged Runtime v2 R2025a startup smoke already proven in this canonical CI job")
+        print("PASS: exact packaged physical qualification shell startup already proven in this canonical CI job")
         return
 
     inner = r"""
@@ -142,9 +146,21 @@ work=/tmp/webeeblocks-physical-qualification-smoke
 home=/tmp/webeeblocks-physical-qualification-home
 rm -rf "$work" "$home"
 cp -a /bundle "$work"
-world="$work/worlds/crazyflie_runtime_v2.wbt"
-test -f "$world"
-cmp -s /bundle/worlds/crazyflie_runtime_v2.wbt "$world"
+# Materialize the same manifest-covered shell as the documented entrypoint,
+# under worlds/ for Webots project/controller discovery. No radio, launcher,
+# authorization or browser interaction is started by this witness.
+source="$work/tools/physical/qualification_world.wbt"
+cmp -s /bundle/tools/physical/qualification_world.wbt "$source"
+PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+  python3 "$work/tools/physical/verify_qualification_world.py" "$source"
+world="$(mktemp "$work/worlds/.webeeblocks-qualification-source-XXXXXXXX.wbt")"
+trap 'rm -f "$world"' EXIT
+cp "$source" "$world"
+cmp -s /bundle/tools/physical/qualification_world.wbt "$world"
+controller="$work/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2"
+test -x "$controller"
+cmp -s /bundle/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 "$controller"
+printf '%s\n' 'physical qualification shell: tools/physical/qualification_world.wbt'
 mkdir -p "$home/.config/Cyberbotics"
 printf '%s\n' \
   '[RobotWindow]' \
@@ -218,7 +234,7 @@ grep -Fq 'WEBEEBLOCKS_RUNTIME_V2 READY' /evidence/webots.log
     ):
         require(forbidden not in log_text, f"packaged Runtime startup contains loader/runtime failure: {forbidden}")
     stamp.write_text(fingerprint, encoding="utf-8")
-    print("PASS: exact packaged Runtime v2 entered the pinned R2025a controller runtime without hardware")
+    print("PASS: exact packaged physical qualification shell entered the pinned R2025a controller runtime without hardware")
 
 
 
@@ -319,6 +335,10 @@ def verify_static_contract() -> None:
         "--version",
         "R2025a",
         '--webots "$WEBOTS_BIN"',
+        'QUALIFICATION_WORLD_SOURCE="$ROOT/tools/physical/qualification_world.wbt"',
+        'QUALIFICATION_WORLD="$(mktemp "$ROOT/worlds/.webeeblocks-qualification-source-XXXXXXXX.wbt")"',
+        'cp "$QUALIFICATION_WORLD_SOURCE" "$QUALIFICATION_WORLD"',
+        '--world "$QUALIFICATION_WORLD"',
     ):
         require(required in runner, f"offline runner missing contract: {required}")
     for forbidden in ("curl ", "wget ", "http://", "https://"):
