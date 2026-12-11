@@ -41,6 +41,26 @@
       "job": 149675695982,
       "head": "1b17e501e6f120d6e419af9344234b649233a675",
       "scope": "Historical memory #524 positive and reread cases, six attempts and failure-probe/RESET freshness. Original ZIP verified; no transferred PASS."
+    },
+    {
+      "id": 16500555523,
+      "sha": "00625ee84bad5b8e39afac4be73a8de82b9a04e2",
+      "digest": "e498d01ab5def3c370dc9d7a8e90c54bca9ea27ecbeda08cd7945507a9c10d33",
+      "size": 6187,
+      "run": 48742086190,
+      "job": 149836856903,
+      "head": "0f94fdad96d89d0077193d50bd66b94127e82f90",
+      "scope": "Reactive #521, eleven native attempts, original full ZIP. Single observation BBO and fixed-route negatives; bypass attempt 11 checkpoints=0, landed=1, stationary=0, in_arrival=1, not-achieved. Not isolated checkpoint proof. Preservation before disposition, no PASS transfer."
+    },
+    {
+      "id": 16499861449,
+      "sha": "cf40b23a3eaa5b5ce61c01b4513721c662c1b6f6",
+      "digest": "5a0276d24f3d2cd3462ce7ab33711b7d67924c314a54a9b61b0461f12455570a",
+      "size": 5755,
+      "run": 48742086190,
+      "job": 149836856918,
+      "head": "0f94fdad96d89d0077193d50bd66b94127e82f90",
+      "scope": "Combined #522, original full ZIP: front/left/right positives, front-only and front+left shortcut collision refusals, reversed decision ordering, causal FAILURE and fresh RESET. Preservation before disposition, no PASS transfer."
     }
   ]
 }
