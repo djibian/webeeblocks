@@ -306,6 +306,11 @@ def verify_generated_input_symlink_rejection() -> None:
 
 
 def verify_static_contract() -> None:
+    # The physical packager substitutes this exact literal. Keep its input
+    # contract here, independently of any retired warehouse mission.
+    source_world = (ROOT / "worlds/crazyflie_runtime_v2.wbt").read_text(encoding="utf-8")
+    require(source_world.count("Floor { size 4 4 }") == 1,
+            "physical qualification requires the unique canonical 4x4 source floor")
     runner = RUNNER.read_text(encoding="utf-8")
     for required in (
         "--no-index",
@@ -555,6 +560,12 @@ def verify_built_bundle(bundle: Path) -> None:
     verify_packaged_entrypoint_is_readonly(bundle)
     run_verify(bundle, success=True)
     run_perspective_self_test(bundle)
+    # Inspect the actual package, not merely the input or a replacement token.
+    localized_world = (bundle / "worlds/crazyflie_runtime_v2.wbt").read_text(encoding="utf-8")
+    require(localized_world.count("geometry Box { size 4 4 0.05 }") == 1 and
+            localized_world.count("boundingObject Box { size 4 4 0.05 }") == 1 and
+            "Solid {\n  translation 0 0 -0.025\n" in localized_world,
+            "physical qualification must retain the localized canonical floor collider")
     # Re-hash the manifest after mutation so this independently exercises the
     # pinned-binary obligation, rather than only generic file integrity.
     binary = bundle / flight_preparation.FIRMWARE_RELATIVE

@@ -665,7 +665,7 @@ class WorkflowTests(unittest.TestCase):
             "runs-on: ubuntu-22.04",
             "timeout-minutes: 60",
             "fail-fast: false",
-            "shard: [0, 1, 3, 4, 6]",
+            "shard: [0, 1, 4, 6]",
             "ref: ${{ inputs.target_sha || github.sha }}",
             "node-version: '22'",
             "bash ./tools/prepare_runtime_v2.sh",
@@ -774,7 +774,7 @@ class WorkflowTests(unittest.TestCase):
         shards = suite.split("\n  runtime-v2-progression:\n", 1)[1].split(
             "\n  runtime-v2-windows-assets:\n", 1)[0]
         self.assertIn("fail-fast: false", shards)
-        self.assertIn("shard: [0, 1, 3, 4, 6]", shards)
+        self.assertIn("shard: [0, 1, 4, 6]", shards)
         self.assertNotRegex(shards, r"(?m)^    (?:if|needs|continue-on-error):")
         scripts = []
         for name in ("Re-prove Runtime v2 semantic core",
@@ -915,7 +915,6 @@ class WorkflowTests(unittest.TestCase):
         exact_scripts = (
             "tools/ci/run_progression_sequence_mission.py",
             "tools/ci/run_classroom_neutral_start.py",
-            "tools/ci/run_progression_reactive_mission.py",
             "tools/ci/run_progression_combined_decisions_mission.py",
         )
         archived = "tools/ci/run_progression_autonomous_mission.py"
@@ -1002,13 +1001,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((ROOT / "controllers/ci_progression_retirement").exists())
         self.assertNotIn(probe.ARCHIVED_MEMORY, exact_scripts)
         self.assertNotIn(probe.ARCHIVED_MEMORY_OVERWRITE, exact_scripts)
+        self.assertEqual(probe.ARCHIVED_REACTIVE_SHA, "06191f5a5ec593ed37da894814fcc49d4a43eb07")
+        self.assertEqual(probe.ARCHIVED_REACTIVE, "tools/ci/run_progression_reactive_mission.py")
+        for archived_path, archived_blob in (
+            ("plugins/robot_windows/reactive_probe/reactive_probe.html", "f6efb2175610917f2b595d589c175efdc8abca82"),
+            ("plugins/robot_windows/reactive_probe/reactive_probe.js", "21681ecb8b40e8e959f88ae79a4facff79f31bae"),
+            ("tools/ci/run_progression_reactive_mission.py", "9f1ff0029997d947d5b326a65f91abe2a58edf83"),
+            ("tools/ci/test_progression_reactive_contract.js", "2edc19bba02ff3b1144700cfa142e9540d93ad9d"),
+        ):
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse",
+                 f"{probe.ARCHIVED_REACTIVE_SHA}:{archived_path}"],
+                text=True,
+            ).strip(), archived_blob)
+            self.assertFalse((ROOT / archived_path).exists())
+        self.assertFalse((ROOT / "plugins/robot_windows/reactive_probe").exists())
+        self.assertNotIn(probe.ARCHIVED_REACTIVE, exact_scripts)
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
         self.assertEqual(probe.proofs_for_job("runtime-v2-webots"), (probe.FRESHNESS,))
         self.assertEqual(probe.proofs_for_job("student-ui"), (probe.FRESHNESS,))
         expected_shards = {0: (exact_scripts[0],), 1: (exact_scripts[1],),
-                           3: (exact_scripts[2],), 4: (exact_scripts[3],),
+                           4: (exact_scripts[2],),
                            6: (probe.FRESHNESS,)}
         self.assertEqual(probe.SHARD_PROOFS, expected_shards)
         visited = []
@@ -1020,7 +1035,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(visited.count(probe.FRESHNESS), 1)
         self.assertEqual(len(visited), len(exact_scripts) + 1)
         self.assertEqual(set(visited), {probe.FRESHNESS, *exact_scripts})
-        for invalid in (-1, 2, 5, 7, 99):
+        for invalid in (-1, 2, 3, 5, 7, 99):
             with self.assertRaises(ValueError):
                 probe.proofs_for_shard(invalid)
             with (patch.object(probe.sys, "argv", [str(path), "--shard", str(invalid)]),
@@ -1113,7 +1128,7 @@ class WorkflowTests(unittest.TestCase):
 
         # Every surviving proof is indispensable to its own shard: no failed
         # active subprocess may write a complete manifest, including shard 1.
-        for shard in (1, 3, 4):
+        for shard in (1, 4):
             with self.subTest(shard=shard), tempfile.TemporaryDirectory() as tmp:
                 tmp_root = Path(tmp)
                 sha = "a" * 40
@@ -1155,6 +1170,7 @@ class WorkflowTests(unittest.TestCase):
                 ("historical_repeat", probe.ARCHIVED_REPEAT, probe.ARCHIVED_REPEAT_SHA),
                 ("historical_memory", probe.ARCHIVED_MEMORY, probe.ARCHIVED_MEMORY_SHA),
                 ("historical_memory_overwrite", probe.ARCHIVED_MEMORY_OVERWRITE, probe.ARCHIVED_MEMORY_SHA),
+                ("historical_reactive", probe.ARCHIVED_REACTIVE, probe.ARCHIVED_REACTIVE_SHA),
             ):
                 self.assertEqual(attestation[key], {
                     "script": script,

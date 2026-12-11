@@ -461,3 +461,91 @@ for repeat and both memory campaigns is on shard 6 alongside autonomous,
 not completed proofs. The matrix alone changes inside the existing required
 Runtime suite; top-level selector and Gate policy unchanged. No product,
 physical or release acceptance claim.
+
+## Archived warehouse reactive rows — #521
+
+Proposed ARCHIVE_ONLY of the old rows campaign, not of fresh perception,
+conditional execution, behavior-only outcomes, refusal/RESET, or #450.
+See #1176 comments 7616964989 and 7620786388. **Dependent on integration
+of #1249 and subsequent recomposition**; do not make a Ready candidate
+while it still relies on the retained reactive discriminator. #1250 is
+integrated, exact independent GO 6298884850 and canonical 48784740398.
+No historical PASS transfer.
+
+- #521 fixed threshold authorability, future parcels below the current
+  world, visible checkpoints and exact bounded floor extension. Those
+  row-local activation patterns, same-first-row BOB/BBO shortcut and
+  overflow landing are not current Grand Prix geometry. The modern
+  product uses canonical CoursePlan, attested static worlds, native
+  physical observations and measured crossings/landings. A6 frontal
+  ambiguity pairs are specifically retained; A7/A8 use fresh directional
+  sensing and repeated variable assignment in one actual saved WBB across
+  all required variants. Do not infer universal impossibility of fixed
+  or single-observation programs. A4–A8 requirements remain.
+- Shared interpreter real Blockly repeat witness consumes three distinct
+  readings; runtime observability trace .4/.8/.3 gives left/forward/left,
+  and invalid repeat fails before native effects. A8 repeatedly reads
+  and replaces front/left/right, counts H and chooses correct pad.
+  Alternative decomposition remains qualified by the native sequence/
+  precise campaign and behavior-only modern oracle plus course-progress
+  adversaries (missed H, concave shortcut). No syntax or repeat shape is
+  inspected by the mission evaluator. Legacy static profile exact oracle,
+  toolbox, statements, directions and repeat bounds retained in preflight;
+  blank stable-ID import, number grid and integer repeat semantics remain.
+- The old no-collision FAILURE unavailable predicate is a property of the
+  historical reactive C evaluator, not a modern requirement to suppress
+  a generic pilot failure. Modern #1250 exercises actual publisher tick:
+  current FAILURE revokes ALIVE with internal runtime-failure, mismatched
+  attempt/oracle fails as invalid observation, no vehicle write or invented
+  physical cause, closed epoch cannot revive, new admission is fresh.
+  Core broker and production mission failure UI refuse unproven, stale,
+  mismatch and non-negative evidence without synthesizing completion.
+  Native sequence/precise retains actual collision refusal and ordinary
+  outcome, exact COMPLETE preservation and fresh RESET. Modern native
+  A5 wrong-pad LAND/COMPLETE, A6–A8 collision/STOP independent LAND, A7
+  PROGRAM_INVALID/USER_STOPPED/limit STOP and RESET, and native authority
+  loss/timeout remain. These have distinct responsibilities; no claim
+  that host fakes prove pilot LAND or that the old collision-only
+  predicate is equivalent to modern authority revocation.
+- Old floor extension and inactive parcel contact attribution are
+  warehouse-specific; the actual source 4x4 literal is a shared physical
+  localization requirement. Retain its exact unique input guard in the
+  existing physical package static contract and verify the actual
+  localized 4x4 visual/collision floor in the existing built-bundle test.
+  The actual packaged R2025a READY smoke, source/controller lock, source
+  world, legacy C evaluator/runtime_entry/Makefile and package code are
+  unchanged. Do not retire those shared sources merely from this campaign
+  closure. #157 stays UNPROVEN and #450 remains required.
+- Prior proof-budget/ordinary-refusal versus collision findings
+  5300850866→5301246764, 5301554880→5301796743 and final 5302034778
+  remain preserved. The independent speed incident #1065 and old #637
+  reset failure are not repaired by archival disposition. Required
+  sequence, shared neutral-start, freshness, modern and runtime native
+  paths remain. No timeout or refusal weakening.
+
+Exact original full ZIP 16500555523 (run 48742086190, job 149836856903,
+HEAD 0f94fdad96d89d0077193d50bd66b94127e82f90), 6187 bytes, SHA256
+`e498d01ab5def3c370dc9d7a8e90c54bca9ea27ecbeda08cd7945507a9c10d33`,
+Git blob `00625ee84bad5b8e39afac4be73a8de82b9a04e2`,
+[durable archive](https://github.com/djibian/webeeblocks/blob/90aeeb7546496e642068e1027c7d318beaca6e5e/archives/16500555523.zip).
+Original browser/native logs, build/exit and complete manifest, eleven
+attempts: collision rows 2/3 on attempts 7/8, ordinary refusal on 9;
+bypass 11 no collision, checkpoints=0, landed=1, stationary=0, arrival=1.
+The latter is NOT an isolated missing-checkpoint discriminator.
+398.09s observed native work, not a forecast of Gate latency.
+Exact sources at durable main `06191f5a5ec593ed37da894814fcc49d4a43eb07`, independently identical
+in blob and mode to the exact original native subject:
+
+| Path | Git blob |
+| --- | --- |
+| `plugins/robot_windows/reactive_probe/reactive_probe.html` | `f6efb2175610917f2b595d589c175efdc8abca82` |
+| `plugins/robot_windows/reactive_probe/reactive_probe.js` | `21681ecb8b40e8e959f88ae79a4facff79f31bae` |
+| `tools/ci/run_progression_reactive_mission.py` | `9f1ff0029997d947d5b326a65f91abe2a58edf83` |
+| `tools/ci/test_progression_reactive_contract.js` | `2edc19bba02ff3b1144700cfa142e9540d93ad9d` |
+
+Replay only for a new applicable decision. Draft removes shard 3 only
+from its base's existing matrix; after #1249 integration, compose both
+dispositions explicitly, leaving three nonempty active partitions
+0,1,6. No empty PASS, archive metadata NOT_EXECUTED and exact source.
+No selector/Gate policy, product, launcher, signature, managed
+deployment, release or #1179 mutation.
