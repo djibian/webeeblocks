@@ -228,6 +228,50 @@ class NativePublisherTests(unittest.TestCase):
         self.assertIn('detail=', log.records[0].getMessage())
         self.assertEqual(self.native.vehicle.fields['customData'], 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1')
 
+    def test_failure_probe_revokes_authority_without_inventing_a_physical_cause(self):
+        # The old warehouse oracle may leave FAILURE unavailable when no
+        # collision occurred. The current route protocol instead revokes
+        # ALIVE; the pilot, not this publisher, owns negative outcomes.
+        # Test the actual marker-reading tick, not a direct _close call.
+        for marker_attempt, marker_oracle, reason in (
+                (1, ORACLE, 'runtime-failure'),
+                (2, ORACLE, 'invalid-native-observation'),
+                (1, 'other-oracle', 'invalid-native-observation')):
+            with self.subTest(attempt=marker_attempt, oracle=marker_oracle):
+                self.evaluator = NativeRouteEvaluator(self.native, self.course.identifier)
+                self.attempt, self.epoch, self.start = 1, 'ab' * 16, None
+                original = 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1'
+                self.native.vehicle.fields['customData'] = original
+                self.admitted()
+                self.assertIsNone(self.evaluator._active.result)
+                def no_vehicle_write(_value):
+                    self.fail('publisher must not invent a vehicle terminal outcome')
+                self.evaluator._channel.setSFString = no_vehicle_write
+                marker = (f'WEBEEBLOCKS_ACTIVITY_FAILURE_PROBE_V1 attempt={marker_attempt} '
+                          f'oracle={marker_oracle}')
+                self.native.vehicle.fields['customData'] = marker
+                with self.assertLogs('tools.grand_prix.evaluator_publisher_v2') as logs:
+                    self.assertEqual(self.tick(), '')
+                self.assertEqual(self.evaluator.phase, 'failed')
+                self.assertEqual(self.evaluator._active.result.reason, reason)
+                self.assertEqual(self.evaluator._closed_attempt, 1)
+                self.assertEqual(self.native.vehicle.fields['customData'], marker)
+                self.assertIn(f'reason={reason}', logs.records[0].getMessage())
+                # Removing the marker cannot resurrect the same incarnation.
+                self.native.vehicle.fields['customData'] = original
+                for _ in range(5):
+                    self.assertEqual(self.tick(), '')
+                self.assertEqual(self.evaluator._active.result.reason, reason)
+                # Only a new attempt/epoch can rebuild authority.
+                self.attempt, self.epoch, self.start = 2, 'cd' * 16, None
+                reset_marker = 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2'
+                self.native.vehicle.fields['customData'] = reset_marker
+                self.admitted()
+                self.assertIsNone(self.evaluator._active.result)
+                self.assertIn('GP_ROUTE_ALIVE_V1 attempt=2 ',
+                              self.native.evaluator.fields['description'])
+                self.assertEqual(self.native.vehicle.fields['customData'], reset_marker)
+
     def test_terminal_witness_survives_both_orders_without_any_evaluator_vehicle_write(self):
         # The pilot exclusively publishes the negative channel. This fake
         # intentionally fails if the evaluator ever writes vehicle.customData.
