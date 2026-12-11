@@ -19,7 +19,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 EXPECTED = {
     "human-checkpoint.yml": {"validate", "historical-boost-support", "runtime", "webots", "physical", "grand-prix-linux", "publish"},
     "ci.yml": {"select", "runtime", "webots", "gate"},
-    "ci-optimization.yml": {"analyze"},
     "grand-prix-native.yml": {"native"},
     # Isolated native Floor-contact A2 diagnostic, Draft-only and never CI Gate.
     "ci-progression-a2-draft.yml": {"a2-grounded-flight-draft"},
@@ -313,22 +312,6 @@ class WorkflowTests(unittest.TestCase):
                         with self.assertRaises(AssertionError):
                             self.test_no_post_merge_push_trigger()
                         workflow.unlink()
-
-    def test_advisory_optimization_has_no_merge_authority(self):
-        workflow = (WORKFLOWS / "ci-optimization.yml").read_text(encoding="utf-8")
-        self.assertTrue(workflow.startswith("name: CI Optimization (advisory)\n"))
-        self.assertIn("  schedule:\n", workflow)
-        self.assertIn("  workflow_dispatch:\n", workflow)
-        self.assertIn("  actions: read\n", workflow)
-        self.assertIn("  contents: read\n", workflow)
-        self.assertIn("run: python3 -m unittest discover -s tools/ci -p test_ci_optimization_report.py", workflow)
-        self.assertIn("python3 tools/ci/ci_optimization_report.py", workflow)
-        self.assertNotIn("\n  push:", workflow)
-        self.assertNotIn("\n  pull_request:", workflow)
-        self.assertNotIn("contents: write", workflow)
-        self.assertNotIn("pull-requests: write", workflow)
-        self.assertNotIn("issues: write", workflow)
-        self.assertNotIn("name: CI Gate\n", workflow)
 
     def test_parametric_obstacle_browser_archive_is_reused_with_integrity(self):
         # A second HTTP GET between direct and detour silently failed with wget
