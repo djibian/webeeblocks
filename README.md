@@ -1,42 +1,5 @@
-# 🐝 WebeeBlocks
+# A5 native retirement evidence (2026-12-12)
 
-**Apprendre à programmer un drone avec Blockly, en simulation Webots.**
+Refutation and contrasts: [#1254 comment 7638323730](https://github.com/djibian/webeeblocks/pull/1254#issuecomment-7638323730). This off-main branch is an archive, not a product or qualification branch. Exact original ZIPs are expected at the paths in MANIFEST.json; the archive is complete only when all three corresponding Git blobs exist and match the manifest.
 
-WebeeBlocks est un environnement pédagogique libre, en français, destiné notamment aux élèves de 4e et 3e. L'élève construit un algorithme, le teste, observe le drone, corrige son programme et recommence.
-
-## Commencer
-
-- [Télécharger la version v0.1.0 pour Windows](https://github.com/djibian/webeeblocks/releases/tag/v0.1.0).
-- Installer Webots **R2025a**, extraire l'archive et lancer `Lancer-Progression.cmd`.
-- Suivre le [guide élève et enseignant](docs/GUIDE_UTILISATEUR.md).
-
-La première version distribuée propose **8 activités Grand Prix, 35 parcours et 8 projets de départ .wbb**. Elle fonctionne sans service Internet pendant l'activité, dans une session scolaire disposant de ses ressources locales. Aucun compte élève ni code textuel.
-
-La release a passé sa qualification automatisée ; la nouvelle acceptation enseignante n'a pas été effectuée. Cette version est **exclusivement destinée à la simulation**.
-
-## Le parcours Grand Prix
-
-| Activité | Apprentissage | Parcours |
-| --- | --- | ---: |
-| A1 — Parcourir un circuit | Séquences, déplacements | 1 |
-| A2 — Franchir un H ouvert | Altitude | 1 |
-| A3 — Répéter un trajet | Boucles de répétition | 1 |
-| A4 — Observer pour adapter le déplacement | Capteurs et calculs | 3 |
-| A5 — Mémoriser le virage | Conditions et variables | 5 |
-| A6 — Discriminer un H ouvert | Combiner des observations | 5 |
-| A7 — Mini Grand Prix | Boucles conditionnelles et procédures | 7 |
-| A8 — Grand Prix autonome | Synthèse des acquis | 12 |
-
-Pour chaque activité, un même programme doit pouvoir résoudre toutes ses variantes. Les règles de sécurité et les résultats de mission sont vérifiés par le simulateur, sans imposer une solution Blockly particulière.
-
-## Développement
-
-- [Vision produit](docs/PRODUCT_VISION.md) et [roadmap](docs/ROADMAP.md).
-- [Contrat pédagogique A1–A8](docs/GRAND_PRIX_PEDAGOGICAL_PROGRESSION_1-8.md).
-- [Architecture](docs/ARCHITECTURE.md), [contrat V5](AGENTS.md) et [développement](docs/DEVELOPMENT.md).
-- [Prévisualisation Linux depuis les sources](docs/GRAND_PRIX_A1_A8_LINUX.md).
-- [Historique et preuves](docs/HISTORIQUE.md).
-
-Les anomalies et retours de classe sont à signaler dans les [issues GitHub](https://github.com/djibian/webeeblocks/issues).
-
-Licence GPL-3.0 ; les composants tiers conservent leurs notices respectives.
+The red V5 run records the last independent LAND and ground-ready response, followed by Webots segmentation fault and residual PGID. It is not a native PASS. Green contrasts do not establish its cause, transfer a PASS, or authorize a rerun or weakened oracle. Sources are retained as commit parents. Verify each ZIP by SHA-256, byte count, ZIP CRC and Git blob SHA using MANIFEST.json; provenance includes original Actions run and exact source SHA. No main, physical, launcher, deployment or checkpoint mutation.

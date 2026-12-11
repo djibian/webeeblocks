@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "repository": "djibian/webeeblocks",
+  "scope": "Exact original Actions ZIPs, not reconstructed archives",
+  "artifacts": [
+    {
+      "id": 16578896427,
+      "run": 48891070199,
+      "head": "95d899163fa3a19f9dc1de6dcd38d118d1101701",
+      "size": 101154,
+      "entries": 34,
+      "sha256": "0cf0cac88e05dba27eaa42e79ac96d781120d70d3925c47a08017c7b5f8bcbd1",
+      "blob": "9d636e0c2b4a041b121ae86b228d3f45e5446227",
+      "scope": "A5 V5 native termination refutation; no sealed PASS",
+      "path": "archives/16578896427.zip"
+    },
+    {
+      "id": 16579557889,
+      "run": 48891932232,
+      "head": "671f6dcdcc9c81a9c1e48ad34e4bec27b4764b66",
+      "size": 100086,
+      "entries": 34,
+      "sha256": "d43beefa47fa0df3ab677a54f47c6e093277c59a2b4c57409e3ff7574a3b8841",
+      "blob": "a0e7500700c8c21caac4168d9c753385460e1607",
+      "scope": "A5 native green contrast only; overall CI failed separately",
+      "path": "archives/16579557889.zip"
+    },
+    {
+      "id": 16563797180,
+      "run": 48860464726,
+      "head": "1d237ec53dd27e5d37c882ec792e8339369e99d2",
+      "size": 99955,
+      "entries": 34,
+      "sha256": "06e5aa0021f9bb1b4078a8e878940a419391523ec865c1c422488cc65fcd8601",
+      "blob": "1484e51cc4345636eb816049c176c42fa6ecdcfb",
+      "scope": "A5 native green contrast on #1253 Ready integrated tree",
+      "path": "archives/16563797180.zip"
+    }
+  ]
+}
