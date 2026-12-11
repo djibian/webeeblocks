@@ -1,0 +1,17 @@
+{"event":"DECISION_PROBE_READY","detail":{"ready":true},"wall_ms":1796935413523}
+{"event":"DECISION_BLOCKED_ACHIEVED","detail":{"status":"achieved"},"wall_ms":1796935434695}
+{"event":"DECISION_BLOCKED_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935434976}
+{"event":"DECISION_OPEN_ACHIEVED","detail":{"status":"achieved"},"wall_ms":1796935451803}
+{"event":"DECISION_OPEN_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935452018}
+{"event":"DECISION_HARDCODED_FORWARD_NOT_ACHIEVED","detail":{"status":"not-achieved","runtime_code":"UNSAFE_OR_TIMEOUT"},"wall_ms":1796935494659}
+{"event":"DECISION_FORWARD_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935495166}
+{"event":"DECISION_HARDCODED_LEFT_NOT_ACHIEVED","detail":{"status":"not-achieved","runtime_code":"UNSAFE_OR_TIMEOUT"},"wall_ms":1796935543188}
+{"event":"DECISION_LEFT_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935543694}
+{"event":"DECISION_ALTERNATIVE_BLOCKED_ACHIEVED","detail":{"status":"achieved"},"wall_ms":1796935573075}
+{"event":"DECISION_ALT_BLOCKED_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935573704}
+{"event":"DECISION_ALTERNATIVE_OPEN_ACHIEVED","detail":{"status":"achieved"},"wall_ms":1796935603284}
+{"event":"DECISION_ALT_OPEN_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935603796}
+{"event":"DECISION_WRONG_DECISION_NOT_ACHIEVED","detail":{"status":"not-achieved","runtime_code":"UNSAFE_OR_TIMEOUT"},"wall_ms":1796935652122}
+{"event":"DECISION_WRONG_RESET_FRESH","detail":{"code":"OUTCOME_UNAVAILABLE"},"wall_ms":1796935652633}
+{"event":"DECISION_BYPASS_NOT_ACHIEVED","detail":{"status":"not-achieved"},"wall_ms":1796935682993}
+{"event":"DECISION_MISSION_TEST_COMPLETE","detail":{"blocked":"achieved","open":"achieved","hard_forward":"not-achieved","hard_left":"not-achieved","alternative_blocked":"achieved","alternative_open":"achieved","wrong_decision":"not-achieved","bypass":"not-achieved"},"wall_ms":1796935682997}
