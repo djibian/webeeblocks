@@ -211,6 +211,10 @@ function proveProgressionProfilesAndFieldOptions() {
   assert(!p3.toolbox.includes('logic_operation'));
   assert(p4.toolbox.includes('logic_operation'));
   assert(p5.toolbox.includes('variables_set') && p5.toolbox.includes('variables_get'));
+  // Historical import/profile contract, separate from generic A5 execution semantics.
+  assert(p5.toolbox.includes('math_change'));
+  assert.strictEqual(p5.parameterBounds.math_number.NUM.min,-10);
+  assert(p5.runtime.allowedStatementKinds.includes('set_variable'));
   assert.deepStrictEqual(p5.fieldOptions.math_arithmetic.OP, ['ADD','MINUS','MULTIPLY','DIVIDE']);
   assert(!p6.toolbox.includes('webeeblocks_v2_vertical'));
   assert(!p6.toolbox.includes('webeeblocks_v2_turn'));
