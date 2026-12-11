@@ -140,6 +140,12 @@ const pMini = Profiles.resolveById(Activities.DOCUMENT, 'progression-mini-grand-
 const oldA7 = Profiles.resolveById(Activities.DOCUMENT, 'progression-memory-v1', Activities.BLOCK_CATALOG);
 assert.strictEqual(oldA7.starterVisible,false);
 assert.strictEqual(oldA7.runtime.scene,'legacy-v1');
+// Historical project compatibility only; the parcel scenario is not a
+// modern mission requirement or an independent executable qualification.
+assert.deepStrictEqual(oldA7.evaluation,{type:'mission-state-v1',oracle:'progression-memory-v1'});
+assert.deepStrictEqual(oldA7.runtime.rangeDirections,['front','left','right']);
+assert(oldA7.toolbox.includes('math_arithmetic'));
+assert.strictEqual(fs.existsSync(path.join(ROOT,'activities/progression/07-memory.wbb')),false);
 assert.strictEqual(pMini.brief.title, '7 — Mini Grand Prix');
 assert.strictEqual(pMini.runtime.scene, 'mini-grand-prix-l-v1');
 assert.strictEqual(pMini.evaluation.oracle, 'progression-mini-grand-prix-v1');
