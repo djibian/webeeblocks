@@ -4,7 +4,7 @@
   "source_run": 48641388091,
   "source_job": 149491943773,
   "source_head": "4b734bd893d605ff2cbf4e024fa0717cf8f941a1",
-  "scope": "Byte-identical selected members only; full original shard ZIP downloaded and verified, not copied here. Native browser event summary plus completed shard manifest. No new acquisition or transfer of PASS.",
+  "scope": "Byte-identical selected members only; full original shard ZIP downloaded and verified, not copied here. Native browser event summary, original complete Webots log (causal route, collision, LAND/stationary arrival and bypass witness), and completed shard manifest. No new acquisition or transfer of PASS.",
   "members": [
     {
       "name": "browser-events.jsonl",
@@ -17,6 +17,13 @@
       "original_path": "runtime-v2-progression-shard-0/manifest.json",
       "blob": "a5a4499693d0763ee89954d89b7ca495ffe1d867",
       "sha256": "309d8ad8b12e76b729241f33b175426b93955f247e96f269b808755fbcb546d2"
+    },
+    {
+      "name": "webots.log",
+      "original_path": "progression-simple-decision-mission/webots.log",
+      "blob": "166f4cb3d5812550622036b6989d044bd42145c8",
+      "sha256": "7f0a4bbb0703108707e7f6b4cd8a385143e516bcd21099f62cbfec42b6b96c8a",
+      "size": 16496
     }
   ]
 }

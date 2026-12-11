@@ -1,0 +1,245 @@
+ACTIVITY4_PREPARE_STAGE=locked-browser-ready
+WARNING: It is not recommended to run Webots as root.
+WARNING: System below the minimal requirements.
+
+Webots has detected that your GPU vendor is 'Mesa'. A recent NVIDIA or AMD graphics adapter is highly recommended to run Webots smoothly. Webots has detected that your computer uses a slow 3D software rendering system. It is strongly recommended to install the latest graphics drivers provided by your GPU manufacturer. Webots will run much faster after the installation of the correct driver.
+
+ - Shadows have been deactivated.
+ - Anti-aliasing has been deactivated.
+ - Main 3D view global ambient occlusion has been de-activated.
+ - Texture quality has been reduced.
+
+You can try to re-activate some OpenGL features from the Webots preferences.
+WARNING: Crazyflie "Crazyflie WebeeBlocks" > Pose  > LED "color_led" > Group  > PointLight : A quadratic 'attenuation' should be preferred to have a realistic simulation of light. Only the third component of the 'attenuation' field should be greater than 0.
+WARNING: DEF WEBEEBLOCKS_LEGACY_SCENE Group > DEF SECOND_OBSTACLE Solid: 'name' field value should be unique: 'solid' already used by a sibling Solid node.
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 sequence-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 precise-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 repeat-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 simple-decision-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 reactive-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 combined-decisions-evaluator-v1
+INFO: crazyflie_runtime_v2: Starting controller: /workspace/controllers/crazyflie_runtime_v2/crazyflie_runtime_v2 autonomous-evaluator-v1
+WEBEEBLOCKS_SEQUENCE_EVALUATOR_READY target_x=0.250 target_y=0.000
+WEBEEBLOCKS_PRECISE_EVALUATOR_READY target_x=0.300 target_y=0.400
+WEBEEBLOCKS_REPEAT_EVALUATOR_READY beacons=3 arrival_x=0.800 arrival_y=1.800
+WEBEEBLOCKS_DECISION_EVALUATOR_READY arrival_x=1.400 arrival_y=1.200
+WEBEEBLOCKS_REACTIVE_EVALUATOR_READY rows=3 patterns=4 start_x=0.900 start_y=1.600
+WEBEEBLOCKS_COMBINED_EVALUATOR_READY patterns=3 decision_x=1.400 decision_y=-0.600
+WEBEEBLOCKS_MEMORY_EVALUATOR_READY patterns=2 station_y=-1.500 decision1_x=0.650 decision2_x=1.200
+WEBEEBLOCKS_AUTONOMOUS_EVALUATOR_READY patterns=4 corridor_y=-2.500
+WEBEEBLOCKS_RUNTIME_V2 READY
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=1
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=1
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=1
+WEBEEBLOCKS_DECISION_CONFIG attempt=1 state=forward-blocked barrier_x=1.200 barrier_y=0.800
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=1 pattern=BOB arrival_y=2.200
+WEBEEBLOCKS_COMBINED_CONFIG attempt=1 pattern=OBB-forward front=0 left=1 right=1 valid=forward
+WEBEEBLOCKS_MEMORY_CONFIG attempt=1 pattern=small-far panel_x=1.250 parcel=small first=left second=right
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=1 pattern=small-BE-forward parcel=small reference_x=1.150 row1=blocked row2=open junction=forward
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE RANGE front value=0.146401832
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 4 VALUE 0.146401832
+WEBEEBLOCKS_DECISION_ROUTE attempt=1 route=left valid=1
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 5 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 6 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=25.728000000
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 7 OK
+WEBEEBLOCKS_DECISION_RESULT attempt=1 status=achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.000032925 y=0.000029912 z=0.014493949 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 11 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=2
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=2
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=2
+WEBEEBLOCKS_DECISION_CONFIG attempt=2 state=forward-open barrier_x=1.000 barrier_y=1.000
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=2 pattern=OBO arrival_y=1.900
+WEBEEBLOCKS_COMBINED_CONFIG attempt=2 pattern=BOB-left front=1 left=0 right=1 valid=left
+WEBEEBLOCKS_MEMORY_CONFIG attempt=2 pattern=large-near panel_x=0.350 parcel=large first=right second=left
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=2 pattern=large-BE-forward parcel=large reference_x=0.350 row1=blocked row2=open junction=forward
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 13 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 14 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 15 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE RANGE front value=2.000000000
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 16 VALUE 2.000000000
+WEBEEBLOCKS_DECISION_ROUTE attempt=2 route=forward valid=1
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 17 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 18 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=50.560000000
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 19 OK
+WEBEEBLOCKS_DECISION_RESULT attempt=2 status=achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.000033822 y=0.000028876 z=0.014493949 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 22 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=3
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=3
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=3
+WEBEEBLOCKS_DECISION_CONFIG attempt=3 state=forward-blocked barrier_x=1.200 barrier_y=0.800
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=3 pattern=BBO arrival_y=2.200
+WEBEEBLOCKS_COMBINED_CONFIG attempt=3 pattern=BBO-right front=1 left=1 right=0 valid=right
+WEBEEBLOCKS_MEMORY_CONFIG attempt=3 pattern=small-far panel_x=1.250 parcel=small first=left second=right
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=3 pattern=small-BB-right parcel=small reference_x=1.150 row1=blocked row2=blocked junction=right
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 24 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 25 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 26 OK
+WEBEEBLOCKS_DECISION_COLLISION attempt=3 x=1.137725 y=0.783596 z=0.499982
+WEBEEBLOCKS_MEMORY_COLLISION attempt=3 x=1.137725 y=0.783596 z=0.499982
+WEBEEBLOCKS_AUTONOMOUS_COLLISION attempt=3 x=1.137725 y=0.783596 z=0.499982
+WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 27 ERR UNSAFE_OR_TIMEOUT
+WEBEEBLOCKS_DECISION_RESULT attempt=3 status=not-achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=-0.000042175 y=-0.000000007 z=0.014783128 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 30 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=4
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=4
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=4
+WEBEEBLOCKS_DECISION_CONFIG attempt=4 state=forward-open barrier_x=1.000 barrier_y=1.000
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=4 pattern=OOB arrival_y=1.900
+WEBEEBLOCKS_COMBINED_CONFIG attempt=4 pattern=OBB-forward front=0 left=1 right=1 valid=forward
+WEBEEBLOCKS_MEMORY_CONFIG attempt=4 pattern=large-near panel_x=0.350 parcel=large first=right second=left
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=4 pattern=large-BB-right parcel=large reference_x=0.350 row1=blocked row2=blocked junction=right
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 32 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 33 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 34 OK
+WEBEEBLOCKS_DECISION_COLLISION attempt=4 x=0.988667 y=0.931880 z=0.499684
+WEBEEBLOCKS_MEMORY_COLLISION attempt=4 x=0.988667 y=0.931880 z=0.499684
+WEBEEBLOCKS_AUTONOMOUS_COLLISION attempt=4 x=0.988667 y=0.931880 z=0.499684
+WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 35 ERR UNSAFE_OR_TIMEOUT
+WEBEEBLOCKS_DECISION_RESULT attempt=4 status=not-achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.000000851 y=-0.000044536 z=0.014745311 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 38 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=5
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=5
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=5
+WEBEEBLOCKS_DECISION_CONFIG attempt=5 state=forward-blocked barrier_x=1.200 barrier_y=0.800
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=5 pattern=BOB arrival_y=2.200
+WEBEEBLOCKS_COMBINED_CONFIG attempt=5 pattern=BOB-left front=1 left=0 right=1 valid=left
+WEBEEBLOCKS_MEMORY_CONFIG attempt=5 pattern=small-far panel_x=1.250 parcel=small first=left second=right
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=5 pattern=small-BE-forward parcel=small reference_x=1.150 row1=blocked row2=open junction=forward
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 40 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 41 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 42 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE RANGE front value=0.146474288
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 43 VALUE 0.146474288
+WEBEEBLOCKS_DECISION_ROUTE attempt=5 route=left valid=1
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 44 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 45 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=155.456000000
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 46 OK
+WEBEEBLOCKS_DECISION_RESULT attempt=5 status=achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.000032927 y=0.000029986 z=0.014493949 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 50 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=6
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=6
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=6
+WEBEEBLOCKS_DECISION_CONFIG attempt=6 state=forward-open barrier_x=1.000 barrier_y=1.000
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=6 pattern=OBO arrival_y=1.900
+WEBEEBLOCKS_COMBINED_CONFIG attempt=6 pattern=BBO-right front=1 left=1 right=0 valid=right
+WEBEEBLOCKS_MEMORY_CONFIG attempt=6 pattern=large-near panel_x=0.350 parcel=large first=right second=left
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=6 pattern=large-BE-forward parcel=large reference_x=0.350 row1=blocked row2=open junction=forward
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 52 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 53 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 54 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE RANGE front value=2.000000000
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 55 VALUE 2.000000000
+WEBEEBLOCKS_DECISION_ROUTE attempt=6 route=forward valid=1
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 56 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.400000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 57 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=180.256000000
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 58 OK
+WEBEEBLOCKS_DECISION_RESULT attempt=6 status=achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0.000031213 y=0.000026617 z=0.014533231 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 62 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=7
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=7
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=7
+WEBEEBLOCKS_DECISION_CONFIG attempt=7 state=forward-blocked barrier_x=1.200 barrier_y=0.800
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=7 pattern=BBO arrival_y=2.200
+WEBEEBLOCKS_COMBINED_CONFIG attempt=7 pattern=OBB-forward front=0 left=1 right=1 valid=forward
+WEBEEBLOCKS_MEMORY_CONFIG attempt=7 pattern=small-far panel_x=1.250 parcel=small first=left second=right
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=7 pattern=small-BB-right parcel=small reference_x=1.150 row1=blocked row2=blocked junction=right
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 64 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.800000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 65 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.000000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 66 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE RANGE front value=0.146350154
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 67 VALUE 0.146350154
+WEBEEBLOCKS_DECISION_COLLISION attempt=7 x=1.130178 y=0.783592 z=0.499881
+WEBEEBLOCKS_MEMORY_COLLISION attempt=7 x=1.130178 y=0.783592 z=0.499881
+WEBEEBLOCKS_AUTONOMOUS_COLLISION attempt=7 x=1.130178 y=0.783592 z=0.499881
+WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 68 ERR UNSAFE_OR_TIMEOUT
+WEBEEBLOCKS_DECISION_RESULT attempt=7 status=not-achieved
+WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=-0.000045642 y=-0.000000008 z=0.014743468 origin_x=-0.000000000 origin_y=0.000000000 origin_z=0.014979340
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 72 OK
+WEBEEBLOCKS_SEQUENCE_ATTEMPT attempt=8
+WEBEEBLOCKS_PRECISE_ATTEMPT attempt=8
+WEBEEBLOCKS_REPEAT_ATTEMPT attempt=8
+WEBEEBLOCKS_DECISION_CONFIG attempt=8 state=forward-open barrier_x=1.000 barrier_y=1.000
+WEBEEBLOCKS_REACTIVE_CONFIG attempt=8 pattern=OOB arrival_y=1.900
+WEBEEBLOCKS_COMBINED_CONFIG attempt=8 pattern=BOB-left front=1 left=0 right=1 valid=left
+WEBEEBLOCKS_MEMORY_CONFIG attempt=8 pattern=large-near panel_x=0.350 parcel=large first=right second=left
+WEBEEBLOCKS_AUTONOMOUS_CONFIG attempt=8 pattern=large-BB-right parcel=large reference_x=0.350 row1=blocked row2=blocked junction=right
+WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 74 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=1.200000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 75 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE left distance=0.100000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 76 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=1.200000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 77 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE MOVE forward distance=0.200000000 stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 78 OK
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=244.320000000
+WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1
+WEBEEBLOCKS_RUNTIME_V2 RESPONSE 79 OK
+WEBEEBLOCKS_DECISION_TIMEOUT attempt=8 route=0 x=1.345023 y=1.267070 z=0.014981 landed=1 stationary=1 in_arrival=1
+WEBEEBLOCKS_DECISION_RESULT attempt=8 status=not-achieved
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+INFO: crazyflie_runtime_v2: Terminating.
+WARNING: crazyflie_runtime_v2: The process crashed some time after starting successfully.
+WARNING: 'crazyflie_runtime_v2' controller crashed.
+WARNING: crazyflie_runtime_v2: The process crashed some time after starting successfully.
+WARNING: 'crazyflie_runtime_v2' controller crashed.
+WARNING: crazyflie_runtime_v2: The process crashed some time after starting successfully.
+WARNING: 'crazyflie_runtime_v2' controller crashed.
+Warning: The X11 connection broke (error 1). Did the X11 server die?
