@@ -9,6 +9,7 @@ import os
 import tempfile
 from unittest.mock import call, patch
 import run_grand_prix_u_prototype as runner
+from tools.ci import grand_prix_u_log_capture as process_support
 from run_grand_prix_u_prototype import validate_timeout_probe, native_webots_launch, has_native_land_completion
 import run_grand_prix_u_geometry as geometry
 from pathlib import Path
@@ -144,9 +145,9 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
     def test_dead_leader_with_live_group_requires_group_sigkill(self):
         child=SimpleNamespace(pid=223, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',side_effect=[
+              patch.object(process_support,'owned_process_group_state',side_effect=[
                   {'status':'nonempty'}, {'status':'empty'}]) as membership):
-            runner.stop_groups([child])
+            process_support.stop_groups([child])
         self.assertEqual(kill.call_args_list, [
             call(223,runner.signal.SIGTERM), call(223,runner.signal.SIGKILL)])
         self.assertEqual(membership.call_count,2)
@@ -154,30 +155,30 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
     def test_clean_group_needs_no_extra_sigkill(self):
         child=SimpleNamespace(pid=145, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',
+              patch.object(process_support,'owned_process_group_state',
                            return_value={'status':'empty'}) as membership):
-            runner.stop_groups([child])
+            process_support.stop_groups([child])
         kill.assert_called_once_with(145,runner.signal.SIGTERM)
         membership.assert_called_once_with(145)
 
     def test_unknown_group_cannot_claim_success(self):
         child=SimpleNamespace(pid=223, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',
+              patch.object(process_support,'owned_process_group_state',
                            return_value={'status':'unknown','reason':'permission'})):
             with self.assertRaisesRegex(RuntimeError,'status unproven'):
-                runner.stop_groups([child])
+                process_support.stop_groups([child])
         kill.assert_called_once_with(223,runner.signal.SIGTERM)
 
     def test_killed_group_still_present_refuses_retirement(self):
         child=SimpleNamespace(pid=223, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',
+              patch.object(process_support,'owned_process_group_state',
                            return_value={'status':'nonempty'}),
               patch.object(runner.time,'monotonic',side_effect=[0.,6.]),
               patch.object(runner.time,'sleep') as sleep):
             with self.assertRaisesRegex(RuntimeError,'survived SIGKILL'):
-                runner.stop_groups([child])
+                process_support.stop_groups([child])
         self.assertEqual(kill.call_args_list, [
             call(223,runner.signal.SIGTERM), call(223,runner.signal.SIGKILL)])
         sleep.assert_not_called()
@@ -185,11 +186,11 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
     def test_unobservable_after_escalation_refuses_retirement(self):
         child=SimpleNamespace(pid=223, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',side_effect=[
+              patch.object(process_support,'owned_process_group_state',side_effect=[
                   {'status':'nonempty'}, {'status':'unknown','reason':'kernel'}]),
               patch.object(runner.time,'monotonic',return_value=0)):
             with self.assertRaisesRegex(RuntimeError,'status unproven'):
-                runner.stop_groups([child])
+                process_support.stop_groups([child])
         self.assertEqual(kill.call_args_list, [
             call(223,runner.signal.SIGTERM), call(223,runner.signal.SIGKILL)])
 
@@ -198,12 +199,12 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
         child.wait=unittest.mock.Mock(side_effect=[
             subprocess.TimeoutExpired('webots',5), None])
         with (patch.object(runner.os,'killpg') as kill,
-              patch.object(runner,'owned_process_group_state',
+              patch.object(process_support,'owned_process_group_state',
                            return_value={'status':'empty'})):
-            runner.stop_groups([child])
+            process_support.stop_groups([child])
         self.assertEqual(kill.call_args_list, [
             call(432,runner.signal.SIGTERM), call(432,runner.signal.SIGKILL)])
-        self.assertEqual(child.wait.call_count,2)
+        self.assertEqual(child.wait.call_args_list,[call(timeout=5),call(timeout=5)])
 
 
 class NormalQuitHostTests(unittest.TestCase):

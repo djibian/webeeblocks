@@ -7,7 +7,9 @@ This is not a generic descendant-lifetime or other-file guarantee (#656).
 import os
 from pathlib import Path
 import signal
+import subprocess
 import threading
+import time
 
 
 class NativeLogCapture:
@@ -111,3 +113,54 @@ def require_no_fatal_exit_statuses(children):
             raise RuntimeError(
                 'fatal native direct-child exit at retirement: index=' +
                 str(index) + ' code=' + str(code))
+
+
+def stop_groups(children, *, term_timeout=5):
+    """Retire the entire owned group, not just the direct xvfb-run launcher.
+
+    A direct wrapper can exit on SIGTERM while Webots stays alive in its PGID,
+    preserving inherited stdout indefinitely. Re-probe the owned group after
+    wait(), escalate only if it survives, and refuse unknown/nonempty retirement.
+    The independent EOF, crash and startup seals remain mandatory.
+    """
+    for child in reversed(children):
+        try:os.killpg(child.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+        try:child.wait(timeout=term_timeout)
+        except subprocess.TimeoutExpired:
+            try:os.killpg(child.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            child.wait(timeout=5)
+        group=owned_process_group_state(child.pid)
+        if group['status']=='unknown':
+            raise RuntimeError('owned native process group status unproven after wrapper exit')
+        if group['status']=='nonempty':
+            # The leader's return code is not the descendants' exit evidence.
+            try:os.killpg(child.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            deadline=time.monotonic()+5
+            while True:
+                group=owned_process_group_state(child.pid)
+                if group['status']=='empty':break
+                if group['status']!='nonempty':
+                    raise RuntimeError('owned native process group status unproven after SIGKILL')
+                if time.monotonic()>=deadline:
+                    raise RuntimeError('owned native process group survived SIGKILL')
+                time.sleep(.05)
+
+def owned_process_group_state(pgid):
+    """Kernel-only existence probe of the runner-owned process group.
+
+    The authoritative result does not depend on /proc: unrelated processes may
+    exit during enumeration. ESRCH proves the PGID absent at this instant,
+    not that detached descendants are dead or that PID reuse is impossible.
+    """
+    if not isinstance(pgid, int) or pgid <= 1:
+        return {'status': 'unknown', 'reason': 'invalid-owned-pgid'}
+    try:
+        os.killpg(pgid, 0)  # Non-terminating group existence check.
+    except ProcessLookupError:
+        return {'status': 'empty', 'members': [], 'evidence': 'kernel-pgid-esrch'}
+    except OSError as error:
+        return {'status': 'unknown', 'reason': 'kernel-probe:' + type(error).__name__}
+    return {'status': 'nonempty', 'members': [], 'evidence': 'kernel-pgid-present'}
