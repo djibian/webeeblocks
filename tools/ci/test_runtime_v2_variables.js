@@ -54,7 +54,7 @@ function buildWorkspace(){
   connectStatement(takeoff,set);connectStatement(set,change);connectStatement(change,decision);connectStatement(decision,land);
   return workspace;
 }
-// Use the actual classroom A5 profile and its real portable document, not a
+// Use the actual classroom A5 profile and its selected activity document, not a
 // legacy warehouse mission or a copied toolbox. This is a host semantic test.
 function classroomDocument(lesson){
   const context={
