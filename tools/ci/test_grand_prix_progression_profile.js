@@ -13,7 +13,6 @@ const Activities = require(dir + 'activities');
 const Profiles = require(dir + 'activity_profiles');
 const Contract = require(dir + 'activity_contract');
 const Projects = require(dir + 'project_files');
-const Interpreter = require(dir + 'interpreter');
 const Progression = require(dir + 'grand_prix_progression');
 
 const setup = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js', 'utf8');
