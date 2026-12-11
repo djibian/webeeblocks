@@ -360,3 +360,104 @@ verified and preserved byte-for-byte in the same archive commit e20f083 above,
 Git blob `6b2e3813a0950f8e5be348f7a9391f73d4730e24`. Original seq33 ERROR,
 FINAL_DIAG ready idle; cause unproven, no repair or PASS inferred. No new
 causal investigation or rerun without a new applicable refutation.
+
+## Archived parcel memory and overwrite campaign — #524
+
+Disposition proposed under #1217: ARCHIVE_ONLY of the replaced parcel geometry,
+not of memory, fresh observations, explicit overwrites, behavior-only outcomes,
+refusals or RESET. Historical [NO_GO 5307250535](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5307250535),
+[5307295183](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5307295183),
+[5307339097](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5307339097),
+[5307733702](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5307733702),
+[repair 5307950097](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5307950097)
+and [GO 5331418749](https://github.com/djibian/webeeblocks/pull/524#pullrequestreview-5331418749)
+remain scoped to the original mission, including the lateral old-panel bypass.
+
+Applicable guarantees:
+
+- The approved A5 matrix requires five variants, one saved WBB, opposite pad,
+  native late rear/other immediate sensor non-recoverability after 2.5 m, and
+  comparison of strategies with/without memory. The old panel disappearance
+  and two parcel-dependent sorting decisions do not exist in A5. A5 native
+  `reachChoice` measures both lateral ranges, saturates back/left/right at the
+  terminal choice and scans rear at yaw 0/±8/±12; it refuses each wrong pad
+  after LAND/COMPLETE and retains timeout, STOP and RESET. This is a bounded
+  physical discriminator, not a proof of every possible strategy. The shared
+  canonical CoursePlan determines visible pads and the behavior-only oracle.
+- Integrated #1246, [GO 6295130935](https://github.com/djibian/webeeblocks/pull/1246#pullrequestreview-6295130935),
+  actual A5 profile: real Blockly set/change lowering, old/new values crossing
+  LT 0, two independent stable IDs and exact ordered sensor readings/movements,
+  explicit replacement, observer and Save/Open, no pre-effect uninitialized
+  read or cross-execution state. A8 actually reassigns sensor variables and
+  counts crossings in one WBB across twelve variants. Host tests qualify
+  semantics; native A5/A8 qualify physical behavior. No AST shape is an oracle.
+- Retain reactive/combined positive and negative variants, including reactive
+  no-collision FAILURE unavailable, ordinary refusal and fresh RESET. Shared
+  broker and UI retain fail-closed missing/stale/cross/malformed evidence, STOP
+  and physical boundaries. Modern route authority is different: evaluator
+  revokes authority on runtime failure, pilot alone publishes negative state;
+  no transplantation of a legacy unavailable predicate or parcel geometry.
+- The executed old static memory contract is removed only after examining its
+  assertions. Historical exact mission text, panel height/disappearance,
+  route geometry, probe syntax and marker strings are old campaign particulars.
+  Existing preflight/sequence contracts keep legacy IDs, profile fields,
+  hidden starter and round-trip; the latter also retains the old memory
+  oracle identifier, directions, arithmetic surface and absence of duplicate
+  active starter. No removal of legacy profile, scene, combined C evaluator,
+  shared runtime/Makefile, physical lock or localized #450 package.
+- M1b #798 was a clean native-exit proof specific to historical browser OCI
+  campaigns. Its NO_GO 6573099604 refuted EOF+PGID as detached Chrome absence;
+  final GO 6575940589 required direct ELF exit, ACK, exact evidence, and private
+  namespace census. Those claims and original report are preserved below.
+  The current Node WWI runner uses administrative termination, not a claimed
+  clean native exit or all-descendant absence. #1247 is the prerequisite to
+  preserve the applicable crash/late-log/owned-group/EOF refusals by reuse,
+  without copying the old temporary Supervisor, nonce, or private cgroup protocol.
+  U prototype remains separately qualified, with its normal-quit and crash/core
+  safeguards; no causal repair of #665 or unobserved-crash absence inferred.
+
+Original native subject `1b17e501e6f120d6e419af9344234b649233a675`, run
+[48693721618](https://github.com/djibian/webeeblocks/actions/runs/48693721618).
+Full original ZIPs, CRC and published SHA256 verified, retained
+[outside main](https://github.com/djibian/webeeblocks/tree/32facb9ba4adc7b169843a3ccc2d975a180b8986/archives):
+
+| Artifact | Job | SHA256 | Git blob |
+| --- | --- | --- | --- |
+| 16478023844 | 149675696015 | `60cedd94266d32cf97aabdf6ce80e35723cacc05b9fbe76555bd26ebe91090f5` | `e1d24c46642dc5b5cb16b48678640b45f569231d` |
+| 16478263716 | 149675695982 | `1e5b2d12ba38b3ff3f8cbc6dc75bab7a31a16faae2a28ea8b35acc75fd8d2f66` | `8cc1a37bd92c06115ec267f2beb526473303bdf9` |
+
+Overwrite native log: lateral late reread attempt 1 first route invalid;
+attempt 2 correct first/invalid second; attempt 3 both routes valid,
+collision=0 landed=1 stationary=1 arrival=0, ordinary refusal; attempt 4
+explicit collision. Positive memory log: stored and alternate strategies
+achieve both classes, reread small succeeds, reread large fails; browser
+records failure-probe unavailable and fresh RESET. Overwrite ZIP includes
+normal-quit report/request/ACK, native log, browser events and manifest,
+not a selected summary. Observed 123.58s + 434.39s native execution, not a
+wall-time saving prediction. No replay or transfer of historical PASS.
+
+Original replay source recoverable from the durable main ancestor
+`352c19706244312adefb9fb90e05d86aa1879721`, with all ten blobs independently compared equal to the exact
+native subject above (before #1247's import-only helper relocation):
+
+| Path | Git blob |
+| --- | --- |
+| `controllers/ci_progression_retirement/ci_progression_retirement.py` | `b796b56e5b282ff69b7af04c774f56133295fad2` |
+| `plugins/robot_windows/memory_overwrite_probe/memory_overwrite_probe.html` | `338b19caa398357a777326395f917e643b01a8b9` |
+| `plugins/robot_windows/memory_overwrite_probe/memory_overwrite_probe.js` | `83a120fb78abf0592ef6a69e2593b738a259386e` |
+| `plugins/robot_windows/memory_probe/memory_probe.html` | `e39dfbe6e68e2b07e7f1adc652381bc6c25906e7` |
+| `plugins/robot_windows/memory_probe/memory_probe.js` | `82723a97426f012a71bed1cba6ace36ab9b22699` |
+| `tools/ci/progression_native_retirement.py` | `c35c319180d32b2ce3a88aa30f776b492f8d11de` |
+| `tools/ci/run_progression_memory_mission.py` | `e81f2f905ce93e8cda08461da6d74e39a05e7f8f` |
+| `tools/ci/run_progression_memory_overwrite.py` | `15b06ee5bcf72a57d3501ad27efca26819915768` |
+| `tools/ci/test_progression_memory_contract.js` | `1c015673b3b59b7d2a4d5d3df59dd6d96cd0ab35` |
+| `tools/ci/test_progression_native_retirement.py` | `694ea1897447ceb44f6ad5fdb54660bb10b97e67` |
+
+Reproduce only when a new applicable decision requires it, in a detached
+checkout of the cited main ancestor using the original procedure. Active partitions 0, 1, 3, 4, 6 keep
+sequence, neutral-start, reactive, combined and freshness respectively;
+2 and 5 reject as invalid, never execute an empty fake PASS. Archive metadata
+for repeat and both memory campaigns is on shard 6 alongside autonomous,
+not completed proofs. The matrix alone changes inside the existing required
+Runtime suite; top-level selector and Gate policy unchanged. No product,
+physical or release acceptance claim.

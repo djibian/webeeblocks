@@ -149,8 +149,8 @@ source and original assertions at
 (blob `05c986485dbdbccb5029d629da05f965aead724a`); the original test should not be represented as a
 successful executable proof. At #1242 this removal did not retire the
 native campaign. The later independently reviewed #1243 separately placed
-the three-beacon repeat campaign in ARCHIVE_ONLY; shard 2 now runs
-memory-overwrite. The original loop/unrolled, skipped/order/distance/contact
+the three-beacon repeat campaign in ARCHIVE_ONLY; shard 2 subsequently ran
+memory-overwrite before the latter campaign was archived by #1248. The original loop/unrolled, skipped/order/distance/contact
 and RESET proof remains recoverable from the exact ancestor documented in
 [ARCHIVED_EVIDENCE.md](../experiments/ARCHIVED_EVIDENCE.md#archived-three-beacon-repeat-campaign--516).
 Profile and old project validation remain in
