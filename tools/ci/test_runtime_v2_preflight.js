@@ -210,6 +210,8 @@ function proveProgressionProfilesAndFieldOptions() {
   assert(p3.toolbox.includes('controls_if'));
   assert(!p3.toolbox.includes('logic_operation'));
   assert(p4.toolbox.includes('logic_operation'));
+  assert.deepStrictEqual(p4.evaluation,{type:'mission-state-v1',oracle:'progression-combined-decisions-v1'});
+  assert(p4.toolbox.includes('controls_repeat_ext'));
   assert(p5.toolbox.includes('variables_set') && p5.toolbox.includes('variables_get'));
   // Historical import/profile contract, separate from generic A5 execution semantics.
   assert(p5.toolbox.includes('math_change'));
