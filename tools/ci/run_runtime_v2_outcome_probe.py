@@ -30,8 +30,8 @@ ARCHIVED_AUTONOMOUS = "tools/ci/run_progression_autonomous_mission.py"
 ARCHIVED_AUTONOMOUS_SHA = "d60438e004835be5d44f988ac02e19f15485cd46"
 ARCHIVED_MEMORY = "tools/ci/run_progression_memory_mission.py"
 ARCHIVED_MEMORY_OVERWRITE = "tools/ci/run_progression_memory_overwrite.py"
-# Exact original native evidence subject, also contains all ten archived blobs.
-ARCHIVED_MEMORY_SHA = "1b17e501e6f120d6e419af9344234b649233a675"
+# Durable main ancestor with all ten original native evidence source blobs.
+ARCHIVED_MEMORY_SHA = "352c19706244312adefb9fb90e05d86aa1879721"
 
 
 def proofs_for_shard(shard: int) -> tuple[str, ...]:

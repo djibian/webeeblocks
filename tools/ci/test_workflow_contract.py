@@ -966,7 +966,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse((ROOT / archived_path).exists())
         self.assertFalse((ROOT / "plugins/robot_windows/simple_decision_probe").exists())
         self.assertNotIn(probe.ARCHIVED_SIMPLE_DECISION, exact_scripts)
-        self.assertEqual(probe.ARCHIVED_MEMORY_SHA, "1b17e501e6f120d6e419af9344234b649233a675")
+        self.assertEqual(probe.ARCHIVED_MEMORY_SHA, "352c19706244312adefb9fb90e05d86aa1879721")
         self.assertEqual(probe.ARCHIVED_MEMORY, "tools/ci/run_progression_memory_mission.py")
         self.assertEqual(probe.ARCHIVED_MEMORY_OVERWRITE, "tools/ci/run_progression_memory_overwrite.py")
         for archived_path, archived_blob in (

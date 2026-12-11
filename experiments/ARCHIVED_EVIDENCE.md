@@ -436,8 +436,9 @@ normal-quit report/request/ACK, native log, browser events and manifest,
 not a selected summary. Observed 123.58s + 434.39s native execution, not a
 wall-time saving prediction. No replay or transfer of historical PASS.
 
-Original replay source at exact native subject above, including the ten
-exclusive paths (blobs also match the pre-removal main before #1247):
+Original replay source recoverable from the durable main ancestor
+`352c19706244312adefb9fb90e05d86aa1879721`, with all ten blobs independently compared equal to the exact
+native subject above (before #1247's import-only helper relocation):
 
 | Path | Git blob |
 | --- | --- |
@@ -453,7 +454,7 @@ exclusive paths (blobs also match the pre-removal main before #1247):
 | `tools/ci/test_progression_native_retirement.py` | `694ea1897447ceb44f6ad5fdb54660bb10b97e67` |
 
 Reproduce only when a new applicable decision requires it, in a detached
-checkout using the original procedure. Active partitions 0, 1, 3, 4, 6 keep
+checkout of the cited main ancestor using the original procedure. Active partitions 0, 1, 3, 4, 6 keep
 sequence, neutral-start, reactive, combined and freshness respectively;
 2 and 5 reject as invalid, never execute an empty fake PASS. Archive metadata
 for repeat and both memory campaigns is on shard 6 alongside autonomous,
