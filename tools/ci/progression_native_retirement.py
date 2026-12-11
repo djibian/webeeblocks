@@ -19,8 +19,9 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.ci.grand_prix_u_log_capture import NativeLogCapture, require_no_terminal_crash
-from tools.ci.run_grand_prix_u_prototype import owned_process_group_state, stop_groups
+from tools.ci.grand_prix_u_log_capture import (
+    NativeLogCapture, require_no_terminal_crash, owned_process_group_state, stop_groups,
+)
 from tools.ci.webots_startup_diagnostics import cgroup_processes
 
 COMPLETE = {
