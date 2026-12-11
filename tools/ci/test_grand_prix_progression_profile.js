@@ -13,6 +13,7 @@ const Activities = require(dir + 'activities');
 const Profiles = require(dir + 'activity_profiles');
 const Contract = require(dir + 'activity_contract');
 const Projects = require(dir + 'project_files');
+const Interpreter = require(dir + 'interpreter');
 const Progression = require(dir + 'grand_prix_progression');
 
 const setup = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js', 'utf8');
@@ -591,6 +592,42 @@ async function provePortableNonemptyMatrix() {
   } finally { live.dispose(); }
 }
 
-provePortableGrandPrixCatalog().then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(() => {
+
+async function proveBilateralConjunction() {
+  // Host-only semantic discrimination on the actual A6 classroom profile.
+  // Asymmetric inputs distinguish either omitted operand from conjunction;
+  // reversing evaluation order also checks demand-driven short-circuit.
+  // These are NOT claims about additional physical course configurations.
+  const {profile} = pages[5];
+  const cmp = direction => ({kind:'compare',op:'LT',
+    left:{kind:'range',direction,unit:'m'},right:{kind:'number',value:.45}});
+  for (const order of [['left','right'],['right','left']]) {
+    const ast = {version:1,semantics:'webeeblocks-ast-v1',program:[
+      {kind:'takeoff',height_m:.8},
+      {kind:'if',condition:{kind:'logic',op:'AND',left:cmp(order[0]),right:cmp(order[1])},
+        then:[{kind:'move',direction:'forward',distance_m:.3}]},
+      {kind:'land'}
+    ]};
+    const facts = Contract.preflightAst(profile,ast);
+    for (const left of [.2,.8]) for (const right of [.2,.8]) {
+      const samples={left,right}, trace=[];
+      const backend={capabilities:{actions:['takeoff','move','land'],
+        rangeDirections:['left','right'],moveDirections:['forward'],verticalDirections:[]},
+        async takeoff(h){trace.push(['takeoff',h]);},
+        async readRange(d){assert(Object.hasOwn(samples,d));trace.push(['range',d]);return samples[d];},
+        async move(d,x){trace.push(['move',d,x]);},
+        async land(){trace.push(['land']);}};
+      Contract.preflightBackend(profile,facts,backend);
+      await Interpreter.run(ast,backend,{motionBounds:profile.runtime.astBounds});
+      const expected=[['takeoff',.8],['range',order[0]]];
+      if(samples[order[0]]<.45)expected.push(['range',order[1]]);
+      if(left<.45&&right<.45)expected.push(['move','forward',.3]);
+      expected.push(['land']);
+      assert.deepEqual(trace,expected,JSON.stringify({order,left,right}));
+    }
+  }
+}
+
+provePortableGrandPrixCatalog().then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
 }).catch(error => { console.error(error); process.exitCode = 1; });
