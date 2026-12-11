@@ -212,7 +212,7 @@ Applicable guarantees remain active, not merely assumed from a green gate:
   `CompleteCourseFootprintTests`, and the pure attempt/terminal dwell tests
   (incomplete H, reversed or unarmed crossing, wrong pad/contact). These
   are host proofs, not new native A3 negatives.
-- Real A4 legacy alternative/bypass/collision and reactive unrolled/bypass/
+- Historical A4 alternative/bypass/collision is archived below; active reactive unrolled/bypass/
   no-collision FAILURE refusal remain; native C++ broker tests exercise
   exact-attempt/exact-oracle FAILURE without COMPLETE, including the repeat
   oracle, and actual UI recovery tests keep missing/mismatch/stale/nonnegative
@@ -230,7 +230,9 @@ Exact historical CI [48600069128](https://github.com/djibian/webeeblocks/actions
 job 149343948260: PASS all six cases/scoping/RESET, exit 0 in 337.71 s.
 Artifact 16431951016, SHA256
 d8a6356b7c1274f947ba2c3c6c6d11cb750536643a69696fc0516e1c2a9e5a2e
-(metadata, retention-bound; ZIP not opened). Original sources, negatives and
+(original ZIP downloaded, CRC and published SHA256 verified; durable
+[archive commit e20f083](https://github.com/djibian/webeeblocks/tree/e20f0831370bd2c48bb39e6b6c0e6676ec0c90d9),
+Git blob `b235f4af696be460b9acb3cfe8a8ab4025fcf0df`). Original sources, negatives and
 procedure recoverable at exact ancestor
 [aff3eec25373b00047eb13163a88857040ae1dd5](https://github.com/djibian/webeeblocks/tree/aff3eec25373b00047eb13163a88857040ae1dd5):
 `tools/ci/run_progression_repeat_mission.py` blob
@@ -252,3 +254,109 @@ campaign state. Shard 3 keeps reactive. Each retained proof executes once
 on the exact subject. The shard 2 manifest records repeat only as
 ARCHIVE_ONLY/NOT_EXECUTED, never completed. No claimed wall-time saving,
 statistical equivalence, physical PASS or authorization.
+
+## Archived mobile-door simple-decision campaign — #518
+
+Disposition under #1217: ARCHIVE_ONLY of the old delivery-door campaign, not
+of the underlying obligation. [NO_GO 5292202785](https://github.com/djibian/webeeblocks/pull/518#pullrequestreview-5292202785)
+refuted hidden route points that reject a collision-free path satisfying the
+stated mission. [Repair 5293455311](https://github.com/djibian/webeeblocks/pull/518#pullrequestreview-5293455311)
+required visible gates, explicit passage obligation and an actual negative
+bypass. The #587 modern progression replaces that door problem, not the
+requirement that the visible mission and behavior oracle agree.
+
+Applicable proof remains active on the exact candidate (no transfer of PASS):
+
+- `grand_prix_progression.js` explicitly asks A5 pupils to land on the opposite
+  side of the L turn. The canonical `progression_courses.py` constructs the
+  required pad from the turn; `course_static_world_v2.py` renders both visible
+  landing tiles from the same CoursePlan that the active evaluator consumes.
+  The canonical-course check prevents a different forged plan; the red
+  boundary/low bands/physical solids share the same route primitives. Pure
+  `test_grand_prix_course_static_world_v2.py`, coupled progress, footprint,
+  attempt and terminal dwell adversaries remain required. These are construction
+  and host guarantees, not claims of native tests of every possible path.
+- The independent oracle observes native pose/velocity/contact, time and
+  attempt-bound completion. Directed progression and required terminal dwell
+  are independent of pupil AST; no variable, IF, LT/GT or code shape is required
+  for achievement. Actual native A5 uses one byte-identical Blockly 13.2.1
+  saved .wbb, shared compiler/preflight/interpreter and real measurements across
+  all five variants. Each succeeds, each wrong-pad attempt is refused as
+  wrong-landing, with STOP, RESET freshness and timeout adversaries retained.
+  Reference run [48641388091](https://github.com/djibian/webeeblocks/actions/runs/48641388091),
+  exact HEAD `4b734bd893d605ff2cbf4e024fa0717cf8f941a1`, tree equal to main
+  `4d3b6768cc32a857ebfe62cf0f9b9daaef79435a`. Job 149491943352, artifact 16453669752 verified;
+  .wbb SHA256 `19915b61614ec33450925a0789cd38a7b90871c009e0b644a39beb64102a937a`.
+- Retained reactive job 149491943710, artifact 16454645696 verified: four
+  patterns, equivalent unrolled program, ordinary collision-free bypass
+  not-achieved, fixed-route and one-observation counterexamples, no-collision
+  FAILURE unavailable, fresh RESET. Its own explicit visible row contract and
+  static behavior-only oracle checks remain. Combined-decisions job 149491943626
+  actually runs GT range comparisons and equivalent opposite-order decision
+  structures, with insufficient-perception negatives and RESET. Thus shared
+  comparison semantics are not reduced to a regex or a single historic LT case.
+- Runtime core 149491944076 retains shared compiler/profile/IF preflight,
+  mission broker exact-attempt/exact-oracle and FAILURE without COMPLETE,
+  fail-closed missing/stale/malformed evidence and UI recovery. Sequence,
+  neutral, memory, memory-overwrite, freshness and shared shell proofs remain.
+
+The deleted static test was **executed** by the old native runner. Its assertions
+were examined: exact old title/mission/goal/objective, toolbox/directions/bounds,
+old gate coordinates/boxes/tolerance/door parity, old oracle IDs, registration
+and probe event names are historical campaign particulars; no new tests should
+transpose these to A5. The general non-prescriptive mission, behavior-only
+oracle, visible obligations and shared interpreter/refusal/RESET are covered
+above. Existing historic project opening/profile compatibility, evaluator C,
+world, entry/Makefile and package/physical lock are deliberately unchanged:
+this is campaign closure, not proof that the legacy runtime graph is dead.
+
+Historical source checkout (ancestor, exact blobs):
+
+| Path | Git blob |
+| --- | --- |
+| `tools/ci/run_progression_simple_decision_mission.py` | `962a257627e705b4e9689ed20c6f01fe5d7e312e` |
+| `tools/ci/test_progression_simple_decision_contract.js` | `36b643b6748a8277f5207288af3c3a94c0c5430f` |
+| `plugins/robot_windows/simple_decision_probe/simple_decision_probe.js` | `3371be7c1e5e6b31b02ebbec2c342a8f26a09505` |
+| `plugins/robot_windows/simple_decision_probe/simple_decision_probe.html` | `363fe689d34616c0e19f829d6772a6a180eb7356` |
+
+Reproduce only when a new applicable decision needs it, from a detached
+worktree at `4d3b6768cc32a857ebfe62cf0f9b9daaef79435a`. Last native proof job 149491943773 ran
+292.88 s, eight cases: LT both configurations, hard-coded forward/left refused,
+GT equivalent both achieved, wrong decision refused, ordinary bypass refused.
+Verified original shard ZIP 16455075767, SHA256
+`d1c0444503ed40d821f243dec3bdfe1fe4fa1310f186018d2060c2424229294a`.
+Byte-identical browser events, complete native Webots log and shard manifest
+extracted and preserved
+[outside main](https://github.com/djibian/webeeblocks/tree/32facb9ba4adc7b169843a3ccc2d975a180b8986/simple-decision-16455075767),
+with per-member provenance and SHA256SUMS; this is a selected-member archive,
+not the full mixed shard ZIP. The log preserves the causal discriminator
+identified by independent [NO_GO 6291940669](https://github.com/djibian/webeeblocks/pull/1245#pullrequestreview-6291940669):
+original path `progression-simple-decision-mission/webots.log`, 16496 bytes,
+SHA256 `7f0a4bbb0703108707e7f6b4cd8a385143e516bcd21099f62cbfec42b6b96c8a`,
+Git blob `166f4cb3d5812550622036b6989d044bd42145c8`. Attempt 8 has
+route=0, landed=1, stationary=1, in_arrival=1 and not-achieved; attempts
+1/2/5/6 have valid routes, and attempts 3/4/7 explicit collisions. Thus
+the missing visible passage is distinguished from the wrong destination,
+unstable landing or collision in the historical native trace itself.
+No rerun, oracle change or transfer of PASS. The retained reactive bypass
+is an ordinary refusal, not an isolated missing-checkpoint discriminator:
+its candidate trace has checkpoints=0, landed=1, in_arrival=1, stationary=0.
+The construction/host adversaries and modern A5 wrong-pad discriminators
+remain part of the argument.
+
+Shard 0 executes sequence only, records the archived door campaign as
+ARCHIVE_ONLY/NOT_EXECUTED, and still fails closed on sequence failure. Other six
+shards keep identical required scripts and identity; no workflow/selector
+change. Dispatch and archive-contract tests preserve full partition, original
+blob recovery, non-shard first/subsequent failure and no attestation on failure.
+No new physical authorization, #157 proof, or wall-time guarantee.
+
+## Durable R5 clean-checkout refutation
+
+Original artifact 16447365254 (run 48628267388, job 149445206360, HEAD
+`55f3de3c56f2cf2d715fb0f175754888e767e2f0`) downloaded, CRC and published
+SHA256 `6fde27f7b1a94f1738eb29c27e51363520afadcc4e72de1b9190be689c01000d`
+verified and preserved byte-for-byte in the same archive commit e20f083 above,
+Git blob `6b2e3813a0950f8e5be348f7a9391f73d4730e24`. Original seq33 ERROR,
+FINAL_DIAG ready idle; cause unproven, no repair or PASS inferred. No new
+causal investigation or rerun without a new applicable refutation.
