@@ -915,7 +915,6 @@ class WorkflowTests(unittest.TestCase):
         exact_scripts = (
             "tools/ci/run_progression_sequence_mission.py",
             "tools/ci/run_classroom_neutral_start.py",
-            "tools/ci/run_progression_simple_decision_mission.py",
             "tools/ci/run_progression_reactive_mission.py",
             "tools/ci/run_progression_combined_decisions_mission.py",
             "tools/ci/run_progression_memory_mission.py",
@@ -949,12 +948,32 @@ class WorkflowTests(unittest.TestCase):
                 text=True,
             ).strip(), archived_blob)
         self.assertNotIn(probe.ARCHIVED_REPEAT, exact_scripts)
+        self.assertEqual(probe.ARCHIVED_SIMPLE_DECISION,
+                         "tools/ci/run_progression_simple_decision_mission.py")
+        self.assertEqual(probe.ARCHIVED_SIMPLE_DECISION_SHA, "4d3b6768cc32a857ebfe62cf0f9b9daaef79435a")
+        for archived_path, archived_blob in (
+            (probe.ARCHIVED_SIMPLE_DECISION, "962a257627e705b4e9689ed20c6f01fe5d7e312e"),
+            ("tools/ci/test_progression_simple_decision_contract.js",
+             "36b643b6748a8277f5207288af3c3a94c0c5430f"),
+            ("plugins/robot_windows/simple_decision_probe/simple_decision_probe.js",
+             "3371be7c1e5e6b31b02ebbec2c342a8f26a09505"),
+            ("plugins/robot_windows/simple_decision_probe/simple_decision_probe.html",
+             "363fe689d34616c0e19f829d6772a6a180eb7356"),
+        ):
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse",
+                 f"{probe.ARCHIVED_SIMPLE_DECISION_SHA}:{archived_path}"],
+                text=True,
+            ).strip(), archived_blob)
+            self.assertFalse((ROOT / archived_path).exists())
+        self.assertFalse((ROOT / "plugins/robot_windows/simple_decision_probe").exists())
+        self.assertNotIn(probe.ARCHIVED_SIMPLE_DECISION, exact_scripts)
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
         self.assertEqual(probe.proofs_for_job("runtime-v2-webots"), (probe.FRESHNESS,))
         self.assertEqual(probe.proofs_for_job("student-ui"), (probe.FRESHNESS,))
-        expected_groups = ((0, 2), (1,), (6,), (3,), (4,), (5,), ())
+        expected_groups = ((0,), (1,), (5,), (2,), (3,), (4,), ())
         self.assertEqual(probe.SHARD_INDICES, expected_groups)
         visited = []
         for shard in range(len(expected_groups)):
@@ -974,14 +993,15 @@ class WorkflowTests(unittest.TestCase):
         # An exit code from any native mission is never converted to PASS and
         # subsequent missions are not executed after a failed dependency.
         for codes in ((17,), (0, 17)):
-            with (patch.object(probe.sys, "argv", [str(path), "--shard", "0"]),
-                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": ""}),
+            with (patch.object(probe.sys, "argv", [str(path)]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": "",
+                                                "GITHUB_JOB": "runtime-v2-core"}),
                   patch.object(probe.subprocess, "run",
                                side_effect=[SimpleNamespace(returncode=code) for code in codes]) as runner):
                 self.assertEqual(probe.main(), 17)
             self.assertEqual(runner.call_count, len(codes))
             self.assertEqual([call.args[0][1] for call in runner.call_args_list],
-                             [exact_scripts[i] for i in expected_groups[0]][:len(codes)])
+                             [probe.FRESHNESS, *exact_scripts][:len(codes)])
 
         # Only exact-subject shard 1 delegates the identical independent shell
         # regression runs. A standalone neutral run still executes them.
@@ -1014,6 +1034,42 @@ class WorkflowTests(unittest.TestCase):
                         })
                     else:
                         self.assertNotIn("shared_native_regressions", attestation)
+
+        # Shard 0 still proves sequence; the door campaign is never executed
+        # or attested as completed. Failed sequence yields no manifest.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            sha = "a" * 40
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "0"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=0)) as runner):
+                self.assertEqual(probe.main(), 0)
+            sequence = exact_scripts[0]
+            runner.assert_called_once_with([sys.executable, sequence], cwd=tmp_root, check=False)
+            manifest = tmp_root / "ci-artifacts/runtime-v2-progression-shard-0/manifest.json"
+            attestation = json.loads(manifest.read_text())
+            self.assertEqual(attestation["head_sha"], sha)
+            self.assertEqual(attestation["required_proofs"], [sequence])
+            self.assertEqual([p["script"] for p in attestation["completed_proofs"]], [sequence])
+            self.assertEqual(attestation["historical_simple_decision"], {
+                "script": probe.ARCHIVED_SIMPLE_DECISION,
+                "source_sha": probe.ARCHIVED_SIMPLE_DECISION_SHA,
+                "disposition": "ARCHIVE_ONLY",
+                "execution": "NOT_EXECUTED",
+            })
+            manifest.unlink()
+            with (patch.object(probe, "ROOT", tmp_root),
+                  patch.object(probe.sys, "argv", [str(path), "--shard", "0"]),
+                  patch.dict(probe.os.environ, {"WEBEEBLOCKS_CI_TARGET_SHA": sha}),
+                  patch.object(probe.subprocess, "check_output", return_value=sha + "\n"),
+                  patch.object(probe.subprocess, "run",
+                               return_value=SimpleNamespace(returncode=17)) as runner):
+                self.assertEqual(probe.main(), 17)
+            runner.assert_called_once_with([sys.executable, sequence], cwd=tmp_root, check=False)
+            self.assertFalse(manifest.exists())
 
         # The repeat disposition must never impersonate a native PASS. Shard 2
         # now executes the independent memory-overwrite proof, not repeat.
