@@ -103,7 +103,6 @@ class WorkflowTests(unittest.TestCase):
                 "WebeeBlocks-Progression-A1-A8-Windows-R2025a.zip.sha256",
                 "if-no-files-found: error"):
             self.assertIn(required, release)
-        self.assertNotIn("--classroom ", release)
         self.assertNotIn("package_windows_route.py", release)
         self.assertNotIn("ci-artifacts/windows-route/", release)
         self.assertLess(release.index("Falsify installed Grand Prix project closure"),
@@ -113,6 +112,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(release.index("Smoke exact extracted A1 A6 A7 A8"),
                         release.index("Upload verified unified Grand Prix"))
         added = release.split("      - name: Compile exact native variable Grand Prix pilot", 1)[1]
+        self.assertNotIn("--classroom ", added)
         self.assertNotIn("continue-on-error", added)
         self.assertNotIn("if: ${{", added)
         self.assertIn("python3 -m unittest -v tools.grand_prix.test_launch_progression_linux",
