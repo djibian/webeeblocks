@@ -69,6 +69,67 @@ class NativeWebotsLogCaptureTests(unittest.TestCase):
             self.assertEqual(target.read_text(), 'READY\n')
 
 
+class ModernProgressionTeardownTests(unittest.TestCase):
+    def test_completed_wwi_probe_cannot_hide_spontaneous_exit_or_late_crash(self):
+        # Exercise the actual modern runner's host control flow. Every case
+        # deliberately refuses BEFORE mission evaluation. No fake flight PASS.
+        from unittest.mock import Mock
+        from tools.ci import run_grand_prix_progression_native as runner
+        cases = (
+            ('early-zero', 'exited before owned cleanup'),
+            ('fatal-status', 'fatal native direct-child'),
+            ('late-log', 'native crash reported'),
+        )
+        for case, message in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                home = root / 'webots'
+                (home / 'resources').mkdir(parents=True)
+                (home / 'resources/version.txt').write_text('R2025a\n')
+                process = Mock(pid=4242, returncode=None)
+                state = {'node_done': False}
+
+                def launch(_command, **kwargs):
+                    state['stdout'] = kwargs['stdout']
+                    os.write(state['stdout'].fileno(), b'WEBEEBLOCKS_RUNTIME_V2 READY\n')
+                    return process
+
+                def poll():
+                    if case == 'early-zero' and state['node_done']:
+                        process.returncode = 0
+                    return process.returncode
+
+                process.poll.side_effect = poll
+
+                def run_probe(*_args, **_kwargs):
+                    state['node_done'] = True
+                    return subprocess.CompletedProcess(['node'], 0)
+
+                def retire(children, *, term_timeout):
+                    self.assertEqual(children, [process])
+                    self.assertEqual(term_timeout, 10)
+                    self.assertTrue(state['node_done'])
+                    if case == 'late-log':
+                        os.write(state['stdout'].fileno(), b'malloc(): corrupted top size\n')
+                    if process.returncode is None:
+                        process.returncode = -11 if case == 'fatal-status' else -15
+
+                with (patch.object(runner, 'OUT', root / 'out'),
+                      patch.object(runner, 'progression_course', return_value=object()),
+                      patch.object(runner, 'active_course_world', return_value='host-only fixture'),
+                      patch.object(runner.subprocess, 'Popen', side_effect=launch),
+                      patch.object(runner.subprocess, 'run', side_effect=run_probe) as probe,
+                      patch.object(runner, 'stop_groups', side_effect=retire) as cleanup):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        runner.run_native(home, {'DISPLAY': ':test'}, 1)
+                probe.assert_called_once()
+                cleanup.assert_called_once()
+                log = root / 'out/route-a1-native/webots.log'
+                self.assertIn('WEBEEBLOCKS_RUNTIME_V2 READY', log.read_text())
+                if case == 'late-log':
+                    self.assertIn('malloc(): corrupted top size', log.read_text())
+
+
 class NativeTrialTeardownTests(unittest.TestCase):
     """Host-only counterexamples: a failure cannot bypass later cleanup or seal."""
 
