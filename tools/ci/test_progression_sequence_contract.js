@@ -64,6 +64,13 @@ assert.strictEqual(pOrient.evaluation.oracle,'progression-orientation-3d-v1');
 assert.match(pOrient.brief.mission, /dans l’ordre A, B, C/);
 assert.match(pOrient.brief.mission, /dans la zone colorée à sa hauteur/);
 assert.match(pOrient.brief.mission, /orienté dans le sens de la flèche/);
+// Retain the old profile's pedagogical boundary without its dedicated flight fixture.
+assert(pOrient.brief.mission.includes('Avant de programmer, observe les étapes du trajet'));
+assert(pOrient.brief.mission.includes('qu’ont-elles en commun ?'));
+for (const prescribed of ['REPEAT(', 'répète deux fois', 'tourne à droite puis',
+                          'avance de 0,45', 'controls_repeat_ext']) {
+  assert(!pOrient.brief.mission.includes(prescribed));
+}
 assert.deepStrictEqual(pOrient.toolbox,[
   'webeeblocks_v2_takeoff','webeeblocks_v2_speed','webeeblocks_v2_move',
   'webeeblocks_v2_turn','webeeblocks_v2_vertical','controls_repeat_ext',

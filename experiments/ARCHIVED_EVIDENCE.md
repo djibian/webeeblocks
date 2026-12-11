@@ -611,3 +611,84 @@ Replay only for a new applicable decision. Remove shard 3 from the already integ
 leaving three nonempty active partitions 0,1,6. No empty PASS, archive metadata NOT_EXECUTED and exact source.
 No selector/Gate policy, product, launcher, signature, managed
 deployment, release or #1179 mutation.
+
+## Archived legacy orientation pupil flight — R5 / #1002
+
+Proposed ARCHIVE_ONLY of the old six-action, three-beacon pupil flight under
+#1217, not of real Blockly authorability, exact project roundtrip, native
+scene import, independent behavioral verdicts, real ground contact, or RESET.
+The product vision and roadmap now select Grand Prix A1–A8; old beacon
+geometry, legacy turn/height sequence, 32 ms observation and 1.5 s completion
+window are not transferred to the modern course. The legacy profile, scene,
+C controller/oracle, package and their existing applicable tests remain.
+
+- #1002: nonexistent API and AST drift (6879800648, 6880133215; GO 6881248138).
+  Retain actual legacy profile Blockly roundtrip through the production
+  manager in test_runtime_v2_project_files.js (0.12 m/s on 0.01 grid,
+  reject 0.125 and 0.17, exact AST, stable profile identity, repeat/turn/vertical).
+  Modern grand_prix_a123_pupil.js selects the real profile via setup.js,
+  builds a three-repeat six-action motif, saves/reopens and preflights exact
+  AST; grand_prix_progression_node_probe.js runs production Interpreter and
+  real WWI; run_grand_prix_progression_native.py verifies the saved WBB digest,
+  native trajectory and independent mission verdict, not just a fixture AST.
+- #1007: stale scene assertions and stale double (6892583389, 6892647204).
+  Keep actual native school scene import/reimport and observer READY,
+  host nonce-matched SCENE_OK and legacy OK refusal, unique profile,
+  exact legacy catalog and blank starter. Move the old non-prescriptive
+  mission assertions to the existing sequence contract. No syntax of the
+  winning program is required by the evaluator.
+- #1009: source-only claim was insufficient (6893037316); retain native
+  product WBB binding and separate actual browser/WWI evidence in the
+  sequence, neutral and freshness paths. Modern Node WWI is not proof
+  of every old browser path. No replacement by #1250 host publisher fakes.
+- #1015: sparse observations were not proof of continuous dwell (6898860564).
+  #1006 exact dwell/deadline and #1240 independent discriminator tests remain
+  on the legacy C oracle, including contact, gap, motion/pad interruption,
+  equality and just-after deadline. #1241 NO_GO 6284416312 (hidden duplicate
+  pad) repaired in GO 6285466512; exact unique pad and geometry tests,
+  actual native import and orientation READY retained. Modern A3 uses
+  its own continuous 8 ms native observation, independent ground and whole
+  vehicle landing criteria and modern deadline; do not transplant old thresholds.
+
+Original full modern A3 proof ZIP 16525733390, same canonical run 48792853532,
+job 150010584014, SHA256 13181e783e4047f4e02476f2dbaf70c2bfae1e5c5b134b1612b5661f58bf5cba.
+Inspected actual CRC, pupil-reference and pupil-project WBB, WWI and trajectory:
+A123_WBB_PRODUCT_PASS activity=3 Blockly 13.2.1, WBB SHA256
+3254d009f9e4ddc6708df2c15408473750ab1ff1ca4f2ee24eaadc0f37de74fc;
+three native crossings, terminal 110464 ms (admission 15576 ms), ground=true,
+completed=true, achieved; wrong turn/boundary refusal, STOP, independent
+LAND and RESET in the real native path. This is the original exact subject,
+not a PASS for this candidate; canonical exact Ready CI remains required.
+
+Original legacy full ZIP 16527231906, run 48792853532, job 150010584303,
+HEAD 076ab21c3aa2c3b7aee0b01b9c3ae1cbafa2a047, 47832 bytes, 21 ZIP entries,
+SHA256 71c5982f63b7bc1de29a3373b945f8edea4ed827c0a6c95017fdaf8f29af460d,
+Git blob 5ec305af4ab8e9b61a60447c18a7956fda27014f, exact bytes preserved
+[outside main](https://github.com/djibian/webeeblocks/blob/fc7196ccabe68fd275a70c8997ffde48974701dd/archives/16527231906.zip).
+Archive transfer verified and temporary branch retired in run 48853762330.
+Actual legacy public profile, six actions x2, 16 ACK, independent C three
+checkpoints and full LAND, exact roundtrip; original complete shard also
+contains distinct neutral-start proofs (not archived as obligations).
+
+Exact historical source at durable ancestor b86edc2d67130d7d66bd300437e4c1d7e2bdb52a, identical
+in blob and mode to the original native subject:
+
+| Path | Git blob |
+| --- | --- |
+| `plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.html` | `39ce86cc2ab711b3cba0a7ce4034528eadad445e` |
+| `plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.js` | `6450def90aa521dd515e63e30339dbbdb0419ffa` |
+| `tools/ci/prepare_classroom_orientation_pupil.py` | `0abd56a262a866248a7811f8a7f713194b95321d` |
+| `tools/ci/run_classroom_orientation_pupil.py` | `4b2bfd39c94bf7308e5bd9cd6340a13322cf9d40` |
+| `tools/ci/test_progression_orientation_pupil_world.py` | `18ca245bb4d3308734355756e5cc22b3d8415825` |
+| `tools/ci/run_classroom_neutral_start.py` | `7f76965c93114f542eceb770db18315d0b53d1fa` |
+
+Only five exclusive fixture files and the wrapper's extra flight container
+are retired. The wrapper still propagates sequence exit and arguments and
+sets the actual neutral-start environment. Shards [0,1,6], real native
+sequence/precise, neutral and freshness remain. Archive is NOT_EXECUTED,
+never a completed proof. Preserve #637 post-collision RESET evidence, #665
+startup observation and #1065 movement evidence without claiming repair.
+#450 actual packaged READY, altitude 32/64 ms contrast, physical lock and
+#157 genuine same-program simulation/physical proof and authorization boundary
+unchanged. No CI selector, launcher, signature, managed deployment, release,
+or #1179 change. Replay only for a new applicable decision.

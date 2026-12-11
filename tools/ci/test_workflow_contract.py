@@ -1032,6 +1032,22 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse((ROOT / archived_path).exists())
         self.assertFalse((ROOT / "plugins/robot_windows/reactive_probe").exists())
         self.assertNotIn(probe.ARCHIVED_REACTIVE, exact_scripts)
+        self.assertEqual(probe.ARCHIVED_ORIENTATION_PUPIL_SHA, "b86edc2d67130d7d66bd300437e4c1d7e2bdb52a")
+        self.assertEqual(probe.ARCHIVED_ORIENTATION_PUPIL, "tools/ci/run_classroom_orientation_pupil.py")
+        for archived_path, archived_blob in (
+            ("plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.html", "39ce86cc2ab711b3cba0a7ce4034528eadad445e"),
+            ("plugins/robot_windows/orientation_pupil_probe/orientation_pupil_probe.js", "6450def90aa521dd515e63e30339dbbdb0419ffa"),
+            ("tools/ci/prepare_classroom_orientation_pupil.py", "0abd56a262a866248a7811f8a7f713194b95321d"),
+            ("tools/ci/run_classroom_orientation_pupil.py", "4b2bfd39c94bf7308e5bd9cd6340a13322cf9d40"),
+            ("tools/ci/test_progression_orientation_pupil_world.py", "18ca245bb4d3308734355756e5cc22b3d8415825"),
+        ):
+            self.assertEqual(subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse",
+                 f"{probe.ARCHIVED_ORIENTATION_PUPIL_SHA}:{archived_path}"],
+                text=True,
+            ).strip(), archived_blob)
+            self.assertFalse((ROOT / archived_path).exists())
+        self.assertNotIn(probe.ARCHIVED_ORIENTATION_PUPIL, exact_scripts)
         self.assertEqual(probe.PROGRESSION, exact_scripts)
         self.assertEqual(probe.proofs_for_job("runtime-v2-core"),
                          (probe.FRESHNESS, *exact_scripts))
@@ -1095,6 +1111,17 @@ class WorkflowTests(unittest.TestCase):
                     ])
                     manifest = tmp_root / f"ci-artifacts/runtime-v2-progression-shard-{shard}/manifest.json"
                     attestation = json.loads(manifest.read_text())
+                    if shard == 1:
+                        self.assertEqual(attestation["historical_orientation_pupil"], {
+                            "script": probe.ARCHIVED_ORIENTATION_PUPIL,
+                            "source_sha": probe.ARCHIVED_ORIENTATION_PUPIL_SHA,
+                            "disposition": "ARCHIVE_ONLY",
+                            "execution": "NOT_EXECUTED",
+                        })
+                        self.assertEqual(attestation["required_proofs"], [probe.NEUTRAL_START])
+                        self.assertEqual([x["script"] for x in attestation["completed_proofs"]], [probe.NEUTRAL_START])
+                    else:
+                        self.assertNotIn("historical_orientation_pupil", attestation)
                     if delegated:
                         self.assertEqual(attestation["shared_native_regressions"], {
                             "cases": ["land", "airborne-idle", "idle-stop"],
