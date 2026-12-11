@@ -241,6 +241,17 @@ function proveProgressionProfilesAndFieldOptions() {
     'reactive profile must preserve the simple-decision numeric domain');
   assert.deepStrictEqual(p3.fieldOptions.webeeblocks_v2_move.DIRECTION, ['forward','left']);
   assert.deepStrictEqual(p3.fieldOptions.webeeblocks_v2_range.DIRECTION, ['front']);
+  // Retain the historical profile's import/preflight surface, not the
+  // retired warehouse witness or its geometry.
+  assert.deepStrictEqual(p3.evaluation,{type:'mission-state-v1',oracle:'progression-reactive-v1'});
+  assert.deepStrictEqual(p3.toolbox, [
+    'webeeblocks_v2_takeoff','webeeblocks_v2_move','controls_repeat_ext','math_number',
+    'webeeblocks_v2_range','controls_if','logic_compare','webeeblocks_v2_land'
+  ]);
+  assert.deepStrictEqual(p3.runtime.allowedStatementKinds,['takeoff','move','repeat','if','land']);
+  assert.deepStrictEqual(p3.runtime.rangeDirections,['front']);
+  assert.deepStrictEqual(p3.runtime.moveDirections,['forward','left']);
+  assert.deepStrictEqual(p3.runtime.astBounds['repeat.count'],{min:1,max:10});
   assert.deepStrictEqual(p4.fieldOptions.webeeblocks_v2_move.DIRECTION, ['forward','left','right']);
   assert.deepStrictEqual(p4.fieldOptions.webeeblocks_v2_range.DIRECTION, ['front','left','right']);
   assert.deepStrictEqual(p4.runtime.rangeDirections, ['front','left','right']);
