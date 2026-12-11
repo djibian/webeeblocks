@@ -61,6 +61,26 @@
       "job": 149836856918,
       "head": "0f94fdad96d89d0077193d50bd66b94127e82f90",
       "scope": "Combined #522, original full ZIP: front/left/right positives, front-only and front+left shortcut collision refusals, reversed decision ordering, causal FAILURE and fresh RESET. Preservation before disposition, no PASS transfer."
+    },
+    {
+      "id": 16527231906,
+      "sha": "5ec305af4ab8e9b61a60447c18a7956fda27014f",
+      "digest": "71c5982f63b7bc1de29a3373b945f8edea4ed827c0a6c95017fdaf8f29af460d",
+      "size": 47832,
+      "run": 48792853532,
+      "job": 150010584303,
+      "head": "076ab21c3aa2c3b7aee0b01b9c3ae1cbafa2a047",
+      "scope": "Historical orientation pupil, full native shard 1 ZIP (21 entries). Exact binary preserved and independently verified in #1252. Former route geometry and pupil witness ARCHIVE_ONLY; no transferred PASS; modern and residual native obligations retained."
+    },
+    {
+      "id": 14832353505,
+      "sha": "5b18fcae299b43f62213e6126a40934317fd9314",
+      "digest": "14249bb62330f91723f1dda6b06aeb7b06780ba04635a4362ef8ed217e74444c",
+      "size": 8102,
+      "run": 45203652607,
+      "job": 137793427242,
+      "head": "fdb4a37b2a4b5163268b35cd7bc5e72376181921",
+      "scope": "Last successful historical non-decision CI advisory report (report.json and report.md), schema v2, INSUFFICIENT_EVIDENCE, no candidate. Exact binary independently verified in #1253. Not a current timing cohort or qualification PASS."
     }
   ]
 }
