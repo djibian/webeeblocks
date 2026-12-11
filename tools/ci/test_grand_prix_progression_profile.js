@@ -627,6 +627,132 @@ async function proveBilateralConjunction() {
   }
 }
 
-provePortableGrandPrixCatalog().then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
+// Execute the real browser UI and Runtime backend against the real A1 document
+// contract and Blockly manager. Only the DOM, picker and transport endpoint are
+// fixtures. No Webots effect is authorized by the test.
+async function proveDocumentSessionSeparation() {
+  const mainSource = fs.readFileSync('plugins/robot_windows/blockly_v2/main.js', 'utf8');
+  const uiSource = fs.readFileSync('plugins/robot_windows/blockly_v2/project_ui.js', 'utf8');
+  const backendSource = fs.readFileSync('plugins/robot_windows/blockly/webeeblocks/wwi_backend.js', 'utf8');
+  const Outcome = require(dir + 'runtime_outcome');
+  const entry = pages[0], witness = portableProgram(entry, 1);
+  for (const scenario of ['native-timeout', 'native-healthy', 'broker-timeout']) {
+    const native = scenario !== 'broker-timeout', healthy = scenario === 'native-healthy';
+    const listeners = {}, elements = {}, events = [], sent = [], timers = [];
+    let bytes = witness.text, commits = 0, effects = 0, pickerCalls = 0, clearCalls = 0;
+    let releasePicker;
+    const live = new Blockly.Workspace();
+    const handle = {name:'pupil.wbb',
+      async getFile(){return {name:this.name, text:async()=>bytes};},
+      async createWritable(){
+        let pending;
+        return {async write(text){pending=text;},
+          async close(){bytes=pending;commits++;},async abort(){}};
+      }};
+    const element = id => id === 'activityVariant' ? null :
+      (elements[id] || (elements[id]={dataset:{},disabled:true,checked:false,
+        handlers:{},addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(){}}));
+    const context = {
+      Blockly, document:{currentScript:null,body:{dataset:{}},getElementById:element},
+      WebeeBlocksActivities:{DOCUMENT:entry.options.activitiesDocument,
+        PROJECT_DOCUMENT:entry.options.portableActivitiesDocument,
+        BLOCK_CATALOG:entry.options.blockCatalog},
+      WebeeBlocksActivityProfiles:Profiles,WebeeBlocksSemanticAst:Compiler,
+      WebeeBlocksActivityContract:{...Contract,async execute(){effects++;throw Error('unexpected execution');}},
+      WebeeBlocksProjectFiles:Projects,WebeeBlocksRuntimeOutcome:Outcome,
+      WebeeBlocksInterpreter:Interpreter,
+      CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
+      console:{log(){},warn(){},error(){}},Date,
+      setTimeout(fn){const timer={fn,active:true};timers.push(timer);return timer;},
+      clearTimeout(timer){if(timer)timer.active=false;}
+    };
+    context.window=context;
+    context.addEventListener=(name,fn)=>(listeners[name]||(listeners[name]=[])).push(fn);
+    context.dispatchEvent=event=>{events.push(event);for(const fn of listeners[event.type]||[])fn(event);};
+    if(native){
+      context.showOpenFilePicker=async()=>{pickerCalls++;return await new Promise(resolve=>{releasePicker=()=>resolve([handle]);});};
+      context.showSaveFilePicker=async()=>[handle];
+    }
+    const flush=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
+    try {
+      vm.createContext(context);
+      vm.runInContext(backendSource,context);
+      vm.runInContext(mainSource,context);
+      context.workspace=live;context.runtimeProfile=entry.profile;
+      context.runtimeDebug={clearBreakpoints(){clearCalls++;}};
+      const robot={send(message){sent.push(message);},receive:context.receiveMessage};
+      const backend=new context.WebeeBlocksWwiBackend(robot,
+        {simulationAdmission:true,simulationStop:true,simulationReset:true,timeoutMs:35000});
+      context.robotWindow=robot;context.runtimeBackend=backend;
+      context.setRuntimeStatus('INITIALISATION','Connexion à la simulation');
+      const started=backend.waitUntilReady().then(
+        ()=>context.setRuntimeStatus('PRÊT','Simulation connectée'),
+        error=>context.failRuntimeStartup(error));
+      vm.runInContext(uiSource,context);
+      context.dispatchEvent({type:'load'});await flush();
+      assert.equal(element('projectOpen').disabled,!native,scenario+' document availability before READY');
+      assert.equal(element('projectSaveAs').disabled,!native);
+      assert.equal(element('submit').disabled,true);
+      if(native){
+        element('projectOpen').handlers.click();await flush();
+        assert.equal(pickerCalls,1);
+        assert.equal(context.runtimeProjectPending,true);
+        assert.equal(element('submit').disabled,true);
+        await context.runProgram();
+        releasePicker();await flush();
+        assert.equal(context.runtimeProjectPending,false);
+        assert.deepEqual(Compiler.compileWorkspace(live),witness.ast);
+        assert.equal(context.runtimeProfile.id,entry.profile.id);
+        assert.equal(element('projectSave').disabled,false);
+        assert.equal(context.document.body.dataset.runtimeState,'INITIALISATION');
+        element('projectSaveAs').handlers.click();await flush();
+        assert.equal(commits,1);
+        assert.equal(element('submit').disabled,true);
+      }
+      if(healthy)robot.receive('WEBEEBLOCKS_RUNTIME_V2 READY');
+      else for(const timer of timers)if(timer.active){timer.active=false;timer.fn();}
+      await started;await flush();
+      if(!native){
+        assert.equal(context.document.body.dataset.projectFileMode,'unavailable');
+        assert.equal(element('projectOpen').disabled,true);
+        assert.match(element('projectFileState').textContent,/connexion à la simulation non établie/);
+        assert.equal(context.runtimeBackend,null);
+      }else if(healthy){
+        assert.equal(context.runtimeBackend,backend);
+        assert.equal(element('submit').disabled,false);
+        // Unknown STOP must not be hidden by a subsequent document operation.
+        context.runtimeSafetyUnknown=true;context.runtimeTerminal=true;
+        context.setRuntimeStatus('ERREUR','Arrêt non confirmé');
+      }else{
+        assert.equal(context.runtimeBackend,null);
+        assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
+        robot.receive('WEBEEBLOCKS_RUNTIME_V2 READY');
+        // Even a directly delivered stale event on the abandoned object
+        // cannot restore its authority through document callbacks.
+        backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
+      }
+      if(native){
+        const previousDetail=element('runtimeDetail').textContent;
+        element('projectSave').handlers.click();await flush();
+        assert.equal(commits,2);
+        element('projectOpen').handlers.click();await flush();
+        releasePicker();await flush();
+        assert.equal(pickerCalls,2);
+        assert.equal(clearCalls,2);
+        assert.deepEqual(Compiler.compileWorkspace(live),witness.ast);
+        assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
+        assert.equal(element('runtimeDetail').textContent,previousDetail);
+        assert.equal(element('submit').disabled,true);
+        assert.equal(element('resetSimulation').disabled,true);
+        await context.runProgram();
+      }
+      assert.equal(effects,0);
+      assert.deepEqual(sent,['WEBEEBLOCKS_RUNTIME_V2 HELLO']);
+    } finally {live.dispose();}
+  }
+  console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
+}
+
+proveDocumentSessionSeparation().then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
 }).catch(error => { console.error(error); process.exitCode = 1; });

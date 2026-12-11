@@ -725,6 +725,14 @@ function wireWorkspaceControls() {
   if (legacyStop) legacyStop.addEventListener('click', stopSimulation);
 }
 
+function failRuntimeStartup(error) {
+  // The modern Grand Prix document can outlive a failed initial connection.
+  // Revoke the active backend reference before publishing the error. A late
+  // READY from that abandoned backend must not re-enable flight on Save/Open.
+  if (WebeeBlocksActivities.PROJECT_DOCUMENT) runtimeBackend = null;
+  setRuntimeFailure(error);
+}
+
 window.onload = async function() {
   profileFieldOptions = WebeeBlocksActivityProfiles.createFieldOptionController(WebeeBlocksActivities.DOCUMENT, WebeeBlocksActivities.BLOCK_CATALOG, Blockly);
   runtimeProfile = WebeeBlocksActivityProfiles.resolveById(WebeeBlocksActivities.DOCUMENT, typeof WebeeBlocksInitialActivityId === 'string' ? WebeeBlocksInitialActivityId : 'reactive-obstacle-v2', WebeeBlocksActivities.BLOCK_CATALOG);
@@ -763,7 +771,7 @@ window.onload = async function() {
     if (runtimeBackend.capabilities && runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden = false;
     updateRuntimeActions();
     setRuntimeStatus('PRÊT', 'Simulation connectée');
-  } catch (error) { setRuntimeFailure(error); }
+  } catch (error) { failRuntimeStartup(error); }
 };
 
 document.getElementById('submit').onclick = activatePrimaryExecution;
