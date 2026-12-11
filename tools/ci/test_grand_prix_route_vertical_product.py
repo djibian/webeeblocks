@@ -100,13 +100,12 @@ class RouteVerticalProductTests(unittest.TestCase):
         route_module = "tools/grand_prix/route_broker_outcome_v2.py"
         school_module = "tools/classroom/compose_a4_outcome_broker.py"
         shared_broker = "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp"
-        route_epoch = "tools/grand_prix/route_windows_epoch.py"
+        deadline = "controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp"
         inputs = (
-            route_module, school_module, shared_broker, route_epoch,
+            route_module, school_module, shared_broker, deadline,
             "tools/grand_prix/prepare_route_runtime.py",
             "tools/grand_prix/prepare_u_runtime.py",
             "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c",
-            "controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp",
             "webots/resources/Makefile.include",
         )
         env = {key: value for key, value in os.environ.items()
@@ -150,7 +149,8 @@ class RouteVerticalProductTests(unittest.TestCase):
             check(None, ())
             check(route_module, ("grand_prix_route_flight", "crazyflie_classroom_v2"))
             check(school_module, ("crazyflie_classroom_v2",))
-            check(route_epoch, ("grand_prix_route_flight",))
+            # Deadline now compiles directly; changing it must not regenerate broker/C sources.
+            check(deadline, ())
             check(shared_broker, tuple(profiles))
 
     def test_only_route_generated_composition(self):

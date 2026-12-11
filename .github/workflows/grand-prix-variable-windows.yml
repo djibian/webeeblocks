@@ -6,7 +6,6 @@ on:
       - 'tools/grand_prix/package_windows_route.py'
       - 'tools/grand_prix/build_windows_route_controller.ps1'
       - 'tools/grand_prix/prepare_route_runtime.py'
-      - 'tools/grand_prix/route_windows_epoch.py'
       - 'controllers/grand_prix_route_flight/Makefile'
       - 'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp'
       - 'plugins/robot_windows/grand_prix_route_v2/**'
@@ -61,10 +60,10 @@ jobs:
       - name: Check sources and canonical 12-course selectors
         shell: pwsh
         run: |
-          python -m py_compile tools/grand_prix/package_windows_route.py tools/ci/test_grand_prix_route_windows_fps.py tools/ci/test_grand_prix_route_windows_package.py tools/ci/run_grand_prix_route_windows_native.py packaging/windows/grand_prix_route_evaluator_bootstrap.py tools/grand_prix/route_windows_epoch.py tools/grand_prix/prepare_route_runtime.py tools/ci/test_grand_prix_route_windows_epoch.py
+          python -m py_compile tools/grand_prix/package_windows_route.py tools/ci/test_grand_prix_route_windows_fps.py tools/ci/test_grand_prix_route_windows_package.py tools/ci/run_grand_prix_route_windows_native.py packaging/windows/grand_prix_route_evaluator_bootstrap.py tools/grand_prix/prepare_route_runtime.py tools/ci/test_grand_prix_route_windows_epoch.py
           if ($LASTEXITCODE -ne 0) { throw 'Python source check failed' }
           python -m unittest tools.ci.test_grand_prix_route_windows_epoch
-          if ($LASTEXITCODE -ne 0) { throw 'Fail-closed Windows route CNG composer tests failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Fail-closed Windows route CNG source tests failed' }
           python -m unittest tools.ci.test_grand_prix_route_windows_fps
           if ($LASTEXITCODE -ne 0) { throw 'Native 1..60 FPS selector isolation contract failed' }
           node --check plugins/robot_windows/grand_prix_route_v2/fps_settings.js
