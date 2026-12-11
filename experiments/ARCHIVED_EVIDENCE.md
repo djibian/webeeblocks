@@ -325,10 +325,24 @@ worktree at `4d3b6768cc32a857ebfe62cf0f9b9daaef79435a`. Last native proof job 14
 GT equivalent both achieved, wrong decision refused, ordinary bypass refused.
 Verified original shard ZIP 16455075767, SHA256
 `d1c0444503ed40d821f243dec3bdfe1fe4fa1310f186018d2060c2424229294a`.
-Byte-identical browser events and shard manifest extracted and preserved
-[outside main](https://github.com/djibian/webeeblocks/tree/347d9ece394d85dfeaaf87b112505802bb0bd4c6/simple-decision-16455075767),
-with per-member provenance; this is a selected-member archive, not the full ZIP.
-No claim of rerun or repair of the old refutation by a new candidate.
+Byte-identical browser events, complete native Webots log and shard manifest
+extracted and preserved
+[outside main](https://github.com/djibian/webeeblocks/tree/32facb9ba4adc7b169843a3ccc2d975a180b8986/simple-decision-16455075767),
+with per-member provenance and SHA256SUMS; this is a selected-member archive,
+not the full mixed shard ZIP. The log preserves the causal discriminator
+identified by independent [NO_GO 6291940669](https://github.com/djibian/webeeblocks/pull/1245#pullrequestreview-6291940669):
+original path `progression-simple-decision-mission/webots.log`, 16496 bytes,
+SHA256 `7f0a4bbb0703108707e7f6b4cd8a385143e516bcd21099f62cbfec42b6b96c8a`,
+Git blob `166f4cb3d5812550622036b6989d044bd42145c8`. Attempt 8 has
+route=0, landed=1, stationary=1, in_arrival=1 and not-achieved; attempts
+1/2/5/6 have valid routes, and attempts 3/4/7 explicit collisions. Thus
+the missing visible passage is distinguished from the wrong destination,
+unstable landing or collision in the historical native trace itself.
+No rerun, oracle change or transfer of PASS. The retained reactive bypass
+is an ordinary refusal, not an isolated missing-checkpoint discriminator:
+its candidate trace has checkpoints=0, landed=1, in_arrival=1, stationary=0.
+The construction/host adversaries and modern A5 wrong-pad discriminators
+remain part of the argument.
 
 Shard 0 executes sequence only, records the archived door campaign as
 ARCHIVE_ONLY/NOT_EXECUTED, and still fails closed on sequence failure. Other six
