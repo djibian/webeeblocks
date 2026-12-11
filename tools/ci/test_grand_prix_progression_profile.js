@@ -671,7 +671,7 @@ async function proveDocumentSessionSeparation() {
     context.dispatchEvent=event=>{events.push(event);for(const fn of listeners[event.type]||[])fn(event);};
     if(native){
       context.showOpenFilePicker=async()=>{pickerCalls++;return await new Promise(resolve=>{releasePicker=()=>resolve([handle]);});};
-      context.showSaveFilePicker=async()=>[handle];
+      context.showSaveFilePicker=async()=>handle; // Save picker returns one handle, unlike Open.
     }
     const flush=async()=>{for(let i=0;i<80;i++)await Promise.resolve();};
     try {
