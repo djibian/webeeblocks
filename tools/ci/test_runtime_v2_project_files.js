@@ -485,7 +485,7 @@ async function proveHistoricalVariantButton() {
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){}},document,
       workspace:{},Blockly:{},runtimeProfile:{id,world:'test',runtime:{scene:first}},
       runtimeRunning:false,runtimeResetPending:false,runtimeStopPending:false,
-      runtimeScenePending:false,runtimeTerminal:false,runtimeProjectPending:false,
+      runtimeScenePending:false,runtimeTerminal:false,runtimeSafetyUnknown:false,runtimeProjectPending:false,
       updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},
       runtimeBackend:{ready:true,capabilities:{simulationScenes:true},
@@ -535,7 +535,7 @@ async function provePortableUiNeverFallsBack() {
         addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context={
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){}},
-      document,workspace:{},runtimeProfile:{id:'current'},runtimeTerminal:false,
+      document,workspace:{},runtimeProfile:{id:'current'},runtimeTerminal:false,runtimeSafetyUnknown:false,
       runtimeProjectPending:false,updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},runtimeBackend:{ready:true,async waitUntilReady(){}},
       Blockly:{},WebeeBlocksActivityProfiles:{},WebeeBlocksActivities:{DOCUMENT:{},BLOCK_CATALOG:{}},
@@ -581,7 +581,7 @@ async function proveSaveAsUiDiagnostics() {
       (elements[id]||(elements[id]={dataset:{},handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context={
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(event){diagnostics.push(event);}},
-      document,workspace:live,runtimeProfile:ref.value,runtimeTerminal:false,
+      document,workspace:live,runtimeProfile:ref.value,runtimeTerminal:false,runtimeSafetyUnknown:false,
       runtimeProjectPending:false,updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},runtimeBackend:{ready:true,async waitUntilReady(){}},
       Blockly,WebeeBlocksActivityProfiles:Profiles,WebeeBlocksActivities:Activities,
