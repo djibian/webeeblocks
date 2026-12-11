@@ -462,13 +462,77 @@ not completed proofs. The matrix alone changes inside the existing required
 Runtime suite; top-level selector and Gate policy unchanged. No product,
 physical or release acceptance claim.
 
+## Archived warehouse combined decisions — #522
+
+Proposed ARCHIVE_ONLY of the three-exit warehouse campaign, not of generic
+conjunction, fresh directional sensing, safe navigation or behavior-only
+evaluation. See #1176 comment 7616964989 and the integrated #1248 review
+6296857520. The earlier hidden-right-checkpoint NO_GO 5303119040 and repair
+5303230548 bound three visible markers to old evaluator coordinates;
+NO_GO 5304801814 and GO 5306121392 establish the physical clearance of the
+old right-then-forward traversal. Those specific corridors no longer exist
+in the current Grand Prix. Preserve the C evaluator, world, Makefile, legacy
+profile and blank project compatibility, including oracle ID, directions,
+cumulative Boolean/repeat surface. The actual physical package and #450
+world are unchanged. Existing source floor/marker contracts are not removed
+from reactive. No claim that historical compatibility is modern flight proof.
+
+Current A6 authority requires both lateral sensors and the two frontal
+ambiguity pairs, not three warehouse exits or proof that every possible
+one-side strategy fails. The actual native check_a6_native_evidence.py
+requires one identical saved WBB across five variants, both lateral readings
+(.20..45 open, >1.9 closed), fresh front after an open H, V2/V4 and V3/V5
+initial frontal ambiguity <=.05, collision/STOP independent LAND, RESET.
+A7/A8 retain fresh directional conjunctions, physical variants and negatives.
+Canonical CoursePlan supplies visible geometry and independent behavioral
+oracle; course progress adversaries refuse skipped H and concave shortcuts.
+Native A5 wrong-pad LAND/COMPLETE and sequence ordinary/collision refusals
+remain mandatory. The shared interpreter is separately exercised by actual
+A6 profile with all four bilateral Boolean combinations and both orders,
+including asymmetric synthetic samples which would expose an ignored
+operand, false AND or spurious reread. This is host semantics, not an added
+physical variant or a claim that one side cannot classify existing A6 worlds.
+Real Blockly field/portable tests, host repeated-sensing exact trace and
+physical shared-interpreter control-flow tests remain.
+
+Reactive remains active: its no-collision FAILURE unavailable and fresh
+RESET trace is the retained legacy native causal discriminator. Core broker
+and UI still distinguish unavailable, malformed and stale evidence; modern
+pilot/evaluator authority remains different, no old predicate transplanted.
+Alternative decomposition is still proved in native sequence and reactive
+(unrolled). No dependency on this removed campaign for those claims. The
+modern native runner's integrated #1247 guards remain.
+
+Exact original full ZIP 16499861449 (run 48742086190, job 149836856918,
+HEAD 0f94fdad96d89d0077193d50bd66b94127e82f90), 5755 bytes, SHA256
+`5a0276d24f3d2cd3462ce7ab33711b7d67924c314a54a9b61b0461f12455570a`,
+Git blob `cf40b23a3eaa5b5ce61c01b4513721c662c1b6f6`,
+[durable archive](https://github.com/djibian/webeeblocks/blob/90aeeb7546496e642068e1027c7d318beaca6e5e/archives/16499861449.zip).
+Original browser/native logs, build and complete manifest; success in all
+three configurations and reversed branch ordering, collision negatives
+6 and 9, causal failure probe and RESET. 305.00s measured native work, not
+a predicted Gate latency gain. Exact archived source blobs on durable
+main ancestor `0c139544ff6663508a9680607d9f94d03efe9365`, independently equal to the original native subject:
+
+| Path | Git blob |
+| --- | --- |
+| `plugins/robot_windows/combined_decisions_probe/combined_decisions_probe.html` | `f7eecd3c57dd40eb8a0bb69f984d023817fe1e18` |
+| `plugins/robot_windows/combined_decisions_probe/combined_decisions_probe.js` | `90416683948c59b69a52acf0093a5176bc4984d2` |
+| `tools/ci/run_progression_combined_decisions_mission.py` | `4b643e7f2d4c2e54fba66b9a30f9b7a131804f4a` |
+| `tools/ci/test_progression_combined_decisions_contract.js` | `0cb108b47eca1de893c1d57405590aa95f41bdd7` |
+
+Replay only for a new applicable decision. Four nonempty active partitions
+0,1,3,6; retired 4 invalid, no empty native PASS. Archive metadata on shard 6
+only NOT_EXECUTED. No selector/Gate policy, product, physical lock, launcher,
+signing, deployment or release change.
+
 ## Archived warehouse reactive rows — #521
 
 Proposed ARCHIVE_ONLY of the old rows campaign, not of fresh perception,
 conditional execution, behavior-only outcomes, refusal/RESET, or #450.
-See #1176 comments 7616964989 and 7620786388. **Dependent on integration
-of #1249 and subsequent recomposition**; do not make a Ready candidate
-while it still relies on the retained reactive discriminator. #1250 is
+See #1176 comments 7616964989 and 7620786388. Recomposed after #1249 integration on main `00fcc943d3852b53888966def5032e372905f29a`.
+The earlier #1249 disposition retained reactive explicitly; this section
+supplies the separate applicability argument for its removal. #1250 is
 integrated, exact independent GO 6298884850 and canonical 48784740398.
 No historical PASS transfer.
 
@@ -543,9 +607,7 @@ in blob and mode to the exact original native subject:
 | `tools/ci/run_progression_reactive_mission.py` | `9f1ff0029997d947d5b326a65f91abe2a58edf83` |
 | `tools/ci/test_progression_reactive_contract.js` | `2edc19bba02ff3b1144700cfa142e9540d93ad9d` |
 
-Replay only for a new applicable decision. Draft removes shard 3 only
-from its base's existing matrix; after #1249 integration, compose both
-dispositions explicitly, leaving three nonempty active partitions
-0,1,6. No empty PASS, archive metadata NOT_EXECUTED and exact source.
+Replay only for a new applicable decision. Remove shard 3 from the already integrated four-shard matrix,
+leaving three nonempty active partitions 0,1,6. No empty PASS, archive metadata NOT_EXECUTED and exact source.
 No selector/Gate policy, product, launcher, signature, managed
 deployment, release or #1179 mutation.

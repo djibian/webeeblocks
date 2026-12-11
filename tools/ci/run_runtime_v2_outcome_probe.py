@@ -11,12 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 FRESHNESS = "tools/ci/run_runtime_v2_outcome_freshness.py"
 
 # Every active shard has a real independent proof. Keep surviving IDs stable
-# for diagnostics and artifact provenance; 2, 3 and 5 are retired, never empty PASS.
+# for diagnostics and artifact provenance; 2, 3, 4 and 5 are retired, never empty PASS.
 NEUTRAL_START = "tools/ci/run_classroom_neutral_start.py"
 SHARD_PROOFS = {
     0: ("tools/ci/run_progression_sequence_mission.py",),
     1: (NEUTRAL_START,),
-    4: ("tools/ci/run_progression_combined_decisions_mission.py",),
     6: (FRESHNESS,),
 }
 PROGRESSION = tuple(proof for shard, proofs in SHARD_PROOFS.items()
@@ -31,6 +30,8 @@ ARCHIVED_MEMORY = "tools/ci/run_progression_memory_mission.py"
 ARCHIVED_MEMORY_OVERWRITE = "tools/ci/run_progression_memory_overwrite.py"
 # Durable main ancestor with all ten original native evidence source blobs.
 ARCHIVED_MEMORY_SHA = "352c19706244312adefb9fb90e05d86aa1879721"
+ARCHIVED_COMBINED = "tools/ci/run_progression_combined_decisions_mission.py"
+ARCHIVED_COMBINED_SHA = "0c139544ff6663508a9680607d9f94d03efe9365"
 ARCHIVED_REACTIVE = "tools/ci/run_progression_reactive_mission.py"
 ARCHIVED_REACTIVE_SHA = "06191f5a5ec593ed37da894814fcc49d4a43eb07"
 
@@ -134,6 +135,8 @@ def main() -> int:
                            ARCHIVED_MEMORY, ARCHIVED_MEMORY_SHA)
             record_archive(attestation, "historical_memory_overwrite",
                            ARCHIVED_MEMORY_OVERWRITE, ARCHIVED_MEMORY_SHA)
+            record_archive(attestation, "historical_combined_decisions",
+                           ARCHIVED_COMBINED, ARCHIVED_COMBINED_SHA)
             record_archive(attestation, "historical_reactive",
                            ARCHIVED_REACTIVE, ARCHIVED_REACTIVE_SHA)
         manifest.write_text(json.dumps(attestation, indent=2) + "\n", encoding="utf-8")
