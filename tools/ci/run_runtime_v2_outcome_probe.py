@@ -34,6 +34,8 @@ ARCHIVED_COMBINED = "tools/ci/run_progression_combined_decisions_mission.py"
 ARCHIVED_COMBINED_SHA = "0c139544ff6663508a9680607d9f94d03efe9365"
 ARCHIVED_REACTIVE = "tools/ci/run_progression_reactive_mission.py"
 ARCHIVED_REACTIVE_SHA = "06191f5a5ec593ed37da894814fcc49d4a43eb07"
+ARCHIVED_ORIENTATION_PUPIL = "tools/ci/run_classroom_orientation_pupil.py"
+ARCHIVED_ORIENTATION_PUPIL_SHA = "b86edc2d67130d7d66bd300437e4c1d7e2bdb52a"
 
 
 def proofs_for_shard(shard: int) -> tuple[str, ...]:
@@ -126,6 +128,9 @@ def main() -> int:
         if args.shard == 0:
             record_archive(attestation, "historical_simple_decision",
                            ARCHIVED_SIMPLE_DECISION, ARCHIVED_SIMPLE_DECISION_SHA)
+        if args.shard == 1:
+            record_archive(attestation, "historical_orientation_pupil",
+                           ARCHIVED_ORIENTATION_PUPIL, ARCHIVED_ORIENTATION_PUPIL_SHA)
         if args.shard == 6:
             record_archive(attestation, "historical_autonomous",
                            ARCHIVED_AUTONOMOUS, ARCHIVED_AUTONOMOUS_SHA)
