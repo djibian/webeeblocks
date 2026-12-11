@@ -125,35 +125,38 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
         if not env.get('DISPLAY'):
             command[:0] = ['xvfb-run', '-a', '-e', str(out / 'xvfb.log')]
         journal = out / 'webots.log'
-        with NativeLogCapture(journal) as native, (out / 'wwi.log').open('w') as wwi:
-            process = subprocess.Popen(command, cwd=folder, env=env, stdout=native,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
-            probe_error = None
-            try:
-                limit = time.monotonic() + 45
-                while 'WEBEEBLOCKS_RUNTIME_V2 READY' not in journal.read_text(errors='replace'):
-                    if process.poll() is not None or time.monotonic() >= limit:
-                        raise RuntimeError(f'Webots {label} did not start: {journal}')
-                    time.sleep(.10)
-                subprocess.run(['node', str(ROOT / 'tools/ci/grand_prix_progression_node_probe.js'),
-                                str(port), *probe_args], cwd=ROOT, env=env, stdout=wwi,
-                               stderr=subprocess.STDOUT, check=True, timeout=450)
-                # The WWI probe is not a request for Webots to quit. A child
-                # that exits on its own cannot become a successful trial merely
-                # because the last mission response preceded that exit.
-                if process.poll() is not None:
-                    raise RuntimeError(f'Webots {label} exited before owned cleanup: {process.returncode}')
-            except (RuntimeError, subprocess.SubprocessError) as error:
-                if not rebound:
-                    raise
-                probe_error = error
-            finally:
-                stop_groups([process], term_timeout=10)
+        native = NativeLogCapture(journal)
+        try:
+            with native, (out / 'wwi.log').open('w') as wwi:
+                process = subprocess.Popen(command, cwd=folder, env=env, stdout=native,
+                                           stderr=subprocess.STDOUT, start_new_session=True)
+                probe_error = None
+                try:
+                    limit = time.monotonic() + 45
+                    while 'WEBEEBLOCKS_RUNTIME_V2 READY' not in journal.read_text(errors='replace'):
+                        if process.poll() is not None or time.monotonic() >= limit:
+                            raise RuntimeError(f'Webots {label} did not start: {journal}')
+                        time.sleep(.10)
+                    subprocess.run(['node', str(ROOT / 'tools/ci/grand_prix_progression_node_probe.js'),
+                                    str(port), *probe_args], cwd=ROOT, env=env, stdout=wwi,
+                                   stderr=subprocess.STDOUT, check=True, timeout=450)
+                    # The WWI probe is not a request for Webots to quit. A child
+                    # that exits on its own cannot become a successful trial merely
+                    # because the last mission response preceded that exit.
+                    if process.poll() is not None:
+                        raise RuntimeError(f'Webots {label} exited before owned cleanup: {process.returncode}')
+                except (RuntimeError, subprocess.SubprocessError) as error:
+                    if not rebound:
+                        raise
+                    probe_error = error
+                finally:
+                    stop_groups([process], term_timeout=10)
+        finally:
+            native.finish()
         # Do not publish a result until the owned group has retired and the
         # actual stdout stream is closed. Harness SIGTERM/KILL is administrative
         # cleanup, not a clean-exit claim. Fatal child status or native crash
         # markers remain failures even after the last successful WWI response.
-        native.finish()
         require_no_fatal_exit_statuses([process])
         require_no_terminal_crash(journal)
         if rebound:
