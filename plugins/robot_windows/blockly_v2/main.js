@@ -709,7 +709,9 @@ function onWorkspaceChange(event) {
     WebeeBlocksActivityContract.applyFieldBounds(runtimeProfile, workspace,
       portableProjectWorkspace() || !!(manager && manager.isApplying && manager.isApplying()));
   } catch (error) { console.error(error); }
-  if (!runtimeRunning && runtimeTerminal)
+  // Document edits do not own modern native-session presentation. In every
+  // composition an unknown STOP must retain its authoritative warning.
+  if (!WebeeBlocksActivities.PROJECT_DOCUMENT && !runtimeSafetyUnknown && !runtimeRunning && runtimeTerminal)
     document.getElementById('runtimeDetail').textContent = 'Programme modifié — réinitialisez la simulation avant de relancer';
 }
 function wireWorkspaceControls() {

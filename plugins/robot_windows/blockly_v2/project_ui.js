@@ -234,7 +234,7 @@
     // Only the modern Grand Prix has a singleton session profile plus a
     // separate portable catalogue. Document changes do not publish runtime
     // state, especially not READY or a replacement for an unknown STOP.
-    if (WebeeBlocksActivities.PROJECT_DOCUMENT) return;
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT || runtimeSafetyUnknown) return;
     if (runtimeBackend && runtimeBackend.ready) {
       if (runtimeTerminal) {
         document.getElementById('runtimeDetail').textContent = detail + ' — réinitialisez la simulation avant de relancer';

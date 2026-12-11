@@ -641,6 +641,7 @@ async function proveDocumentSessionSeparation() {
     const listeners = {}, elements = {}, events = [], sent = [], timers = [];
     let bytes = witness.text, commits = 0, effects = 0, pickerCalls = 0, clearCalls = 0;
     let releasePicker;
+    const delivered = [];
     const live = new Blockly.Workspace();
     const handle = {name:'pupil.wbb',
       async getFile(){return {name:this.name, text:async()=>bytes};},
@@ -679,7 +680,20 @@ async function proveDocumentSessionSeparation() {
       vm.runInContext(backendSource,context);
       vm.runInContext(mainSource,context);
       context.workspace=live;context.runtimeProfile=entry.profile;
-      context.runtimeDebug={clearBreakpoints(){clearCalls++;}};
+      context.runtimeDebug={clearBreakpoints(){clearCalls++;},pruneBreakpoints(){}};
+      context.profileFieldOptions=Profiles.createFieldOptionController(
+        entry.options.activitiesDocument, entry.options.blockCatalog, Blockly);
+      context.profileFieldOptions.setProfile(entry.profile,live);
+      // The product registers this exact listener on Blockly's live workspace.
+      live.addChangeListener(context.onWorkspaceChange);
+      live.addChangeListener(event=>delivered.push(event));
+      const awaitDelivery=async predicate=>{
+        const until=Date.now()+2000;
+        while(!delivered.some(predicate)){
+          assert(Date.now()<until,'expected real Blockly workspace event');
+          await new Promise(resolve=>setTimeout(resolve,5));
+        }
+      };
       const robot={send(message){sent.push(message);},receive:context.receiveMessage};
       const backend=new context.WebeeBlocksWwiBackend(robot,
         {simulationAdmission:true,simulationStop:true,simulationReset:true,timeoutMs:35000});
@@ -720,9 +734,23 @@ async function proveDocumentSessionSeparation() {
       }else if(healthy){
         assert.equal(context.runtimeBackend,backend);
         assert.equal(element('submit').disabled,false);
-        // Unknown STOP must not be hidden by a subsequent document operation.
-        context.runtimeSafetyUnknown=true;context.runtimeTerminal=true;
-        context.setRuntimeStatus('ERREUR','Arrêt non confirmé');
+        // Execute the real STOP request and lose its native acknowledgement.
+        const stopping=context.finishManualStop();
+        assert.match(sent.at(-1),/^WEBEEBLOCKS_RUNTIME_V2 REQUEST \d+ STOP$/);
+        for(const timer of timers)if(timer.active){timer.active=false;timer.fn();}
+        assert.equal(await stopping,false);
+        assert.equal(context.runtimeSafetyUnknown,true);
+        assert.equal(context.runtimeTerminal,true);
+        assert.match(element('runtimeDetail').textContent,/réinitialisation est bloquée/);
+        const warning=element('runtimeDetail').textContent;
+        const mark=delivered.length;
+        const block=live.newBlock('math_number');
+        await awaitDelivery(event=>delivered.indexOf(event)>=mark &&
+          event.type===Blockly.Events.BLOCK_CREATE && event.blockId===block.id);
+        assert.equal(element('runtimeDetail').textContent,warning,
+          'ordinary Blockly creation cannot replace the lost STOP warning');
+        block.dispose(false);
+        await awaitDelivery(event=>event.type===Blockly.Events.BLOCK_DELETE && event.blockId===block.id);
       }else{
         assert.equal(context.runtimeBackend,null);
         assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
@@ -735,8 +763,10 @@ async function proveDocumentSessionSeparation() {
         const previousDetail=element('runtimeDetail').textContent;
         element('projectSave').handlers.click();await flush();
         assert.equal(commits,2);
+        const beforeOpen=delivered.length;
         element('projectOpen').handlers.click();await flush();
         releasePicker();await flush();
+        await awaitDelivery(event=>delivered.indexOf(event)>=beforeOpen && !event.isUiEvent);
         assert.equal(pickerCalls,2);
         assert.equal(clearCalls,2);
         assert.deepEqual(Compiler.compileWorkspace(live),witness.ast);
@@ -745,9 +775,23 @@ async function proveDocumentSessionSeparation() {
         assert.equal(element('submit').disabled,true);
         assert.equal(element('resetSimulation').disabled,true);
         await context.runProgram();
+        await context.resetSimulation();
+        // Exercise the real template transaction and its workspace events.
+        const beforeTemplate=delivered.length;
+        await context.WebeeBlocksProjectManager.openTemplateText(
+          entry.profile.id+'.wbb',Projects.createStarterText(entry.profile.id));
+        await awaitDelivery(event=>delivered.indexOf(event)>=beforeTemplate && !event.isUiEvent);
+        assert.equal(live.getAllBlocks(false).length,0);
+        assert.equal(context.runtimeProfile.id,entry.profile.id);
+        assert.equal(element('runtimeDetail').textContent,previousDetail);
+        assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
+        assert.equal(element('submit').disabled,true);
+        assert.equal(element('resetSimulation').disabled,true);
       }
       assert.equal(effects,0);
-      assert.deepEqual(sent,['WEBEEBLOCKS_RUNTIME_V2 HELLO']);
+      assert.equal(sent[0],'WEBEEBLOCKS_RUNTIME_V2 HELLO');
+      assert.equal(sent.length,healthy?2:1);
+      if(healthy)assert.match(sent[1],/^WEBEEBLOCKS_RUNTIME_V2 REQUEST \d+ STOP$/);
     } finally {live.dispose();}
   }
   console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
