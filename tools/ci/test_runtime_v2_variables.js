@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
+const vm = require('vm');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
 const Blockly = require(path.join(ROOT, 'plugins/robot_windows/blockly_v2/node_modules/blockly'));
@@ -42,7 +43,7 @@ function buildWorkspace(){
   change.getInput('DELTA').connection.connect(delta.outputConnection);
   compare.setFieldValue('LT','OP');
   get.getField('VAR').setValue(variable.getId());
-  threshold.setFieldValue('1','NUM');
+  threshold.setFieldValue('0','NUM');
   compare.getInput('A').connection.connect(get.outputConnection);
   compare.getInput('B').connection.connect(threshold.outputConnection);
   decision.getInput('IF0').connection.connect(compare.outputConnection);
@@ -53,12 +54,39 @@ function buildWorkspace(){
   connectStatement(takeoff,set);connectStatement(set,change);connectStatement(change,decision);connectStatement(decision,land);
   return workspace;
 }
-function profile(){return Profiles.resolveById(Activities.DOCUMENT,'progression-memory-v1',Activities.BLOCK_CATALOG);}
+// Use the actual classroom A5 profile and its real portable document, not a
+// legacy warehouse mission or a copied toolbox. This is a host semantic test.
+function classroomDocument(lesson){
+  const context={
+    Blockly:{inject(){}},
+    document:{currentScript:{getAttribute(name){
+      assert.strictEqual(name,'data-progression-activity');
+      return String(lesson);
+    }}},
+    WebeeBlocksActivities:Activities,
+    WebeeBlocksGrandPrixProgression:require(path.join(ROOT,'plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js')),
+    WebeeBlocksWwiBackend:function(){},
+    WebeeBlocksRuntimeOutcome:{classify(){}}
+  };
+  context.window=context;
+  const setup=path.join(ROOT,'plugins/robot_windows/grand_prix_route_v2/setup.js');
+  vm.runInNewContext(fs.readFileSync(setup,'utf8'),context,{filename:setup});
+  return JSON.parse(JSON.stringify(context.WebeeBlocksActivities.DOCUMENT));
+}
+const documentA5=classroomDocument(5);
+function profile(){return Profiles.resolveById(documentA5,'progression-grand-prix-a5-v1',Activities.BLOCK_CATALOG);}
 function compile(workspace){const p=profile();ActivityContract.preflightWorkspace(p,workspace);const ast=SemanticAst.compileWorkspace(workspace);ActivityContract.preflightAst(p,ast);return ast;}
-function backend(log){return{capabilities:{actions:['takeoff','move','land'],rangeDirections:['front','left','right'],moveDirections:['forward','left'],verticalDirections:[]},async takeoff(v){log.push(['takeoff',v]);},async land(){log.push(['land']);},async move(d,v){log.push(['move',d,v]);},async readRange(d){log.push(['range',d]);return 0.4;}};}
-async function execute(ast,hooks){const log=[];const result=await Interpreter.run(ast,backend(log),{hooks:hooks||{}});return{log,result};}
+function backend(log,samples){return{capabilities:{actions:['takeoff','move','land'],rangeDirections:['front'],moveDirections:['left','right'],verticalDirections:[]},async takeoff(v){log.push(['takeoff',v]);},async land(){log.push(['land']);},async move(d,v){log.push(['move',d,v]);},async readRange(d){assert(samples.length>0,'unexpected sensor reread');log.push(['range',d]);return samples.shift();}};}
+async function execute(ast,hooks,samples=[0.4]){
+  const log=[],remaining=[...samples],p=profile(),b=backend(log,remaining);
+  const facts=ActivityContract.preflightAst(p,ast);
+  ActivityContract.preflightBackend(p,facts,b);
+  const result=await Interpreter.run(ast,b,{hooks:hooks||{},motionBounds:p.runtime.astBounds});
+  assert.strictEqual(remaining.length,0,'expected fresh measurement not consumed');
+  return{log,result};
+}
 function memoryTransport(){const state={text:null,writes:0};const handle={name:'memoire.wbb'};return{state,nativeFileSystemAccess:true,async open(){return{handle,name:handle.name,text:state.text,mode:'test'};},async saveAs(name,text){state.text=text;state.writes++;return{handle,name,mode:'test'};},async save(target,name,text){assert.strictEqual(target,handle);state.text=text;state.writes++;return{handle,name,mode:'test'};}};}
-async function roundTrip(workspace, expectedAst){const p={value:profile()},transport=memoryTransport();const manager=ProjectFiles.createManager({Blockly,profiles:Profiles,activitiesDocument:Activities.DOCUMENT,blockCatalog:Activities.BLOCK_CATALOG,semanticAst:SemanticAst,activityContract:ActivityContract,workspace,getProfile:()=>p.value,setProfile:value=>{p.value=value;},transport});await manager.saveAs('memoire');const bytes=transport.state.text;assert(bytes.includes('distance mémorisée'),'serialized project lost variable name');workspace.clear();transport.state.text=bytes;await manager.open();assert.deepStrictEqual(compile(workspace),expectedAst,'project Save/Open changed variable AST identity or semantics');}
+async function roundTrip(workspace, expectedAst){const p={value:profile()},transport=memoryTransport();const manager=ProjectFiles.createManager({Blockly,profiles:Profiles,activitiesDocument:documentA5,blockCatalog:Activities.BLOCK_CATALOG,semanticAst:SemanticAst,activityContract:ActivityContract,workspace,getProfile:()=>p.value,setProfile:value=>{p.value=value;},transport});await manager.saveAs('memoire');const bytes=transport.state.text;assert(bytes.includes('distance mémorisée'),'serialized project lost variable name');workspace.clear();transport.state.text=bytes;await manager.open();assert.deepStrictEqual(compile(workspace),expectedAst,'project Save/Open changed variable AST identity or semantics');}
 function arithmeticBlock(workspace,op,leftValue,rightValue){
   const arithmetic=workspace.newBlock('math_arithmetic');
   const left=workspace.newBlock('math_number');
@@ -71,8 +99,15 @@ function arithmeticBlock(workspace,op,leftValue,rightValue){
 (async function(){
   const productMain=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/main.js'),'utf8');
   assert(productMain.includes("overrideBuiltinBlockStyle('math_change', 'variable_blocks')"),'math_change must use the Variables semantic block style on the product path');
-  const p4=Profiles.resolveById(Activities.DOCUMENT,'progression-combined-decisions-v1',Activities.BLOCK_CATALOG),p5=profile();
-  assert.strictEqual(p4.world,p5.world);assert(p4.toolbox.every(type=>p5.toolbox.includes(type)),'memory profile must be cumulative');assert(p5.toolbox.includes('variables_set'));assert(p5.toolbox.includes('variables_get'));assert(p5.toolbox.includes('math_change'));assert.strictEqual(p5.parameterBounds.math_number.NUM.min,-10);assert(p5.runtime.allowedStatementKinds.includes('set_variable'));
+  const p4=Profiles.resolveById(classroomDocument(4),'progression-grand-prix-a4-v1',Activities.BLOCK_CATALOG),p5=profile();
+  assert.notStrictEqual(p4.world,p5.world,'modern activities have separate worlds');
+  assert(p4.toolbox.every(type=>p5.toolbox.includes(type)),'A5 must preserve the A4 toolbox');
+  for(const type of ['variables_set','variables_get','math_change']){
+    assert(!p4.toolbox.includes(type),'variables must not leak into A4');
+    assert(p5.toolbox.includes(type),'A5 missing '+type);
+  }
+  assert(p5.runtime.allowedStatementKinds.includes('set_variable'));
+  assert(p5.parameterBounds.math_number.NUM.min<=-1,'negative change must be pupil-authorable');
   const workspace=buildWorkspace(),ast=compile(workspace);
   const assignments=ast.program.filter(node=>node.kind==='set_variable');
   assert.strictEqual(assignments.length,2,'variable set + change should compile to two generic assignments');
@@ -81,7 +116,39 @@ function arithmeticBlock(workspace,op,leftValue,rightValue){
   assert.deepStrictEqual(change,{kind:'set_variable',variable:{id:'memo-distance',name:'distance mémorisée'},value:{kind:'arithmetic',op:'ADD',left:{kind:'variable_get',variable:{id:'memo-distance',name:'distance mémorisée'}},right:{kind:'number',value:-1}}},'math_change did not lower to backend-neutral assignment + arithmetic');
   const normal=await execute(ast,{}),variableEvents=[];
   const observed=await execute(ast,{onNode:async()=>{},beforeStep:async()=>{},onSensor:async()=>{},onVariables:async detail=>{variableEvents.push(detail.values);}});
-  assert.deepStrictEqual(observed.log,normal.log,'debug hooks changed normal execution semantics');assert.deepStrictEqual(normal.result.variables,{'distance mémorisée':-0.6});assert.deepStrictEqual(variableEvents.at(-1),{'distance mémorisée':-0.6});assert(normal.log.some(item=>item[0]==='move'&&item[1]==='left'),'changed value was not reused in decision');
+  assert.deepStrictEqual(observed.log,normal.log,'debug hooks changed normal execution semantics');assert.deepStrictEqual(normal.result.variables,{'distance mémorisée':-0.6});assert.deepStrictEqual(variableEvents.at(-1),{'distance mémorisée':-0.6});assert.deepStrictEqual(normal.log,[['takeoff',0.8],['range','front'],['move','left',0.3],['land']],'changed value was not reused in decision');
+  // 0.4 is initially positive, -0.6 after change is negative: a stale
+  // value must choose the other branch. A second run of the identical AST
+  // with 2.0 must not move; a third run proves there is no cross-run memory.
+  const positive=await execute(ast,{},[2]);
+  assert.deepStrictEqual(positive.result.variables,{'distance mémorisée':1});
+  assert.deepStrictEqual(positive.log,[['takeoff',0.8],['range','front'],['land']]);
+  assert.deepStrictEqual(await execute(ast,{},[0.4]),normal);
+  // A later sensor read must neither implicitly overwrite the previous
+  // variable nor cause a new read when the saved value is used. Conversely,
+  // explicit assignment to the same stable ID must replace its value.
+  // This separates generic semantics from the retired parcel geometry.
+  const first={id:'first-range',name:'première mesure'},fresh={id:'fresh-range',name:'nouvelle mesure'};
+  const read={kind:'range',direction:'front',unit:'m'};
+  const ref=variable=>({kind:'variable_get',variable});
+  const compare=(op,variable)=>({kind:'compare',op,left:ref(variable),right:{kind:'number',value:1}});
+  const decision=(op,direction)=>({kind:'if',condition:compare(op,first),
+    then:[{kind:'move',direction,distance_m:0.3}]});
+  const memory={version:1,semantics:'webeeblocks-ast-v1',program:[
+    {kind:'takeoff',height_m:0.8},
+    {kind:'set_variable',variable:first,value:read},
+    {kind:'set_variable',variable:fresh,value:read},
+    decision('LT','left'),
+    {kind:'set_variable',variable:first,value:ref(fresh)},
+    decision('GT','right'),{kind:'land'}
+  ]};
+  const snapshots=[];
+  const forward=await execute(memory,{onVariables:detail=>snapshots.push(detail.values)},[0.4,2]);
+  assert.deepStrictEqual(forward.log,[['takeoff',0.8],['range','front'],['range','front'],['move','left',0.3],['move','right',0.3],['land']]);
+  assert.deepStrictEqual(snapshots,[{'première mesure':0.4},{'première mesure':0.4,'nouvelle mesure':2},{'première mesure':2,'nouvelle mesure':2}]);
+  const reverse=await execute(memory,{},[2,0.4]);
+  assert.deepStrictEqual(reverse.log,[['takeoff',0.8],['range','front'],['range','front'],['land']]);
+  assert.deepStrictEqual(reverse.result.variables,{'première mesure':0.4,'nouvelle mesure':0.4});
 
   const observerVariableEvents=[],activeEvents=[];
   const observer=ExecutionObserver.create(workspace,{
