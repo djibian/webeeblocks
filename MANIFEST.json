@@ -21,6 +21,26 @@
       "job": 149445206360,
       "head": "55f3de3c56f2cf2d715fb0f175754888e767e2f0",
       "scope": "Clean-checkout native protocol seq33 ERROR, malformed request rejection changed product state; FINAL_DIAG ready idle; cause not established, no repair or PASS inferred."
+    },
+    {
+      "id": 16478023844,
+      "sha": "e1d24c46642dc5b5cb16b48678640b45f569231d",
+      "digest": "60cedd94266d32cf97aabdf6ce80e35723cacc05b9fbe76555bd26ebe91090f5",
+      "size": 7233,
+      "run": 48693721618,
+      "job": 149675696015,
+      "head": "1b17e501e6f120d6e419af9344234b649233a675",
+      "scope": "Historical memory-overwrite #524, four negative cases and native retirement. Original ZIP verified; shard manifest includes repeat archive-only. No transferred PASS."
+    },
+    {
+      "id": 16478263716,
+      "sha": "8cc1a37bd92c06115ec267f2beb526473303bdf9",
+      "digest": "1e5b2d12ba38b3ff3f8cbc6dc75bab7a31a16faae2a28ea8b35acc75fd8d2f66",
+      "size": 5105,
+      "run": 48693721618,
+      "job": 149675695982,
+      "head": "1b17e501e6f120d6e419af9344234b649233a675",
+      "scope": "Historical memory #524 positive and reread cases, six attempts and failure-probe/RESET freshness. Original ZIP verified; no transferred PASS."
     }
   ]
 }
