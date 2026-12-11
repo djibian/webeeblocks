@@ -166,7 +166,7 @@ class ProgressionLaunchTests(unittest.TestCase):
                     destination = Path(temp) / 'forbidden-output'
                     unused = Path(temp) / 'unused'
                     with self.assertRaisesRegex(ValueError, 'owner-approved'):
-                        delivery.compose_unified(unused, unused, unused, unused, destination)
+                        delivery.compose_unified(unused, unused, unused, destination)
                     self.assertFalse(destination.exists())
         with patch.object(delivery, 'reference_course',
                           side_effect=lambda i: replace(reference_course(i), pad_distance_from_h=.70)):

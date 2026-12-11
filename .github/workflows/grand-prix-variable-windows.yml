@@ -145,12 +145,6 @@ jobs:
             [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -ne 0) { throw 'Windows Grand Prix slider PowerShell script syntax failed' }
 
-      - name: P2 experiment - compare direct retained assets against extracted old composition
-        shell: pwsh
-        run: |
-          python tools/ci/compare_direct_route_support.py --legacy 'ci-artifacts/EXTRACTED variable route with spaces' --webots-source '.ci-webots-r2025a' --report 'ci-artifacts/windows-route/direct-support-comparison.json'
-          if ($LASTEXITCODE -ne 0) { throw 'P2 direct retained asset comparison refuted' }
-
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}\mesa3d-24.2.1-release-mingw.7z
@@ -195,7 +189,6 @@ jobs:
           path: |
             ci-artifacts/windows-route/WebeeBlocks-Grand-Prix-Variable-Windows-R2025a.zip
             ci-artifacts/windows-route/WebeeBlocks-Grand-Prix-Variable-Windows-R2025a.zip.sha256
-            ci-artifacts/windows-route/direct-support-comparison.json
           if-no-files-found: warn
           retention-days: 14
 

@@ -1885,8 +1885,8 @@ jobs:
           path: ci-artifacts/gp-windows-project/WebeeBlocks-Grand-Prix-Windows-R2025a.zip
           if-no-files-found: error
 
-      # Use the already verified classroom, embedded Python and pinned native
-      # Webots dependencies. No new workflow, release or human-test authority.
+      # The unified assembler uses prepared shared assets, embedded Python and
+      # pinned native Webots sources directly. Historical qualifications above remain.
       - name: Compile exact native variable Grand Prix pilot
         shell: pwsh
         run: |
@@ -1896,7 +1896,7 @@ jobs:
       - name: Build and independently verify unified Grand Prix A1–A8 archive
         shell: pwsh
         run: |
-          & '${{ steps.gp-build-python.outputs.python-path }}' tools/grand_prix/package_windows_progression.py --include-a8 --webots-home $env:WEBOTS_HOME --classroom 'ci-artifacts/windows-release/WebeeBlocks-Windows-R2025a' --python-support 'ci-artifacts/gp-windows-evaluator/WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a' --webots-source '.ci-webots-r2025a' --output 'ci-artifacts/windows-progression/WebeeBlocks-Progression-A1-A8-Windows-R2025a'
+          & '${{ steps.gp-build-python.outputs.python-path }}' tools/grand_prix/package_windows_progression.py --include-a8 --webots-home $env:WEBOTS_HOME --python-support 'ci-artifacts/gp-windows-evaluator/WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a' --webots-source '.ci-webots-r2025a' --output 'ci-artifacts/windows-progression/WebeeBlocks-Progression-A1-A8-Windows-R2025a'
           if ($LASTEXITCODE -ne 0) { throw 'Unified progression build failed' }
           $archive = 'ci-artifacts/windows-progression/WebeeBlocks-Progression-A1-A8-Windows-R2025a.zip'
           $expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw).Trim() -split '\s+')[0]

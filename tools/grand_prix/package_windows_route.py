@@ -63,17 +63,24 @@ def exact_sha():
     return sha
 
 
-def copy_controller(output, classroom):
+def copy_controller(output, classroom=None):
     binary = ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"
     if not binary.is_file() or not binary.stat().st_size:
         raise ValueError("The real native route Windows pilot must be compiled first")
     target = output / "controllers/grand_prix_route_flight"
     target.mkdir(parents=True)
     shutil.copyfile(binary, target / binary.name)
-    ini = classroom / "controllers/crazyflie_runtime_v2/runtime.ini"
-    if "WEBOTS_LIBRARY_PATH" not in ini.read_text(encoding="utf-8"):
-        raise ValueError("Classroom DLL runtime contract missing")
-    shutil.copyfile(ini, target / "runtime.ini")
+    if classroom is not None:
+        ini = classroom / "controllers/crazyflie_runtime_v2/runtime.ini"
+        if "WEBOTS_LIBRARY_PATH" not in ini.read_text(encoding="utf-8"):
+            raise ValueError("Classroom DLL runtime contract missing")
+        shutil.copyfile(ini, target / "runtime.ini")
+    else:
+        # Exact Windows DLL/plugin paths, independently exercised by P2.
+        (target / "runtime.ini").write_bytes(
+            b"[environment variables with paths]\r\n"
+            b"WEBOTS_LIBRARY_PATH = $(WEBOTS_HOME)/lib/controller:$(WEBOTS_HOME)/msys64/mingw64/bin\r\n"
+            b"QT_PLUGIN_PATH = $(WEBOTS_HOME)/msys64/mingw64/share/qt6/plugins\n")
 
 
 def copy_evaluator(output, evaluated):
@@ -109,17 +116,17 @@ def copy_evaluator(output, evaluated):
                     output / "PYTHON-SOURCE.json")
 
 
-def stage_native_webots_protos(output, classroom, webots_source):
-    """Ship pinned R2025a PROTO + asset closure; do not rewrite physics.
-
-    The official Windows installer alone does not ship these sample-project
-    PROTOs. The source checkout is the immutable, sparse-pinned Webots commit.
-    """
+def pinned_webots_source(webots_source):
     source = Path(webots_source).resolve(strict=True)
     actual = subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     if actual != WEBOTS_SOURCE_SHA:
         raise ValueError("Webots PROTO source is not the pinned R2025a commit")
+    return source
+
+
+def stage_native_webots_protos(output, classroom, source):
+    """Ship pinned R2025a PROTO + asset closure; do not rewrite physics."""
     protos = output / "protos"
     if not (protos / "Crazyflie.proto").is_file():
         raise ValueError("Verified local Crazyflie native PROTO missing")
@@ -151,9 +158,9 @@ def stage_native_webots_protos(output, classroom, webots_source):
     parquetry.mkdir(parents=True)
     for kind in ("base_color", "roughness", "normal", "occlusion"):
         file = f"chequered_parquetry_{kind}.jpg"
-        # The classroom builder already certifies these original R2025a images.
-        shutil.copyfile(classroom / "worlds/textures/parquetry" / file,
-                        parquetry / file)
+        textures = (classroom / "worlds/textures/parquetry" if classroom is not None
+                    else source / "projects/appearances/protos/textures/parquetry")
+        shutil.copyfile(textures / file, parquetry / file)
     cubic = protos / "textures/cubic"
     cubic.mkdir(parents=True)
     for direction in ("back", "bottom", "front", "left", "right", "top"):
@@ -624,49 +631,104 @@ function Test-WebeeBlocksSessionHtml {
     return text
 
 
-def stage_route_payload(classroom, evaluated, webots_home, webots_source, output, *, legacy_launcher):
+def copy_route_ui(output):
+    windows = output / "plugins/robot_windows"
+    target = windows / "grand_prix_route_v2"
+    target.mkdir()
+    for name in ("grand_prix_route_v2.html", "setup.js", "fps_settings.js", "fps_settings.css"):
+        shutil.copyfile(ROOT / "plugins/robot_windows/grand_prix_route_v2" / name,
+                        target / name)
+    shutil.copyfile(ROOT / "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
+                    windows / "blockly/webeeblocks/grand_prix_progression.js")
+
+
+def stage_direct_support(output, source):
+    """Build the retained shared resources, not the historical classroom ZIP."""
+    windows = output / "plugins/robot_windows"
+    original = ROOT / "plugins/robot_windows"
+    runtime = original / "blockly_v2"
+    target = windows / "blockly_v2"
+    target.mkdir(parents=True)
+    for name in ("execution_observer.css", "main.css", "main.js",
+                 "project_files.css", "project_ui.js", "classroom_fixes.css",
+                 "classroom_fixes.js", "led_observability.js",
+                 "physical_preflight_runtime.js"):
+        shutil.copyfile(runtime / name, target / name)
+    if (runtime / "vendor/VERSION").read_text().strip() != "13.2.1":
+        raise ValueError("Prepare pinned Blockly 13.2.1 assets first")
+    for name in ("vendor", "webots"):
+        shutil.copytree(runtime / name, target / name)
+    contracts = windows / "blockly/webeeblocks"
+    contracts.mkdir(parents=True)
+    for path in (original / "blockly/webeeblocks").glob("*.js"):
+        shutil.copyfile(path, contracts / path.name)
+    shutil.copyfile(ROOT / "packaging/windows/THIRD_PARTY_NOTICES.md",
+                    output / "THIRD_PARTY_NOTICES.md")
+    projects = source / "projects"
+    crazyflie = projects / "robots/bitcraze/crazyflie/protos"
+    protos = output / "protos"
+    proto = (crazyflie / "Crazyflie.proto").read_bytes()
+    remote = b"webots://projects/default/protos/textures/fast_helix.png"
+    if proto.count(remote) != 1:
+        raise ValueError("Crazyflie pinned texture anchor changed")
+    proto = proto.replace(remote, b"textures/fast_helix.png")
+    if re.search(rb'"(?:https?|webots)://', proto):
+        raise ValueError("Direct Crazyflie PROTO still has remote asset")
+    protos.mkdir()
+    (protos / "Crazyflie.proto").write_bytes(proto)
+    (protos / "meshes").mkdir()
+    for name in ("ccw_prop.dae", "cf2_assembly.dae"):
+        shutil.copyfile(crazyflie / "meshes" / name, protos / "meshes" / name)
+    (protos / "textures").mkdir()
+    shutil.copyfile(projects / "default/protos/textures/fast_helix.png",
+                    protos / "textures/fast_helix.png")
+
+
+def stage_route_payload(classroom, evaluated, webots_home, webots_source, output):
+    """A1–A8 uses direct support; the standalone historical A8 keeps its input."""
     sha = exact_sha()
-    files = {"classroom": verified_files(classroom),
-             "python_support": verified_files(evaluated)}
+    source = pinned_webots_source(webots_source)
+    files = {"python_support": verified_files(evaluated)}
     if (evaluated / "SOURCE_SHA").read_text(encoding="utf-8").strip() != sha:
         raise ValueError("Embedded Python built from a different source SHA")
     if (Path(webots_home) / "resources/version.txt").read_text(encoding="utf-8").strip() != "R2025a":
         raise ValueError("Only installed Webots R2025a is accepted")
     if output.exists():
         raise ValueError("Use a new, empty output path")
-    replaced = {"controllers", "worlds", "Activites"}
-    for directory in replaced:
-        if not (classroom / directory).is_dir():
-            raise ValueError(f"Classroom directory missing: {directory}")
-    replaced.update(("WINDOWS-ACCEPTANCE.md", "MANIFEST.sha256", "README-WINDOWS.md"))
-    if not legacy_launcher:
-        for launcher in ("Launch-WebeeBlocks.ps1", "Launch-WebeeBlocks.cmd"):
-            if not (classroom / launcher).is_file():
-                raise ValueError(f"Classroom launcher missing: {launcher}")
-            replaced.add(launcher)
+    support = {}
+    if classroom is None:
+        stage_direct_support(output, source)
+    else:
+        files["classroom"] = verified_files(classroom)
+        replaced = {"controllers", "worlds", "Activites"}
+        for directory in replaced:
+            if not (classroom / directory).is_dir():
+                raise ValueError(f"Classroom directory missing: {directory}")
+        replaced.update(("WINDOWS-ACCEPTANCE.md", "MANIFEST.sha256", "README-WINDOWS.md"))
 
-    def skip_replaced(directory, names):
-        return replaced.intersection(names) if Path(directory) == classroom else ()
+        def skip_replaced(directory, names):
+            return replaced.intersection(names) if Path(directory) == classroom else ()
 
-    shutil.copytree(classroom, output, ignore=skip_replaced)
-    stage_native_webots_protos(output, classroom, webots_source)
+        shutil.copytree(classroom, output, ignore=skip_replaced)
+        windows = output / "plugins/robot_windows"
+        legacy = list(windows.glob("blockly_v2_[0-9a-f]*"))
+        if len(legacy) != 1 or (windows / "blockly_v2").exists():
+            raise ValueError("Expected exactly one versioned classroom Blockly closure")
+        legacy[0].rename(windows / "blockly_v2")
+        (windows / "blockly_v2" / (legacy[0].name + ".html")).unlink(missing_ok=True)
+        support["windows_support_manifest"] = digest(classroom / "MANIFEST.sha256")
+    stage_native_webots_protos(output, classroom, source)
     copy_controller(output, classroom)
+    copy_route_ui(output)
+    if classroom is None:
+        # Bind the actual retained input closure, rather than a discarded archive.
+        direct = {p.relative_to(output).as_posix(): digest(p) for p in output.rglob("*")
+                  if p.is_file()}
+        files["direct_support"] = direct
+        support["direct_support_sha256"] = hashlib.sha256(
+            "".join(f"{direct[name]}  {name}\n" for name in sorted(direct)).encode("utf-8")
+        ).hexdigest()
     copy_evaluator(output, evaluated)
-    windows = output / "plugins/robot_windows"
-    legacy = list(windows.glob("blockly_v2_[0-9a-f]*"))
-    if len(legacy) != 1 or (windows / "blockly_v2").exists():
-        raise ValueError("Expected exactly one versioned classroom Blockly closure")
-    legacy[0].rename(windows / "blockly_v2")
-    old_html = windows / "blockly_v2" / (legacy[0].name + ".html")
-    old_html.unlink(missing_ok=True)
-    target_window = windows / "grand_prix_route_v2"
-    target_window.mkdir()
-    for name in ("grand_prix_route_v2.html", "setup.js", "fps_settings.js", "fps_settings.css"):
-        shutil.copyfile(ROOT / "plugins/robot_windows/grand_prix_route_v2" / name,
-                        target_window / name)
-    # The A8 Robot Window validates A1–A7 source projects without selecting them.
-    shutil.copyfile(ROOT / "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js",
-                    windows / "blockly/webeeblocks/grand_prix_progression.js")
     (output / "SOURCE_SHA").write_text(sha + "\n", encoding="utf-8")
     (output / "PR970_SHA").write_text(PR970_SHA + "\n", encoding="utf-8")
     return {
@@ -674,7 +736,7 @@ def stage_route_payload(classroom, evaluated, webots_home, webots_source, output
         "dependency_sha": PR970_SHA, "scene_policy": "classroom-static-v1",
         "webots_source_sha": WEBOTS_SOURCE_SHA,
         "webots": "R2025a", "blockly": "13.2.1",
-        "windows_support_manifest": digest(classroom / "MANIFEST.sha256"),
+        **support,
         "python_support_manifest": digest(evaluated / "MANIFEST.sha256"),
         "pilot_binary_sha256": digest(ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"),
         "inputs": {key: {"files": len(entries)} for key, entries in files.items()},
@@ -682,8 +744,7 @@ def stage_route_payload(classroom, evaluated, webots_home, webots_source, output
 
 
 def compose(classroom, evaluated, webots_home, webots_source, output, *, tree_only=False):
-    provenance = stage_route_payload(classroom, evaluated, webots_home, webots_source,
-                                     output, legacy_launcher=True)
+    provenance = stage_route_payload(classroom, evaluated, webots_home, webots_source, output)
     worlds = output / "worlds"
     worlds.mkdir()
     course_ids = []

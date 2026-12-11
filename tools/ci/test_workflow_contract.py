@@ -94,7 +94,6 @@ class WorkflowTests(unittest.TestCase):
                 "fetch-depth: 0",
                 "build_windows_route_controller.ps1",
                 "tools/grand_prix/package_windows_progression.py --include-a8 --webots-home",
-                "--classroom 'ci-artifacts/windows-release/WebeeBlocks-Windows-R2025a'",
                 "--python-support 'ci-artifacts/gp-windows-evaluator/WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a'",
                 "--webots-source '.ci-webots-r2025a'",
                 "tools/ci/test_grand_prix_progression_windows_package.py --include-a8",
@@ -104,6 +103,7 @@ class WorkflowTests(unittest.TestCase):
                 "WebeeBlocks-Progression-A1-A8-Windows-R2025a.zip.sha256",
                 "if-no-files-found: error"):
             self.assertIn(required, release)
+        self.assertNotIn("--classroom ", release)
         self.assertNotIn("package_windows_route.py", release)
         self.assertNotIn("ci-artifacts/windows-route/", release)
         self.assertLess(release.index("Falsify installed Grand Prix project closure"),
