@@ -174,6 +174,35 @@
         assert(gpScroller.scrollTop > 0, 'Grand Prix last variable unreachable on ' + activityPage);
         assert(element(gpDoc, 'debugLightRow').getBoundingClientRect().bottom <=
           gpScroller.getBoundingClientRect().top + 2, 'Grand Prix LED lost under scrolling');
+        // Real modern HTML/CSS at both actual iframe widths. Fixture text only:
+        // the document transaction/unknown STOP is exercised in the real
+        // Blockly project test; this browser test proves its visible result.
+        if (activityPage.indexOf('grand_prix_route_v2/') !== -1) {
+          var runtimeText = element(gpDoc, 'runtimeDetail');
+          var fileText = element(gpDoc, 'projectFileState');
+          var previousRuntimeText = runtimeText.textContent;
+          var previousFileText = fileText.textContent;
+          try {
+            runtimeText.textContent = 'L’arrêt du drone n’est pas confirmé. Ne relancez pas le programme. Prévenez votre enseignant : la réinitialisation est bloquée.';
+            fileText.textContent = 'Autre activité : vérifiez les blocs avant le vol — projet-eleve.wbb';
+            for (var message of [runtimeText, fileText]) {
+              var messageBounds = message.getBoundingClientRect();
+              assert(gpWin.getComputedStyle(message).display !== 'none' &&
+                messageBounds.width > 0 && messageBounds.height > 0 &&
+                messageBounds.left >= 0 && messageBounds.right <= pageSize[0] + 1 &&
+                message.scrollWidth <= message.clientWidth + 1 &&
+                message.scrollHeight <= message.clientHeight + 1,
+                'Grand Prix status hidden or clipped at ' + pageSize[0] + ': ' + message.id);
+            }
+            assert(fileText.getBoundingClientRect().top >= runtimeText.getBoundingClientRect().bottom - 1,
+              'Grand Prix document status competes with native status');
+            assert(element(gpDoc, 'blocklyDiv').getBoundingClientRect().height > 0,
+              'Grand Prix status displaced the editor');
+          } finally {
+            runtimeText.textContent = previousRuntimeText;
+            fileText.textContent = previousFileText;
+          }
+        }
         if (activityPage.indexOf('grand_prix_route_v2/') !== -1 && pageSize[0] === 1280) {
           await until(function() { return !!gpDoc.getElementById('grandPrixElapsedClock'); });
           var clock = element(gpDoc, 'grandPrixElapsedClock');
