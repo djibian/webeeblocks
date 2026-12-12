@@ -72,11 +72,67 @@ def verify(events, native):
                     for value in lines) == 1, "contradictory native probe response")
 
 
+def verify_retirement(events, native, exit_code):
+    """The full native mission must retire cleanly, not reach the timeout."""
+    def require(ok, message):
+        if not ok:
+            raise ValueError(message)
+
+    def one(name, detail=None):
+        matches = [i for i, e in enumerate(events)
+                   if e.get("event") == name and
+                   (detail is None or e.get("detail") == detail)]
+        require(len(matches) == 1, "missing or duplicate " + name)
+        return matches[0]
+
+    require(exit_code == 0, "native retirement was not successful")
+    require([e.get("seq") for e in events] == list(range(len(events))),
+            "incomplete browser event sequence")
+    require(not any(e.get("event") in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION")
+                    for e in events), "browser error during mission/retirement")
+    raw = "WEBEEBLOCKS_CI_RUNTIME_V2 QUIT "
+    phases = [("early", raw + "41"), ("malformed", raw + "40"), ("final", raw + "41")]
+    require(sum(e.get("event") == "CI_QUIT_TX" for e in events) == len(phases),
+            "unexpected quit request inventory")
+    early, malformed, final = [one("CI_QUIT_TX", {"phase": phase, "raw": message})
+                               for phase, message in phases]
+    land = one("WWI_TX", PREFIX + " REQUEST 41 LAND")
+    ack = one("WWI_RX", PREFIX + " RESPONSE 41 OK")
+    require(one("READY") < early < land < ack < one("DONE") < malformed < final,
+            "invalid browser retirement ordering")
+    require(not any(e.get("event") == "WWI_TX" for e in events[land + 1:]),
+            "product traffic after final LAND")
+
+    lines = native.splitlines()
+    def native_one(line):
+        matches = [i for i, value in enumerate(lines) if value == line]
+        require(len(matches) == 1, "missing or duplicate native " + line)
+        return matches[0]
+
+    markers = [PREFIX + " CI QUIT_REJECT not_terminal",
+               PREFIX + " CI QUIT_REJECT malformed", PREFIX + " CI QUIT_ACCEPT id=41"]
+    require([line for line in lines if line.startswith(PREFIX + " CI QUIT_")] == markers,
+            "unexpected native retirement markers")
+    land_ack = native_one(PREFIX + " RESPONSE 41 OK")
+    lands = [i for i, line in enumerate(lines) if line == PREFIX + " TRACE LAND stop=1"]
+    require(lands and native_one(markers[0]) < native_one(PREFIX + " RESPONSE 2 OK")
+            < lands[-1] < land_ack < native_one(markers[1]) < native_one(markers[2]),
+            "native retirement did not follow final stopped LAND")
+    lowered = native.lower()
+    require(not any(marker in lowered for marker in (
+        "controller crashed", "process crashed", "segmentation fault", "core dumped",
+        "double free", "corrupted size", "fatal", "error:", "x connection to"
+    )), "native error during mission/retirement")
+
+
 def main():
     directory = Path(sys.argv[1])
     events = [json.loads(line) for line in
               (directory / "browser-events.jsonl").read_text().splitlines() if line.strip()]
-    verify(events, (directory / "webots.log").read_text(errors="replace"))
+    native = (directory / "webots.log").read_text(errors="replace")
+    verify(events, native)
+    verify_retirement(events, native, int((directory / "exit-code.txt").read_text()))
+    print("PASS native retirement: final stopped LAND, ordered quit and exit zero")
     print("PASS native protocol: four malformed requests and BUSY preserve exact product execution")
 
 

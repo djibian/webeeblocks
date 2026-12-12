@@ -502,5 +502,56 @@ class StartupEvidenceTests(unittest.TestCase):
             self.assertEqual(with_core[-2:], argv[-2:])
 
 
+
+class RuntimeV2RetirementTests(unittest.TestCase):
+    def test_native_terminal_oracle_rejects_lost_early_or_failed_evidence(self):
+        from tools.ci.verify_runtime_v2_native_protocol import verify_retirement
+
+        prefix = "WEBEEBLOCKS_RUNTIME_V2"
+        quit_request = "WEBEEBLOCKS_CI_RUNTIME_V2 QUIT "
+        def probe(phase, value):
+            return ("CI_QUIT_TX", {"phase": phase, "raw": quit_request + value})
+
+        trace = [
+            ("READY", {}), probe("early", "41"),
+            ("WWI_TX", prefix + " REQUEST 41 LAND"),
+            ("WWI_RX", prefix + " RESPONSE 41 OK"), ("DONE", ""),
+            probe("malformed", "40"), probe("final", "41"),
+        ]
+        lines = [
+            prefix + " CI QUIT_REJECT not_terminal",
+            prefix + " RESPONSE 2 OK",
+            prefix + " TRACE LAND stop=1",
+            prefix + " RESPONSE 41 OK",
+            prefix + " CI QUIT_REJECT malformed",
+            prefix + " CI QUIT_ACCEPT id=41",
+        ]
+        def check(rows, output, code=0):
+            events = [{"seq": i, "event": event, "detail": detail}
+                      for i, (event, detail) in enumerate(rows)]
+            verify_retirement(events, "\n".join(output), code)
+
+        check(trace, lines)
+        for i in range(len(trace)):
+            with self.subTest(missing_browser=i), self.assertRaises(ValueError):
+                check(trace[:i] + trace[i + 1:], lines)
+        for i in range(len(lines)):
+            with self.subTest(missing_native=i), self.assertRaises(ValueError):
+                check(trace, lines[:i] + lines[i + 1:])
+        for rows, output, code in (
+            (trace[:-3] + [trace[-1]] + trace[-3:-1], lines, 0),
+            (trace + [trace[-1]], lines, 0),
+            (trace + [("ERROR", "late browser failure")], lines, 0),
+            (trace, lines + ["WARNING: controller crashed."], 0),
+            (trace, lines + ["double free or corruption"], 0),
+            (trace, lines, 124),
+            (trace, lines, 1),
+            (trace, lines[:-2] + [lines[-1], lines[-2]], 0),
+            (trace, lines + [lines[-1]], 0),
+        ):
+            with self.subTest(rows=rows, output=output, code=code), self.assertRaises(ValueError):
+                check(rows, output, code)
+
+
 if __name__ == "__main__":
     unittest.main()

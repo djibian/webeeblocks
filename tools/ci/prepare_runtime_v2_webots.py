@@ -133,6 +133,57 @@ def instrument_heading_starts(source: str) -> str:
     return source
 
 
+def instrument_terminal_quit(source: str) -> str:
+    """CI-only orderly retirement after the final acknowledged LAND."""
+    edits = (
+        ('  int active_id = -1;\n',
+         '  int active_id = -1;\n  int ci_last_land_id = -1;\n'),
+        ('''          trace_land();
+          response_ok(active_id);''',
+         '''          trace_land();
+          ci_last_land_id = active_id;
+          response_ok(active_id);'''),
+        ('''      if (strncmp(message, PREFIX " REQUEST ", strlen(PREFIX " REQUEST ")) != 0)
+        continue;
+''',
+         r'''      if (strncmp(message, "WEBEEBLOCKS_CI_RUNTIME_V2 QUIT",
+                  strlen("WEBEEBLOCKS_CI_RUNTIME_V2 QUIT")) == 0) {
+        if (strcmp(message, "WEBEEBLOCKS_CI_RUNTIME_V2 QUIT 41") != 0) {
+          printf(PREFIX " CI QUIT_REJECT malformed\n");
+          fflush(stdout);
+          continue;
+        }
+        if (ci_last_land_id != 41 || command != CMD_IDLE || active_id != -1 ||
+            airborne || failsafe_latched || !land_has_ground_contact(z, origin_z) ||
+            !isfinite(vz) || fabs(vz) >= VZ_TOL) {
+          printf(PREFIX " CI QUIT_REJECT not_terminal\n");
+          fflush(stdout);
+          continue;
+        }
+        printf(PREFIX " CI QUIT_ACCEPT id=41\n");
+        fflush(stdout);
+        // LAND already stopped the motors. Deliver the terminal log in an
+        // ordinary step before asking Webots to shut down.
+        if (wb_robot_step(step) == -1) {
+          wb_robot_cleanup();
+          return 1;
+        }
+        wb_supervisor_simulation_quit(0);
+        wb_robot_cleanup();
+        return 0;
+      }
+      if (strncmp(message, PREFIX " REQUEST ", strlen(PREFIX " REQUEST ")) != 0)
+        continue;
+      ci_last_land_id = -1;
+'''),
+    )
+    for before, after in edits:
+        if source.count(before) != 1 or after in source:
+            raise SystemExit('Runtime v2 terminal instrumentation point not unique')
+        source = source.replace(before, after, 1)
+    return source
+
+
 ROOT = Path(__file__).resolve().parents[2]
 html_path = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
 controller_path = ROOT / 'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c'
@@ -186,6 +237,7 @@ wait_end_replacement = r'''        trace_wait(active_value, now - action_start);
 if wait_end_needle not in controller:
     raise SystemExit('Runtime v2 WAIT end instrumentation point not found')
 controller = controller.replace(wait_end_needle, wait_end_replacement, 1)
+controller = instrument_terminal_quit(controller)
 controller_path.write_text(controller, encoding='utf-8')
 
 # The native controller is deliberately held back until 12 simulated seconds,
@@ -225,9 +277,13 @@ script = r'''
   let busyIssued = false;
   function report(event, detail) {
     const payload = {seq: seq++, event, detail: detail === undefined ? null : detail, wall_ms: Date.now()};
-    chain = chain.then(() => fetch('http://127.0.0.1:8765/event', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
-    }));
+    chain = chain.then(async () => {
+      const response = await fetch('http://127.0.0.1:8765/event', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+      });
+      if (response.status !== 204)
+        throw new Error('CI event was not durably accepted: ' + response.status);
+    });
     return chain;
   }
   function snapshot() {
@@ -328,6 +384,10 @@ script = r'''
 
     // Observe the exact product WWI commands emitted by the shared interpreter.
     const originalRobotWindowSend = robotWindow.send.bind(robotWindow);
+    async function sendQuitProbe(phase, raw) {
+      await report('CI_QUIT_TX', {phase, raw});
+      originalRobotWindowSend(raw);
+    }
     function sendProtocolProbe(entry) {
       const raw = 'WEBEEBLOCKS_RUNTIME_V2 REQUEST ' + entry[0] + ' ' + entry[1];
       if (runtimeBackend.pending[entry[0]] || runtimeBackend.nextId >= entry[0])
@@ -395,6 +455,7 @@ script = r'''
     await waitFor(() => runtimeBackend.ready === true, 'controller READY message', 75000);
     await waitFor(() => !submit.disabled && state.textContent === 'PRÊT', 'post-READY UI enable', 2000);
     await report('READY', snapshot());
+    await sendQuitProbe('early', 'WEBEEBLOCKS_CI_RUNTIME_V2 QUIT 41');
 
     // The malformed commands use real native WWI, not mock backend calls.
     // They must not allocate product IDs, ASTs or pending requests.
@@ -572,9 +633,15 @@ script = r'''
 
     if (probeReplies.length !== 5)
       throw new Error('unexpected duplicate native protocol reply');
+    if (wwiTx[wwiTx.length - 1] !== 'WEBEEBLOCKS_RUNTIME_V2 REQUEST 41 LAND' ||
+        runtimeBackend.nextId !== 42 || Object.keys(runtimeBackend.pending).length !== 0 ||
+        window.runtimeRunning || !runtimeBackend.ready)
+      throw new Error('final LAND is not the completed terminal request');
     await report('DONE', document.getElementById('runtimeDetail').textContent);
     await chain;
     console.log('WEBEEBLOCKS_CI_RUNTIME_V2_DONE');
+    await sendQuitProbe('malformed', 'WEBEEBLOCKS_CI_RUNTIME_V2 QUIT 40');
+    await sendQuitProbe('final', 'WEBEEBLOCKS_CI_RUNTIME_V2 QUIT 41');
   } catch (error) {
     await report('ERROR', error && error.stack ? error.stack : String(error));
     await report('FINAL_DIAG', snapshot());
