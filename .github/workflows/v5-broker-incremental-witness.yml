@@ -1,0 +1,87 @@
+name: V5 independent broker incremental witness (non-decision)
+on:
+  push:
+    branches:
+      - experiment/v5-broker-incremental-1264-9d7393a
+permissions:
+  contents: read
+jobs:
+  incremental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned R2025a actual incremental dependency contrast
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9d7393a1bf3a133fc968e2bf5545b2e6826f80a1
+          git diff --name-only HEAD^ HEAD
+          mkdir -p incremental-evidence
+          docker run --rm -i -v "$PWD:/workspace" -w /workspace --entrypoint bash cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 -s <<'SCRIPT' 2>&1 | tee incremental-evidence/result.log
+          set -euo pipefail
+          names=(crazyflie_runtime_v2 crazyflie_classroom_v2 grand_prix_u_flight grand_prix_route_flight grand_prix_route_publisher_probe)
+          source=controllers/crazyflie_runtime_v2/file_broker_runtime.cpp
+          hook=controllers/grand_prix_u_flight/grand_prix_u_hook.h
+          header=controllers/grand_prix_route_flight/gp_route_takeoff_profile.h
+          copied=controllers/grand_prix_route_publisher_probe/gp_route_takeoff_profile.h
+          sdk="$WEBOTS_HOME/resources/Makefile.include"
+          sha256sum "$sdk" "$source" "$hook" "$header"
+          obj() { printf 'controllers/%s/build/release/file_broker_runtime.o' "$1"; }
+          stamp() { stat -c %Y "$(obj "$1")"; }
+          build() { make -C "controllers/$1" release; }
+          declare -A old
+          for n in "${names[@]}"; do
+            make -C "controllers/$n" clean
+            build "$n"
+            test -f "$(obj "$n")"
+            d="controllers/$n/build/release/file_broker_runtime.d"
+            cat "$d"
+            grep -q file_broker_runtime.cpp "$d"
+            case "$n" in
+              grand_prix*) grep -q grand_prix_u_hook.h "$d";;
+              *) ! grep -q grand_prix_u_hook.h "$d";;
+            esac
+            old[$n]=$(stamp "$n")
+          done
+          sha256sum controllers/grand_prix*/build/runtime_u.c > /tmp/generated-before
+          sleep 2
+          touch "$source"
+          for n in "${names[@]}"; do
+            build "$n"
+            test "$(stamp "$n")" -gt "${old[$n]}"
+            old[$n]=$(stamp "$n")
+            echo "SOURCE_REBUILD_PASS $n"
+          done
+          sha256sum -c /tmp/generated-before
+          sleep 2
+          touch "$hook"
+          for n in "${names[@]}"; do
+            build "$n"
+            case "$n" in
+              grand_prix*) test "$(stamp "$n")" -gt "${old[$n]}";;
+              *) test "$(stamp "$n")" = "${old[$n]}";;
+            esac
+            echo "HOOK_SCOPE_PASS $n"
+          done
+          sha256sum -c /tmp/generated-before
+          cmp "$header" "$copied"
+          p=controllers/grand_prix_route_publisher_probe/build/release/runtime_u.o
+          q=controllers/grand_prix_route_flight/build/release/runtime_u.o
+          p0=$(stat -c %Y "$p"); q0=$(stat -c %Y "$q")
+          sleep 2
+          touch "$header"
+          build grand_prix_route_flight
+          build grand_prix_route_publisher_probe
+          cmp "$header" "$copied"
+          test "$(stat -c %Y "$p")" -gt "$p0"
+          test "$(stat -c %Y "$q")" -gt "$q0"
+          echo PUBLISHER_HEADER_REBUILD_PASS
+          sha256sum -c /tmp/generated-before
+          echo V5_INCREMENTAL_WITNESS_PASS
+          SCRIPT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v5-broker-incremental-evidence
+          path: incremental-evidence/
