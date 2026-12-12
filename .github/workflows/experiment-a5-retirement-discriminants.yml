@@ -1,0 +1,80 @@
+name: NON-GATE A5 native retirement discriminants
+on:
+  push:
+    branches: ['experiment/a5-retirement-discriminants-20261212']
+permissions:
+  contents: read
+jobs:
+  native:
+    name: A5 V5 retirement / ${{ matrix.arm }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [group-no-init, group-init, engine-term, native-close]
+    env:
+      ARM: ${{ matrix.arm }}
+      IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: cyberbotics/webots
+          ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+          path: .ci-grand-prix-u-webots
+          sparse-checkout: |
+            projects/robots/bitcraze/crazyflie
+            projects/objects/backgrounds
+            projects/objects/floors
+            projects/appearances
+            projects/default
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Bind exact original subject and project
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 95d899163fa3a19f9dc1de6dcd38d118d1101701
+          test "$(git -C .ci-grand-prix-u-webots rev-parse HEAD)" = c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+          mkdir -p retirement-evidence
+          git fetch --depth=1 origin 3934fb7484f6e77e9a6fc59ec9b91707c79237e5
+          git show FETCH_HEAD:archives/16578896427.zip > retirement-evidence/original.zip
+          echo '0cf0cac88e05dba27eaa42e79ac96d781120d70d3925c47a08017c7b5f8bcbd1  retirement-evidence/original.zip' | sha256sum -c
+          unzip -tq retirement-evidence/original.zip
+          unzip -p retirement-evidence/original.zip route-a5-v5-native/pupil-project.wbb > retirement-evidence/original.wbb
+          echo '8b48c77960d01e3da2fe7978df6467511fade4603e3031d88a2e83624d2c0119  retirement-evidence/original.wbb' | sha256sum -c
+          printf '%s\n' "subject=$(git rev-parse HEAD^)" "experiment=$(git rev-parse HEAD)" "run=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" "arm=$ARM" "image=$IMAGE" > retirement-evidence/provenance.txt
+          bash tools/prepare_runtime_v2.sh
+      - name: Single exact V5 witness with controlled lifecycle treatment
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+          docker image inspect --format '{{.Id}}' "$IMAGE" >> retirement-evidence/provenance.txt
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          init=()
+          if [[ "$ARM" != group-no-init ]]; then init=(--init); fi
+          docker run --rm "${init[@]}" --entrypoint /bin/bash \
+            -v "$PWD:/workspace" -w /workspace \
+            -v "$PWD/.ci-grand-prix-u-webots/projects:/usr/local/webots/projects:ro" \
+            -v "$node_root:/opt/ci-node:ro" \
+            -e WEBOTS_HOME=/usr/local/webots -e PYTHONPATH=/workspace -e ARM \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e PROJECT_SHA=8b48c77960d01e3da2fe7978df6467511fade4603e3031d88a2e83624d2c0119 \
+            -e WORLD_SHA=f8fc3f24bb2c363b1e4b6c21d2eab96d4f5e47bea56adfe163f5566f1069fdc4 \
+            "$IMAGE" -lc 'export PATH=/opt/ci-node/bin:$PATH; make -C controllers/grand_prix_route_flight > retirement-evidence/build.log 2>&1 && timeout -k 5s 600s xvfb-run -a python3 -u tools/ci/experiments/a5_retirement_discriminants.py "$ARM"' 2>&1 | tee retirement-evidence/docker.log
+      - name: Preserve treatment and refutations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a5-retirement-${{ matrix.arm }}
+          path: |
+            retirement-evidence/
+            ci-artifacts/grand-prix-u-geometry/route-a5-v5-native/
+          if-no-files-found: error
