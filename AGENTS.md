@@ -396,6 +396,74 @@ decisions. For the rationalisation effort, the launcher, signing, managed
 deployment, CI selector and checkpoint #1179 are outside the mutation scope;
 checkpoint and notification mechanisms remain unchanged.
 
+## Development-system rationalisation
+
+The owner-approved [governance mandate (#1266)](https://github.com/djibian/webeeblocks/issues/1266)
+extends recursive rationalisation to the development system itself: rules,
+coordination, observation, qualification, review, integration, workflows,
+tools and governance tests. Maximize collective useful results while minimizing
+total intrinsic complexity, cognitive/computational cost and coordination.
+Preserve necessary product, pedagogical, physical and safety guarantees,
+retained goals, legitimate authority and human decisions, useful work and
+knowledge, independent falsification and valid evidence for actual integration.
+These are constraints, not costs to trade away.
+
+Seek the following convergence properties, not predetermined mechanisms:
+
+- **C1 Minimal sufficiency:** each retained mechanism contributes to a necessary
+  guarantee or useful capability not sufficiently served by a simpler alternative.
+- **C2 Guarantees by construction:** prefer native or deterministic guarantees
+  over procedural discipline when they are sufficient and simpler overall.
+- **C3 Useful parallelism:** independent work proceeds without artificial
+  dependencies or avoidable contention as Controller concurrency increases.
+- **C4 Conservation of knowledge:** avoid reconstructing valid knowledge,
+  qualifications or reviews when their actual validity conditions are unchanged.
+  In particular, avoid unnecessary requalification after main moves, but never
+  transfer a PASS/GO without established applicability and valid integration
+  evidence. Unknown relevant interference requires appropriate requalification.
+- **C5 Cognitive economy:** reserve reasoning for tasks requiring intelligence;
+  remove or economically automate repetitive work.
+- **C6 Resilience:** concurrency, interruption and uncertain outcomes must not
+  compromise useful work, necessary guarantees or recovery.
+- **C7 Autonomy:** involve humans only for necessary observations or decisions
+  within their legitimate authority; do not expand machine authority implicitly.
+- **C8 Evolvability:** the system can improve without accumulating obsolete
+  obligations, exceptions or temporary machinery.
+
+Controllers may explore, experimentally challenge and propose bounded
+transformations within this mandate. Identify the guarantee or capability,
+the current cost, the simpler alternative and the counterexamples that could
+refute it. Demonstrate material net benefit and sufficient preserved guarantees,
+including relevant concurrency, interruption, stale evidence and trust cases.
+Use proportionate evidence; replaying a cheap check may be simpler than proving
+reuse. Count the cost of new mechanisms, maintenance, coordination, CI and
+Controller effort as well as savings. Remove superseded machinery. Record only
+decision-relevant conclusions and evidence in #1266 or relevant PRs/issues.
+
+No architecture, implementation sequence, new role or particular tool is
+required. Deterministic observation, incremental qualification and native
+integration are hypotheses, not deliverables. Existing V5 Controllers execute
+this work through ordinary isolated PRs; no separate coordination state is
+needed. Independent useful product work may continue.
+
+Evaluate every candidate under the currently integrated contract and its
+applicable protections; an authority mutation cannot authorize itself. This
+mandate permits changes to governance mechanisms, including CI selection and
+integration, only through the then-applicable authorization, qualification
+and independent review, with demonstrated preservation of the constraints.
+It does not itself change any current gate or permit unproven reuse of evidence.
+The product rationalisation exclusions above remain in force. Preserve #1179,
+the launcher, signing, managed deployment, real-flight/publication and current
+checkpoint/notification boundaries; changes to these reserved mechanisms or
+expansions of trust or human authority require separate owner authorization.
+
+Reassess after each integrated transformation. Convergence is reached when a
+sufficiently broad contradictory search identifies no materially beneficial
+accessible transformation under the constraints. Record relevant remaining
+uncertainty and counterexamples; do not claim global optimality or create a
+permanent monitoring or certification process merely to assert convergence.
+
+
 ## Roadmap
 
 docs/ROADMAP.md expresses product intent, product priorities, justified
