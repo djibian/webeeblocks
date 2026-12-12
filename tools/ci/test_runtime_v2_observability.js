@@ -22,16 +22,17 @@ assert(projectUiSource.includes('var editorReadOnly = runtimeLocked || outcomePe
 assert(projectUiSource.includes('workspace.setIsReadOnly(editorReadOnly)'));
 assert(!projectUiSource.includes('workspace.setIsReadOnly(runtimeLocked)'),
   'legacy runtime-only edit lock would permit stale READY to unlock blocks');
-assert(projectUiSource.includes('blocklyDiv.inert = busy || editorReadOnly;'),
+assert(projectUiSource.includes('blocklyDiv.inert = runtimeProjectPending || editorReadOnly;'),
   'no Blockly read-only API must trigger the fully inert fallback');
 assert(projectUiSource.includes("window.addEventListener('webeeblocks-runtime-v2-outcome-settled', renderButtons)"),
   'editor must re-evaluate its guard after the native outcome settles');
 assert(mainSource.includes("window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-outcome-settled'))"),
   'settled outcome must signal the project UI to restore editing');
-assert.match(projectUiSource, /blocklyDiv\.inert = busy;/);
+assert.match(projectUiSource, /blocklyDiv\.inert = runtimeProjectPending;/);
+assert.doesNotMatch(projectUiSource, /\bvar busy\b/, 'document transaction must not have a second mutable busy flag');
 assert.doesNotMatch(projectUiSource, /blocklyDiv\.inert = runtimeLocked;/);
 assert.match(projectUiSource, /if \(open\) open\.disabled = locked;/);
-assert.match(projectUiSource, /if \(busy \|\| !supported \|\| runtimeLocked \|\|\s*\(typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true\)\)\s*return null;/);
+assert.match(projectUiSource, /if \(runtimeProjectPending \|\| !supported \|\| runtimeLocked \|\|\s*\(typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true\)\)\s*return null;/);
 assert.match(mainSource, /getElementById\('stopSimulation'\)/);
 assert.match(mainSource, /await runtimeBackend\.stopSimulation\(\)/);
 assert.match(controllerSource, /request\.kind == REQUEST_STOP/);

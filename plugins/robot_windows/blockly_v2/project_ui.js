@@ -2,7 +2,6 @@
   'use strict';
 
   var manager = null;
-  var busy = false;
   var supported = false;
   var runtimeLocked = false;
   var brokerTransport = null;
@@ -55,7 +54,7 @@
     // still deciding the outcome. Never change the scene or project then.
     var outcomePending = typeof runtimeOutcomePending !== 'undefined' &&
       runtimeOutcomePending === true;
-    var locked = busy || !supported || runtimeLocked || outcomePending;
+    var locked = runtimeProjectPending || !supported || runtimeLocked || outcomePending;
     // A stale READY event must not unlock Blockly while the native mission
     // verdict still belongs to the running attempt. Match the button gate.
     var editorReadOnly = runtimeLocked || outcomePending;
@@ -64,8 +63,8 @@
     // Project transactions still require a fully inert editor.
     if (workspace && typeof workspace.setIsReadOnly === 'function' && typeof workspace.isReadOnly === 'function') {
       if (workspace.isReadOnly() !== editorReadOnly) workspace.setIsReadOnly(editorReadOnly);
-      if (blocklyDiv) blocklyDiv.inert = busy;
-    } else if (blocklyDiv) blocklyDiv.inert = busy || editorReadOnly; // Fail closed.
+      if (blocklyDiv) blocklyDiv.inert = runtimeProjectPending;
+    } else if (blocklyDiv) blocklyDiv.inert = runtimeProjectPending || editorReadOnly; // Fail closed.
     if (activity) {
       // Offer only published projects compatible with the current Webots
       // world. The strict validation in project_files.js remains authoritative.
@@ -102,10 +101,9 @@
   }
 
   async function operation(name, action) {
-    if (busy || !supported || runtimeLocked ||
+    if (runtimeProjectPending || !supported || runtimeLocked ||
         (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true))
       return null;
-    busy = true;
     runtimeProjectPending = true;
     updateRuntimeActions();
     renderButtons();
@@ -122,7 +120,6 @@
       }
       return null;
     } finally {
-      busy = false;
       runtimeProjectPending = false;
       updateRuntimeActions();
       renderButtons();
