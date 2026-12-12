@@ -1,0 +1,28 @@
+{
+  "purpose": "Original byte-for-byte artifacts, native admission contrast; no decision authority conferred",
+  "issue": 1266,
+  "pr": 1278,
+  "world_sha256": "39e1162eab110b5204d1a18483f22e5dc860391639b62a00b04271b205aa92f8",
+  "artifacts": [
+    {
+      "id": 16641134309,
+      "run": 49031381264,
+      "head": "32810b46271c80814b65865b1130668f98dd3a7d",
+      "bytes": 453483,
+      "entries": 122,
+      "sha256": "627ca1959e18639684325b7b2882c4de0880ea478344c74e4fd85a7ef6219b18",
+      "git_blob": "76427759436709b50309a20ae48226df788cd14c",
+      "observation": "READY cue 3024 ms; admitted 3032; TAKEOFF ACK 7784"
+    },
+    {
+      "id": 16642068455,
+      "run": 49034729147,
+      "head": "f6d64976c69c831899b3f55a63249ae997264c31",
+      "bytes": 392412,
+      "entries": 89,
+      "sha256": "001c53d628c804898cb1e126ac2455bc56c9c7e40a6fbe02334efdb8194b35f8",
+      "git_blob": "92a2262332ad5e27bddbf9e98f7704e96178083f",
+      "observation": "Same READY cue; actual native INVALID_ATTEMPT before flight. Exact failing predicate not captured."
+    }
+  ]
+}
