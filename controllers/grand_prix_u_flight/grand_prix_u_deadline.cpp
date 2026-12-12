@@ -11,6 +11,16 @@
 #include <thread>
 #include <charconv>
 #include <random>
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
+#ifndef _WIN32
+#error "Windows route CNG requires Windows"
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 #include <string>
 #endif
 extern "C" const char *webeeblocks_file_broker_receive_text(void);
@@ -180,10 +190,27 @@ void challengeRoute() {
   if(routeEpoch.empty() || current!=routeAttempt || config!=routeConfig) {
     clearRouteEpoch();
     try {
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
+      char token[33];
+      /* Only Windows route mode. A failed OS CSPRNG never permits admission.
+       * Keep the original independent pilot/evaluator epoch binding. */
+      unsigned char epoch[16];
+      if (BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),
+                          BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\n");
+        clearRouteEpoch();
+        return;
+      }
+      std::printf("GP_ROUTE_EPOCH_CNG_ACQUIRED attempt=%llu\n", current);
+      std::fflush(stdout);
+      for (int i = 0; i < 16; ++i)
+        std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));
+#else
       std::random_device random;
       if(random.entropy()<=0)return; // Unavailable process freshness is never READY.
       char token[33];
       for(int i=0;i<4;++i)std::snprintf(token+i*8,9,"%08x",static_cast<unsigned>(random()));
+#endif
       routeEpoch=token;routeConfig=config;routeAttempt=current;routeIssued=now;
     } catch(...) {clearRouteEpoch();return;}
   }

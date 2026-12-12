@@ -1,32 +1,37 @@
-"""Fail-closed, source-exact checks for Windows route epoch composition."""
+"""Source contract for directly compiled Windows route epoch generation."""
+from pathlib import Path
 import unittest
-from tools.grand_prix.route_windows_epoch import (
-    ORIGINAL, HEADER, OLD, NEW, compose_route_windows_epoch,
-)
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class WindowsNativeRouteEpochTest(unittest.TestCase):
-    def test_os_rng_source_locked_and_shared_source_unchanged(self):
-        before = ORIGINAL.read_text(encoding="utf-8")
-        after = compose_route_windows_epoch(before)
-        self.assertEqual(before, ORIGINAL.read_text(encoding="utf-8"))
-        self.assertEqual(after, compose_route_windows_epoch(before))
-        self.assertIn("BCryptGenRandom(nullptr, epoch,", after)
-        self.assertIn("BCRYPT_USE_SYSTEM_PREFERRED_RNG", after)
-        self.assertIn("clearRouteEpoch();\n        return;", after)
-        self.assertEqual(after.count("routeEpoch=token;routeConfig=config;"), 1)
-        self.assertEqual(after.count("#else\n      std::random_device random;"), 1)
-        self.assertIn("if(random.entropy()<=0)return;", after)
-        self.assertIn("GP_ROUTE_CHALLENGE_V1 attempt=%llu", after)
+    def test_os_rng_failure_precedes_epoch_publication(self):
+        source = (ROOT / "controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp").read_text(encoding="utf-8")
+        self.assertEqual(source.count("BCryptGenRandom("), 1)
+        self.assertIn("#ifdef WEBEEBLOCKS_GP_ROUTE_MODE", source)
+        self.assertIn("#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG\n#ifndef _WIN32\n#error", source)
+        self.assertIn("#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG\n      char token[33];", source)
+        self.assertIn("unsigned char epoch[16];", source)
+        self.assertIn("BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),", source)
+        self.assertIn("BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {", source)
+        self.assertIn('std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\\n");\n        clearRouteEpoch();\n        return;', source)
+        self.assertIn('std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));', source)
+        self.assertEqual(source.count("routeEpoch=token;routeConfig=config;"), 1)
+        self.assertIn("#else\n      std::random_device random;", source)
+        self.assertIn("if(random.entropy()<=0)return;", source)
+        self.assertIn("GP_ROUTE_CHALLENGE_V1 attempt=%llu", source)
 
-    def test_fails_closed_on_upstream_or_replay(self):
-        before = ORIGINAL.read_text(encoding="utf-8")
-        with self.assertRaises(ValueError):
-            compose_route_windows_epoch(before.replace(OLD, "// no-epoch", 1))
-        with self.assertRaises(ValueError):
-            compose_route_windows_epoch(before.replace(HEADER, "", 1))
-        with self.assertRaises(ValueError):
-            compose_route_windows_epoch(compose_route_windows_epoch(before))
+    def test_no_generated_deadline_source(self):
+        prepare = (ROOT / "tools/grand_prix/prepare_route_runtime.py").read_text(encoding="utf-8")
+        self.assertNotIn("grand_prix_route_deadline.cpp", prepare)
+        self.assertNotIn("route_windows_epoch", prepare)
+        makefile = (ROOT / "controllers/grand_prix_route_flight/Makefile").read_text(encoding="utf-8")
+        self.assertIn("GP_DEADLINE_SOURCE = ../grand_prix_u_flight/grand_prix_u_deadline.cpp", makefile)
+        self.assertIn("ifeq ($(OS),Windows_NT)\nGP_EXTRA_CFLAGS += -DWEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG\nDYNAMIC_LIBRARIES += -lbcrypt\nendif", makefile)
+        for profile in ("grand_prix_u_flight", "grand_prix_route_publisher_probe"):
+            other = (ROOT / "controllers" / profile / "Makefile").read_text(encoding="utf-8")
+            self.assertNotIn("WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG", other)
 
 
 if __name__ == "__main__":
