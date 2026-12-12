@@ -3,17 +3,14 @@
 param(
   [Parameter(Mandatory=$true)][string]$WebotsHome,
   [Parameter(Mandatory=$true)][string]$PythonExe,
-  [Parameter(Mandatory=$true)][string]$ClassroomPackagePath
+  # Deprecated invocation compatibility: compilation never reads a classroom package.
+  [string]$ClassroomPackagePath
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $webots = (Resolve-Path -LiteralPath $WebotsHome).Path
 $python = (Resolve-Path -LiteralPath $PythonExe).Path
-$runtimeIni = Join-Path $ClassroomPackagePath 'controllers\crazyflie_runtime_v2\runtime.ini'
-if (-not (Test-Path -LiteralPath $runtimeIni -PathType Leaf)) {
-  throw 'Verified classroom DLL runtime closure missing.'
-}
 $version = (Get-Content -LiteralPath (Join-Path $webots 'resources\version.txt') -Raw).Trim()
 if ($version -cne 'R2025a') { throw "Webots version must be exactly R2025a, got $version" }
 $controller = Join-Path $root 'controllers\grand_prix_route_flight'
