@@ -64,10 +64,19 @@ def instrument(base):
         fflush(stdout);
       }''')
     (base/'runtime.c').write_text(WRAPPERS+runtime)
+    # The controlled-pose fixture deliberately injects effects at dispatch
+    # (including file expectations and an evaluator overwrite), not at wire
+    # acquisition. Keep those exact interleavings at the owned-message handoff.
+    # Actual batch ownership is independently exercised by the broker test and
+    # native WWI traffic, rather than pretending this fixture is a Webots buffer.
+    broker=(composed/'file_broker_u.cpp').read_text()
+    receive='  while ((message = receiveOwnedMessage()) != nullptr) {'
+    if broker.count(receive)!=1:raise RuntimeError('composed broker receive anchor changed')
+    broker=broker.replace(receive,'  while ((message = gp_test_receive()) != nullptr) {')
     (base/'broker.cpp').write_text(
         '#define wb_robot_wwi_receive_text gp_test_receive\n'
         '#define wb_robot_wwi_send gp_test_send\n'
-        '#define wb_robot_cleanup gp_test_cleanup\n'+(composed/'file_broker_u.cpp').read_text())
+        '#define wb_robot_cleanup gp_test_cleanup\n'+broker)
     (base/'deadline.cpp').write_text('#define wb_robot_wwi_send gp_test_send\n'+
         (ROOT/'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp').read_text())
 

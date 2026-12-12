@@ -45,7 +45,7 @@ class TimeoutEvidenceTests(unittest.TestCase):
         prepare()
         generated=(ROOT/'controllers/grand_prix_u_flight/build/file_broker_u.cpp').read_text()
         product=(ROOT/'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp').read_text()
-        receive='  while ((message = wb_robot_wwi_receive_text()) != nullptr) {'
+        receive='  while ((message = receiveOwnedMessage()) != nullptr) {'
         guard='    if (!gp_u_filter_raw(message)) continue;'
         reset='    if (resetRequestId(message, &resetId) && gPendingResetRequest < 1)'
         mission='    if (handleMissionCompletionRequest(message))'

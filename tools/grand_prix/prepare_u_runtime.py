@@ -16,7 +16,7 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     output.parent.mkdir(parents=True,exist_ok=True)
     if not output.exists() or output.read_text()!=result:output.write_text(result)
     broker=(ROOT/'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp').read_text()
-    anchor='  while ((message = wb_robot_wwi_receive_text()) != nullptr) {'
+    anchor='  while ((message = receiveOwnedMessage()) != nullptr) {'
     if broker.count(anchor)!=1:raise RuntimeError('shared broker anchor changed; revalidation required')
     broker='#include "grand_prix_u_hook.h"\n'+broker.replace(anchor,anchor+'\n    if (!gp_u_filter_raw(message)) continue;')
     if route_observations:

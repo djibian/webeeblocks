@@ -72,6 +72,7 @@ double worldFps=20,stagedFps=std::numeric_limits<double>::quiet_NaN();
 double stagedAt=-1,basicStep=8;
 int simMode=WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME,zeroSteps=0;
 bool loseBrowserOnPauseAck=false;
+bool overwritePausedTailOnElapsed=false;
 extern "C" int gp_route_test_pause_watchdog_after_ms(int);
 extern "C" void gp_route_test_age_pause_heartbeat_ms(int);
 std::deque<std::string> messages;std::string delivered;
@@ -80,6 +81,13 @@ extern "C" double wb_robot_get_time(){return now;}
 extern "C" double wb_robot_get_basic_time_step(){return basicStep;}
 extern "C" void wb_robot_wwi_send_text(const char* s){
  reply=s;sent.push_back(s);
+ if(overwritePausedTailOnElapsed && !std::strncmp(s,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 54 VALUE ",40)){
+  // An immediate native reply invalidates unread borrowed frames. The owned
+  // paused batch must already contain STOP and discard its trailing motion.
+  overwritePausedTailOnElapsed=false;
+  messages.clear();
+  gp_route_test_age_pause_heartbeat_ms(16000);
+ }
  if(loseBrowserOnPauseAck && !std::strncmp(s,"GP_ROUTE_PAUSE_V1 PAUSED ",25)){
   loseBrowserOnPauseAck=false;
   gp_route_test_age_pause_heartbeat_ms(16000); // Test-only lost window: no PING ever arrives.
@@ -300,13 +308,21 @@ int main(){
   fresh();ready();assert(gp_u_filter_raw(sub.c_str())==0);
   assert(gp_u_start(now)==1);
   assert(gp_u_filter_raw(pause.c_str())==0);
+  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 54 ELAPSED");
   messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 55 STOP");
+  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 56 MOVE forward 0.1");
+  overwritePausedTailOnElapsed=true;
   steps=zeroSteps;
   assert(gp_u_next_step(32)==32 && zeroSteps>=steps+2);
   assert(simMode==WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME);
   assert(std::count(sent.begin(),sent.end(),resumeAck)==1);
   const char *stop=gp_u_receive();
+  assert(!overwritePausedTailOnElapsed);
   assert(stop&&!std::strcmp(stop,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 55 STOP"));
+  assert(gp_u_receive()==nullptr); // No paused trailing MOVE becomes flight traffic.
+  assert(std::none_of(sent.begin(),sent.end(),[](const std::string& s){
+    return s.find("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 56 ")==0;
+  }));
   steps=zeroSteps;
   assert(gp_u_filter_raw(pause.c_str())==0);
   assert(gp_u_next_step(32)==32 && zeroSteps==steps); // STOP revoked nonce.
