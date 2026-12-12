@@ -164,7 +164,7 @@ class ProgressionLaunchTests(unittest.TestCase):
             start = direct.index('--classroom')
             del direct[start:start + 2]
             for args in (argv, direct):
-                with self.subTest(args=args), (
+                with (self.subTest(args=args),
                     patch.object(delivery.sys, 'argv', ['package_windows_progression.py', *args]),
                     patch.object(delivery, 'compose_unified', return_value=Path('fake.zip')) as compose,
                     patch.object(delivery, 'compose') as legacy,
@@ -180,7 +180,7 @@ class ProgressionLaunchTests(unittest.TestCase):
                           '--output', 'unused'],
                          [*direct, '--unknown-interface'],
                          [*direct, '--source', str(absent)]):
-                with self.subTest(refused=args), (
+                with (self.subTest(refused=args),
                     patch.object(delivery.sys, 'argv', ['package_windows_progression.py', *args]),
                     patch.object(delivery, 'compose_unified') as compose,
                     patch.object(delivery, 'compose') as legacy
