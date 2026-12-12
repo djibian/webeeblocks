@@ -751,6 +751,13 @@ class WorkflowTests(unittest.TestCase):
           ],
           [
             "ci-runtime.yml",
+            "Validate Runtime v2 product sources",
+            [
+              "bridge.py"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
             "Validate UI experiment sources and canonical fixture",
             [
               "vendor/msg/en.js",

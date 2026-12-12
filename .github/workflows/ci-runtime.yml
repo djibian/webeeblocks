@@ -1085,10 +1085,9 @@ jobs:
           python3 tools/ci/runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_trace_land.py
-          if grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2; then
-            echo '::error::bridge.py dependency is forbidden in Runtime v2'
-            exit 1
-          fi
+          grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2 && \
+            { echo '::error::bridge.py dependency is forbidden in Runtime v2'; exit 1; }
+          test "$?" -eq 1
 
       - name: Re-prove Runtime v2 semantic core
         shell: bash
