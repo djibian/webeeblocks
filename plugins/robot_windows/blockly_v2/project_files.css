@@ -22,3 +22,20 @@
   #primaryActions button { padding-inline: 9px; }
   #projectFileState { display: none; }
 }
+
+/* Grand Prix document and native safety messages have independent authority.
+ * Keep both visible without competing for the same truncated line, including
+ * half-screen Robot Windows. Historical/physical layouts are unchanged. */
+#statusPanel.grandPrixDocument { flex-wrap: wrap; gap: 4px 12px; }
+#statusPanel.grandPrixDocument #runtimeDetail {
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#statusPanel.grandPrixDocument #projectFileState {
+  display: block;
+  flex: 0 0 100%;
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

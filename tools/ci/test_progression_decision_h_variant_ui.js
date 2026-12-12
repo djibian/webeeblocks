@@ -75,7 +75,7 @@ async function scenario(startProfileId, options={}){
     WebeeBlocksActivities:localActivities,WebeeBlocksSemanticAst:{},
     WebeeBlocksActivityContract:{applyFieldBounds(){}},
     runtimeRunning:false,runtimeResetPending:false,runtimeStopPending:false,
-    runtimeScenePending:false,runtimeTerminal:options.outcomePending===true,
+    runtimeScenePending:false,runtimeTerminal:options.outcomePending===true,runtimeSafetyUnknown:false,
     runtimeOutcomePending:options.outcomePending===true,runtimeProjectPending:false,
     async resetSimulation(){resetCalls++},
     updateRuntimeActions(){},setRuntimeStatus(){},
