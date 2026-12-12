@@ -109,7 +109,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/crazyflie_classroom_v2 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make; test -s crazyflie_classroom_v2'
       - name: Build the separate observer with actual Webots R2025a headers
         if: inputs.diagnostic == true
@@ -117,7 +117,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_decision_h_v1 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make'
       - name: Require real scene A/B READY and malformed H refusal
         if: inputs.diagnostic == true
@@ -127,7 +127,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_decision_h_native_start.py'
       - name: Compile independent A4 real-scene selector probe
         if: inputs.diagnostic == true
@@ -135,7 +135,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_decision_h_scene_probe \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make'
       - name: Prove live A-B-A imported scenes and native evaluator restarts
         if: inputs.diagnostic == true
@@ -145,7 +145,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_decision_h_scene_selector.py'
       - name: Reject malformed WWI native evidence before logging
         if: inputs.diagnostic == false
@@ -164,7 +164,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_decision_h_v1 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'make clean && make'
       - name: Build actual A4 school scene controller before native pupil witnesses
         if: inputs.diagnostic == false
@@ -172,7 +172,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/crazyflie_classroom_v2 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make'
       - name: Attest A4 native scene startup A/B and reject mutated H
         if: inputs.diagnostic == false
@@ -182,14 +182,14 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'python3 tools/ci/run_classroom_decision_h_native_start.py'
       - name: Build isolated native front-range probe against R2025a headers
         run: |
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_decision_h_range_probe \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make'
       - name: Read actual A/B front range at identical physical decision pose
         run: |
@@ -198,7 +198,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_decision_h_range.py'
       - name: ${{ inputs.diagnostic && 'Observe A4 near-floor obstacle-side contacts independently on A/B' || 'Refute A4 low-floor collisions with genuine native obstacle contacts A/B' }}
         run: |
@@ -207,7 +207,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_decision_h_low_contact.py'
       - name: Compile independent A4 real-scene selector probe
         if: inputs.diagnostic == false
@@ -215,7 +215,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_decision_h_scene_probe \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make'
       - name: Prove live A-B-A imported scenes and native evaluator restarts
         if: inputs.diagnostic == false
@@ -225,7 +225,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_decision_h_scene_selector.py'
       - name: Prepare pinned Blockly 13.2.1 assets for real A4 pupil
         if: inputs.diagnostic == false
