@@ -296,16 +296,16 @@ jobs:
   runtime:
     name: Runtime suite
     needs: select
-    if: ${{ needs.select.outputs.runtime == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.runtime == 'true' }}
     uses: ./.github/workflows/ci-runtime.yml
     with:
       target_sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      full: ${{ needs.select.outputs.full == 'true' }}
+      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}
 
   webots:
     name: Webots suite
     needs: select
-    if: ${{ needs.select.outputs.webots == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.webots == 'true' }}
     uses: ./.github/workflows/ci-webots.yml
     with:
       target_sha: ${{ github.event.pull_request.head.sha || github.sha }}

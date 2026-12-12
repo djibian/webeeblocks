@@ -731,6 +731,81 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs: [select, runtime, webots]", gate)
         self.assertIn("python3 tools/ci/check_ci_gate.py", gate)
 
+    def test_active_negative_shell_oracles_fail_closed(self):
+        # Bash errexit exempts negated commands. Exercise the actual workflow
+        # fragments with all three grep outcomes and a subsequent command.
+        groups = [
+          [
+            "ci-runtime.yml",
+            "Validate observability product sources and semantic invariants",
+            [
+              "call.?stack|developer console|suggested block|automatic diagnosis"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate project file core contract",
+            [
+              "autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate UI experiment sources and canonical fixture",
+            [
+              "vendor/msg/en.js",
+              "#workspaceToolbar .toolbarText { display: none; }"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate semantic equality and STOP reference behavior",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate ordered virtual gates and landing",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:",
+              "WEBEEBLOCKS_CF_POSITION_FAILED"
+            ]
+          ]
+        ]
+        for filename, step_name, patterns in groups:
+            workflow = (WORKFLOWS / filename).read_text(encoding="utf-8")
+            step = workflow.split("      - name: " + step_name + "\n", 1)[1]
+            lines = step.split("\n      - name:", 1)[0].splitlines()
+            for pattern in patterns:
+                matches = [
+                    i for i, line in enumerate(lines)
+                    if pattern in line and line.lstrip().startswith(("! grep ", "grep "))
+                ]
+                self.assertEqual(len(matches), 1, (step_name, pattern))
+                start = end = matches[0]
+                while lines[end].rstrip().endswith("\\"):
+                    end += 1
+                if end + 1 < len(lines) and lines[end + 1].strip() == 'test "$?" -eq 1':
+                    end += 1
+                fragment = textwrap.dedent("\n".join(lines[start:end + 1]))
+                script = 'grep() { return "$STUB_STATUS"; }\n' + fragment + "\nprintf 'continued\\n'\n"
+                for status in (0, 1, 2):
+                    with self.subTest(step=step_name, pattern=pattern, status=status):
+                        run = subprocess.run(
+                            ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", script],
+                            env={**os.environ, "STUB_STATUS": str(status), "LOG": "unused", "RESULT": "unused"},
+                            capture_output=True, text=True, check=False,
+                        )
+                        if status == 1:
+                            self.assertEqual(run.returncode, 0, run.stderr)
+                            self.assertEqual(run.stdout, "continued\n")
+                        else:
+                            self.assertNotEqual(run.returncode, 0)
+                            self.assertNotIn("continued", run.stdout)
+
     def test_student_ui_real_webots_oracle_retained_with_outer_budget(self):
         # Canonical Ready CI 39777648835 proved all seven progression shards,
         # but student-ui was canceled at its old 15-minute outer budget.
@@ -1284,9 +1359,9 @@ class WorkflowTests(unittest.TestCase):
         # The selector's CLI is exercised by test_select_ci.py. This checks
         # the wiring to the real qualification owners, not selector syntax.
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("needs.select.outputs.runtime == 'true'", text)
-        self.assertIn("needs.select.outputs.webots == 'true'", text)
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.runtime == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.webots == 'true' }}", text)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", text)
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("needs: runtime-v2-windows-assets", release)
@@ -1557,7 +1632,7 @@ class WorkflowTests(unittest.TestCase):
     def test_windows_release_requires_full_or_non_pr_and_is_pinned(self) -> None:
         orchestrator = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", orchestrator)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", orchestrator)
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("github.event_name != 'pull_request' || inputs.full", release)
         self.assertIn("ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b", release)

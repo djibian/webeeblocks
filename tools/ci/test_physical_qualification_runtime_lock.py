@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -80,7 +81,65 @@ def expect_runtime_error(callable_, pattern: str) -> None:
     raise AssertionError(f"expected QualificationRuntimeError containing {pattern!r}")
 
 
+def verify_selector_exact_git_paths() -> None:
+    # Each commit changes exactly one path: an ordinary relevant path must
+    # not mask a false negative on a name requiring Git's quoting.
+    with tempfile.TemporaryDirectory(prefix="webeeblocks-path-test-") as directory:
+        root = Path(directory)
+
+        def git(*args: str) -> str:
+            return subprocess.check_output(
+                ["git", "-C", directory, *args], stderr=subprocess.PIPE,
+            ).decode("ascii").strip()
+
+        git("init", "-q")
+        git("config", "user.name", "Qualification scope test")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "commit.gpgsign", "false")
+        git("config", "core.quotePath", "true")
+        git("commit", "--allow-empty", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        cases = [
+            ("tools/physical/normal.py", True),
+            ("tools/physical/élève.py", True),
+            ("docs/élève.md", False),
+        ]
+        if os.name != "nt":
+            cases.extend([
+                ("tools/physical/ligne\nétrange.py", True),
+                ("tools/physical/x\ry.py", True),
+                ("docs/line\ntools/physical/pretend.py", False),
+            ])
+        previous_root = selector.ROOT
+        try:
+            selector.ROOT = root
+            require(not selector.should_run("pull_request", base, base),
+                    "empty Git diff must not select physical support")
+            for path, expected in cases:
+                git("reset", "--hard", base)
+                fixture = root / path
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.write_text("fixture", encoding="utf-8")
+                git("add", "--", path)
+                git("commit", "-qm", "single path")
+                head = git("rev-parse", "HEAD")
+                require(selector._changed_paths(base, head) == (path,),
+                        f"Git path must be preserved exactly: {path!r}")
+                require(selector.should_run("pull_request", base, head) == expected,
+                        f"physical support decision for exact path {path!r}")
+            try:
+                selector.should_run("pull_request", "nonexistent-ref", base)
+            except RuntimeError as exc:
+                require("cannot resolve exact PR diff" in str(exc),
+                        "Git failure must retain the existing fail-closed error")
+            else:
+                raise AssertionError("unresolved Git diff must not select a result")
+        finally:
+            selector.ROOT = previous_root
+
+
 def main() -> int:
+    verify_selector_exact_git_paths()
     lock_text = LOCK_PATH.read_text(encoding="utf-8")
     require(X3_FIXTURE_LOCK in lock_text, "qualification cache key must bind exact #251 X3 fixture")
 
