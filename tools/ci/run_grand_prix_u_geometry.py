@@ -289,14 +289,19 @@ def main():
     parser.add_argument('--progression-activity', type=int, choices=(1, 2, 3, 4, 5))
     args = parser.parse_args()
     print('GP_U_GEOMETRY_ENTRY native='+str(args.native), flush=True)
-    subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_u_geometry.py')], check=True)
-    subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_route_solid_v2.py')], check=True)
     modes = (args.evaluator_only, args.full_matrix_only,
              args.progression_activity is not None)
     if sum(modes) > 1:
         raise ValueError('evaluator, matrix and progression modes are exclusive')
     if args.tcp and (not args.native or any(modes)):
         raise ValueError('--tcp requires full --native geometry')
+    # Each Runtime job uses the same Ubuntu host and exact target checkout.
+    # The required default U job owns the host unit suite; every native
+    # invocation (including standalone and manual diagnostics) still runs it.
+    # Other Docker launchers need not repeat the same host-only regressions.
+    if args.native or not any(modes):
+        subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_u_geometry.py')], check=True)
+        subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_route_solid_v2.py')], check=True)
     if args.native:
         if args.evaluator_only:
             run_evaluator_native_only(Path(os.environ['WEBOTS_HOME']))

@@ -177,6 +177,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(layout.landing_target(2), (.7,1.5))
         self.assertEqual(layout.landing_target(3), (.7,2.5))
 
+    def test_common_units_have_one_host_owner_and_remain_required_in_native_modes(self):
+        from unittest.mock import call, patch
+        from tools.ci import run_grand_prix_u_geometry as entry
+        modes = [[], ['--evaluator-only'], ['--full-matrix-only']]
+        modes += [['--progression-activity', str(n)] for n in range(1, 6)]
+        units = [call([sys.executable, str(entry.ROOT / 'tools/ci' / name)], check=True)
+                 for name in ('test_grand_prix_u_geometry.py', 'test_grand_prix_route_solid_v2.py')]
+        # Mock the expensive subprocesses, not argument parsing or dispatch.
+        for mode in modes:
+            with self.subTest(mode=mode), patch.object(sys, 'argv', ['runner', *mode]), \
+                    patch.object(entry.subprocess, 'run') as run, \
+                    patch.object(entry.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(RuntimeError, 'Docker absent'):
+                    entry.main()
+                self.assertEqual([c for c in run.call_args_list if c in units],
+                                 units if not mode else [])
+            # A unit failure still vetoes even an explicitly selected native
+            # campaign, before dispatch can start Webots. No engine is mocked
+            # into a successful result.
+            for failure in range(len(units)):
+                with self.subTest(native=mode, failure=failure), \
+                        patch.object(sys, 'argv', ['runner', '--native', *mode]), \
+                        patch.object(entry.subprocess, 'run', side_effect=[None] * failure +
+                                     [RuntimeError('unit failure')]) as run:
+                    with self.assertRaisesRegex(RuntimeError, 'unit failure'):
+                        entry.main()
+                    self.assertEqual(run.call_args_list, units[:failure + 1])
+
     def test_current_evaluator_campaign_preserves_native_static_obligations(self):
         # The old A/B comparison is archived, not converted to a PASS.
         # Keep the existing per-case and campaign bounds, and make the

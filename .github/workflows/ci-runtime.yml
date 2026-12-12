@@ -1054,15 +1054,10 @@ jobs:
           node-version: '22'
 
       - name: Prepare pinned Blockly 13.2.1 browser assets
-        working-directory: plugins/robot_windows/blockly_v2
         run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run prepare:blockly
-          test "$(cat vendor/VERSION)" = "13.2.1"
-          node --check vendor/blockly_compressed.js
-          node --check vendor/blocks_compressed.js
-          test -s vendor/msg/fr.js
-          test -d vendor/media
+          bash tools/prepare_runtime_v2.sh
+          node --check plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js
+          node --check plugins/robot_windows/blockly_v2/vendor/blocks_compressed.js
 
       - name: Validate Runtime v2 product sources
         run: |
