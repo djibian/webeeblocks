@@ -26,6 +26,41 @@ from tools.grand_prix.package_windows_progression import (
 )
 
 
+def verify_direct_support(root, meta):
+    """Bind the extracted unified UI to the actual exact-checkout source bytes."""
+    ui = Path("plugins/robot_windows")
+    runtime = ROOT / ui / "blockly_v2"
+    expected = {ui / "blockly_v2" / name for name in (
+        "execution_observer.css", "main.css", "main.js", "project_files.css",
+        "project_ui.js", "classroom_fixes.css", "classroom_fixes.js",
+        "led_observability.js", "physical_preflight_runtime.js")}
+    for directory in ("vendor", "webots"):
+        expected.update(p.relative_to(ROOT) for p in (runtime / directory).rglob("*") if p.is_file())
+    expected.update(p.relative_to(ROOT) for p in (ROOT / ui / "blockly/webeeblocks").glob("*.js"))
+    expected.update(ui / "grand_prix_route_v2" / name for name in
+                    ("grand_prix_route_v2.html", "setup.js", "fps_settings.js", "fps_settings.css"))
+    actual = {p.relative_to(root) for p in (root / ui).rglob("*") if p.is_file()}
+    if expected != actual:
+        raise ValueError("Direct source UI inventory differs")
+    for relative in expected:
+        if (root / relative).read_bytes() != (ROOT / relative).read_bytes():
+            raise ValueError("Direct source UI bytes differ: " + relative.as_posix())
+    direct = actual | {p.relative_to(root) for p in (root / "protos").rglob("*") if p.is_file()}
+    direct.update(Path(name) for name in (
+        "THIRD_PARTY_NOTICES.md", "controllers/grand_prix_route_flight/runtime.ini",
+        "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"))
+    if (root / "THIRD_PARTY_NOTICES.md").read_bytes() != (ROOT / "packaging/windows/THIRD_PARTY_NOTICES.md").read_bytes():
+        raise ValueError("Direct source notice differs")
+    import hashlib
+    seal = hashlib.sha256("".join(
+        f"{digest(root / p)}  {p.as_posix()}\n" for p in sorted(direct, key=lambda p:p.as_posix())
+    ).encode("utf-8")).hexdigest()
+    if ("windows_support_manifest" in meta or "classroom" in meta.get("inputs", {}) or
+            meta.get("direct_support_sha256") != seal or
+            meta.get("inputs", {}).get("direct_support", {}).get("files") != len(direct)):
+        raise ValueError("Direct support provenance differs")
+
+
 def verify(root, include_a8=False):
     require_approved_geometry()  # reject stale source even when ZIP/manifest agree
     require_native_admission()  # reject unadmitted A5–A7 sources, even if checksums match
@@ -183,6 +218,8 @@ def verify(root, include_a8=False):
         if any((root / name).exists() for name in ("Lancer-Grand-Prix.cmd", "Lancer-Grand-Prix.ps1", "Launch-WebeeBlocks.cmd")):
             raise ValueError("A8-only entry point leaked into progression selector")
     verify_route_payload(root)
+    if include_a8:
+        verify_direct_support(root, meta)
     return {"source_sha": source, "courses": index, "profiles": len(counts),
             "sha256_manifest": digest(root / "MANIFEST.sha256"),
             "native": "UNPROVEN", "teacher_windows": "UNPROVEN",
@@ -221,6 +258,7 @@ def falsify_resealed_progression(extracted):
     cases = (
         ("protos/Parquetry.proto", "PROTO absent", ()),
         ("tools/grand_prix/step_wall_probe.py", "Native evaluator Python closure differs", ()),
+        ("plugins/robot_windows/blockly_v2/main.js", "Direct source UI bytes differ", ()),
         (fps_path, "unlocked after verified native READY & GET", (
             (b"window.runtimeRunning === true ||", b"window.runtimeRunning !== true ||"),
         )),
@@ -234,7 +272,9 @@ def falsify_resealed_progression(extracted):
             altered = Path(directory) / "package"
             shutil.copytree(extracted, altered)
             target = altered / relative
-            if replacements:
+            if relative == "plugins/robot_windows/blockly_v2/main.js":
+                target.write_bytes(target.read_bytes() + b"\n// mixed-source UI\n")
+            elif replacements:
                 content = target.read_bytes()
                 for anchor, replacement in replacements:
                     if content.count(anchor) != 1:
