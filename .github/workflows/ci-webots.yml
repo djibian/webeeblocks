@@ -374,8 +374,10 @@ jobs:
           test -s "$RESULT"
           cat "$RESULT" | tee ci-artifacts/crazyflie-blockly-l/result.txt
           grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=success gates=2' "$RESULT"
-          ! grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=failure' "$RESULT"
-          ! grep -Fq 'ERROR:' "$LOG"
+          grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=failure' "$RESULT" && exit 1
+          test "$?" -eq 1
+          grep -Fq 'ERROR:' "$LOG" && exit 1
+          test "$?" -eq 1
           python3 - <<'PY'
           import json, math, re
           from pathlib import Path
@@ -783,9 +785,12 @@ jobs:
           test -s "$RESULT"
           cat "$RESULT" | tee ci-artifacts/crazyflie-l-course/result.txt
           grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=success gates=2' "$RESULT"
-          ! grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=failure' "$RESULT"
-          ! grep -Fq 'ERROR:' "$LOG"
-          ! grep -Fq 'WEBEEBLOCKS_CF_POSITION_FAILED' "$LOG"
+          grep -Fq 'WEBEEBLOCKS_CF_L_RESULT status=failure' "$RESULT" && exit 1
+          test "$?" -eq 1
+          grep -Fq 'ERROR:' "$LOG" && exit 1
+          test "$?" -eq 1
+          grep -Fq 'WEBEEBLOCKS_CF_POSITION_FAILED' "$LOG" && exit 1
+          test "$?" -eq 1
           python3 - <<'PY'
           import re
           from pathlib import Path
