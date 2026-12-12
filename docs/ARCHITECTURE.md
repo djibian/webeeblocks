@@ -88,6 +88,23 @@ de fichiers. Ne pas confondre une sauvegarde réussie avec un résultat pédagog
 
 ### Distributions Windows : dépendances et preuves distinctes
 
+Le constructeur unifié A1–A8 (`compose_unified` dans
+`package_windows_progression.py`) assemble directement le pilote route compilé,
+les ressources Blockly préparées, les PROTO/ressources Webots R2025a et le
+runtime Python issu de l'archive CPython officielle verrouillée. La fermeture
+de support est vérifiée sur l'arbre extrait : inventaire et octets de l'UI
+contre le checkout exact, identité du runtime Python contre le verrou dérivé
+de l'archive amont. Le paquet scolaire et le paquet évaluateur U ne sont plus
+des entrées matérielles de cet assemblage ; les anciens arguments CLI restent
+compatibles avec les invocations de qualification des anciens SHA.
+Les recettes historiques restent utilisées par leurs qualifications distinctes
+(notamment la construction et le test natif du paquet U dans `ci-runtime.yml`).
+La suppression d'une dépendance du produit moderne n'établit pas à elle seule
+l'inapplicabilité de ces preuves. Voir `package_windows_route.py` et
+`test_grand_prix_progression_windows_package.py` pour les frontières
+construction/vérification. Cette architecture décrit les sources maintenues,
+pas une reconstruction de la release v0.1.0 déjà publiée.
+
 Le [ZIP A1–A8 publié](GUIDE_UTILISATEUR.md), l'ancien [ZIP scolaire ordinaire](WINDOWS_DEPLOYMENT.md) et le
 [ZIP Grand Prix isolé](GRAND_PRIX_WINDOWS_PROJECT.md) requièrent une
 installation externe de Webots R2025a. Le candidat privé
@@ -99,6 +116,14 @@ complet ni qualification de déploiement scolaire ; [#800](https://github.com/dj
 est clos FAIL sur son propre candidat (démarrage scolaire non reproductible). Les PASS Windows historiques des autres archives ne sont pas transférables au ZIP M2 ni à v0.1.0.
 
 ### Runtime C / WWI / Qt / Webots
+
+Le pilote Grand Prix route compile directement l'unité partagée
+`grand_prix_u_deadline.cpp` ; son Makefile sélectionne CNG uniquement sous
+Windows (`WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG`, `bcrypt`). L'échec de
+l'entropie système interdit l'admission. La préparation du Runtime et du
+broker C++ reste distincte (`prepare_u_runtime.py`,
+`route_broker_outcome_v2.py`) ; la suppression de la génération du code CNG
+ne signifie pas que toute composition textuelle a disparu.
 
 Le contrôleur natif compose encore contrôle de vol, gestion des scènes,
 évaluateurs et gestion des dialogues de fichiers Qt. Le broker, les
@@ -117,6 +142,11 @@ tardifs, après [#715](https://github.com/djibian/webeeblocks/pull/715).
 Le retrait des ressources du harnais [#719](https://github.com/djibian/webeeblocks/pull/719)
 essaie aussi les autres fermetures après un premier échec, conserve l'erreur
 primaire et **refuse de sceller** les traces lorsque le teardown échoue.
+Les lanceurs Docker de géométrie U et de campagne A1–A8 utilisent également
+`--init` pour que le processus PID 1 récolte les descendants réadoptés :
+un zombie non récolté peut maintenir le groupe non vide après la sortie du
+moteur. Cela ne remplace ni le contrôle du groupe, ni l'EOF, ni le veto de
+crash, et ne constitue pas une réparation des crashes natifs de Webots.
 Un manifeste de traces intègres ne prouve jamais qu'une mission a réussi.
 Cette garantie ne démontre ni la fin de tous les processus Webots, ni
 l'intégrité universelle des autres captures, ni la résolution des
