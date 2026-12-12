@@ -23,7 +23,7 @@ out.mkdir(parents=True,exist_ok=True)
 home=Path(os.environ["WEBOTS_HOME"])
 assert (home/"resources/version.txt").read_text().strip()=="R2025a"
 production=ROOT/"controllers/crazyflie_runtime_v2"
-subject=subprocess.check_output(["git","rev-parse","HEAD^"],text=True).strip()
+subject=os.environ["WWI_SUBJECT_SHA"]
 assert subject=="620a664e354eb379279137b6e043b6f9e2251439"
 report={"engine":"R2025a","subject":subject,"experiment":os.environ.get("GITHUB_SHA"),"arms":{},
         "broker_sha256":hashlib.sha256((production/"file_broker_runtime.cpp").read_bytes()).hexdigest(),

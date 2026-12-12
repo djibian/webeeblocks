@@ -12,19 +12,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Run isolated real R2025a contrast
         run: |
           set -euo pipefail
+          export WWI_SUBJECT_SHA="$(git rev-parse HEAD~2)"
+          test "$WWI_SUBJECT_SHA" = 620a664e354eb379279137b6e043b6f9e2251439
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           image="$(python3 -c 'import json;print(json.load(open("tools/ci/webots_browser/inputs.json"))["webots_image"])')"
           docker pull "$image"
           docker image inspect --format '{{.Id}}' "$image"
           node_root="$(dirname "$(dirname "$(command -v node)")")"
           docker run --rm --init --network host --shm-size=2g --entrypoint /bin/bash \
             -v "$PWD:/workspace" -w /workspace -v "$node_root:/opt/ci-node:ro" \
-            -e WEBOTS_HOME=/usr/local/webots -e LIBGL_ALWAYS_SOFTWARE=1 \
+            -e WWI_SUBJECT_SHA -e GITHUB_SHA -e WEBOTS_HOME=/usr/local/webots -e LIBGL_ALWAYS_SOFTWARE=1 \
             -e QTWEBENGINE_DISABLE_SANDBOX=1 -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             "$image" -lc 'export PATH="/opt/ci-node/bin:$PATH"; python3 -m experiments.wwi-buffer-lifetime.run'
       - name: Preserve visible diagnostics even on an experimental failure
