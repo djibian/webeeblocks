@@ -544,8 +544,9 @@ class NativePublisherTests(unittest.TestCase):
 
 class NativePublisherEvidenceTests(unittest.TestCase):
     def test_compiled_protocol_wrapper_never_injects_land_and_waits_for_real_acks(self):
-        # Compile the actual wrapper against API-shaped callbacks. This proves
-        # stimulus/ACK ordering only, not native Webots or a flight outcome.
+        # Compile the actual wrapper with the R2025a WWI macro shape and
+        # real GNU wrapping of the external send symbol. This proves host
+        # stimulus/ACK ordering and linkage only, not a native flight outcome.
         from pathlib import Path
         from tempfile import TemporaryDirectory
         import os
@@ -562,20 +563,42 @@ extern "C" WbNodeRef wb_supervisor_node_get_from_def(const char *);
 extern "C" WbFieldRef wb_supervisor_node_get_field(WbNodeRef,const char *);
 extern "C" const char *wb_supervisor_field_get_sf_string(WbFieldRef);
 ''')
+            # Match the R2025a robot_wwi.h API: send_text is not a symbol.
+            wwi = api / 'plugins' / 'robot_window'
+            wwi.mkdir(parents=True)
+            (wwi / 'robot_wwi.h').write_text('''
+#include <cstring>
+extern "C" void wb_robot_wwi_send(const char *, int);
+extern "C" const char *wb_robot_wwi_receive_text();
+#define wb_robot_wwi_send_text(t) wb_robot_wwi_send(t, strlen(t) + 1)
+''')
+            # A separate translation unit is necessary: GNU --wrap only
+            # rewrites undefined references, not calls resolved in the caller.
+            transport = folder / 'transport.cpp'
+            transport.write_text('''
+#include <string>
+int replies=0;
+std::string last;
+extern "C" void wb_robot_wwi_send(const char *data,int size){
+  ++replies;
+  last.assign(data,size);
+}
+''')
             driver = folder / 'driver.cpp'
             driver.write_text('''
+#include <webots/plugins/robot_window/robot_wwi.h>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
-static double now=0; static int forwarded=0, replies=0;
+static double now=0; static int forwarded=0;
+extern int replies;
+extern std::string last;
 extern "C" double wb_robot_get_time(){return now;}
 extern "C" const char *__real_wb_robot_wwi_receive_text(){return nullptr;}
-extern "C" void __real_wb_robot_wwi_send_text(const char*){++replies;}
 extern "C" void __real_gp_u_send(const char*,int){++forwarded;}
 extern "C" const char *__wrap_wb_robot_wwi_receive_text();
-extern "C" void __wrap_wb_robot_wwi_send_text(const char*);
 extern "C" void __wrap_gp_u_send(const char*,int);
 static void ack(const char *s){__wrap_gp_u_send(s,std::strlen(s)+1);}
 static void poll(){
@@ -612,18 +635,26 @@ int main(){
   // READY's file publication can precede the native pilot's own observation.
   // A future cue and unsolicited/wrong query responses grant no authority.
   now=3.064;
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=3.072;poll();
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 123 VALUE 1");
+  const char ready[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1";
+  wb_robot_wwi_send(ready,sizeof(ready)-1);
+  assert(last==std::string(ready,sizeof(ready)-1));
   assert(!__wrap_wb_robot_wwi_receive_text());
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0");
+  const std::string padded=std::string(ready,sizeof(ready))+"extra";
+  wb_robot_wwi_send(padded.data(),padded.size());
+  assert(last==padded);
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 123 VALUE 1");
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0");
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=3.080;poll();
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   // Positive evidence from an earlier native tick is not sufficient.
   now=3.088;poll();
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   const char *takeoff=__wrap_wb_robot_wwi_receive_text();
   assert(takeoff && !std::strcmp(takeoff,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 TAKEOFF 0.4"));
   assert(!__wrap_wb_robot_wwi_receive_text());
@@ -647,17 +678,18 @@ int main(){
   assert(!__wrap_wb_robot_wwi_receive_text());
   cue("GP_ROUTE_PROBE_READY_V1 attempt=2 course=gp-route-v2-L2000-2500-3000-TGD-s105-H2 time_ms=6144\\n");
   poll();
-  __wrap_wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   const char *second=__wrap_wb_robot_wwi_receive_text();
   assert(second && !std::strcmp(second,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 TAKEOFF 0.4"));
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=7.168;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK");
-  assert(!__wrap_wb_robot_wwi_receive_text());assert(forwarded==4);assert(replies==6);
+  assert(!__wrap_wb_robot_wwi_receive_text());assert(forwarded==4);assert(replies==8);
 }
 ''')
             binary = folder / 'probe'
             subprocess.run(['g++', '-std=c++17', '-I', str(folder), str(driver),
                 str(root / 'controllers/grand_prix_route_publisher_probe/grand_prix_route_publisher_probe.cpp'),
+                str(transport), '-Wl,--wrap=wb_robot_wwi_send',
                 '-o', str(binary)], check=True, capture_output=True, text=True)
             output = folder / 'acks.json'
             subprocess.run([str(binary)], check=True, capture_output=True,

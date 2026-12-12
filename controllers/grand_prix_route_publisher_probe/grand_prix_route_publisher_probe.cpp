@@ -1,6 +1,7 @@
 // Quarantined protocol stimulus: TAKEOFF, independent safety LAND, RESET,
 // then one fresh TAKEOFF. No LAND is injected and no native flight logic is replaced.
 #include <webots/robot.h>
+#include <webots/plugins/robot_window/robot_wwi.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -8,7 +9,7 @@
 #include <string>
 
 extern "C" const char *__real_wb_robot_wwi_receive_text(void);
-extern "C" void __real_wb_robot_wwi_send_text(const char *);
+extern "C" void __real_wb_robot_wwi_send(const char *, int);
 extern "C" void __real_gp_u_send(const char *, int);
 namespace {
 enum Phase {
@@ -109,14 +110,20 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
   }
   return __real_wb_robot_wwi_receive_text();
 }
-extern "C" void __wrap_wb_robot_wwi_send_text(const char *data) {
+// Webots R2025a's send_text is a macro, not a linkable symbol.
+// Observe the exact NUL-terminated response on the genuine binary transport.
+extern "C" void __wrap_wb_robot_wwi_send(const char *data, int size) {
+  static constexpr char notReady[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0";
+  static constexpr char ready[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1";
   int reply=-1;
   if(data && (phase==wait_first_ready || phase==wait_second_ready) &&
      admission==-1 && admissionPoll==std::llround(wb_robot_get_time()*1000)) {
-    if(!std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0"))reply=0;
-    else if(!std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1"))reply=1;
+    if(size==static_cast<int>(sizeof(notReady)) &&
+       !std::memcmp(data,notReady,sizeof(notReady)))reply=0;
+    else if(size==static_cast<int>(sizeof(ready)) &&
+       !std::memcmp(data,ready,sizeof(ready)))reply=1;
   }
-  __real_wb_robot_wwi_send_text(data);
+  __real_wb_robot_wwi_send(data,size);
   if(reply<0)return;
   admission=reply;
   std::printf("GP_ROUTE_PILOT_ADMISSION time_ms=%lld value=%d\n",admissionPoll,admission);
