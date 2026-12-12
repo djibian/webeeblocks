@@ -32,9 +32,14 @@ for arm in ("legacy","owned"):
     (ctl/"Makefile").write_text("CXX_SOURCES = wwi_probe.cpp\nUSE_C_API = true\ninclude $(WEBOTS_HOME)/resources/Makefile.include\n")
     with (folder/"build.log").open("w") as log:
         subprocess.run(["make","-C",str(ctl)],stdout=log,stderr=subprocess.STDOUT,check=True)
+    # The generic window's native plugin calls receive_text in step_begin,
+    # before the new step data arrive. Use an HTML-only window like the product.
+    window=folder/"plugins/robot_windows/wwi_probe"
+    window.mkdir(parents=True)
+    (window/"wwi_probe.html").write_text("<!doctype html><title>WWI API contrast</title>")
     (folder/"worlds").mkdir()
     world=folder/"worlds/probe.wbt"
-    world.write_text('#VRML_SIM R2025a utf8\nWorldInfo { basicTimeStep 8 }\nViewpoint { }\nRobot { name "Probe" controller "wwi_probe" }\n')
+    world.write_text('#VRML_SIM R2025a utf8\nWorldInfo { basicTimeStep 8 }\nViewpoint { }\nRobot { name "Probe" controller "wwi_probe" window "wwi_probe" }\n')
     env=dict(os.environ,WWI_EXPERIMENT_DIR=str(folder),WWI_EXPERIMENT_ARM=arm)
     # Keep private root-owned XDG directories out of uploaded evidence.
     private=Path(tempfile.mkdtemp(prefix="wwi-native-profile-"))

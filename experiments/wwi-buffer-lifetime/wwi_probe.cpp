@@ -63,9 +63,9 @@ int main() {
       if(first.size()!=2) throw std::runtime_error("first batch was not two frames");
       message=first.front().c_str();
     } else message=wb_robot_wwi_receive_text();
+    observe("first",message?message:"<NULL>");
     if(!message || std::strcmp(message,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 2000000001 SPIN"))
       throw std::runtime_error("first frame identity");
-    observe("first",message);
     mark("first-read"); wait_for("second-sent");
     // Real immediate native call, not a mock replacement of the buffer.
     wb_robot_wwi_send_text("EXPERIMENT FLUSH");
