@@ -154,7 +154,9 @@ fi
 printf 'webots_image=%s\nnode=%s\n' "$image" "$(node --version)"
 timeout -k 5s 480s docker pull "$image"
 docker image inspect --format 'webots_image_id={{.Id}}' "$image"
-docker run --rm --network host --shm-size=2g --entrypoint /bin/bash \
+# Use Docker's existing PID 1 reaper as in the native U harness (#673).
+# A terminated, unreaped child otherwise keeps the owned PGID nonempty.
+docker run --rm --init --network host --shm-size=2g --entrypoint /bin/bash \
   -v "$PWD:/workspace" -w /workspace \
   -v "$(realpath "$0"):/opt/ci-campaign.sh:ro" \
   -v "$(realpath ../webots-assets/projects):/opt/ci-webots-projects:ro" \

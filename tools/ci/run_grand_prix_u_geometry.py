@@ -349,7 +349,9 @@ def main():
             if not (node_root / 'bin' / 'node').is_file():
                 raise RuntimeError('incomplete Node.js installation')
             node_mount = ['-v', f'{node_root}:/opt/ci-node:ro']
-        args=['docker','run','--rm','--cidfile',str(cid),'--entrypoint','/bin/bash',
+        # Match the native U harness (#673): PID 1 must reap adopted
+        # Webots children. Keep the per-trial PGID and EOF vetoes intact.
+        args=['docker','run','--rm','--init','--cidfile',str(cid),'--entrypoint','/bin/bash',
               '-e','WEBOTS_HOME=/usr/local/webots',
               '-e',f'WEBEEBLOCKS_GP_WEBOTS_IMAGE={IMAGE}',
               '-v',f'{ROOT}:/workspace',
