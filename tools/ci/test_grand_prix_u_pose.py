@@ -69,11 +69,12 @@ def instrument(base):
     # acquisition. Keep those exact interleavings at the owned-message handoff.
     # Actual batch ownership is independently exercised by the broker test and
     # native WWI traffic, rather than pretending this fixture is a Webots buffer.
-    broker=(composed/'file_broker_u.cpp').read_text()
+    broker=(ROOT/'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp').read_text()
     receive='  while ((message = receiveOwnedMessage()) != nullptr) {'
     if broker.count(receive)!=1:raise RuntimeError('composed broker receive anchor changed')
     broker=broker.replace(receive,'  while ((message = gp_test_receive()) != nullptr) {')
     (base/'broker.cpp').write_text(
+        '#define WEBEEBLOCKS_GP_BROKER_FILTER 1\n'
         '#define wb_robot_wwi_receive_text gp_test_receive\n'
         '#define wb_robot_wwi_send gp_test_send\n'
         '#define wb_robot_cleanup gp_test_cleanup\n'+broker)
