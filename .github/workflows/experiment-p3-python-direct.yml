@@ -1,0 +1,75 @@
+name: NON-GATE P3 direct embedded Python contrast
+on:
+  push:
+    branches: ['experiment/p3-python-direct-20261212']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-archive-contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Fetch exact pinned CPython and original same-run Windows artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '22ecc832d9961aa0e6879b4d506347ec8feac086'
+          mkdir -p p3-evidence
+          python3 - <<'PY'
+          import json, pathlib, urllib.request, hashlib
+          lock=json.loads(pathlib.Path('packaging/windows/grand_prix_python_lock.json').read_text())
+          data=urllib.request.urlopen(lock['url'], timeout=60).read()
+          assert len(data)==lock['size'] and hashlib.sha256(data).hexdigest()==lock['sha256']
+          pathlib.Path('p3-evidence',lock['filename']).write_bytes(data)
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16606635455/zip" > p3-evidence/unified.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16606110805/zip" > p3-evidence/u-evaluator.zip
+      - name: Compare exact retained Python closure without executing any executable
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, subprocess, zipfile
+          out=pathlib.Path('p3-evidence')
+          lock=json.loads(pathlib.Path('packaging/windows/grand_prix_python_lock.json').read_text())
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          raw=(out/lock['filename']).read_bytes()
+          assert len(raw)==lock['size'] and digest(raw)==lock['sha256']
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert len(names)==len(set(names)) and all('/' not in n and '\\' not in n for n in names)
+              expected={n:z.read(n) for n in names}
+          expected['webeeblocks-gp-python.exe']=expected.pop('python.exe')
+          assert 'python312._pth' in expected
+          expected['python312._pth']=b'python312.zip\n.\n'
+          report={'subject':subprocess.check_output(['git','rev-parse','HEAD^'],text=True).strip(),'experiment':os.environ['GITHUB_SHA'],'run':os.environ['GITHUB_RUN_ID'],'python_pin':lock,'runtime_files':{n:digest(d) for n,d in sorted(expected.items())},'comparisons':[],'scope':'byte equivalence only; no executable, native or decision PASS'}
+          for name,expected_sha,artifact_id in [('unified.zip','13c8ebfea5816e28ee2b6295b34b951af865dbe4186951a9775734e6b392d064',16606635455),('u-evaluator.zip','91bc59a1a3e34d554813cddfb9dc117ab51258033a504285e230e982c92ad184',16606110805)]:
+              outer=(out/name).read_bytes()
+              assert digest(outer)==expected_sha
+              with zipfile.ZipFile(io.BytesIO(outer)) as z:
+                  assert z.testzip() is None
+                  inner=[n for n in z.namelist() if n.endswith('.zip')]
+                  assert len(inner)==1
+                  package=z.read(inner[0])
+              with zipfile.ZipFile(io.BytesIO(package)) as z:
+                  assert z.testzip() is None
+                  assert z.read('SOURCE_SHA').decode().strip()=='2c004ba988e51ee148aac4c6a84ceef88e91db6c'
+                  actual={n.removeprefix('runtime/python/'):z.read(n) for n in z.namelist() if n.startswith('runtime/python/') and not n.endswith('/')}
+                  assert len(actual)==len(expected) and actual==expected, 'raw pin runtime closure mismatch: '+name
+              report['comparisons'].append({'artifact_id':artifact_id,'outer_sha256':expected_sha,'inner_sha256':digest(package),'runtime_files':len(actual),'exact_bytes':True})
+          assert len(expected)==35
+          (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p3-pinned-python-byte-contrast
+          path: |
+            p3-evidence/report.json
+            p3-evidence/python-3.12.10-embed-amd64.zip
+          if-no-files-found: error
