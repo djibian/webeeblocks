@@ -1407,9 +1407,9 @@ class WorkflowTests(unittest.TestCase):
         # The selector's CLI is exercised by test_select_ci.py. This checks
         # the wiring to the real qualification owners, not selector syntax.
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("needs.select.outputs.runtime == 'true'", text)
-        self.assertIn("needs.select.outputs.webots == 'true'", text)
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.runtime == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.webots == 'true' }}", text)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", text)
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("needs: runtime-v2-windows-assets", release)
@@ -1680,7 +1680,7 @@ class WorkflowTests(unittest.TestCase):
     def test_windows_release_requires_full_or_non_pr_and_is_pinned(self) -> None:
         orchestrator = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", orchestrator)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", orchestrator)
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("github.event_name != 'pull_request' || inputs.full", release)
         self.assertIn("ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b", release)
