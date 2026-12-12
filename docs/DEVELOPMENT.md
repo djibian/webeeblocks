@@ -16,52 +16,20 @@ main is the integrated state proven sufficiently by the automated contract and
 independent review to remain a healthy base. It is not a claim that every main
 commit has passed physical Windows acceptance.
 
-## Concurrent Controllers
+## Controller protocol
 
-Each execution uses an isolated worktree/checkout. Branches and PRs belong to the
-project, never to a Controller. Duplicate investigation or implementation is
-acceptable. Before a durable write/review/transition/merge, reread GitHub; if
-the useful equivalent action already happened, no-op.
-
-Important knowledge that can alter a future decision must be written to the
-relevant issue/PR/review/evidence. Session presence, ownership, handoffs,
-heartbeats, relaunch state and agent pools do not exist.
-
-Durability does not imply trust. Decision facts are authoritative only when their
-provenance satisfies the V5 trust contract: `CI Gate` must be identified through
-the canonical workflow/run/attempt below, not just a context name or App;
-Controller GO/NO_GO/UNPROVEN and human PASS/FAIL/NOT_NEEDED
-must come from repository owner `djibian` and bind the exact applicable SHA or
-request. External comments/reviews are evidence to inspect, not decision authority.
-
-Resolve main before decisions. Complete immutable contract/vision/roadmap content
-already available in the same execution may be reused only when its Git blob is
-identical at newly resolved main. Reconstruct relevant mutable PRs, reviews,
-checks, refs, issues and protections. Lost context requires a fresh read; a local
-recollection is not proof of object identity.
-
-## Draft / Ready
-
-- Draft means the change may still be mutated.
-- Ready offers the exact HEAD as stable for decision CI/review; it is not a lock.
-- Draft runs may perform policy checks, but only a Ready candidate may publish
-  the required `CI Gate` check context.
-- Mutating a Ready PR requires returning it to Draft first.
-- Every new HEAD requires a fresh decision CI and fresh independent review.
-- An execution that mutates a PR cannot independently review that PR during the
-  same execution.
-- A Reviewer may record NO_GO, return the PR to Draft and repair it in the same
-  execution; another execution supplies the next independent review.
+[AGENTS.md](../AGENTS.md) §§1–3 defines stateless concurrency, conditional
+effects, authority and Draft/Ready. Durability does not imply trust; see
+[Identify decision CI](#identify-decision-ci) for native evidence observations.
+Do not infer Controller presence or authority from durable work.
 
 ## Healthy trunk
 
-Small valid candidates converge rapidly toward main. Branch protection is
-expected to require a PR, CI Gate and an up-to-date candidate.
-
-If main is known unsuitable as a development base, ordinary merges pause until
-health is restored. Other independent machine work may continue. A late
-refutation of an already merged SHA is diagnosed against current main before a
-fix-forward or narrow revert.
+Apply the candidate-specific [AGENTS.md](../AGENTS.md) §4 gate, not a global
+pause based on an open defect. An unresolved defect blocks affected or
+insufficiently cleared candidates; proven non-interfering candidates may
+integrate only with the ordinary gates and independent GO. A merge does not
+by itself restore main health.
 
 ### Normal merge and result
 
@@ -140,19 +108,12 @@ The topology contract inventories both `.yml` and `.yaml` workflow files.
 
 ### Authority changes
 
-Evaluate a candidate under AGENTS.md on current main, including when the PR
-proposes changing that file. Review workflow additions/deletions/renames, local
-actions, selectors, gates and contract tests against the existing obligations.
-Also inspect changed assertions, configuration and dependencies used by the CI;
-the named paths in AGENTS.md are review triggers, not a complete dependency list.
-
-A technical repair or new test preserving those obligations may use the normal
-independent review. That review examines the counterexample and a healthy control;
-the candidate's own green CI alone cannot justify changing its oracle. Changing
-obligations, trust, permissions or human boundaries requires the applicable
-governance authorization, which an explicit owner request may already supply.
-Ordinary product PRs and technical test extensions need no additional human
-decision or second review. These are Controller obligations, not server access
+Apply the current-main [AGENTS.md](../AGENTS.md) CI and evidence rules,
+including to proposed changes to those rules. For a technical oracle repair,
+independent review examines the counterexample and a healthy control; green
+candidate CI alone is insufficient. Ordinary product PRs and technical test
+extensions need no extra human decision or second review when they preserve
+authorized obligations. These are Controller obligations, not server access
 controls against an actor that ignores the contract.
 
 ### Identify decision CI

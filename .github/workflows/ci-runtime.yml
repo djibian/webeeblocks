@@ -196,11 +196,49 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        activity: ['6', '7', '8']
+        activity: ['6', '7']
     uses: ./.github/workflows/grand-prix-native.yml
     with:
       activity: ${{ matrix.activity }}
       target_sha: ${{ inputs.target_sha || github.sha }}
+
+  # A8 is the measured critical path. Use independent native runners with
+  # identical witness generation and a required common-project result.
+  grand-prix-progression-a8-first:
+    name: Grand Prix A8 native variants 1-6
+    uses: ./.github/workflows/grand-prix-native.yml
+    with:
+      activity: '8'
+      a8_partition: first
+      target_sha: ${{ inputs.target_sha || github.sha }}
+
+  grand-prix-progression-a8-second:
+    name: Grand Prix A8 native variants 7-12
+    uses: ./.github/workflows/grand-prix-native.yml
+    with:
+      activity: '8'
+      a8_partition: second
+      target_sha: ${{ inputs.target_sha || github.sha }}
+
+  grand-prix-progression-a8-witness:
+    name: Grand Prix A8 common saved projects
+    needs: [grand-prix-progression-a8-first, grand-prix-progression-a8-second]
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require both native partitions and identical saved projects
+        env:
+          FIRST_RESULT: ${{ needs.grand-prix-progression-a8-first.result }}
+          SECOND_RESULT: ${{ needs.grand-prix-progression-a8-second.result }}
+          FIRST_WITNESS: ${{ needs.grand-prix-progression-a8-first.outputs.a8_witness }}
+          SECOND_WITNESS: ${{ needs.grand-prix-progression-a8-second.outputs.a8_witness }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FIRST_RESULT" == success && "$SECOND_RESULT" == success ]]
+          [[ "$FIRST_WITNESS" =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]
+          [[ "$FIRST_WITNESS" == "$SECOND_WITNESS" ]]
+          [[ "${FIRST_WITNESS%:*}" != "${FIRST_WITNESS#*:}" ]]
 
   # Full 12-route R2025a physical-contact/range geometry proof. This is a
   # separately required witness: existing U/L/H/evaluator safety suites remain.

@@ -23,10 +23,10 @@ For this performance effort, #914 remains the authoritative delivery entry
 point. The classroom-static startup-attestation change in #970 passed exact-
 HEAD CI and independent V5 review and was squash-merged on 2026-11-13 as
 efd20edc4b35dd7e23aa2d2486f438f0667bf8d6. This bounded native
-integration is not Windows graphical/performance or classroom acceptance. The only
-active graphics experiment is the native Webots R2025a 3D viewport at full
-resolution, comparing WorldInfo.FPS caps 60/30/25 while retaining 8-ms native
-physics, sensors and the ordinary Blockly interface. The independent WebGL
+integration is not Windows graphical/performance or classroom acceptance. The owner-approved native Webots R2025a graphics configuration and remaining
+Windows measurements are specified in docs/PRODUCT_VISION.md and docs/ROADMAP.md;
+retain full visible resolution, 8-ms native physics, sensors and the ordinary
+Blockly interface. The independent WebGL
 view/IPC/asynchronous rendering proposals #967/#912 were explicitly abandoned
 and closed without product integration on 2026-11-12; do not reopen them
 without a new owner decision. Historic compact-frame/revision work
