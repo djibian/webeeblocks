@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "scope": "Exact Ready #1258 A5 job only; canonical gate not implied",
+  "id": 16604563424,
+  "run": 48945822952,
+  "head": "754c0abea750532243cf8a372e4b0f94cfdb96a2",
+  "job": 150541420191,
+  "bytes": 100404,
+  "sha256": "48dd424a12093247e59b013508fcf4bb5bf1db49525abf8fb76c201cb39d93a6",
+  "blob": "7022e538a5763186d461285b12bb9e9ee5dde1b7",
+  "entries": 34,
+  "path": "qualification/16604563424.zip",
+  "findings": "Five variants sealed, same newly saved pupil bytes, 6 admissions and 3 independent LAND deadlines per variant, final exact 210000 ms. Both controller Terminating lines in all variants. V5 additional ambiguous pilot crashed warning after final ground-ready and ACK (no engine SIGSEGV). Preserve without attributing actual signal or claiming native controller exit status."
+}
