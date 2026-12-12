@@ -1,0 +1,47 @@
+name: Archive exact Blockly split-origin contrast ZIP (archive only)
+on:
+  push:
+    branches: [archive/blockly-split-origin-1263]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Fetch and verify exact original ZIP and publish on archive ref only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/archive/blockly-split-origin-1263
+          test "$(git rev-parse HEAD^)" = 09bb4ae2ea22573c4471dcd209fc09b7e5d3c2e2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/blockly-split-origin/evidence
+          mkdir -p "$target"
+          zip="$target/blockly-split-origin-1263-16624510961.zip"
+          gh api repos/djibian/webeeblocks/actions/artifacts/16624510961/zip > "$zip"
+          echo "75ccfb465a53d2f867cffaa05036ba8066a2aa075f44f8824d93007d83cc7be7  $zip" | sha256sum -c
+          test "$(wc -c < "$zip")" -eq 27483
+          test "$(git hash-object "$zip")" = 3ab7bf0368a904cbcead6d191969c978c6ecdfd8
+          python3 -m zipfile -t "$zip"
+          cat > "$target/README.md" <<'EOF'
+          # Exact original split-origin browser contrast (non-decision)
+          Run 48992322321, job 150689486047, artifact 16624510961.
+          Experiment 09bb4ae2ea22573c4471dcd209fc09b7e5d3c2e2; candidate parent a68c4a8f5cf81aac3eeb7233b7d2e1e6f050c83a.
+          Original ZIP 27483 bytes; SHA256 75ccfb465a53d2f867cffaa05036ba8066a2aa075f44f8824d93007d83cc7be7; Git blob 3ab7bf0368a904cbcead6d191969c978c6ecdfd8.
+          Exact package artifact 16621973059, outer and inner ZIP CRC, published inner SHA and manifest checked. Inner SHA256 c12048a166621cb852d451f966a24ec7f564a643258116df58988f8f470ca6db.
+          Actual Chrome 158.0.8127.88, two local origins, actual packaged scripts. HTML fixture only changes resource origins and appends passive observation. Exact candidate sprites HTTP 200 on asset server; document-relative mutant HTTP 404 on document server. Submit disabled without native session in both.
+          This is not a managed Windows GUI or native mission acceptance.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$zip" "$target/README.md"
+          git commit -m 'Preserve exact packaged Blockly split-origin contrast archive'
+          git push origin HEAD:refs/heads/archive/blockly-split-origin-1263
+          git rev-parse HEAD
