@@ -125,7 +125,6 @@ def compose(classroom, controller, evaluator, output, sha):
     html = (ROOT / 'plugins/robot_windows/grand_prix_u/grand_prix_u.html').read_text(encoding='utf-8')
     html = html.replace('../blockly_v2/', '')
     setup = (ROOT / 'plugins/robot_windows/grand_prix_u/setup.js').read_text(encoding='utf-8')
-    setup = replace_once(setup, "media:'../blockly_v2/vendor/media/'", "media:'vendor/media/'")
     (staging / 'setup.js').write_text(setup, encoding='utf-8')
     # Hash all shared assets as well as setup and the new top-level HTML.
     identity = html + '\n' + '\n'.join(

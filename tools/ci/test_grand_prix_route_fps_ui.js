@@ -83,23 +83,55 @@ assert.equal(elements.gpFpsPanel.hidden,false,'popover opens');
 assert.equal(elements.gpFpsToggle.attributes['aria-expanded'],'true');
 elements.gpFpsToggle.fire('click');
 assert.equal(elements.gpFpsPanel.hidden,true,'popover closes');
-// The session page may be served by Webots at a different origin from
-// all packaged scripts. Execute real setup.js, not a copied URL algorithm.
-for (const src of [
-  'http://127.0.0.1:41234/plugins/robot_windows/grand_prix_route_v2/setup.js?rev=abc',
-  'http://127.0.0.1:41235/robot_windows/grand_prix_route_v2/setup.js',
-  null
-]) {
-  const page = {WebeeBlocksActivities:{BLOCK_CATALOG:{}}};
-  const Blockly = {inject:(element, options)=>options};
-  vm.runInNewContext(fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8'),{
-    window:page, Blockly, WebeeBlocksWwiBackend:function(){}, URL,
-    document:{currentScript:src ? {src,getAttribute:()=>null}:null}
-  });
-  const result=Blockly.inject(null,{sounds:false,media:'wrong/'});
-  assert.equal(result.media,src ?
-    src.split('/grand_prix_route_v2/')[0]+'/blockly_v2/vendor/media/' :
-    '../blockly_v2/vendor/media/');
-  assert.equal(result.sounds,false);
+// Execute the actual shared onload up to the injection call, with the
+// original setup in scope. This same oracle runs inside the extracted ZIP.
+// The document base deliberately differs from the immutable script origin.
+async function checkMedia() {
+  const layouts = [
+    ['http://127.0.0.1:41234/plugins/robot_windows/blockly_v2/main.js?rev=abc',
+     'http://127.0.0.1:41234/plugins/robot_windows/blockly_v2/vendor/media/'],
+    ['http://127.0.0.1:41235/robot_windows/blockly_v2/main.js',
+     'http://127.0.0.1:41235/robot_windows/blockly_v2/vendor/media/'],
+    ['http://localhost:1234/blockly_v2/main.js',
+     'http://localhost:1234/blockly_v2/vendor/media/'],
+    ['http://localhost:1234/blockly_v2_0123456789abcdef/main.js?wb=abc',
+     'http://localhost:1234/blockly_v2_0123456789abcdef/vendor/media/']
+  ];
+  for (const [src, expected] of layouts) {
+    const inject = (element, options) => {
+      assert.equal(element, 'blocklyDiv');
+      assert.equal(options.media, expected);
+      assert.equal(options.renderer, 'zelos');
+      assert.equal(options.sounds, false);
+      throw new Error('MEDIA_INJECTION_OBSERVED');
+    };
+    const profile = {brief:{title:'Grand Prix', mission:'Mission'}};
+    const nodes = {};
+    const page = {
+      WebeeBlocksActivities:{BLOCK_CATALOG:{}},
+      WebeeBlocksWwiBackend:function(){}, URL,
+      WebeeBlocksActivityProfiles:{
+        createFieldOptionController:()=>({setProfile(){}}),
+        resolveById:()=>profile
+      },
+      Blockly:{inject, Theme:{defineTheme:()=>({})}, Themes:{Classic:{}}},
+      document:{currentScript:{src:src.replace('/blockly_v2/', '/grand_prix_route_v2/').replace('main.js','setup.js'),getAttribute:()=>null},
+        baseURI:'http://127.0.0.1:49199/writable/session.html',
+        getElementById:id=>nodes[id]??(nodes[id]={})}
+    };
+    page.window=page;
+    vm.createContext(page);
+    vm.runInContext(fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8'),page);
+    assert.equal(page.Blockly.inject, inject, 'setup must not replace the global injector');
+    page.document.currentScript={src};
+    vm.runInContext(fs.readFileSync('plugins/robot_windows/blockly_v2/main.js','utf8'),page);
+    // Browser currentScript is null by the time the load callback executes.
+    page.document.currentScript=null;
+    page.applySemanticBuiltinStyles=()=>{};
+    page.buildToolbox=()=>[];
+    await assert.rejects(page.onload(), /MEDIA_INJECTION_OBSERVED/);
+    assert.notEqual(expected, new URL('vendor/media/',page.document.baseURI).href);
+  }
+  console.log('GP_ROUTE_FPS_WEB_UI_STATE_AND_NONCE_PASS');
 }
-console.log('GP_ROUTE_FPS_WEB_UI_STATE_AND_NONCE_PASS');
+checkMedia().catch(error=>{console.error(error);process.exitCode=1;});

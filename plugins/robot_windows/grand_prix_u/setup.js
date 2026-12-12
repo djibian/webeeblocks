@@ -15,8 +15,6 @@ if(A.BLOCK_CATALOG.controls_whileUntil){profile.toolbox.push('controls_whileUnti
 if(A.BLOCK_CATALOG.webeeblocks_v2_elapsed){profile.toolbox.push('webeeblocks_v2_elapsed');profile.runtime.elapsedSimulationTime=true;}
 window.WebeeBlocksActivities={BLOCK_CATALOG:A.BLOCK_CATALOG,DOCUMENT:{version:1,activities:[profile]},getProfile:id=>{if(id!==profile.id)throw new Error('unknown Grand Prix activity');return JSON.parse(JSON.stringify(profile));}};
 window.WebeeBlocksInitialActivityId=profile.id;
-const inject=Blockly.inject;
-Blockly.inject=function(element,options){return inject(element,Object.assign({},options,{media:'../blockly_v2/vendor/media/'}));};
 const OriginalBackend=WebeeBlocksWwiBackend;
 window.WebeeBlocksWwiBackend=function(robotWindow,options){
  return new OriginalBackend(robotWindow,Object.assign({},options,{simulationScenes:false}));

@@ -27,6 +27,16 @@
     await until(function() { return frame.contentWindow && frame.contentWindow.workspace && frame.contentWindow.runtimeProfile; });
     var win = frame.contentWindow;
     var doc = win.document;
+    function assertMediaOrigin(page, label) {
+      var mainScript = Array.from(page.document.scripts).find(function(script) {
+        return script.src && new URL(script.src).pathname.endsWith('/main.js');
+      });
+      assert(mainScript, 'shared main script absent: ' + label);
+      var expectedMedia = new URL('vendor/media/', mainScript.src).href;
+      assert(page.workspace.options.pathToMedia === expectedMedia,
+        'Blockly media not anchored to actual shared script: ' + label + ' ' + page.workspace.options.pathToMedia);
+    }
+    assertMediaOrigin(win, 'ordinary Blockly');
     var blockly = element(doc, 'blocklyDiv');
     var goal = element(doc, 'activityGoal');
     var toggle = element(doc, 'activityInstructionsToggle');
@@ -134,6 +144,7 @@
       });
       phase('initializing ' + activityPage);
       await until(function() { return frame.contentWindow && frame.contentWindow.workspace && frame.contentWindow.runtimeProfile; });
+      assertMediaOrigin(frame.contentWindow, activityPage);
       // Each Grand Prix entry point must pass at both classroom screen sizes,
       // rather than inheriting only the preceding 640px iframe width.
       for (var pageSize of [[1280, 720], [640, 480]]) {
