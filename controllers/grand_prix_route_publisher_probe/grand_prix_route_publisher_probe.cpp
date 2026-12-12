@@ -8,6 +8,7 @@
 #include <string>
 
 extern "C" const char *__real_wb_robot_wwi_receive_text(void);
+extern "C" void __real_wb_robot_wwi_send_text(const char *);
 extern "C" void __real_gp_u_send(const char *, int);
 namespace {
 enum Phase {
@@ -17,6 +18,10 @@ enum Phase {
 };
 Phase phase=wait_first_ready;
 long long takeoff=-1,land=-1,reset=-1,second_takeoff=-1;
+// The product's existing read-only admission protocol, on the same broker
+// path as WWI TAKEOFF. A file cue is not a native readiness observation.
+long long admissionPoll=-1;
+int admission=0; // 0: poll permitted; -1: awaiting reply; 1: ready this tick.
 void persist() {
   const char *path=std::getenv("GP_ROUTE_PILOT_ACK_OUT");
   if(!path)std::abort();
@@ -32,14 +37,13 @@ void persist() {
 }
 extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
   if(phase==wait_first_ready || phase==wait_second_ready) {
-    // The native evaluator alone writes this test-only cue AFTER observing
-    // its real, continuous READY. Never query another synchronized Supervisor
-    // from inside the flight controller's WWI receive callback: that can stall
-    // the two Webots controller steps. Production admission is still checked
-    // independently by gp_u_start; this file grants no flight authority.
+    // The evaluator's cue can precede visibility of its deferred Supervisor
+    // write to the pilot. Do not read a Supervisor or send a reply inside the
+    // raw WWI receive drain. Queue the ordinary read-only broker request.
     const char *path=std::getenv("GP_ROUTE_PILOT_NATIVE_READY_OUT");
     const char *expected_course=std::getenv("GP_ROUTE_PILOT_COURSE_ID");
     const bool after_reset=phase==wait_second_ready;
+    const long long now=std::llround(wb_robot_get_time()*1000);
     bool observed=false;
     if(path && expected_course) {
       const std::string marker=std::string(path)+(after_reset?".second":"");
@@ -52,12 +56,21 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
            std::sscanf(line,"GP_ROUTE_PROBE_READY_V1 attempt=%1d course=%159s time_ms=%lld %c",
                        &attempt,course,&native_ms,&trailing)==3 &&
            attempt==(after_reset?2:1) && std::strcmp(course,expected_course)==0 &&
-           native_ms>=500 && native_ms%8==0 && (!after_reset || native_ms>reset+500))
+           native_ms>=500 && native_ms%8==0 && native_ms<=now &&
+           (!after_reset || native_ms>reset+500))
           observed=true;
         std::fclose(stream);
       }
     }
     if(observed) {
+      if(admission==1 && admissionPoll!=now)admission=0;
+      if(admission!=1) {
+        if(admission==0 && admissionPoll!=now) {
+          admissionPoll=now;admission=-1;
+          return "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2147483000 ADMISSION";
+        }
+        return __real_wb_robot_wwi_receive_text();
+      }
       if(after_reset) {
         phase=second_takeoff_sent;
         std::puts("GP_ROUTE_PILOT_REQUEST id=3 command=TAKEOFF");std::fflush(stdout);
@@ -96,6 +109,19 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
   }
   return __real_wb_robot_wwi_receive_text();
 }
+extern "C" void __wrap_wb_robot_wwi_send_text(const char *data) {
+  int reply=-1;
+  if(data && (phase==wait_first_ready || phase==wait_second_ready) &&
+     admission==-1 && admissionPoll==std::llround(wb_robot_get_time()*1000)) {
+    if(!std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0"))reply=0;
+    else if(!std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1"))reply=1;
+  }
+  __real_wb_robot_wwi_send_text(data);
+  if(reply<0)return;
+  admission=reply;
+  std::printf("GP_ROUTE_PILOT_ADMISSION time_ms=%lld value=%d\n",admissionPoll,admission);
+  std::fflush(stdout);
+}
 extern "C" void __wrap_gp_u_send(const char *data,int size) {
   // Broker sees the genuine ACK first; it alone advances RESET attempt state.
   __real_gp_u_send(data,size);
@@ -119,7 +145,7 @@ extern "C" void __wrap_gp_u_send(const char *data,int size) {
     land=now;phase=send_reset;persist();
     std::printf("GP_ROUTE_PILOT_ACK id=2147483646 time_ms=%lld\n",now);std::fflush(stdout);
   } else if(phase==reset_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK")) {
-    reset=now;phase=wait_second_ready;persist();
+    reset=now;phase=wait_second_ready;admissionPoll=-1;admission=0;persist();
     std::printf("GP_ROUTE_PILOT_ACK id=2 time_ms=%lld\n",now);std::fflush(stdout);
   } else if(phase==second_takeoff_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK")) {
     second_takeoff=now;phase=finished;persist();
