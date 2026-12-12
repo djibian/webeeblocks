@@ -776,6 +776,24 @@ async function proveDocumentSessionSeparation() {
         assert.equal(element('resetSimulation').disabled,true);
         await context.runProgram();
         await context.resetSimulation();
+        // A portable project from another activity keeps its document cue,
+        // exact source program and current scene without replacing native status.
+        const foreign = portableProgram(pages[1], 2);
+        bytes = foreign.text;
+        const beforeForeign = delivered.length;
+        element('projectOpen').handlers.click();await flush();
+        releasePicker();await flush();
+        await awaitDelivery(event=>delivered.indexOf(event)>=beforeForeign && !event.isUiEvent);
+        assert.equal(pickerCalls,3);
+        assert.equal(clearCalls,3);
+        assert.match(element('projectFileState').textContent,/^Autre activité : vérifiez les blocs avant le vol/);
+        assert.deepEqual(Compiler.compileWorkspace(live),foreign.ast);
+        assert.equal(context.runtimeProfile.id,entry.profile.id);
+        assert.throws(()=>Contract.preflightWorkspace(entry.profile,live),/forbidden by profile|unavailable in profile/);
+        assert.equal(element('runtimeDetail').textContent,previousDetail);
+        assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
+        assert.equal(element('submit').disabled,true);
+        assert.equal(element('resetSimulation').disabled,true);
         // Exercise the real template transaction and its workspace events.
         const beforeTemplate=delivered.length;
         await context.WebeeBlocksProjectManager.openTemplateText(

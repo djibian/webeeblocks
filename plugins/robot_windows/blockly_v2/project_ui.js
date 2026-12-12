@@ -380,8 +380,12 @@
         if (typeof manager.openIntoCurrentActivity !== 'function')
           throw new Error('Ouverture portable indisponible : vérifier la version du paquet');
         var result = await manager.openIntoCurrentActivity();
-        fileState('Projet : ' + result.name, false);
-        markProjectChanged(result.sourceActivity && result.sourceActivity !== result.activity ?
+        var foreignActivity = result.sourceActivity && result.sourceActivity !== result.activity;
+        // Keep the existing pupil-facing import cue in the document status,
+        // never in the modern session's native/safety presentation.
+        fileState((WebeeBlocksActivities.PROJECT_DOCUMENT && foreignActivity ?
+          'Autre activité : vérifiez les blocs avant le vol — ' : 'Projet : ') + result.name, false);
+        markProjectChanged(foreignActivity ?
           'Projet d’une autre activité ouvert : vérifiez les blocs avant le vol' : 'Projet ouvert');
       });
     });
