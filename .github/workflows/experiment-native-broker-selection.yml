@@ -1,0 +1,54 @@
+name: Native broker compile-time selection contrast (non-decision)
+on:
+  push:
+    branches: [experiment/native-broker-selection-20261212]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare actual compiler projections and existing native broker probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p experiment-broker-evidence
+          git rev-parse HEAD > experiment-broker-evidence/source-sha.txt
+          c++ --version > experiment-broker-evidence/compiler.txt
+          python3 experiments/native-broker-selection/contrast.py 2>&1 | tee experiment-broker-evidence/projections.log
+      - name: Compare clean pinned physical comparator binaries at same path
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099'
+          source=controllers/crazyflie_runtime_v2/file_broker_runtime.cpp
+          binary=controllers/crazyflie_runtime_v2/crazyflie_runtime_v2
+          evidence=experiment-broker-evidence
+          cp "$source" "$evidence/before.cpp"
+          trap 'cp "$evidence/before.cpp" "$source"' EXIT
+          docker pull "$image"
+          docker image inspect --format '{{.Id}}' "$image" > "$evidence/image.txt"
+          build() {
+            docker run --rm -v "$PWD:/workspace" -w /workspace/controllers/crazyflie_runtime_v2 "$image" bash -lc 'make clean && make'
+          }
+          build 2>&1 | tee "$evidence/before-build.log"
+          cp "$binary" "$evidence/before.bin"
+          test "$(sha256sum "$evidence/before.bin" | cut -d' ' -f1)" = 066860c0a0fcdcbd08480630dea595f36f82c25b15d9dfed60d1afcd6ed1bb34
+          test "$(wc -c < "$evidence/before.bin")" -eq 290224
+          cp experiments/native-broker-selection/file_broker_candidate.cpp "$source"
+          build 2>&1 | tee "$evidence/after-build.log"
+          cp "$binary" "$evidence/after.bin"
+          sha256sum "$evidence/"*.bin | tee "$evidence/binary-sha256.txt"
+          wc -c "$evidence/"*.bin | tee "$evidence/binary-size.txt"
+          cmp "$evidence/before.bin" "$evidence/after.bin"
+      - name: Retain original contrast artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-broker-selection-contrast
+          path: experiment-broker-evidence/
+          if-no-files-found: error
