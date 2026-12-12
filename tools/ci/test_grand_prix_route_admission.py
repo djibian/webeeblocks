@@ -81,7 +81,7 @@ extern "C" double wb_robot_get_time(){return now;}
 extern "C" double wb_robot_get_basic_time_step(){return basicStep;}
 extern "C" void wb_robot_wwi_send_text(const char* s){
  reply=s;sent.push_back(s);
- if(overwritePausedTailOnElapsed && !std::strncmp(s,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 54 VALUE ",40)){
+ if(overwritePausedTailOnElapsed && std::string(s).rfind("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 54 VALUE ",0)==0){
   // An immediate native reply invalidates unread borrowed frames. The owned
   // paused batch must already contain STOP and discard its trailing motion.
   overwritePausedTailOnElapsed=false;
