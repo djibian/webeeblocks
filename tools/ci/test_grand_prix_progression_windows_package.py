@@ -61,6 +61,31 @@ def verify_direct_support(root, meta):
         raise ValueError("Direct support provenance differs")
 
 
+def verify_pinned_python(root, meta):
+    """Independent retained-runtime identity derived from the exact raw pin.
+
+    runtime_sha256 seals sorted flat filenames and their SHA256, after only
+    the official archive's executable rename and isolation file replacement.
+    No untrusted package-provided manifest can substitute for this pin.
+    """
+    import hashlib
+    source = ROOT / "packaging/windows/grand_prix_python_lock.json"
+    lock = json.loads(source.read_text(encoding="utf-8"))
+    runtime = root / "runtime/python"
+    entries = sorted(runtime.iterdir(), key=lambda p: p.name)
+    if any(not p.is_file() or p.is_symlink() for p in entries):
+        raise ValueError("Pinned Python runtime inventory differs")
+    actual = hashlib.sha256("".join(
+        f"{digest(p)}  {p.name}\n" for p in entries
+    ).encode("utf-8")).hexdigest()
+    if (actual != lock["runtime_sha256"] or
+            (root / "PYTHON-SOURCE.json").read_bytes() != source.read_bytes() or
+            meta.get("python_archive_sha256") != lock["sha256"] or
+            "python_support_manifest" in meta or "python_support" in meta.get("inputs", {}) or
+            meta.get("inputs", {}).get("python_runtime", {}).get("files") != len(entries)):
+        raise ValueError("Pinned Python runtime identity differs")
+
+
 def verify(root, include_a8=False):
     require_approved_geometry()  # reject stale source even when ZIP/manifest agree
     require_native_admission()  # reject unadmitted A5–A7 sources, even if checksums match
@@ -220,6 +245,7 @@ def verify(root, include_a8=False):
     verify_route_payload(root)
     if include_a8:
         verify_direct_support(root, meta)
+        verify_pinned_python(root, meta)
     return {"source_sha": source, "courses": index, "profiles": len(counts),
             "sha256_manifest": digest(root / "MANIFEST.sha256"),
             "native": "UNPROVEN", "teacher_windows": "UNPROVEN",
@@ -259,6 +285,7 @@ def falsify_resealed_progression(extracted):
         ("protos/Parquetry.proto", "PROTO absent", ()),
         ("tools/grand_prix/step_wall_probe.py", "Native evaluator Python closure differs", ()),
         ("plugins/robot_windows/blockly_v2/main.js", "Direct source UI bytes differ", ()),
+        ("runtime/python/python312.dll", "Pinned Python runtime identity differs", ()),
         (fps_path, "unlocked after verified native READY & GET", (
             (b"window.runtimeRunning === true ||", b"window.runtimeRunning !== true ||"),
         )),
@@ -274,6 +301,9 @@ def falsify_resealed_progression(extracted):
             target = altered / relative
             if relative == "plugins/robot_windows/blockly_v2/main.js":
                 target.write_bytes(target.read_bytes() + b"\n// mixed-source UI\n")
+            elif relative == "runtime/python/python312.dll":
+                content = target.read_bytes()
+                target.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
             elif replacements:
                 content = target.read_bytes()
                 for anchor, replacement in replacements:

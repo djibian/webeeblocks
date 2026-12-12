@@ -5,6 +5,7 @@ modified. The U delivery is an input *dependency*, never variable-course proof.
 """
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -83,12 +84,39 @@ def copy_controller(output, classroom=None):
             b"QT_PLUGIN_PATH = $(WEBOTS_HOME)/msys64/mingw64/share/qt6/plugins\n")
 
 
-def copy_evaluator(output, evaluated):
-    # The historical U evaluator supplies only a verified embedded CPython
-    # interpreter, NEVER the U evaluator/geometry/oracle implementation.
-    source = evaluated / "runtime/python"
+def pinned_python_payload(support):
+    """Read the pinned raw CPython archive, not an intermediate product.
+
+    The reusable CI's historical --python-support argument names the old U
+    evaluator directory. Its builder stores the original archive beside that
+    directory. Resolve this exact legacy spelling without reading that tree.
+    New callers pass the archive itself.
+    """
+    lock = json.loads((ROOT / "packaging/windows/grand_prix_python_lock.json").read_text(encoding="utf-8"))
+    archive = Path(support)
+    if archive.name == "WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a":
+        archive = archive.parent / lock["filename"]
+    raw = archive.read_bytes()
+    if len(raw) != lock["size"] or hashlib.sha256(raw).hexdigest() != lock["sha256"]:
+        raise ValueError("Pinned embedded Python archive checksum/size mismatch")
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        names = zf.namelist()
+        if (len(set(names)) != len(names) or
+                any(not re.fullmatch(r"[A-Za-z0-9_.-]+", n) or n in (".", "..") for n in names) or
+                len({n.lower() for n in names}) != len(names) or
+                "python.exe" not in names or "python312._pth" not in names or
+                "webeeblocks-gp-python.exe" in names):
+            raise ValueError("Unexpected embedded Python archive inventory")
+        payload = {name: zf.read(name) for name in names}
+    payload["webeeblocks-gp-python.exe"] = payload.pop("python.exe")
+    payload["python312._pth"] = b"python312.zip\n.\n"
+    return payload, lock["sha256"]
+
+
+def copy_evaluator(output):
+    # Runtime is staged separately; the route evaluator uses only its own
+    # reviewed source closure, not historical U evaluator code.
     target = output / "runtime/python"
-    shutil.copytree(source, target)
     if not (target / "webeeblocks-gp-python.exe").is_file():
         raise ValueError("Embedded Python executable missing")
     if (target / "python312._pth").read_text() != "python312.zip\n.\n":
@@ -688,14 +716,19 @@ def stage_route_payload(classroom, evaluated, webots_home, webots_source, output
     """A1–A8 uses direct support; the standalone historical A8 keeps its input."""
     sha = exact_sha()
     source = pinned_webots_source(webots_source)
-    files = {"python_support": verified_files(evaluated)}
-    if (evaluated / "SOURCE_SHA").read_text(encoding="utf-8").strip() != sha:
-        raise ValueError("Embedded Python built from a different source SHA")
+    if classroom is None:
+        python_payload, archive_sha = pinned_python_payload(evaluated)
+        files = {"python_runtime": python_payload}
+        support = {"python_archive_sha256": archive_sha}
+    else:
+        files = {"python_support": verified_files(evaluated)}
+        if (evaluated / "SOURCE_SHA").read_text(encoding="utf-8").strip() != sha:
+            raise ValueError("Embedded Python built from a different source SHA")
+        support = {"python_support_manifest": digest(evaluated / "MANIFEST.sha256")}
     if (Path(webots_home) / "resources/version.txt").read_text(encoding="utf-8").strip() != "R2025a":
         raise ValueError("Only installed Webots R2025a is accepted")
     if output.exists():
         raise ValueError("Use a new, empty output path")
-    support = {}
     if classroom is None:
         stage_direct_support(output, source)
     else:
@@ -728,7 +761,14 @@ def stage_route_payload(classroom, evaluated, webots_home, webots_source, output
         support["direct_support_sha256"] = hashlib.sha256(
             "".join(f"{direct[name]}  {name}\n" for name in sorted(direct)).encode("utf-8")
         ).hexdigest()
-    copy_evaluator(output, evaluated)
+    if classroom is None:
+        target = output / "runtime/python"
+        target.mkdir(parents=True)
+        for name, data in python_payload.items():
+            (target / name).write_bytes(data)
+    else:
+        shutil.copytree(evaluated / "runtime/python", output / "runtime/python")
+    copy_evaluator(output)
     (output / "SOURCE_SHA").write_text(sha + "\n", encoding="utf-8")
     (output / "PR970_SHA").write_text(PR970_SHA + "\n", encoding="utf-8")
     return {
@@ -737,7 +777,6 @@ def stage_route_payload(classroom, evaluated, webots_home, webots_source, output
         "webots_source_sha": WEBOTS_SOURCE_SHA,
         "webots": "R2025a", "blockly": "13.2.1",
         **support,
-        "python_support_manifest": digest(evaluated / "MANIFEST.sha256"),
         "pilot_binary_sha256": digest(ROOT / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"),
         "inputs": {key: {"files": len(entries)} for key, entries in files.items()},
     }

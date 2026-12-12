@@ -70,6 +70,29 @@ struct WbFileBroker {};
 
 static std::deque<std::string> incoming;
 static std::string current_message;
+// Model the R2025a borrowed text cursor, including its unchanged old length
+// after an immediate reply refills the backing storage. Exact native witness
+// #1260 establishes this schedule; the test exercises the real adapter.
+static bool borrowed_mode = false, refill_on_send = false;
+static char borrowed_buffer[256];
+static std::size_t borrowed_cursor = 0, borrowed_length = 0, next_length = 0;
+static const char *request1 = "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2000000001 SPIN";
+static const char *request2 = "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2000000002 TAKEOFF not-a-number";
+static const char *request3 = "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2000000003 MOVE forward 0.3 extra";
+static const char *request4 = "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2000000004 LAND extra";
+static std::size_t overwrite_native(const char *a, const char *b) {
+  const auto n = std::strlen(a)+1, m = std::strlen(b)+1;
+  assert(n+m <= sizeof borrowed_buffer);
+  std::memcpy(borrowed_buffer, a, n);
+  std::memcpy(borrowed_buffer+n, b, m);
+  return n+m;
+}
+static void immediate_refill() {
+  if (refill_on_send) {
+    refill_on_send = false;
+    next_length = overwrite_native(request3, request4);
+  }
+}
 static std::vector<std::string> sent_text;
 static std::vector<std::string> sent_binary;
 static std::string custom_data;
@@ -98,6 +121,13 @@ extern "C" const char *wb_file_broker_handle_message(WbFileBroker *, const char 
 }
 
 extern "C" const char *wb_robot_wwi_receive_text(void) {
+  if (borrowed_mode) {
+    if (borrowed_cursor >= borrowed_length)
+      return nullptr;
+    const char *message = borrowed_buffer + borrowed_cursor;
+    borrowed_cursor += std::strlen(message) + 1;
+    return message;
+  }
   if (incoming.empty())
     return nullptr;
   current_message = incoming.front();
@@ -107,6 +137,7 @@ extern "C" const char *wb_robot_wwi_receive_text(void) {
 
 extern "C" void wb_robot_wwi_send_text(const char *text) {
   sent_text.emplace_back(text ? text : "");
+  immediate_refill();
 }
 
 extern "C" void wb_robot_wwi_send(const void *data, int size) {
@@ -116,6 +147,7 @@ extern "C" void wb_robot_wwi_send(const void *data, int size) {
   }
   const char *bytes = static_cast<const char *>(data);
   sent_binary.emplace_back(bytes, bytes + size);
+  immediate_refill();
 }
 
 extern "C" void wb_robot_cleanup(void) {}
@@ -139,6 +171,8 @@ extern "C" const char *wb_supervisor_field_get_sf_string(void *) {
 static void reset_harness() {
   webeeblocks_file_broker_robot_cleanup();
   incoming.clear();
+  borrowed_mode = refill_on_send = false;
+  borrowed_cursor = borrowed_length = next_length = 0;
   sent_text.clear();
   sent_binary.clear();
   custom_data.clear();
@@ -170,6 +204,27 @@ static void expect_unavailable_after_complete(const std::string &seed) {
 }
 
 int main() {
+  reset_harness();
+  borrowed_mode = true;
+  borrowed_length = overwrite_native(request1, request2);
+  refill_on_send = true;
+  const char *first = webeeblocks_file_broker_receive_text();
+  assert(first && std::strcmp(first, request1) == 0);
+  const char reply1[] = "WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2000000001 ERR INVALID_REQUEST";
+  webeeblocks_file_broker_send(reply1, sizeof reply1);
+  assert(!refill_on_send && next_length > 0);
+  const char *second = webeeblocks_file_broker_receive_text();
+  assert(second && std::strcmp(second, request2) == 0);
+  assert(webeeblocks_file_broker_receive_text() == nullptr);
+  // A new native step exposes only the new batch, never a copy of the old one.
+  borrowed_cursor = 0;
+  borrowed_length = next_length;
+  const char *third = webeeblocks_file_broker_receive_text();
+  assert(third && std::strcmp(third, request3) == 0);
+  const char *fourth = webeeblocks_file_broker_receive_text();
+  assert(fourth && std::strcmp(fourth, request4) == 0);
+  assert(webeeblocks_file_broker_receive_text() == nullptr);
+  std::cout << "PASS owned native WWI batch: immediate refill preserves 1,2 then 3,4\n";
   reset_harness();
   process({"WEBEEBLOCKS_RUNTIME_V2 HELLO", "WEBEEBLOCKS_RUNTIME_V2 HELLO"});
   assert(sent_text.size() == 2);

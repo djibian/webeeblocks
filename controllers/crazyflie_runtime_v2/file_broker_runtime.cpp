@@ -10,6 +10,7 @@
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 constexpr const char *kPrefix = "WEBEEBLOCKS_FILE_BROKER_V1 ";
@@ -24,6 +25,24 @@ WbFieldRef gActivityCustomData = 0;
 unsigned long long gActivityAttempt = 1;
 int gPendingResetRequest = -1;
 bool gActivityChannelInitialized = false;
+
+// R2025a receive_text iterates borrowed storage. Any immediate WWI send or
+// Supervisor read can refill/reallocate that storage while the old cursor
+// still refers to it (#1260). Drain before effects; dispatch remains strictly
+// one message at a time, including the guard's current-state checks.
+std::vector<std::string> gReceiveBatch;
+std::size_t gReceiveIndex = 0;
+
+const char *receiveOwnedMessage() {
+  if (gReceiveIndex == gReceiveBatch.size()) {
+    gReceiveBatch.clear();
+    gReceiveIndex = 0;
+    while (const char *message = wb_robot_wwi_receive_text())
+      gReceiveBatch.emplace_back(message);
+  }
+  return gReceiveIndex < gReceiveBatch.size() ?
+    gReceiveBatch[gReceiveIndex++].c_str() : nullptr;
+}
 
 bool isBrokerMessage(const char *message) {
   return message && std::strncmp(message, kPrefix, std::strlen(kPrefix)) == 0;
@@ -294,7 +313,7 @@ const char *nullTerminatedMessage(const char *data, int size) {
 extern "C" const char *webeeblocks_file_broker_receive_text(void) {
   ensureActivityChannel();
   const char *message = nullptr;
-  while ((message = wb_robot_wwi_receive_text()) != nullptr) {
+  while ((message = receiveOwnedMessage()) != nullptr) {
     // A Robot Window may attach after the controller's one-shot startup READY.
     // Reply only once the controller has entered its normal receive loop; this
     // is a liveness handshake and never executes or replays a student action.
@@ -345,5 +364,7 @@ extern "C" void webeeblocks_file_broker_robot_cleanup(void) {
   gActivityAttempt = 1;
   gPendingResetRequest = -1;
   gActivityChannelInitialized = false;
+  gReceiveBatch.clear();
+  gReceiveIndex = 0;
   wb_robot_cleanup();
 }

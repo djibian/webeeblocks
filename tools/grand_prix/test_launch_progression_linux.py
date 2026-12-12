@@ -191,6 +191,39 @@ class ProgressionLaunchTests(unittest.TestCase):
                     compose.assert_not_called()
                     legacy.assert_not_called()
 
+    def test_unified_python_uses_raw_archive_without_legacy_evaluator_tree(self):
+        import hashlib
+        import json
+        import zipfile
+        from tools.grand_prix import package_windows_route as route
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lock_path = root / "packaging/windows/grand_prix_python_lock.json"
+            lock_path.parent.mkdir(parents=True)
+            archive = root / "python-embed.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("python.exe", b"fixture-executable-never-run")
+                zf.writestr("python312.dll", b"fixture-dll-never-loaded")
+                zf.writestr("python312._pth", b"old isolation")
+            raw = archive.read_bytes()
+            pin = hashlib.sha256(raw).hexdigest()
+            lock_path.write_text(json.dumps({"filename": archive.name, "size": len(raw), "sha256": pin}))
+            absent = root / "WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a"
+            with patch.object(route, "ROOT", root):
+                direct = route.pinned_python_payload(archive)
+                compatible = route.pinned_python_payload(absent)
+                self.assertEqual(direct, compatible)
+                self.assertFalse(absent.exists())
+                self.assertEqual(direct, ({
+                    "webeeblocks-gp-python.exe": b"fixture-executable-never-run",
+                    "python312.dll": b"fixture-dll-never-loaded",
+                    "python312._pth": b"python312.zip\n.\n",
+                }, pin))
+                archive.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                with self.assertRaisesRegex(ValueError, "checksum/size mismatch"):
+                    route.pinned_python_payload(absent)
+                self.assertFalse(absent.exists())
+
     def test_windows_zip_requires_updated_a6_pad_distance(self):
         from dataclasses import replace
         delivery.require_approved_a6()
