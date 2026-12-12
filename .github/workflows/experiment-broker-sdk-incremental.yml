@@ -1,0 +1,125 @@
+name: R2025a SDK broker incremental contrast (non-decision)
+on:
+  push:
+    branches: [experiment/broker-sdk-incremental-1264]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind exact candidate and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9d7393a1bf3a133fc968e2bf5545b2e6826f80a1
+          mkdir -p broker-sdk-evidence
+          git rev-parse HEAD HEAD^ > broker-sdk-evidence/identity.txt
+          image='cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099'
+          docker pull "$image"
+          docker image inspect --format '{{.Id}}' "$image" >> broker-sdk-evidence/identity.txt
+          cat > broker-sdk-evidence/contrast.py <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import time
+
+          root = pathlib.Path('/workspace')
+          sdk = pathlib.Path('/usr/local/webots')
+          assert (sdk / 'resources/version.txt').read_text().strip() == 'R2025a'
+          evidence = root / 'broker-sdk-evidence'
+          controllers = root / 'controllers'
+          profiles = ('crazyflie_runtime_v2', 'grand_prix_u_flight',
+                      'grand_prix_route_flight', 'crazyflie_classroom_v2',
+                      'grand_prix_route_publisher_probe')
+          gp = ('grand_prix_u_flight', 'grand_prix_route_flight',
+                'grand_prix_route_publisher_probe')
+          lock = '066860c0a0fcdcbd08480630dea595f36f82c25b15d9dfed60d1afcd6ed1bb34'
+          def sha(p):
+              return hashlib.sha256(p.read_bytes()).hexdigest()
+          def build(profile, phase, clean=False):
+              directory = controllers / profile
+              with (evidence / (phase + '-' + profile + '.log')).open('w') as log:
+                  if clean:
+                      subprocess.run(['make', '-C', str(directory), 'clean'],
+                          stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
+                  subprocess.run(['make', '-C', str(directory), 'VERBOSE=1'],
+                      stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+          def capture(profile):
+              directory = controllers / profile
+              objects = sorted(directory.rglob('*file_broker_runtime*.o'))
+              assert len(objects) == 1, (profile, [str(p) for p in objects])
+              obj = objects[0]
+              assert obj.resolve().is_relative_to(directory.resolve())
+              binary = directory / profile
+              assert binary.is_file() and os.access(binary, os.X_OK)
+              generated = directory / 'build/runtime_u.c'
+              return dict(object=str(obj.relative_to(root)), mtime=obj.stat().st_mtime_ns,
+                          object_sha=sha(obj), binary_sha=sha(binary),
+                          binary_size=binary.stat().st_size,
+                          c_mtime=generated.stat().st_mtime_ns if generated.exists() else None,
+                          c_sha=sha(generated) if generated.exists() else None)
+          snapshots = {}
+          def record(phase):
+              snapshots[phase] = {profile: capture(profile) for profile in profiles}
+              (evidence / 'snapshots.json').write_text(json.dumps(snapshots, indent=2)+'\n')
+              return snapshots[phase]
+          for profile in profiles:
+              build(profile, 'clean', clean=True)
+          baseline = record('clean')
+          assert len({row['object'] for row in baseline.values()}) == len(profiles)
+          assert baseline['crazyflie_runtime_v2']['binary_sha'] == lock
+          assert baseline['crazyflie_runtime_v2']['binary_size'] == 290224
+          for profile in profiles:
+              build(profile, 'noop')
+          previous = record('noop')
+          assert all(previous[p]['mtime'] == baseline[p]['mtime'] for p in profiles)
+          for phase, path, expected in (
+              ('broker-source', controllers / 'crazyflie_runtime_v2/file_broker_runtime.cpp', profiles),
+              ('broker-header', controllers / 'crazyflie_runtime_v2/file_broker_c.h', profiles),
+              ('gp-hook', controllers / 'grand_prix_u_flight/grand_prix_u_hook.h', gp),
+          ):
+              original = sha(path)
+              time.sleep(1.1)
+              path.touch()
+              for profile in profiles:
+                  build(profile, phase)
+              current = record(phase)
+              observed = tuple(p for p in profiles if current[p]['mtime'] > previous[p]['mtime'])
+              print(phase, 'rebuilt', observed, flush=True)
+              assert set(observed) == set(expected), (phase, observed, expected)
+              assert sha(path) == original
+              assert all(current[p]['c_mtime'] == baseline[p]['c_mtime'] and
+                         current[p]['c_sha'] == baseline[p]['c_sha'] for p in profiles)
+              assert current['crazyflie_runtime_v2']['binary_sha'] == lock
+              assert all(current[p]['object_sha'] == baseline[p]['object_sha']
+                         for p in profiles)
+              previous = current
+          # Actual object code must preserve the GP-only filter and reason domains.
+          for profile in profiles:
+              obj = root / baseline[profile]['object']
+              symbols = subprocess.check_output(['nm', '-C', str(obj)], text=True)
+              strings = subprocess.check_output(['strings', str(obj)], text=True)
+              (evidence / (profile + '-symbols.txt')).write_text(symbols)
+              (evidence / (profile + '-strings.txt')).write_text(strings)
+              assert ('gp_u_filter_raw' in symbols) == (profile in gp)
+              assert ('progression-sequence-3d-v1' in strings) == (profile == 'crazyflie_classroom_v2')
+              assert ('low-outside-zone' in strings) == (profile in ('grand_prix_route_flight','grand_prix_route_publisher_probe','crazyflie_classroom_v2'))
+          print('PASS exact SDK clean/no-op/source/header/hook recompilation and profile isolation')
+          PY
+          docker run --rm -v "$PWD:/workspace" -w /workspace -e WEBOTS_HOME=/usr/local/webots "$image" bash -lc 'python3 broker-sdk-evidence/contrast.py' 2>&1 | tee broker-sdk-evidence/contrast.log
+          git diff --exit-code
+      - name: Retain raw evidence on success or failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: broker-sdk-incremental-1264
+          path: broker-sdk-evidence/
+          if-no-files-found: error
