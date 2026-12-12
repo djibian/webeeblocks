@@ -1,5 +1,6 @@
 // Isolated native experiment. No flight, no product authority.
 #include <webots/robot.h>
+#include <webots/plugins/robot_window/robot_wwi.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
