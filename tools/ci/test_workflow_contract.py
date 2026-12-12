@@ -751,6 +751,13 @@ class WorkflowTests(unittest.TestCase):
           ],
           [
             "ci-runtime.yml",
+            "Validate Runtime v2 product sources",
+            [
+              "bridge.py"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
             "Validate UI experiment sources and canonical fixture",
             [
               "vendor/msg/en.js",
@@ -805,6 +812,47 @@ class WorkflowTests(unittest.TestCase):
                         else:
                             self.assertNotEqual(run.returncode, 0)
                             self.assertNotIn("continued", run.stdout)
+
+    def test_reactive_fixture_discovery_requires_exact_path_and_git_success(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        fragment = workflow.split(
+            "          # Reusable CI may check out an older exact target with the original fixture path.\n", 1
+        )[1].split("          python3 -m json.tool experiments/runtime-v2-student-ui/expected_ast.json", 1)[0]
+        script = textwrap.dedent(fragment) + "\nprintf 'continued\\n'\n"
+        current = "tools/ci/fixtures/CrazyflieReactiveV2.xml"
+        historic = "controllers/Blockly_Programs/CrazyflieReactiveV2.xml"
+        witness = (ROOT / current).read_bytes()
+        cases = (
+            ("current", (current,), True),
+            ("historic", (historic,), True),
+            ("absent", (), False),
+            ("both", (current, historic), False),
+            ("directory-descendant", (current + "/nested",), False),
+            ("wrong-digest", (current,), False),
+            ("partial-git-failure", (current,), False),
+        )
+        for name, paths, expected in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                for path in paths:
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"wrong" if name == "wrong-digest" else witness)
+                subprocess.run(["git", "add", "--", "."], cwd=root, check=True)
+                stub = ('git() { printf "%s\\n" "$STUB_FIXTURE"; return 128; }\n'
+                        if name == "partial-git-failure" else "")
+                run = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", stub + script],
+                    cwd=root, env={**os.environ, "STUB_FIXTURE": current},
+                    capture_output=True, text=True, check=False,
+                )
+                if expected:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stdout, "continued\n")
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertNotIn("continued", run.stdout)
 
     def test_student_ui_real_webots_oracle_retained_with_outer_budget(self):
         # Canonical Ready CI 39777648835 proved all seven progression shards,
