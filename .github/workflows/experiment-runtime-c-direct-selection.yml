@@ -17,9 +17,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 295da01ea098f5bf497b1763218ff423f339040d
+          git merge-base --is-ancestor 295da01ea098f5bf497b1763218ff423f339040d HEAD
+          test "$(git diff --name-only 295da01ea098f5bf497b1763218ff423f339040d HEAD)" = ".github/workflows/experiment-runtime-c-direct-selection.yml"
           mkdir -p runtime-c-evidence
-          git rev-parse HEAD HEAD^ > runtime-c-evidence/identity.txt
+          git rev-parse HEAD 295da01ea098f5bf497b1763218ff423f339040d > runtime-c-evidence/identity.txt
           image='cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099'
           docker pull "$image"
           docker image inspect --format '{{.Id}}' "$image" >> runtime-c-evidence/identity.txt
@@ -111,8 +112,6 @@ jobs:
           replace(pub_make, 'GP_PREPARE_DEPENDENCIES = ../grand_prix_route_flight/gp_route_takeoff_profile.h\n','')
           replace(pub_make, '-DWEBEEBLOCKS_GP_ROUTE_MODE -I../grand_prix_u_flight',
                             '-DWEBEEBLOCKS_GP_ROUTE_MODE -DWEBEEBLOCKS_GP_ROUTE_COMPOSITION=1 -I../grand_prix_u_flight -I../grand_prix_route_flight')
-          (evidence / 'experimental.patch').write_bytes(subprocess.check_output(
-              ['git','diff','--',str(shared),str(common),str(route_make),str(pub_make)],cwd=root))
           # Remove baseline generated inputs before direct builds, so no
           # accidental stale copy can satisfy the new dependency.
           for profile in gp:
@@ -166,7 +165,10 @@ jobs:
           assert all(all(row.values()) for row in comparisons.values()), 'not byte-identical; inspect raw differences'
           print('PASS direct C exact object/binary identity, native dependencies and profile isolation')
           PY
-          docker run --rm -v "$PWD:/workspace" -w /workspace -e WEBOTS_HOME=/usr/local/webots "$image" bash -lc 'python3 runtime-c-evidence/contrast.py' 2>&1 | tee runtime-c-evidence/contrast.log
+          status=0
+          docker run --rm -v "$PWD:/workspace" -w /workspace -e WEBOTS_HOME=/usr/local/webots "$image" bash -lc 'python3 runtime-c-evidence/contrast.py' 2>&1 | tee runtime-c-evidence/contrast.log || status=$?
+          git diff -- controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c controllers/grand_prix_u_flight/Makefile controllers/grand_prix_route_flight/Makefile controllers/grand_prix_route_publisher_probe/Makefile > runtime-c-evidence/experimental.patch
+          exit "$status"
       - name: Retain raw evidence on success or failure
         if: always()
         uses: actions/upload-artifact@v4
