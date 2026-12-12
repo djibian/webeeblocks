@@ -556,18 +556,52 @@ def run_case(home, env, mode, index=5, *, profile_policy=None):
         return data, case
 
 
+BROKER_SELECTORS = (
+    '-DWEBEEBLOCKS_GP_BROKER_FILTER', '-DWEBEEBLOCKS_GP_ROUTE_MODE',
+    '-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS')
+
+
+def broker_configuration(controller, env):
+    """Read the actual Make configuration without building or running a pilot."""
+    report = "wb-broker-configuration:\n\t@printf '%s\\n' '$(CXX_SOURCES)' '$(CFLAGS)'\n"
+    result = subprocess.run(
+        ['make', '-s', '-f', 'Makefile', '-f', '-', 'wb-broker-configuration'],
+        cwd=controller, env=env, input=report, capture_output=True, text=True,
+        check=True, timeout=15)
+    sources, flags = result.stdout.strip().splitlines()
+    brokers = [Path(controller, token).resolve() for token in sources.split()
+               if Path(token).name.startswith('file_broker_') and token.endswith('.cpp')]
+    if len(brokers) != 1 or not brokers[0].is_file():
+        raise RuntimeError('missing or ambiguous native broker source')
+    selectors = tuple(flag for flag in flags.split()
+                      if any(flag.startswith(selector) for selector in BROKER_SELECTORS))
+    return brokers[0], selectors
+
+
 def run_native(home, env):
     OUT.mkdir(parents=True, exist_ok=True)
     with (OUT / 'pilot-probe-build.log').open('w') as log:
         subprocess.run(['make', '-C', str(ROOT / 'controllers/grand_prix_route_publisher_probe')],
                        env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90, check=True)
-    identities = {}
-    for name in ('runtime_u.c', 'file_broker_u.cpp'):
-        production = (ROOT / 'controllers/grand_prix_route_flight/build' / name).read_bytes()
-        probe = (ROOT / 'controllers/grand_prix_route_publisher_probe/build' / name).read_bytes()
-        if production != probe:
-            raise RuntimeError('native pilot probe drifted from production source: '+name)
-        identities[name] = hashlib.sha256(production).hexdigest()
+    controllers = ROOT / 'controllers'
+    flight = controllers / 'grand_prix_route_flight'
+    probe_dir = controllers / 'grand_prix_route_publisher_probe'
+    production = (flight / 'build/runtime_u.c').read_bytes()
+    probe = (probe_dir / 'build/runtime_u.c').read_bytes()
+    if production != probe:
+        raise RuntimeError('native pilot probe drifted from production C')
+    broker = controllers / 'crazyflie_runtime_v2/file_broker_runtime.cpp'
+    expected = (broker.resolve(), BROKER_SELECTORS[:2])
+    if (broker_configuration(flight, env) != expected or
+            broker_configuration(probe_dir, env) != expected):
+        raise RuntimeError('native pilot probe drifted from production broker/profile')
+    identities = {'runtime_u.c': hashlib.sha256(production).hexdigest(),
+                  'file_broker_runtime.cpp': hashlib.sha256(broker.read_bytes()).hexdigest(),
+                  'broker_selectors': list(expected[1])}
+    for path in (flight / 'Makefile', probe_dir / 'Makefile',
+                 controllers / 'grand_prix_u_flight/Makefile',
+                 controllers / 'grand_prix_u_flight/grand_prix_u_hook.h'):
+        identities[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     (OUT / 'production-source-sha256.json').write_text(json.dumps(identities, indent=2)+'\n')
     run_case(home, env, 'idle')
     # The production flight and C pilot are reused; RESET must preserve the

@@ -1,4 +1,4 @@
-"""Generate byte-identical real route C/broker for the quarantined WWI probe."""
+"""Generate byte-identical real route C for the quarantined WWI probe."""
 from pathlib import Path
 from shutil import copyfile
 import sys

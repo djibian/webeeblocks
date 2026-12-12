@@ -2,8 +2,8 @@
 C_SOURCES = build/runtime_u.c ../crazyflie_square/pid_controller.c
 GP_DEADLINE_SOURCE ?= grand_prix_u_deadline.cpp
 GP_PREPARE_SCRIPT ?= ../../tools/grand_prix/prepare_u_runtime.py
-CFLAGS = -I../crazyflie_square -I../crazyflie_runtime_v2 -I. $(GP_EXTRA_CFLAGS)
-CXX_SOURCES = ../crazyflie_runtime_v2/file_broker.cpp ../crazyflie_runtime_v2/qt_file_dialog_provider.cpp build/file_broker_u.cpp $(GP_DEADLINE_SOURCE)
+CFLAGS = -I../crazyflie_square -I../crazyflie_runtime_v2 -I. -DWEBEEBLOCKS_GP_BROKER_FILTER $(GP_EXTRA_CFLAGS)
+CXX_SOURCES = ../crazyflie_runtime_v2/file_broker.cpp ../crazyflie_runtime_v2/qt_file_dialog_provider.cpp ../crazyflie_runtime_v2/file_broker_runtime.cpp $(GP_DEADLINE_SOURCE)
 USE_C_API = true
 ifeq ($(OS),Windows_NT)
  CFLAGS += -std=c++17 -D_USE_MATH_DEFINES -include grand_prix_u_hook.h
@@ -21,6 +21,6 @@ CXX_SOURCES += $(wildcard ../crazyflie_runtime_v2/activity_scene.cpp)
 null :=
 space := $(null) $(null)
 WEBOTS_HOME_PATH?=$(subst $(space),\ ,$(strip $(subst \,/,$(WEBOTS_HOME))))
-build/runtime_u.c build/file_broker_u.cpp &: $(GP_PREPARE_SCRIPT) $(GP_PREPARE_DEPENDENCIES) ../../tools/grand_prix/prepare_u_runtime.py ../crazyflie_runtime_v2/crazyflie_runtime_v2.c ../crazyflie_runtime_v2/file_broker_runtime.cpp
+build/runtime_u.c: $(GP_PREPARE_SCRIPT) $(GP_PREPARE_DEPENDENCIES) ../../tools/grand_prix/prepare_u_runtime.py ../crazyflie_runtime_v2/crazyflie_runtime_v2.c
 	python3 $(GP_PREPARE_SCRIPT)
 include $(WEBOTS_HOME_PATH)/resources/Makefile.include

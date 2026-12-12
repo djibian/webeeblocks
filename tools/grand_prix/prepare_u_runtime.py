@@ -1,5 +1,5 @@
 """Select native Grand Prix flight profiles from the shared C without rewriting it.
-The historical broker composition remains strict-anchor C++ preparation.
+The broker is compiled directly with the native build profile.
 """
 import hashlib
 import sys
@@ -15,16 +15,6 @@ def prepare(output_dir=None, *, legacy_worlds=True, route_observations=False):
     output=destination/'runtime_u.c'
     output.parent.mkdir(parents=True,exist_ok=True)
     if not output.exists() or output.read_text()!=result:output.write_text(result)
-    broker=(ROOT/'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp').read_text()
-    anchor='  while ((message = receiveOwnedMessage()) != nullptr) {'
-    if broker.count(anchor)!=1:raise RuntimeError('shared broker anchor changed; revalidation required')
-    broker='#include "grand_prix_u_hook.h"\n'+broker.replace(anchor,anchor+'\n    if (!gp_u_filter_raw(message)) continue;')
-    if route_observations:
-        from tools.grand_prix.route_broker_outcome_v2 import compose_route_outcome_broker
-        broker = compose_route_outcome_broker(broker)
-    broker_output=output.with_name('file_broker_u.cpp')
-    if not broker_output.exists() or broker_output.read_text()!=broker:broker_output.write_text(broker)
-    print('GP_U_COMPOSED_BROKER_SHA256 '+hashlib.sha256(broker.encode()).hexdigest())
     if legacy_worlds and (ROOT/'tools/grand_prix/layout_u.py').exists():
         from tools.grand_prix.layout_u import generate,world_text
         for seed in (0,1,4):
