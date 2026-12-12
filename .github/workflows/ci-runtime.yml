@@ -1080,10 +1080,9 @@ jobs:
           python3 tools/ci/runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_trace_land.py
-          if grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2; then
-            echo '::error::bridge.py dependency is forbidden in Runtime v2'
-            exit 1
-          fi
+          grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2 && \
+            { echo '::error::bridge.py dependency is forbidden in Runtime v2'; exit 1; }
+          test "$?" -eq 1
 
       - name: Re-prove Runtime v2 semantic core
         shell: bash
@@ -1585,12 +1584,13 @@ jobs:
           grep -F "#workspaceToolbar .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css && exit 1
           test "$?" -eq 1
           # Reusable CI may check out an older exact target with the original fixture path.
-          mapfile -t reactive_fixtures < <(git ls-files -- tools/ci/fixtures/CrazyflieReactiveV2.xml controllers/Blockly_Programs/CrazyflieReactiveV2.xml)
-          if [ "${#reactive_fixtures[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one tracked Runtime v2 reactive fixture"
-            exit 1
-          fi
-          test "$(sha256sum "${reactive_fixtures[0]}" | awk '{print $1}')" = "248769f463e8379345d522349624712d4f1545c07feb74b9cb6743f88603a1de"
+          reactive_fixture=$(git ls-files -- tools/ci/fixtures/CrazyflieReactiveV2.xml controllers/Blockly_Programs/CrazyflieReactiveV2.xml)
+          case "$reactive_fixture" in
+            tools/ci/fixtures/CrazyflieReactiveV2.xml|controllers/Blockly_Programs/CrazyflieReactiveV2.xml) ;;
+            *) echo "::error::Expected exactly one tracked Runtime v2 reactive fixture"; exit 1 ;;
+          esac
+          fixture_digest=$(sha256sum "$reactive_fixture")
+          test "${fixture_digest%% *}" = "248769f463e8379345d522349624712d4f1545c07feb74b9cb6743f88603a1de"
           python3 -m json.tool experiments/runtime-v2-student-ui/expected_ast.json >/dev/null
 
       - name: Pull official Webots R2025a image
