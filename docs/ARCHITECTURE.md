@@ -86,6 +86,15 @@ et de l'erreur primaire. Ils ne prouvent pas la durabilité universelle
 d'une fermeture déjà engagée en cas de panne du navigateur ou du système
 de fichiers. Ne pas confondre une sauvegarde réussie avec un résultat pédagogique.
 
+Depuis [#1255](https://github.com/djibian/webeeblocks/pull/1255), le document
+portable moderne A1–A8 peut être ouvert ou enregistré via l'API native du
+navigateur avant READY ; le chemin Firefox/Qt et les profils historiques
+conservent leurs préconditions de session. Ouvrir un document ne sélectionne
+pas un parcours et ne donne aucune autorité de vol. Une initialisation
+native échouée révoque la référence du backend moderne ; un READY tardif
+ne suffit pas à la rétablir via Save/Open. Les interverrouillages pendant
+l'exécution et le diagnostic d'un STOP non confirmé restent obligatoires.
+
 ### Distributions Windows : dépendances et preuves distinctes
 
 Le constructeur unifié A1–A8 (`compose_unified` dans
@@ -120,19 +129,39 @@ est clos FAIL sur son propre candidat (démarrage scolaire non reproductible). L
 Le pilote Grand Prix route compile directement l'unité partagée
 `grand_prix_u_deadline.cpp` ; son Makefile sélectionne CNG uniquement sous
 Windows (`WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG`, `bcrypt`). L'échec de
-l'entropie système interdit l'admission. La préparation du Runtime et du
-broker C++ reste distincte (`prepare_u_runtime.py`,
-`route_broker_outcome_v2.py`) ; la suppression de la génération du code CNG
-ne signifie pas que toute composition textuelle a disparu.
+l'entropie système interdit l'admission.
+
+Depuis [#1264](https://github.com/djibian/webeeblocks/pull/1264), le broker
+`file_broker_runtime.cpp` est également compilé directement. La sélection
+des profils appartient aux Makefiles : grammaire status-only ordinaire,
+filtre Grand Prix U, grammaire route pour le pilote et le publisher, raisons
+spécifiques Classroom pour le pilote scolaire. Les deux anciens générateurs
+de substitutions C++ ont été supprimés. Les objets sont propres à chaque
+contrôleur ; les en-têtes sont suivis par les dépendances natives du SDK.
+Le comparateur physique conserve son identité binaire verrouillée ; cela
+ne qualifie pas un vol matériel. La préparation résiduelle
+`prepare_u_runtime.py` préfixe encore le C partagé avec ses deux sélecteurs
+et prépare, lorsque demandé, les mondes U historiques.
+
+Depuis [#1261](https://github.com/djibian/webeeblocks/pull/1261), les chaînes
+WWI empruntées à Webots sont copiées avant les effets pouvant invalider le
+curseur d'acquisition ; les effets et gardes restent évalués message par
+message au moment de la distribution. Le traitement natif PAUSE suit
+également cette discipline de possession bornée. Cela corrige la
+réfutation #1260, pas une garantie générale de livraison ni une cause
+commune aux autres incidents natifs.
 
 Le contrôleur natif compose encore contrôle de vol, gestion des scènes,
 évaluateurs et gestion des dialogues de fichiers Qt. Le broker, les
 interceptions WWI et les dépendances partagées rendent possibles des
 interférences entre responsabilités. Ne pas réécrire le contrôleur C sur
-la seule base de cette carte : établir d'abord la causalité des défauts
-RESET [#637](https://github.com/djibian/webeeblocks/issues/637) et
-démarrage natif [#665](https://github.com/djibian/webeeblocks/issues/665),
-puis qualifier toute séparation.
+la seule base de cette carte : qualifier toute séparation selon ses effets
+réels et les réfutations applicables. Les causes des défauts historiques
+RESET [#637](https://github.com/djibian/webeeblocks/issues/637), démarrage
+natif [#665](https://github.com/djibian/webeeblocks/issues/665) et silence MOVE
+[#1065](https://github.com/djibian/webeeblocks/issues/1065) ne sont pas
+résolues par ces simplifications ; leur non-interférence doit être
+établie pour chaque candidat concerné.
 
 Pour la **preuve native**, le collecteur CI
 [`grand_prix_u_log_capture.py`](../tools/ci/grand_prix_u_log_capture.py)

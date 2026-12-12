@@ -199,8 +199,8 @@
     return directRobotWindow;
   }
 
-  async function createDirectTransport(directRobotWindow) {
-    var browserTransport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
+  async function createDirectTransport(directRobotWindow, browserTransport) {
+    browserTransport = browserTransport || WebeeBlocksProjectFiles.createBrowserTransport(window, document);
     if (browserTransport.nativeFileSystemAccess) {
       browserTransport.mode = 'browser-native';
       return browserTransport;
@@ -231,6 +231,10 @@
   function markProjectChanged(detail) {
     // Opening another .wbb/activity must never restore old UI-only breakpoints.
     if (typeof runtimeDebug !== 'undefined' && runtimeDebug && typeof runtimeDebug.clearBreakpoints === 'function') runtimeDebug.clearBreakpoints();
+    // Only the modern Grand Prix has a singleton session profile plus a
+    // separate portable catalogue. Document changes do not publish runtime
+    // state, especially not READY or a replacement for an unknown STOP.
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT || runtimeSafetyUnknown) return;
     if (runtimeBackend && runtimeBackend.ready) {
       if (runtimeTerminal) {
         document.getElementById('runtimeDetail').textContent = detail + ' — réinitialisez la simulation avant de relancer';
@@ -376,8 +380,12 @@
         if (typeof manager.openIntoCurrentActivity !== 'function')
           throw new Error('Ouverture portable indisponible : vérifier la version du paquet');
         var result = await manager.openIntoCurrentActivity();
-        fileState('Projet : ' + result.name, false);
-        markProjectChanged(result.sourceActivity && result.sourceActivity !== result.activity ?
+        var foreignActivity = result.sourceActivity && result.sourceActivity !== result.activity;
+        // Keep the existing pupil-facing import cue in the document status,
+        // never in the modern session's native/safety presentation.
+        fileState((WebeeBlocksActivities.PROJECT_DOCUMENT && foreignActivity ?
+          'Autre activité : vérifiez les blocs avant le vol — ' : 'Projet : ') + result.name, false);
+        markProjectChanged(foreignActivity ?
           'Projet d’une autre activité ouvert : vérifiez les blocs avant le vol' : 'Projet ouvert');
       });
     });
@@ -416,10 +424,21 @@
         return;
       }
 
-      phase = 'simulation';
-      var directRobotWindow = await waitForSimulationReady();
+      // In the fixed-scene Grand Prix, browser-native files are purely
+      // documentary. Historical scene-changing profiles and the native WWI
+      // file broker still require the existing Runtime handshake.
+      var browserTransport = null;
+      if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
+        phase = 'files';
+        browserTransport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
+      }
+      var directRobotWindow = null;
+      if (!browserTransport || !browserTransport.nativeFileSystemAccess) {
+        phase = 'simulation';
+        directRobotWindow = await waitForSimulationReady();
+      }
       phase = 'files';
-      var transport = await createDirectTransport(directRobotWindow);
+      var transport = await createDirectTransport(directRobotWindow, browserTransport);
       phase = 'manager';
 
       manager = WebeeBlocksProjectFiles.createManager({
@@ -433,7 +452,9 @@
         workspace: workspace,
         getProfile: function() { return runtimeProfile; },
         setProfile: applyProfile,
-        prepareProfile: prepareProfileScene,
+        // The singleton Grand Prix profile is selected by the host; a
+        // document/template can never cause a native scene transaction.
+        prepareProfile: WebeeBlocksActivities.PROJECT_DOCUMENT ? undefined : prepareProfileScene,
         transport: transport
       });
       window.WebeeBlocksProjectManager = manager;

@@ -709,7 +709,9 @@ function onWorkspaceChange(event) {
     WebeeBlocksActivityContract.applyFieldBounds(runtimeProfile, workspace,
       portableProjectWorkspace() || !!(manager && manager.isApplying && manager.isApplying()));
   } catch (error) { console.error(error); }
-  if (!runtimeRunning && runtimeTerminal)
+  // Document edits do not own modern native-session presentation. In every
+  // composition an unknown STOP must retain its authoritative warning.
+  if (!WebeeBlocksActivities.PROJECT_DOCUMENT && !runtimeSafetyUnknown && !runtimeRunning && runtimeTerminal)
     document.getElementById('runtimeDetail').textContent = 'Programme modifié — réinitialisez la simulation avant de relancer';
 }
 function wireWorkspaceControls() {
@@ -723,6 +725,14 @@ function wireWorkspaceControls() {
   document.getElementById('resetSimulation').addEventListener('click', resetSimulation);
   var legacyStop = document.getElementById('stopSimulation');
   if (legacyStop) legacyStop.addEventListener('click', stopSimulation);
+}
+
+function failRuntimeStartup(error) {
+  // The modern Grand Prix document can outlive a failed initial connection.
+  // Revoke the active backend reference before publishing the error. A late
+  // READY from that abandoned backend must not re-enable flight on Save/Open.
+  if (WebeeBlocksActivities.PROJECT_DOCUMENT) runtimeBackend = null;
+  setRuntimeFailure(error);
 }
 
 window.onload = async function() {
@@ -763,7 +773,7 @@ window.onload = async function() {
     if (runtimeBackend.capabilities && runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden = false;
     updateRuntimeActions();
     setRuntimeStatus('PRÊT', 'Simulation connectée');
-  } catch (error) { setRuntimeFailure(error); }
+  } catch (error) { failRuntimeStartup(error); }
 };
 
 document.getElementById('submit').onclick = activatePrimaryExecution;

@@ -485,7 +485,7 @@ async function proveHistoricalVariantButton() {
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){}},document,
       workspace:{},Blockly:{},runtimeProfile:{id,world:'test',runtime:{scene:first}},
       runtimeRunning:false,runtimeResetPending:false,runtimeStopPending:false,
-      runtimeScenePending:false,runtimeTerminal:false,runtimeProjectPending:false,
+      runtimeScenePending:false,runtimeTerminal:false,runtimeSafetyUnknown:false,runtimeProjectPending:false,
       updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},
       runtimeBackend:{ready:true,capabilities:{simulationScenes:true},
@@ -516,7 +516,7 @@ async function proveHistoricalVariantButton() {
   const gpPage=fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'),'utf8');
   assert.strictEqual(gpPage.includes('id="activityVariant"'),false);
-  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261126-portable-open'),true,
+  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261211-document-session'),true,
     'old cached project_ui.js URL is still in the Grand Prix page');
 }
 
@@ -535,7 +535,7 @@ async function provePortableUiNeverFallsBack() {
         addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context={
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){}},
-      document,workspace:{},runtimeProfile:{id:'current'},runtimeTerminal:false,
+      document,workspace:{},runtimeProfile:{id:'current'},runtimeTerminal:false,runtimeSafetyUnknown:false,
       runtimeProjectPending:false,updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},runtimeBackend:{ready:true,async waitUntilReady(){}},
       Blockly:{},WebeeBlocksActivityProfiles:{},WebeeBlocksActivities:{DOCUMENT:{},BLOCK_CATALOG:{}},
@@ -581,7 +581,7 @@ async function proveSaveAsUiDiagnostics() {
       (elements[id]||(elements[id]={dataset:{},handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context={
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(event){diagnostics.push(event);}},
-      document,workspace:live,runtimeProfile:ref.value,runtimeTerminal:false,
+      document,workspace:live,runtimeProfile:ref.value,runtimeTerminal:false,runtimeSafetyUnknown:false,
       runtimeProjectPending:false,updateRuntimeActions(){},setRuntimeStatus(){},
       robotWindow:{send(){},receive(){}},runtimeBackend:{ready:true,async waitUntilReady(){}},
       Blockly,WebeeBlocksActivityProfiles:Profiles,WebeeBlocksActivities:Activities,

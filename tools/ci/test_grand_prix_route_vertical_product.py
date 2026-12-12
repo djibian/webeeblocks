@@ -85,29 +85,31 @@ def validate_native_route_contract(source: str) -> None:
 
 
 class RouteVerticalProductTests(unittest.TestCase):
-    def test_broker_generation_tracks_profile_specific_inputs(self):
-        # Exercise the real Make dependency graph, not a textual search for an
-        # edge. Only timestamps matter here: the SDK include and generated
-        # files are fixtures; no recipe, native build or flight is executed.
+    def test_direct_broker_selection_and_remaining_c_dependencies(self):
+        # Exercise the actual Make variables and remaining generation graph
+        # for both platforms. SDK recipes are not executed in this fast test;
+        # real native and Windows CI compile these same profiles.
         import os
         import subprocess
-
+        from tools.ci.run_grand_prix_route_evaluator_native import (
+            broker_configuration, BROKER_SELECTORS)
         profiles = {
-            "grand_prix_route_flight": ("runtime_u.c", "file_broker_u.cpp"),
-            "grand_prix_u_flight": ("runtime_u.c", "file_broker_u.cpp"),
-            "crazyflie_classroom_v2": ("file_broker_classroom.cpp",),
+            "grand_prix_route_flight": BROKER_SELECTORS[:2],
+            "grand_prix_u_flight": BROKER_SELECTORS[:1],
+            "grand_prix_route_publisher_probe": BROKER_SELECTORS[:2],
+            "crazyflie_classroom_v2": BROKER_SELECTORS[2:],
+            "crazyflie_runtime_v2": (),
         }
-        route_module = "tools/grand_prix/route_broker_outcome_v2.py"
-        school_module = "tools/classroom/compose_a4_outcome_broker.py"
+        generated = tuple(name for name in profiles if name.startswith("grand_prix"))
         shared_broker = "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp"
+        shared_c = "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c"
         deadline = "controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp"
-        inputs = (
-            route_module, school_module, shared_broker, deadline,
-            "tools/grand_prix/prepare_route_runtime.py",
-            "tools/grand_prix/prepare_u_runtime.py",
-            "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c",
-            "webots/resources/Makefile.include",
-        )
+        route_script = "tools/grand_prix/prepare_route_runtime.py"
+        u_script = "tools/grand_prix/prepare_u_runtime.py"
+        probe_script = "tools/ci/prepare_grand_prix_route_publisher_probe.py"
+        header = "controllers/grand_prix_route_flight/gp_route_takeoff_profile.h"
+        inputs = (shared_broker, shared_c, deadline, route_script, u_script,
+                  probe_script, header, "webots/resources/Makefile.include")
         env = {key: value for key, value in os.environ.items()
                if key not in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES")}
         with TemporaryDirectory(prefix="wb-broker-deps-") as tmp:
@@ -117,41 +119,49 @@ class RouteVerticalProductTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"")
                 os.utime(path, (1000000000, 1000000000))
-            for profile, targets in profiles.items():
+            for profile in profiles:
                 directory = root / "controllers" / profile
                 (directory / "build").mkdir(parents=True, exist_ok=True)
                 (directory / "Makefile").write_bytes(
                     (ROOT / "controllers" / profile / "Makefile").read_bytes())
-                for target in targets:
-                    path = directory / "build" / target
+                if profile in generated:
+                    path = directory / "build/runtime_u.c"
                     path.write_bytes(b"")
                     os.utime(path, (1000000100, 1000000100))
+
+            for system in ("Linux", "Windows_NT"):
+                for profile, selectors in profiles.items():
+                    with self.subTest(system=system, profile=profile):
+                        actual = broker_configuration(root / "controllers" / profile,
+                            dict(env, OS=system, WEBOTS_HOME_PATH="../../webots"))
+                        self.assertEqual(actual, ((root / shared_broker).resolve(), selectors))
 
             def check(changed, stale_profiles):
                 if changed is not None:
                     os.utime(root / changed, (1000000200, 1000000200))
                 for system in ("Linux", "Windows_NT"):
-                    for profile, targets in profiles.items():
-                        for target in targets:
-                            with self.subTest(changed=changed, system=system,
-                                              profile=profile, target=target):
-                                result = subprocess.run(
-                                    ["make", "-rR", "-q", "OS=" + system,
-                                     "WEBOTS_HOME_PATH=../../webots", "build/" + target],
-                                    cwd=root / "controllers" / profile, env=env,
-                                    capture_output=True, text=True, timeout=15)
-                                self.assertEqual(result.returncode,
-                                                 int(profile in stale_profiles),
-                                                 result.stdout + result.stderr)
+                    for profile in generated:
+                        with self.subTest(changed=changed, system=system, profile=profile):
+                            result = subprocess.run(
+                                ["make", "-rR", "-q", "OS=" + system,
+                                 "WEBOTS_HOME_PATH=../../webots", "build/runtime_u.c"],
+                                cwd=root / "controllers" / profile, env=env,
+                                capture_output=True, text=True, timeout=15)
+                            self.assertEqual(result.returncode, int(profile in stale_profiles),
+                                             result.stdout + result.stderr)
                 if changed is not None:
                     os.utime(root / changed, (1000000000, 1000000000))
 
             check(None, ())
-            check(route_module, ("grand_prix_route_flight", "crazyflie_classroom_v2"))
-            check(school_module, ("crazyflie_classroom_v2",))
-            # Deadline now compiles directly; changing it must not regenerate broker/C sources.
+            check(route_script, ("grand_prix_route_flight",))
+            check(probe_script, ("grand_prix_route_publisher_probe",))
+            check(header, ("grand_prix_route_publisher_probe",))
+            check(u_script, generated)
+            check(shared_c, generated)
+            # Direct C++ compilation no longer regenerates the C translation
+            # unit on broker/deadline changes.
+            check(shared_broker, ())
             check(deadline, ())
-            check(shared_broker, tuple(profiles))
 
     def test_only_route_generated_composition(self):
         original_sha = hashlib.sha256(SHARED.read_bytes()).hexdigest()

@@ -281,6 +281,7 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
     workspace: {updateToolbox() {}},
     runtimeProfile: {id: 'reactive-obstacle-v2', brief: {visible: false}},
     runtimeTerminal: true,
+    runtimeSafetyUnknown: false,
     robotWindow: {send() {}, receive() {}},
     runtimeBackend: {ready: true, waitUntilReady: async () => {}},
     runtimeProjectPending: false,
@@ -328,6 +329,20 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
   assert.strictEqual(statusCalls, 0, 'opening while terminal must not publish PRÊT');
   assert.ok(actionUpdates >= 1, 'opening while terminal must refresh action gating');
   assert.match(elements.runtimeDetail.textContent, /réinitialisez la simulation/);
+
+  // The actual product main.js supplies this interlock. Opening a document
+  // is allowed, but must not replace the warning with an invitation to RESET.
+  context.runtimeSafetyUnknown = true;
+  const warning = 'L’arrêt du drone n’est pas confirmé : la réinitialisation est bloquée.';
+  elements.runtimeDetail.textContent = warning;
+  openHandler();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.strictEqual(openCalls, 2, 'unknown STOP must not prevent document recovery');
+  assert.strictEqual(context.runtimeSafetyUnknown, true);
+  assert.strictEqual(context.runtimeTerminal, true);
+  assert.strictEqual(statusCalls, 0, 'Open must not publish READY after unknown STOP');
+  assert.strictEqual(elements.runtimeDetail.textContent, warning);
+  context.runtimeSafetyUnknown = false; // Independent pending-Open schedule below.
 
   let finishOpen;
   manager.openIntoCurrentActivity = async () => { openCalls += 1; await new Promise(resolve => {finishOpen=resolve;}); return {name:'opened.wbb'}; };

@@ -264,13 +264,21 @@ class FlightObservationTests(unittest.TestCase):
             self.assertLess(route.index('const int gp_pose_confirmed ='), begin)
             self.assertLess(route.index('while (wb_robot_step(gp_u_next_step(step))'), begin)
             self.assertLess(end, route.index('if (!gp_u_start(now))'))
-            # The legacy U broker stays unchanged; the route broker includes
-            # exactly the pinned, route-only failure-reason transport.
-            from tools.grand_prix.route_broker_outcome_v2 import compose_route_outcome_broker
-            original_broker = (root / 'u/file_broker_u.cpp').read_text()
-            route_broker = (root / 'route/file_broker_u.cpp').read_text()
-            self.assertNotEqual(route_broker, original_broker)
-            self.assertEqual(route_broker, compose_route_outcome_broker(original_broker))
+            # The actual selected compiler paths retain distinct grammars
+            # and the same per-message guard. Compiled broker tests exercise
+            # their positive/negative outcomes; the old string edit is gone.
+            from tools.ci.test_runtime_mission_broker import broker_projection
+            original_broker = broker_projection("-DWEBEEBLOCKS_GP_BROKER_FILTER")
+            route_broker = broker_projection("-DWEBEEBLOCKS_GP_BROKER_FILTER",
+                                             "-DWEBEEBLOCKS_GP_ROUTE_MODE")
+            self.assertNotIn("bool parseActivityOutcome(", original_broker)
+            self.assertIn("bool parseActivityOutcome(", route_broker)
+            for broker in (original_broker, route_broker):
+                self.assertEqual(broker.count("if (!gp_u_filter_raw(message)) continue;"), 1)
+            for reason in ("envelope-contact", "course-boundary", "altitude",
+                           "low-outside-zone", "wrong-landing", "time-limit"):
+                self.assertIn('reason != "' + reason + '"', route_broker)
+            self.assertNotIn('oracle == "progression-sequence-3d-v1"', route_broker)
 
 
 if __name__ == '__main__':

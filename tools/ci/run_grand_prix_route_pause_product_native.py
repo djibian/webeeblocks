@@ -133,7 +133,7 @@ def prepare_project(folder, port):
     original = (route / 'grand_prix_route_v2.html').read_text()
     if original.count('</body>') != 1 or \
        original.count('<script src="setup.js?rev=20261126-portable-open"></script>') != 1 or \
-       'src="../blockly_v2/main.js"' not in original:
+       'src="../blockly_v2/main.js?rev=20261211-document-session"' not in original:
         raise RuntimeError('Real route Blockly page no longer has canonical anchors')
     (route / 'grand_prix_route_v2.html').write_text(original.replace(
         '</body>', '<script src="grand_prix_pause_browser_probe.js"></script>\n</body>'))
@@ -567,7 +567,7 @@ def probe_real_route_page(port, timeout=32):
                 status = response.status
                 page = response.read(180000).decode('utf8', 'replace')
             if status != 200 or 'grand_prix_pause_browser_probe.js' not in page or \
-               'src="../blockly_v2/main.js"' not in page or \
+               'src="../blockly_v2/main.js?rev=20261211-document-session"' not in page or \
                page.count('<script src="setup.js?rev=20261126-portable-open"></script>') != 1:
                 raise RuntimeError('not the genuine test-bound Grand Prix UI')
             (OUT / 'robot-window-http-preflight.json').write_text(json.dumps({

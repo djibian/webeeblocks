@@ -39,13 +39,12 @@ NATIVE=('WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\n'
 
 class TimeoutEvidenceTests(unittest.TestCase):
     def test_composed_broker_filters_before_any_reset_or_mission_dispatch(self):
-        # The GP U compiler consumes the *actual* common broker after textual
-        # composition. An early rejected RESET must never enter the broker's
-        # pending-reset state; a rejected file operation must never create Qt.
-        prepare()
-        generated=(ROOT/'controllers/grand_prix_u_flight/build/file_broker_u.cpp').read_text()
-        product=(ROOT/'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp').read_text()
-        receive='  while ((message = wb_robot_wwi_receive_text()) != nullptr) {'
+        # Observe the actual compiler-selected path. An early rejected RESET
+        # must never enter pending-reset state or a rejected file open Qt.
+        from tools.ci.test_runtime_mission_broker import broker_projection
+        generated=broker_projection("-DWEBEEBLOCKS_GP_BROKER_FILTER")
+        product=broker_projection()
+        receive='  while ((message = receiveOwnedMessage()) != nullptr) {'
         guard='    if (!gp_u_filter_raw(message)) continue;'
         reset='    if (resetRequestId(message, &resetId) && gPendingResetRequest < 1)'
         mission='    if (handleMissionCompletionRequest(message))'
@@ -57,7 +56,7 @@ class TimeoutEvidenceTests(unittest.TestCase):
             return (after.startswith('\n'+guard+'\n') and
                     0<after.index(guard)<after.index(mission)<after.index(reset)<after.index(files))
         self.assertEqual(product.count('gp_u_filter_raw(message)'),0,
-                         'the shared broker must not depend on Grand Prix U')
+                         'the ordinary compiler profile must not call the Grand Prix guard')
         self.assertTrue(prefiltered(generated),
                         'the generated U broker must reject requests before side effects')
         # Mutation controls: moving the filter after RESET bookkeeping, removing

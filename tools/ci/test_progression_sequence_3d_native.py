@@ -277,16 +277,12 @@ class NativeSequence3D(unittest.TestCase):
             encoding="utf8")
         self.assertIn('#include "sequence_core.h"', source)
         self.assertIn("WEBEEBLOCKS_SEQUENCE_3D_NATIVE_C_READY", source)
-        # School-only generated broker supports A1 diagnoses; the shared
-        # hash-locked physical broker and Grand Prix allowlist are untouched.
-        # Observe the actual selected C++ profile rather than the location
-        # of its Python composition literals.
-        from tools.classroom.compose_a4_outcome_broker import compose_classroom_outcome_broker
-        from tools.grand_prix.route_broker_outcome_v2 import compose_route_outcome_broker
-        physical = (ROOT / "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp").read_text(
-            encoding="utf8")
-        school = compose_classroom_outcome_broker(physical)
-        route = compose_route_outcome_broker(physical)
+        # Actual compiler-selected reason grammars: A1 diagnoses remain
+        # school-only, absent in both the comparator and the route profile.
+        from tools.ci.test_runtime_mission_broker import broker_projection
+        physical = broker_projection()
+        school = broker_projection("-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS")
+        route = broker_projection("-DWEBEEBLOCKS_GP_ROUTE_MODE")
         oracle = 'oracle == "progression-sequence-3d-v1"'
         self.assertIn(oracle, school)
         sequence = re.search(r"const bool sequence\s*=([^;]+);", school)
