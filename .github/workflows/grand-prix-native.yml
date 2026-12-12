@@ -23,6 +23,15 @@ on:
         description: Exact candidate Git SHA supplied by the caller.
         required: true
         type: string
+      a8_partition:
+        description: A8 native coverage partition (all, first or second); other activities use all.
+        required: false
+        default: all
+        type: string
+    outputs:
+      a8_witness:
+        description: SHA256 of nominal and wrong-landing saved projects after successful native coverage.
+        value: ${{ jobs.native.outputs.a8_witness }}
 
 permissions:
   contents: read
@@ -32,8 +41,11 @@ jobs:
     name: Native R2025a A${{ inputs.activity }}
     runs-on: ubuntu-22.04
     timeout-minutes: 100
+    outputs:
+      a8_witness: ${{ steps.witness.outputs.digest }}
     env:
       ACTIVITY: ${{ inputs.activity }}
+      A8_PARTITION: ${{ inputs.a8_partition || 'all' }}
       TARGET_SHA: ${{ inputs.target_sha }}
       PROTO_SHA: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
       WEBOTS_OFFICIAL_IMAGE: cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
@@ -44,6 +56,10 @@ jobs:
         run: |
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ACTIVITY" =~ ^[1-8]$ ]]
+          case "$ACTIVITY:$A8_PARTITION" in
+            8:all|8:first|8:second|[1-7]:all) ;;
+            *) exit 2 ;;
+          esac
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.workflow_sha }}
@@ -61,7 +77,7 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$TARGET_SHA"
           mkdir -p provenance
           printf '%s\n' "repository=$GITHUB_REPOSITORY" "workflow_sha=$GITHUB_WORKFLOW_SHA" \
-            "target_sha=$TARGET_SHA" "activity=$ACTIVITY" "run_id=$GITHUB_RUN_ID" \
+            "target_sha=$TARGET_SHA" "activity=$ACTIVITY" "partition=$A8_PARTITION" "run_id=$GITHUB_RUN_ID" \
             "run_attempt=$GITHUB_RUN_ATTEMPT" "webots_source=$PROTO_SHA" > provenance/run.txt
       - name: Checkout pinned Cyberbotics assets
         uses: actions/checkout@v4
@@ -91,11 +107,25 @@ jobs:
         run: |
           set -o pipefail
           bash ../harness/tools/ci/run_grand_prix_native_campaign.sh 2>&1 | tee ../provenance/campaign.log
+      - name: Bind A8 exact saved projects after native coverage
+        if: ${{ inputs.activity == '8' }}
+        id: witness
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          evidence=ci-artifacts/grand-prix-u-geometry/route-a8-native
+          test -s "$evidence/pupil-project.wbb"
+          test -s "$evidence/wrong-landing.wbb"
+          nominal="$(sha256sum "$evidence/pupil-project.wbb" | cut -d' ' -f1)"
+          wrong="$(sha256sum "$evidence/wrong-landing.wbb" | cut -d' ' -f1)"
+          [[ "$nominal" =~ ^[0-9a-f]{64}$ && "$wrong" =~ ^[0-9a-f]{64}$ && "$nominal" != "$wrong" ]]
+          printf 'digest=%s:%s\n' "$nominal" "$wrong" >> "$GITHUB_OUTPUT"
       - name: Archive raw native traces, worlds and run identity
         if: ${{ always() && hashFiles('provenance/run.txt') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: native-r2025a-a${{ inputs.activity }}-${{ inputs.target_sha }}-attempt-${{ github.run_attempt }}
+          name: native-r2025a-a${{ inputs.activity }}-${{ inputs.target_sha }}-attempt-${{ github.run_attempt }}${{ env.A8_PARTITION != 'all' && format('-{0}', env.A8_PARTITION) || '' }}
           path: |
             provenance/
             candidate/ci-artifacts/grand-prix-u-geometry/

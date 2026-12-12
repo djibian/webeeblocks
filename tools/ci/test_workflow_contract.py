@@ -43,6 +43,8 @@ EXPECTED = {
         "grand-prix-progression-a4-native",
         "grand-prix-progression-a5-native",
         "grand-prix-progression-late-native",
+        "grand-prix-progression-a8-first", "grand-prix-progression-a8-second",
+        "grand-prix-progression-a8-witness",
     },
     "ci-webots.yml": {
         "crazyflie-ab-matrix", "crazyflie-b-edges", "crazyflie-blockly-l",
@@ -166,8 +168,8 @@ class WorkflowTests(unittest.TestCase):
         # caller makes the result part of the existing CI Gate needs chain.
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         late = runtime.split("\n  grand-prix-progression-late-native:\n", 1)[1].split(
-            "\n  grand-prix-v2-native-matrix:\n", 1)[0]
-        for required in ("fail-fast: false", "activity: ['6', '7', '8']",
+            "\n  grand-prix-progression-a8-first:\n", 1)[0]
+        for required in ("fail-fast: false", "activity: ['6', '7']",
                          "uses: ./.github/workflows/grand-prix-native.yml",
                          "activity: ${{ matrix.activity }}",
                          "target_sha: ${{ inputs.target_sha || github.sha }}"):
@@ -179,6 +181,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("always() && hashFiles('provenance/run.txt') != ''", source)
         self.assertNotIn("CI Gate", source)
         self.assertNotIn("continue-on-error", source)
+
+    def test_a8_native_partitions_preserve_common_saved_projects(self):
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        source = (WORKFLOWS / "grand-prix-native.yml").read_text(encoding="utf-8")
+        runner = (ROOT / "tools/ci/run_grand_prix_native_campaign.sh").read_text(encoding="utf-8")
+        for part in ("first", "second"):
+            job = runtime.split(f"\n  grand-prix-progression-a8-{part}:\n", 1)[1]
+            job = re.split(r"\n  [\w-]+:\n", job, 1)[0]
+            self.assertIn("uses: ./.github/workflows/grand-prix-native.yml", job)
+            self.assertIn("activity: '8'", job)
+            self.assertIn(f"a8_partition: {part}", job)
+            self.assertIn("target_sha: ${{ inputs.target_sha || github.sha }}", job)
+            self.assertNotRegex(job, r"(?m)^    (?:if|continue-on-error):")
+        self.assertIn("first) first=1; last=6 ;;", runner)
+        self.assertIn("second) first=7; last=12 ;;", runner)
+        self.assertIn("all) first=1; last=12 ;;", runner)
+        self.assertIn('cmp "$evidence/pupil-project.wbb" "$out/pupil-project.wbb" || failures=1', runner)
+        self.assertIn('cmp "$evidence/wrong-landing.wbb" "$out/wrong-landing.wbb" || failures=1', runner)
+        self.assertIn('default: all', source)
+        self.assertIn('a8_witness: ${{ steps.witness.outputs.digest }}', source)
+        self.assertIn('value: ${{ jobs.native.outputs.a8_witness }}', source)
+        join = runtime.split("\n  grand-prix-progression-a8-witness:\n", 1)[1]
+        join = re.split(r"\n  [\w-]+:\n", join, 1)[0]
+        self.assertIn("needs: [grand-prix-progression-a8-first, grand-prix-progression-a8-second]", join)
+        self.assertIn("if: ${{ always() }}", join)
+        self.assertIn("FIRST_WITNESS: ${{ needs.grand-prix-progression-a8-first.outputs.a8_witness }}", join)
+        self.assertIn("SECOND_WITNESS: ${{ needs.grand-prix-progression-a8-second.outputs.a8_witness }}", join)
+        command = textwrap.dedent(join.split("        run: |\n", 1)[1])
+        valid = "a" * 64 + ":" + "b" * 64
+        different = "a" * 64 + ":" + "c" * 64
+        identical_programs = "a" * 64 + ":" + "a" * 64
+        for first, second, w1, w2, expected in (
+                ("success", "success", valid, valid, True),
+                ("success", "success", valid, different, False),
+                ("success", "success", identical_programs, identical_programs, False),
+                ("success", "success", "", "", False),
+                ("success", "success", "invalid", "invalid", False),
+                ("success", "failure", valid, valid, False),
+                ("cancelled", "success", valid, valid, False),
+                ("skipped", "success", valid, valid, False),
+                ("success", "success", valid, "", False)):
+            with self.subTest(first=first, second=second, w1=w1, w2=w2):
+                result = subprocess.run(["bash", "-c", command], capture_output=True,
+                    env=dict(os.environ, FIRST_RESULT=first, SECOND_RESULT=second,
+                             FIRST_WITNESS=w1, SECOND_WITNESS=w2))
+                self.assertEqual(result.returncode == 0, expected)
 
     def test_activity2_draft_floor_contact_workflow_is_non_decision(self):
         path = WORKFLOWS / "ci-progression-a2-draft.yml"

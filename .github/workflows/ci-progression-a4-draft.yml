@@ -10,7 +10,6 @@ on:
     paths:
       - '.github/workflows/ci-progression-a4-draft.yml'
       - '.github/workflows/ci-progression-a4-core.yml'
-      - '.github/workflows/ci-runtime.yml'
       - 'controllers/progression_decision_h_v1/**'
       - 'controllers/progression_decision_h_range_probe/**'
       - 'tools/ci/run_classroom_decision_h_low_contact.py'
