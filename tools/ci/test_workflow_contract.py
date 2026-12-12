@@ -2172,6 +2172,41 @@ esac
         subprocess.run([sys.executable, str(ROOT / "tools/ci/test_webots_group_cleanup.py")],
                        cwd=ROOT, check=True, timeout=20)
 
+    def test_x3_selection_requires_complete_diff(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        step = ci.split("      - name: Select bounded X3 observer diagnostic\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = (script.replace("${{ github.event_name }}", "pull_request")
+                  .replace("${{ github.event.pull_request.base.sha }}", "base")
+                  .replace("${{ github.event.pull_request.head.sha }}", "head"))
+        stub = 'git() { printf "%s" "$STUB_PATHS"; return "$STUB_STATUS"; }\n'
+        cases = (
+            ("", "0", "false"),
+            ("README.md\n", "0", "false"),
+            (".github/workflows/ci.yml\n", "0", "true"),
+            ("experiments/crazyflie-ukf-surface-range/apply_x3_prelpf_timing_observer.py\n", "0", "true"),
+            ("", "128", None),
+            ("README.md\n", "128", None),
+            (".github/workflows/ci.yml\n", "128", None),
+        )
+        for paths, status, expected in cases:
+            with self.subTest(paths=paths, status=status), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output),
+                             STUB_PATHS=paths, STUB_STATUS=status),
+                    capture_output=True, text=True,
+                )
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text(), "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"run={expected}\n")
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)
