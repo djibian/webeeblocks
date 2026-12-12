@@ -27,6 +27,12 @@ jobs:
             -e WEBOTS_HOME=/usr/local/webots -e LIBGL_ALWAYS_SOFTWARE=1 \
             -e QTWEBENGINE_DISABLE_SANDBOX=1 -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             "$image" -lc 'export PATH="/opt/ci-node/bin:$PATH"; python3 -m experiments.wwi-buffer-lifetime.run'
+      - name: Preserve visible diagnostics even on an experimental failure
+        if: always()
+        run: |
+          for log in ci-artifacts/wwi-buffer-lifetime/{legacy,owned}/{build,webots,node}.log; do
+            if test -f "$log"; then echo "=== $log ==="; sudo cat "$log"; fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

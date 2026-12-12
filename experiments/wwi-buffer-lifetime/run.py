@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 from tools.ci.grand_prix_u_log_capture import (
@@ -35,8 +36,10 @@ for arm in ("legacy","owned"):
     world=folder/"worlds/probe.wbt"
     world.write_text('#VRML_SIM R2025a utf8\nWorldInfo { basicTimeStep 8 }\nViewpoint { }\nRobot { name "Probe" controller "wwi_probe" }\n')
     env=dict(os.environ,WWI_EXPERIMENT_DIR=str(folder),WWI_EXPERIMENT_ARM=arm)
+    # Keep private root-owned XDG directories out of uploaded evidence.
+    private=Path(tempfile.mkdtemp(prefix="wwi-native-profile-"))
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_CACHE_HOME","cache"),("XDG_RUNTIME_DIR","runtime")):
-        path=folder/name
+        path=private/name
         path.mkdir(mode=0o700)
         env[key]=str(path)
     with socket.socket() as s:

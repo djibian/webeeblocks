@@ -14,7 +14,7 @@ async function wait(n) {
   throw Error('missing marker '+n);
 }
 socket.onmessage=e=>console.log('WS '+String(e.data));
-socket.onerror=()=>{console.error('WWI socket failure');process.exit(1);};
+socket.onerror=e=>{console.error('WWI socket failure',e.message||String(e.error||e));process.exit(1);};
 socket.onopen=async()=>{
   try{
     socket.send('robot:Probe:init robot window');
