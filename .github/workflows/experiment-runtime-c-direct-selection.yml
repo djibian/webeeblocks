@@ -1,0 +1,176 @@
+name: Direct C selection R2025a contrast (non-decision)
+on:
+  push:
+    branches: [experiment/runtime-c-direct-selection]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Contrast exact production builds at the same paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 295da01ea098f5bf497b1763218ff423f339040d
+          mkdir -p runtime-c-evidence
+          git rev-parse HEAD HEAD^ > runtime-c-evidence/identity.txt
+          image='cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099'
+          docker pull "$image"
+          docker image inspect --format '{{.Id}}' "$image" >> runtime-c-evidence/identity.txt
+          cat > runtime-c-evidence/contrast.py <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import time
+
+          root = pathlib.Path('/workspace')
+          sdk = pathlib.Path('/usr/local/webots')
+          assert (sdk / 'resources/version.txt').read_text().strip() == 'R2025a'
+          evidence = root / 'runtime-c-evidence'
+          controllers = root / 'controllers'
+          physical = 'crazyflie_runtime_v2'
+          u = 'grand_prix_u_flight'
+          route = 'grand_prix_route_flight'
+          school = 'crazyflie_classroom_v2'
+          publisher = 'grand_prix_route_publisher_probe'
+          profiles = (physical, u, route, school, publisher)
+          gp = (u, route, publisher)
+          lock = '066860c0a0fcdcbd08480630dea595f36f82c25b15d9dfed60d1afcd6ed1bb34'
+          shared = controllers / physical / 'crazyflie_runtime_v2.c'
+          def sha(p):
+              return hashlib.sha256(p.read_bytes()).hexdigest()
+          def build(profile, phase, clean=False):
+              directory = controllers / profile
+              with (evidence / (phase + '-' + profile + '.log')).open('w') as log:
+                  if clean:
+                      subprocess.run(['make', '-C', str(directory), 'clean'],
+                          stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
+                  subprocess.run(['make', '-C', str(directory), 'VERBOSE=1'],
+                      stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+          def capture(profile, phase, retain=False):
+              directory = controllers / profile
+              objects = sorted(directory.rglob('runtime_u.o')) + sorted(directory.rglob('crazyflie_runtime_v2.o'))
+              assert len(objects) == 1, (profile, [str(p) for p in objects])
+              obj = objects[0]
+              assert obj.resolve().is_relative_to(directory.resolve())
+              binary = directory / profile
+              assert binary.is_file() and os.access(binary, os.X_OK)
+              dep = obj.with_suffix('.d')
+              assert dep.is_file(), str(dep)
+              if retain:
+                  folder = evidence / phase / profile
+                  folder.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(obj, folder / 'runtime.o')
+                  shutil.copyfile(dep, folder / 'runtime.d')
+                  shutil.copyfile(binary, folder / 'controller.bin')
+                  generated = directory / 'build/runtime_u.c'
+                  if generated.exists():
+                      shutil.copyfile(generated, folder / 'runtime_u.c')
+              return dict(object=str(obj.relative_to(root)), mtime=obj.stat().st_mtime_ns,
+                          object_sha=sha(obj), binary_sha=sha(binary),
+                          binary_size=binary.stat().st_size, dependency=dep.read_text())
+          snapshots = {}
+          def record(phase, retain=False):
+              snapshots[phase] = {profile: capture(profile, phase, retain) for profile in profiles}
+              (evidence / 'snapshots.json').write_text(json.dumps(snapshots, indent=2)+'\n')
+              return snapshots[phase]
+          for profile in profiles:
+              build(profile, 'baseline', clean=True)
+          before = record('baseline', retain=True)
+          assert before[physical]['binary_sha'] == lock
+          # Exactly one include spelling changes in shared C. No other flight
+          # behavior, CNG, broker, controller or SDK flag is rewritten.
+          def replace(path, old, new):
+              text = path.read_text()
+              assert text.count(old) == 1, (path, old)
+              path.write_text(text.replace(old, new))
+          replace(shared, '#include "../gp_route_takeoff_profile.h"',
+                          '#include "gp_route_takeoff_profile.h"')
+          common = controllers / u / 'Makefile'
+          replace(common, 'C_SOURCES = build/runtime_u.c',
+                          'C_SOURCES = ../crazyflie_runtime_v2/crazyflie_runtime_v2.c')
+          replace(common, 'GP_PREPARE_SCRIPT ?= ../../tools/grand_prix/prepare_u_runtime.py\n', '')
+          replace(common, '-DWEBEEBLOCKS_GP_BROKER_FILTER $(GP_EXTRA_CFLAGS)',
+                          '-DWEBEEBLOCKS_GP_BROKER_FILTER -DWEBEEBLOCKS_GP_U_COMPOSITION=1 $(GP_EXTRA_CFLAGS)')
+          replace(common, 'build/runtime_u.c: $(GP_PREPARE_SCRIPT) $(GP_PREPARE_DEPENDENCIES) ../../tools/grand_prix/prepare_u_runtime.py ../crazyflie_runtime_v2/crazyflie_runtime_v2.c\n\tpython3 $(GP_PREPARE_SCRIPT)\n','')
+          route_make = controllers / route / 'Makefile'
+          replace(route_make, 'GP_PREPARE_SCRIPT = ../../tools/grand_prix/prepare_route_runtime.py\n','')
+          replace(route_make, '-DWEBEEBLOCKS_GP_ROUTE_MODE -I../grand_prix_u_flight',
+                              '-DWEBEEBLOCKS_GP_ROUTE_MODE -DWEBEEBLOCKS_GP_ROUTE_COMPOSITION=1 -I../grand_prix_u_flight')
+          pub_make = controllers / publisher / 'Makefile'
+          replace(pub_make, 'GP_PREPARE_SCRIPT = ../../tools/ci/prepare_grand_prix_route_publisher_probe.py\n','')
+          replace(pub_make, 'GP_PREPARE_DEPENDENCIES = ../grand_prix_route_flight/gp_route_takeoff_profile.h\n','')
+          replace(pub_make, '-DWEBEEBLOCKS_GP_ROUTE_MODE -I../grand_prix_u_flight',
+                            '-DWEBEEBLOCKS_GP_ROUTE_MODE -DWEBEEBLOCKS_GP_ROUTE_COMPOSITION=1 -I../grand_prix_u_flight -I../grand_prix_route_flight')
+          (evidence / 'experimental.patch').write_bytes(subprocess.check_output(
+              ['git','diff','--',str(shared),str(common),str(route_make),str(pub_make)],cwd=root))
+          # Remove baseline generated inputs before direct builds, so no
+          # accidental stale copy can satisfy the new dependency.
+          for profile in gp:
+              (controllers / profile / 'build/runtime_u.c').unlink(missing_ok=True)
+          (controllers / publisher / 'gp_route_takeoff_profile.h').unlink(missing_ok=True)
+          for profile in profiles:
+              build(profile, 'direct', clean=True)
+          after = record('direct', retain=True)
+          comparisons = {}
+          for profile in profiles:
+              a = evidence / 'baseline' / profile
+              b = evidence / 'direct' / profile
+              equal = {name:(a/name).read_bytes()==(b/name).read_bytes()
+                       for name in ('runtime.o','controller.bin')}
+              comparisons[profile] = equal
+              print(profile, equal, flush=True)
+              if not equal['runtime.o']:
+                  # Retain exact disassembly, symbol and relocation output for
+                  # diagnosis; never reinterpret an unequal binary as equal.
+                  for arm, folder in (('baseline', a), ('direct', b)):
+                      for flags, name in ((['-drwC'],'disasm'), (['-t'],'symbols'), (['-r'],'relocs')):
+                          (folder/(name+'.txt')).write_bytes(subprocess.check_output(
+                              ['objdump',*flags,str(folder/'runtime.o')]))
+          (evidence / 'comparison.json').write_text(json.dumps(comparisons,indent=2)+'\n')
+          assert after[physical]['binary_sha']==lock
+          assert all(not (controllers/p/'build/runtime_u.c').exists() for p in gp)
+          assert not (controllers/publisher/'gp_route_takeoff_profile.h').exists()
+          assert 'gp_route_takeoff_profile.h' in after[route]['dependency']
+          assert '../grand_prix_route_flight/gp_route_takeoff_profile.h' in after[publisher]['dependency']
+          assert all('gp_route_takeoff_profile.h' not in after[p]['dependency'] for p in (physical,u,school))
+          for profile in profiles:
+              build(profile, 'noop')
+          previous = record('noop')
+          assert all(previous[p]['mtime']==after[p]['mtime'] for p in profiles)
+          for phase, path, expected in (
+              ('shared-c-touch', shared, profiles),
+              ('route-header-touch', controllers / route / 'gp_route_takeoff_profile.h', (route,publisher)),
+          ):
+              original = sha(path)
+              time.sleep(1.1)
+              path.touch()
+              for profile in profiles:
+                  build(profile, phase)
+              current = record(phase)
+              observed = tuple(p for p in profiles if current[p]['mtime']>previous[p]['mtime'])
+              print(phase, 'rebuilt', observed, flush=True)
+              assert set(observed)==set(expected),(phase,observed,expected)
+              assert sha(path)==original
+              assert all(current[p]['object_sha']==after[p]['object_sha'] for p in profiles)
+              previous = current
+          assert all(all(row.values()) for row in comparisons.values()), 'not byte-identical; inspect raw differences'
+          print('PASS direct C exact object/binary identity, native dependencies and profile isolation')
+          PY
+          docker run --rm -v "$PWD:/workspace" -w /workspace -e WEBOTS_HOME=/usr/local/webots "$image" bash -lc 'python3 runtime-c-evidence/contrast.py' 2>&1 | tee runtime-c-evidence/contrast.log
+      - name: Retain raw evidence on success or failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-c-direct-selection
+          path: runtime-c-evidence/
+          if-no-files-found: error
