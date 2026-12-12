@@ -100,17 +100,19 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $version -notmatch 'R2025a') { throw "Wrong native engine: $version" }
           "WEBOTS_HOME=$webotsInstallRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Compile REAL variable Grand Prix pilot before classroom packaging
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'ci-artifacts/windows-classroom') { throw 'Unexpected pre-existing classroom package' }
+          ./tools/grand_prix/build_windows_route_controller.ps1 -WebotsHome $env:WEBOTS_HOME -PythonExe (Get-Command python).Source
+          if ($LASTEXITCODE -ne 0) { throw 'Route pilot compilation failed' }
+          if (Test-Path -LiteralPath 'ci-artifacts/windows-classroom') { throw 'Route compilation created a classroom package' }
+
       - name: Reuse official Windows classroom dependency closure
         shell: pwsh
         run: |
           ./tools/build_windows_classroom_release.ps1 -WebotsHome $env:WEBOTS_HOME -WebotsProjectsPath '.ci-webots-r2025a\projects' -OutputDirectory 'ci-artifacts\windows-classroom'
           if ($LASTEXITCODE -ne 0) { throw 'Classroom asset staging failed' }
-
-      - name: Compile REAL variable Grand Prix pilot
-        shell: pwsh
-        run: |
-          ./tools/grand_prix/build_windows_route_controller.ps1 -WebotsHome $env:WEBOTS_HOME -PythonExe (Get-Command python).Source -ClassroomPackagePath 'ci-artifacts/windows-classroom/WebeeBlocks-Windows-R2025a'
-          if ($LASTEXITCODE -ne 0) { throw 'Route pilot compilation failed' }
 
       - name: Reuse pinned isolated CPython support (not U evaluator)
         shell: pwsh
