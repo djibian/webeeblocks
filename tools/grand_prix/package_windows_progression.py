@@ -490,7 +490,8 @@ def main():
     # modern assembler never reads or passes the old classroom tree.
     parser.add_argument("--classroom", type=Path,
                         help="Deprecated A1–A8 invocation compatibility; ignored")
-    parser.add_argument("--python-support", type=Path)
+    parser.add_argument("--python-support", type=Path,
+                        help="Pinned raw CPython archive (legacy CI directory spelling resolves its sibling archive)")
     parser.add_argument("--webots-source", type=Path)
     parser.add_argument("--webots-home", type=Path, default=os.environ.get("WEBOTS_HOME"))
     parser.add_argument("--output", type=Path, required=True)
