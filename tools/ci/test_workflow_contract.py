@@ -238,7 +238,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", source)
         self.assertIn("tools.ci.test_progression_altitude_native", source)
         self.assertIn("python3 tools/ci/run_classroom_altitude_pupil.py", source)
-        self.assertIn("cyberbotics/webots:R2025a-ubuntu22.04", source)
+        self.assertIn("cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099", source)
         self.assertIn("if-no-files-found: warn", source)
         for forbidden in ("name: CI Gate", "  push:\n", "  schedule:\n",
                           "continue-on-error", "permissions: write",
@@ -293,7 +293,7 @@ class WorkflowTests(unittest.TestCase):
             "ref: ${{ inputs.target_sha }}",
             "tools.ci.test_progression_decision_h_scene",
             "tools.ci.test_progression_decision_h_oracle",
-            "cyberbotics/webots:R2025a-ubuntu22.04",
+            "cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",
             "make clean; make",
             "python3 tools/ci/run_classroom_decision_h_native_start.py",
             "make clean; make",
@@ -512,7 +512,6 @@ class WorkflowTests(unittest.TestCase):
             '[[ "$EVENT_NAME" == "pull_request" && "$PR_DRAFT" == "true" ]]',
             '[[ "$DIAGNOSTIC" == "false" ]]',
             'test "$(git rev-parse HEAD)" = "$TARGET_SHA"',
-            "cyberbotics/webots:R2025a-ubuntu22.04",
             "cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",
             "if: always()", "uses: actions/upload-artifact@v4",
             "name: ${{ inputs.diagnostic && 'a7-draft-native-geometry-and-observer-negative' || 'progression-mini-gp-native-evidence' }}",
@@ -865,7 +864,7 @@ class WorkflowTests(unittest.TestCase):
         for required in (
             "timeout-minutes: 30",
             "python3 tools/ci/run_runtime_v2_core_harness.py",
-            "docker pull cyberbotics/webots:R2025a-ubuntu22.04",
+            "bash tools/ci/pull_pinned_historical_webots.sh",
             "bash /workspace/experiments/runtime-v2-student-ui/run.sh",
             "Validate visual shell, strict AST and keyboard path",
             "test -s ci-artifacts/runtime-v2-student-ui/metrics.json",
@@ -1995,6 +1994,19 @@ class WorkflowTests(unittest.TestCase):
                 ):
                     with self.assertRaises(AssertionError):
                         check(damaged, expected_network_uses)
+
+    def test_literal_official_webots_tags_require_prior_pinned_preparation(self):
+        tag = "cyberbotics/webots:R2025a-ubuntu22.04"
+        for path in workflow_files():
+            workflow = path.read_text(encoding="utf-8")
+            for job in re.split(r"(?m)^  [A-Za-z0-9_-]+:\s*$",
+                                workflow.split("\njobs:\n", 1)[1]):
+                if tag not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=job[:100]):
+                    self.assertNotIn("docker pull " + tag, job)
+                    self.assertIn("run: bash tools/ci/pull_pinned_historical_webots.sh",
+                                  job.split(tag, 1)[0])
 
     def test_historical_image_digest_provisioning_is_fail_closed(self) -> None:
         import os

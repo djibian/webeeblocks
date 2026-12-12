@@ -225,7 +225,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build backend A and backend B controllers
         shell: bash
@@ -272,7 +272,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build backend B controller
         shell: bash
@@ -330,7 +330,7 @@ jobs:
           cat ci-artifacts/crazyflie-blockly-l/mission.json
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build existing shared STOP L-course executor with Blockly mission
         shell: bash
@@ -515,7 +515,7 @@ jobs:
           python3 tools/ci/instrument_runtime_done_ack.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build unchanged STOP runtime and physical evaluator
         shell: bash
@@ -690,7 +690,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build flight controllers and collision observer
         shell: bash
@@ -740,7 +740,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build L-course controller
         shell: bash
@@ -877,7 +877,7 @@ jobs:
           python3 -m py_compile tools/ci/instrument_runtime_done_ack.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build shared STOP runtime and collision observer once
         shell: bash
@@ -1072,7 +1072,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build backend A and backend B controllers
         shell: bash
@@ -1164,7 +1164,7 @@ jobs:
           python3 tools/ci/instrument_runtime_done_ack.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build shared STOP controller once before Submit
         shell: bash
@@ -1334,7 +1334,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build position-target square controller
         shell: bash
@@ -1406,7 +1406,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build measured square controller
         shell: bash
@@ -1499,7 +1499,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build shared handoff controller
         shell: bash
@@ -1671,7 +1671,7 @@ jobs:
           PY
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build unchanged runtime and collision observer
         shell: bash
@@ -1843,7 +1843,7 @@ jobs:
         uses: ./.github/actions/historical-boost-support
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Rebuild historical Blockly sidecar
         shell: bash
@@ -2091,7 +2091,7 @@ jobs:
             controllers/my_controller/my_controller.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Prepare offline historical Gyro GPS world
         run: |
@@ -2639,7 +2639,7 @@ jobs:
           ref: ${{ inputs.target_sha || github.sha }}
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - uses: actions/setup-node@v4
         with:
@@ -2854,7 +2854,7 @@ jobs:
         run: python3 -m py_compile controllers/ci_restart_supervisor/*.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Rebuild and exercise Blockly sidecar protocol
         if: needs.pioneer-archive-scope.outputs.mode == 'historical'
