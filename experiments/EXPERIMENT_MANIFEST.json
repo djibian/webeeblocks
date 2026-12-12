@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "scope": "Original Actions ZIPs, off-main; NON-GATE experimental evidence only",
+  "original_archive": "3934fb7484f6e77e9a6fc59ec9b91707c79237e5",
+  "subject": "95d899163fa3a19f9dc1de6dcd38d118d1101701",
+  "artifacts": [
+    {
+      "id": 16604720845,
+      "name": "a5-retirement-group-init",
+      "run": 48945313294,
+      "head": "7419f8c34deadf40003642a822858223801a2bef",
+      "size": 103045,
+      "sha256": "5a3750d12a910956ca3236dec64ad33fb083d5e44d8c75058b6cea20b3e3971e",
+      "entries": 10,
+      "blob": "a6415156d275aa15f437bcf4a6e0f1da45473cb3",
+      "path": "experiments/archives/16604720845.zip"
+    },
+    {
+      "id": 16604503159,
+      "name": "a5-retirement-native-close",
+      "run": 48945313294,
+      "head": "7419f8c34deadf40003642a822858223801a2bef",
+      "size": 103021,
+      "sha256": "68b84e169d5c2cef922fbe04bba9fa47a5d9983cef1dffe15e7764d3e5d0c0ac",
+      "entries": 10,
+      "blob": "bafffac83bacba88f1ba698756c4cf9b2fe4a090",
+      "path": "experiments/archives/16604503159.zip"
+    },
+    {
+      "id": 16604483408,
+      "name": "a5-retirement-group-no-init",
+      "run": 48945313294,
+      "head": "7419f8c34deadf40003642a822858223801a2bef",
+      "size": 103205,
+      "sha256": "08670622de5484f7d117759fac39455d5a22986da45f5ac6b97a5179618b7f3d",
+      "entries": 10,
+      "blob": "1cbe2c400dcc7fbd2d0dc098e4cf24c5d13041f2",
+      "path": "experiments/archives/16604483408.zip"
+    },
+    {
+      "id": 16604234372,
+      "name": "a5-retirement-engine-term",
+      "run": 48945313294,
+      "head": "7419f8c34deadf40003642a822858223801a2bef",
+      "size": 103027,
+      "sha256": "bc653800be0449cf404bf0911eace0f42ce39b13b5a2fd7a079613c22f1dd8d0",
+      "entries": 10,
+      "blob": "1a3fb89f98b9d79a1e2838c0a1c98587bd69f899",
+      "path": "experiments/archives/16604234372.zip"
+    },
+    {
+      "id": 16604706262,
+      "name": "a5-engine-death-group-no-init",
+      "run": 48945698048,
+      "head": "b4efa604825d01bc4109cd2dc9dcb256d28db3d7",
+      "size": 96227,
+      "sha256": "3105fd3b23139676ed37ab9a9e5562c1ab67ec6bb8603e656927d5710fb8b2a6",
+      "entries": 10,
+      "blob": "5e9549ba85f539022af8a0b0cad87b79c40858ee",
+      "path": "experiments/archives/16604706262.zip"
+    },
+    {
+      "id": 16604528712,
+      "name": "a5-engine-death-group-init",
+      "run": 48945698048,
+      "head": "b4efa604825d01bc4109cd2dc9dcb256d28db3d7",
+      "size": 96246,
+      "sha256": "d04748e791aba3d7cb1cf5af4bc99d1aa6cf0494ce0043bd7aa6d89c671c64aa",
+      "entries": 10,
+      "blob": "c9fea4865b8a41b419f6d2a385f4def38432795b",
+      "path": "experiments/archives/16604528712.zip"
+    },
+    {
+      "id": 16604945595,
+      "name": "a5-engine-death-pid1-group-init",
+      "run": 48945944526,
+      "head": "3ecfc8836be132588980cec34695179221463d84",
+      "size": 96245,
+      "sha256": "2951b5f960d0262c385b9c1594a4b00c3dc971b5514ea18cdd7122da589617f8",
+      "entries": 10,
+      "blob": "ded42d6e57e1e53c143ae1394038d1b77266be21",
+      "path": "experiments/archives/16604945595.zip"
+    },
+    {
+      "id": 16604706732,
+      "name": "a5-engine-death-pid1-group-no-init",
+      "run": 48945944526,
+      "head": "3ecfc8836be132588980cec34695179221463d84",
+      "size": 97234,
+      "sha256": "796f89e0c1971999b8cdbfdcd4f0d20a1840370f8f58099585d379d468ae4483",
+      "entries": 10,
+      "blob": "98efb6012731b2e912a0619518b3a77a9f4a1896",
+      "path": "experiments/archives/16604706732.zip"
+    }
+  ]
+}
