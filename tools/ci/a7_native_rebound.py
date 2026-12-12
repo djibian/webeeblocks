@@ -161,7 +161,11 @@ def build_project(folder, out, home, env):
                      'from controller import Supervisor\n'
                      'from tools.ci.a7_native_rebound import serve_rebound\n'
                      'serve_rebound(Supervisor(), sys.argv[1])\n')
-    paths = {path.name: path for path in (runtime, deadline, entry, build / 'file_broker_u.cpp')}
+    shared_broker = ROOT / 'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp'
+    hook = ROOT / 'controllers/grand_prix_u_flight/grand_prix_u_hook.h'
+    paths = {path.name: path for path in (runtime, deadline, entry, shared_broker, hook)}
+    paths.update({'route-Makefile': flight / 'Makefile',
+                  'u-Makefile': ROOT / 'controllers/grand_prix_u_flight/Makefile'})
     for name, path in paths.items():
         shutil.copyfile(path, out / name)
     with (out / 'build.log').open('w') as log:

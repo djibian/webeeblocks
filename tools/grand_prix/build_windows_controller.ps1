@@ -48,11 +48,13 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\GRAND_PRIX_WINDOWS_CONTROLLER.
 $sha = (& git -C $repoRoot rev-parse HEAD | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw 'Exact controller source SHA unavailable.' }
 [IO.File]::WriteAllText((Join-Path $package 'SOURCE_SHA'), "$sha`n", [Text.UTF8Encoding]::new($false))
-# Retain the exact composed C/broker inputs and unchanged native authority source.
+# Retain exact composed C, direct broker/profile inputs and native authority source.
 # These are build provenance, never an alternate authority implementation.
 $sourcePaths = @(
   'controllers/grand_prix_u_flight/build/runtime_u.c',
-  'controllers/grand_prix_u_flight/build/file_broker_u.cpp',
+  'controllers/crazyflie_runtime_v2/file_broker_runtime.cpp',
+  'controllers/grand_prix_u_flight/Makefile',
+  'controllers/grand_prix_u_flight/grand_prix_u_hook.h',
   'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp',
   'controllers/crazyflie_runtime_v2/activity_scene.cpp'
 )

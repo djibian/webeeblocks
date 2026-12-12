@@ -667,41 +667,55 @@ int main() {
 '''
 
 
+def stub_headers(include):
+    (include / "webots" / "plugins" / "robot_window").mkdir(parents=True)
+    (include / "webots" / "plugins" / "robot_window" / "default.h").write_text("#pragma once\n", encoding="utf-8")
+    (include / "webots" / "robot.h").write_text(textwrap.dedent(ROBOT_H), encoding="utf-8")
+    (include / "webots" / "supervisor.h").write_text(textwrap.dedent(SUPERVISOR_H), encoding="utf-8")
+
+
+def compiler_args(include):
+    return [os.environ.get("CXX", "c++"), "-std=c++17",
+            "-Wall", "-Wextra", "-Werror",
+            "-I", str(include), "-I", str(CONTROLLER_DIR),
+            "-I", str(ROOT / "controllers/grand_prix_u_flight")]
+
+
+def broker_projection(*selectors):
+    """Actual compiler projection for the existing source-level negative oracles."""
+    with tempfile.TemporaryDirectory(prefix="webeeblocks-broker-projection-") as directory:
+        include = pathlib.Path(directory) / "include"
+        stub_headers(include)
+        return subprocess.check_output(
+            compiler_args(include) + list(selectors) + ["-E", "-P", str(BROKER)],
+            cwd=ROOT, text=True)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="webeeblocks-broker-test-") as temp_name:
         temp = pathlib.Path(temp_name)
         include = temp / "include"
-        (include / "webots" / "plugins" / "robot_window").mkdir(parents=True)
-        (include / "webots" / "plugins" / "robot_window" / "default.h").write_text("#pragma once\n", encoding="utf-8")
-        (include / "webots" / "robot.h").write_text(textwrap.dedent(ROBOT_H), encoding="utf-8")
-        (include / "webots" / "supervisor.h").write_text(textwrap.dedent(SUPERVISOR_H), encoding="utf-8")
+        stub_headers(include)
         probe = temp / "probe.cpp"
         probe.write_text(PROBE, encoding="utf-8")
-        # Test the original shared (physical-lock) broker and separately
-        # the deterministic route-only composition against the same native stubs.
-        from tools.grand_prix.route_broker_outcome_v2 import compose_route_outcome_broker
-        route_broker = temp / "route_broker.cpp"
-        route_broker.write_text(
-            compose_route_outcome_broker(BROKER.read_text(encoding="utf-8")),
-            encoding="utf-8")
-        from tools.classroom.compose_a4_outcome_broker import compose_classroom_outcome_broker
-        classroom_broker = temp / "classroom_broker.cpp"
-        classroom_broker.write_text(
-            compose_classroom_outcome_broker(BROKER.read_text(encoding="utf-8")),
-            encoding="utf-8")
-        for variant, source in (("shared", BROKER), ("route", route_broker),
-                                ("classroom", classroom_broker)):
+        # Compile the exact shared source with the three existing grammar
+        # profiles. The Grand Prix filter itself has its own compiled pose
+        # and native guard/dispatch witnesses.
+        for variant, selectors in (
+                ("shared", []),
+                ("route", ["-DWEBEEBLOCKS_GP_ROUTE_MODE", "-DWB_ROUTE_REASON_TEST"]),
+                ("classroom", ["-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS",
+                               "-DWB_ROUTE_REASON_TEST", "-DWB_CLASSROOM_A4_REASON_TEST"])):
             executable = temp / ("probe_" + variant)
-            command = [
-                os.environ.get("CXX", "c++"), "-std=c++17",
-                "-Wall", "-Wextra", "-Werror",
-                "-I", str(include), "-I", str(CONTROLLER_DIR),
-                *([] if variant == "shared" else ["-DWB_ROUTE_REASON_TEST"]),
-                *(["-DWB_CLASSROOM_A4_REASON_TEST"] if variant == "classroom" else []),
-                str(source), str(probe), "-o", str(executable),
-            ]
-            subprocess.run(command, cwd=ROOT, check=True)
+            subprocess.run(compiler_args(include) + selectors +
+                           [str(BROKER), str(probe), "-o", str(executable)],
+                           cwd=ROOT, check=True)
             subprocess.run([str(executable)], cwd=ROOT, check=True)
+        conflict = subprocess.run(compiler_args(include) +
+            ["-DWEBEEBLOCKS_GP_ROUTE_MODE", "-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS",
+             "-fsyntax-only", str(BROKER)], cwd=ROOT, capture_output=True, text=True)
+        if conflict.returncode == 0 or "mutually exclusive" not in conflict.stderr:
+            raise RuntimeError("incompatible native broker profiles did not fail closed")
     return 0
 
 
