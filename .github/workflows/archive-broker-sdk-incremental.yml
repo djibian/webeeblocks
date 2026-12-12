@@ -1,0 +1,47 @@
+name: Archive exact broker SDK contrast ZIP (archive only)
+on:
+  push:
+    branches: [archive/broker-sdk-incremental-1264]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Fetch and verify exact original ZIP and publish on archive ref only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/archive/broker-sdk-incremental-1264
+          test "$(git rev-parse HEAD^)" = 82500b60cbbf3d3563b6145af2623b5153bcd8f9
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/broker-sdk-incremental/evidence
+          mkdir -p "$target"
+          zip="$target/broker-sdk-incremental-1264-16623978815.zip"
+          gh api repos/djibian/webeeblocks/actions/artifacts/16623978815/zip > "$zip"
+          echo "5b34b76b7e85f9b76209995d2543b96d4e3533efffe9d8d88020bf6dc18acd13  $zip" | sha256sum -c
+          test "$(wc -c < "$zip")" -eq 41889
+          test "$(git hash-object "$zip")" = 264e697417098b3b3974929df661dc0c11275023
+          python3 -m zipfile -t "$zip"
+          cat > "$target/README.md" <<'EOF'
+          # Exact original SDK incremental contrast (non-decision)
+          Run 48991689565, job 150687501723, artifact 16623978815.
+          Experiment 82500b60cbbf3d3563b6145af2623b5153bcd8f9; candidate parent 9d7393a1bf3a133fc968e2bf5545b2e6826f80a1.
+          Original ZIP 41889 bytes; SHA256 5b34b76b7e85f9b76209995d2543b96d4e3533efffe9d8d88020bf6dc18acd13; Git blob 264e697417098b3b3974929df661dc0c11275023.
+          39 CRC checked; actual R2025a SDK five independent profile objects; no-op 0, broker source 5, header 5, GP hook 3 rebuilds.
+          Object hashes and generated C bytes/mtime remain unchanged. Physical comparator exact existing lock 066860c0a0fcdcbd08480630dea595f36f82c25b15d9dfed60d1afcd6ed1bb34, 290224 bytes.
+          Actual symbols and reason strings discriminate profile isolation. Linux SDK only; no flight, Windows incremental claim, product acceptance or decision CI.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$zip" "$target/README.md"
+          git commit -m 'Preserve exact native SDK incremental contrast archive'
+          git push origin HEAD:refs/heads/archive/broker-sdk-incremental-1264
+          git rev-parse HEAD
