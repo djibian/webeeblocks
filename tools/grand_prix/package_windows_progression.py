@@ -485,6 +485,11 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, help="Verified standalone A8 tree for historical A1–A7")
+    # Reusable CI checks out an exact target SHA, not necessarily its own
+    # workflow revision. Keep the existing invocation compatible while the
+    # modern assembler never reads or passes the old classroom tree.
+    parser.add_argument("--classroom", type=Path,
+                        help="Deprecated A1–A8 invocation compatibility; ignored")
     parser.add_argument("--python-support", type=Path)
     parser.add_argument("--webots-source", type=Path)
     parser.add_argument("--webots-home", type=Path, default=os.environ.get("WEBOTS_HOME"))
@@ -497,7 +502,7 @@ def main():
             parser.error("--include-a8 requires --python-support, --webots-home and --webots-source")
         archive = compose_unified(*inputs, args.output)
     else:
-        if args.source is None or any((args.python_support, args.webots_source)):
+        if args.source is None or any((args.classroom, args.python_support, args.webots_source)):
             parser.error("Historical A1–A7 requires --source")
         archive = compose(args.source, args.output)
     print("GP_PROGRESSION_WINDOWS_DRAFT_ZIP", archive, digest(archive))

@@ -1,6 +1,7 @@
 """Verify the host's world/Robot Window binding and project lifetime."""
 from pathlib import Path
 import subprocess
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -142,6 +143,53 @@ class ProgressionLaunchTests(unittest.TestCase):
                     self.assertEqual(launcher.main(['--activity', str(activity),
                         '--variant', str(variant), '--preflight-only']), 0)
         self.assertEqual(seen, expected)
+
+    def test_unified_cli_keeps_exact_target_workflow_invocation_without_old_package(self):
+        # The same reusable workflow is invoked for current and older exact
+        # target checkouts. Exercise the actual command, not a copied flag list.
+        workflow = (delivery.ROOT / '.github/workflows/ci-runtime.yml').read_text(encoding='utf-8')
+        marker = 'tools/grand_prix/package_windows_progression.py --include-a8 '
+        commands = [line.split(marker, 1)[1] for line in workflow.splitlines()
+                    if marker in line]
+        self.assertEqual(len(commands), 1)
+        argv = ['--include-a8', *shlex.split(commands[0])]
+        self.assertIn('--classroom', argv, 'prior exact-target interface must remain callable')
+        with tempfile.TemporaryDirectory() as temp:
+            absent = Path(temp) / 'intentionally-absent-classroom'
+            argv[argv.index('--classroom') + 1] = str(absent)
+            argv[argv.index('--webots-home') + 1] = str(Path(temp) / 'Webots')
+            expected = tuple(Path(argv[argv.index(flag) + 1]) for flag in (
+                '--python-support', '--webots-home', '--webots-source', '--output'))
+            direct = argv[:]
+            start = direct.index('--classroom')
+            del direct[start:start + 2]
+            for args in (argv, direct):
+                with self.subTest(args=args), (
+                    patch.object(delivery.sys, 'argv', ['package_windows_progression.py', *args]),
+                    patch.object(delivery, 'compose_unified', return_value=Path('fake.zip')) as compose,
+                    patch.object(delivery, 'compose') as legacy,
+                    patch.object(delivery, 'digest', return_value='fixture-digest')
+                ):
+                    delivery.main()
+                    compose.assert_called_once_with(*expected)
+                    legacy.assert_not_called()
+            self.assertFalse(absent.exists())
+            # The compatibility option does not accept a wrong delivery mode
+            # or allow an unrecognized interface to reach either assembler.
+            for args in (['--source', str(absent), '--classroom', str(absent),
+                          '--output', 'unused'],
+                         [*direct, '--unknown-interface'],
+                         [*direct, '--source', str(absent)]):
+                with self.subTest(refused=args), (
+                    patch.object(delivery.sys, 'argv', ['package_windows_progression.py', *args]),
+                    patch.object(delivery, 'compose_unified') as compose,
+                    patch.object(delivery, 'compose') as legacy
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        delivery.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    compose.assert_not_called()
+                    legacy.assert_not_called()
 
     def test_windows_zip_requires_updated_a6_pad_distance(self):
         from dataclasses import replace

@@ -94,6 +94,7 @@ class WorkflowTests(unittest.TestCase):
                 "fetch-depth: 0",
                 "build_windows_route_controller.ps1",
                 "tools/grand_prix/package_windows_progression.py --include-a8 --webots-home",
+                "--classroom 'ci-artifacts/windows-release/WebeeBlocks-Windows-R2025a'",
                 "--python-support 'ci-artifacts/gp-windows-evaluator/WebeeBlocks-Grand-Prix-Evaluator-Windows-R2025a'",
                 "--webots-source '.ci-webots-r2025a'",
                 "tools/ci/test_grand_prix_progression_windows_package.py --include-a8",
@@ -112,7 +113,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(release.index("Smoke exact extracted A1 A6 A7 A8"),
                         release.index("Upload verified unified Grand Prix"))
         added = release.split("      - name: Compile exact native variable Grand Prix pilot", 1)[1]
-        self.assertNotIn("--classroom ", added)
         self.assertNotIn("continue-on-error", added)
         self.assertNotIn("if: ${{", added)
         self.assertIn("python3 -m unittest -v tools.grand_prix.test_launch_progression_linux",
