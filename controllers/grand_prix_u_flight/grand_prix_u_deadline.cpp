@@ -22,6 +22,7 @@
 #include <bcrypt.h>
 #endif
 #include <string>
+#include <vector>
 #endif
 extern "C" const char *webeeblocks_file_broker_receive_text(void);
 extern "C" void webeeblocks_file_broker_send(const char *, int);
@@ -610,11 +611,18 @@ static void routePauseStep() {
        wb_robot_get_time()!=frozen || !pauseIdentityCurrent()) {
       failed=true;break;
     }
+    // Raw WWI is essential: broker outcomes must not execute while frozen.
+    // Own the bounded batch before any response can invalidate Webots' cursor.
+    // The local batch is discarded at this step's end (including STOP), never
+    // carried into the resumed normal receive loop.
+    std::vector<std::string> pausedBatch;
     for(int i=0;i<64;++i) {
-      // Raw WWI is essential: the shared file broker does NOT invoke
-      // gp_u_filter_raw, and broker outcomes must not execute while frozen.
       const char *message=wb_robot_wwi_receive_text();
       if(!message)break;
+      pausedBatch.emplace_back(message);
+    }
+    for(const auto &owned : pausedBatch) {
+      const char *message=owned.c_str();
       if(routePauseMessage(message))continue;
       // STOP is the only actuation allowed to break a paused interpreter.
       // Preserve the exact original message for the unchanged flight parser.
