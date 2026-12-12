@@ -1,0 +1,46 @@
+name: Archive exact direct C contrast ZIP (archive only)
+on:
+  push:
+    branches: [archive/runtime-c-direct-selection]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Fetch and verify exact original ZIP and publish on archive ref only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/archive/runtime-c-direct-selection
+          test "$(git rev-parse HEAD^)" = 48f8ceaaf879d3437063e66723e7f6186ac91974
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/runtime-c-direct-selection/evidence
+          mkdir -p "$target"
+          zip="$target/runtime-c-direct-selection-16626665755.zip"
+          gh api repos/djibian/webeeblocks/actions/artifacts/16626665755/zip > "$zip"
+          echo "5034ca7ac84a67db3552e1f128f8d1d98bb0a06b7b4e13943ce6309b556dbfbd  $zip" | sha256sum -c
+          test "$(wc -c < "$zip")" -eq 1794475
+          test "$(git hash-object "$zip")" = 7ed734a8a7eb7faffa1664b9fe4c4382ff0d6dee
+          python3 -m zipfile -t "$zip"
+          cat > "$target/README.md" <<'EOF'
+          # Exact original direct C contrast (non-decision, run RED preserved)
+          Run 48996624609, job 150703261407, artifact 16626665755, experiment 48f8ceaaf879d3437063e66723e7f6186ac91974, subject main 295da01ea098f5bf497b1763218ff423f339040d.
+          Original ZIP 1794475 bytes, 82 entries CRC checked, SHA256 5034ca7ac84a67db3552e1f128f8d1d98bb0a06b7b4e13943ce6309b556dbfbd, Git blob 7ed734a8a7eb7faffa1664b9fe4c4382ff0d6dee.
+          All five linked controller binaries byte-identical across baseline and direct builds; physical lock unchanged. No-op 0, C source 5, route header 2 object rebuilds. No generated C or copied publisher header in direct build.
+          Run RED at last strict object equality assertion: U/route/publisher intermediate ELF objects differ; physical/classroom objects identical. Independent post-processing of the original ZIP established that all section data except .symtab/.strtab is identical; .strtab differs only by runtime_u.c -> crazyflie_runtime_v2.c and decoded symbol records equal after normalizing STT_FILE name only. The shifted offsets are explained by string table length, not an instruction/relocation difference. Raw run failure is not rewritten or reclassified.
+          Earlier attempts 48996318810 (git missing in SDK after baseline, raw artifact 16625723614) and 48996574860 (checkout ancestry too shallow before compilation) were setup failures. No Windows/native mission qualification; actual caller and instrumentation obligations remain.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$zip" "$target/README.md"
+          git commit -m 'Preserve exact direct C contrast and object metadata refutation'
+          git push origin HEAD:refs/heads/archive/runtime-c-direct-selection
+          git rev-parse HEAD
