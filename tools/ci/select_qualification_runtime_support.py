@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 
@@ -80,15 +81,15 @@ def _git_text(ref: str, path: str) -> str | None:
 def _changed_paths(base: str, head: str) -> tuple[str, ...]:
     try:
         result = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
             cwd=ROOT,
             check=True,
-            text=True,
             capture_output=True,
         )
     except (OSError, subprocess.CalledProcessError) as exc:
         raise RuntimeError("qualification runtime scope cannot resolve exact PR diff") from exc
-    return tuple(line.strip() for line in result.stdout.splitlines() if line.strip())
+    # Git -z preserves raw path boundaries, including quoted/non-UTF-8 names.
+    return tuple(os.fsdecode(path) for path in result.stdout.split(b"\0") if path)
 
 
 def should_run(event: str, base: str, head: str) -> bool:
