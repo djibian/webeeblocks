@@ -365,12 +365,11 @@ def require_progression_sources(output, acceptance):
             raise ValueError(f"Required progression source missing: {path}")
 
 
-def compose_unified(classroom, evaluated, webots_home, webots_source, output):
+def compose_unified(evaluated, webots_home, webots_source, output):
     require_progression_sources(output, ACCEPTANCE_ALL)
     if len(set(ALL_COURSE_IDS)) != 35:
         raise ValueError("Unified course IDs are not unique")
-    provenance = stage_route_payload(classroom, evaluated, webots_home, webots_source,
-                                     output, legacy_launcher=False)
+    provenance = stage_route_payload(None, evaluated, webots_home, webots_source, output)
     install_native_launcher(output, webots_home)
     return finish_progression(output, provenance, include_a8=True)
 
@@ -486,17 +485,21 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, help="Verified standalone A8 tree for historical A1–A7")
-    parser.add_argument("--classroom", type=Path)
+    # Reusable CI checks out an exact target SHA, not necessarily its own
+    # workflow revision. Keep the existing invocation compatible while the
+    # modern assembler never reads or passes the old classroom tree.
+    parser.add_argument("--classroom", type=Path,
+                        help="Deprecated A1–A8 invocation compatibility; ignored")
     parser.add_argument("--python-support", type=Path)
     parser.add_argument("--webots-source", type=Path)
     parser.add_argument("--webots-home", type=Path, default=os.environ.get("WEBOTS_HOME"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--include-a8", action="store_true", help="Build all 35 variants directly")
     args = parser.parse_args()
-    inputs = (args.classroom, args.python_support, args.webots_home, args.webots_source)
+    inputs = (args.python_support, args.webots_home, args.webots_source)
     if args.include_a8:
         if args.source is not None or not all(inputs):
-            parser.error("--include-a8 requires --classroom, --python-support, --webots-home and --webots-source")
+            parser.error("--include-a8 requires --python-support, --webots-home and --webots-source")
         archive = compose_unified(*inputs, args.output)
     else:
         if args.source is None or any((args.classroom, args.python_support, args.webots_source)):
