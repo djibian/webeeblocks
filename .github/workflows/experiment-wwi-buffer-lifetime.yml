@@ -1,0 +1,45 @@
+name: NON-GATE actual product WWI ownership contrast
+on:
+  push:
+    branches: ['experiment/wwi-production-adapter-20261212']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated real R2025a contrast
+        run: |
+          set -euo pipefail
+          image="$(python3 -c 'import json;print(json.load(open("tools/ci/webots_browser/inputs.json"))["webots_image"])')"
+          docker pull "$image"
+          docker image inspect --format '{{.Id}}' "$image"
+          node_root="$(dirname "$(dirname "$(command -v node)")")"
+          docker run --rm --init --network host --shm-size=2g --entrypoint /bin/bash \
+            -v "$PWD:/workspace" -w /workspace -v "$node_root:/opt/ci-node:ro" \
+            -e WEBOTS_HOME=/usr/local/webots -e LIBGL_ALWAYS_SOFTWARE=1 \
+            -e QTWEBENGINE_DISABLE_SANDBOX=1 -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            "$image" -lc 'export PATH="/opt/ci-node/bin:$PATH"; python3 -m experiments.wwi-buffer-lifetime.run'
+      - name: Preserve visible diagnostics even on an experimental failure
+        if: always()
+        run: |
+          for log in ci-artifacts/wwi-buffer-lifetime/{legacy,product}/{build,webots,node}.log; do
+            if test -f "$log"; then echo "=== $log ==="; sudo cat "$log"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wwi-production-adapter-native-contrast
+          path: |
+            ci-artifacts/wwi-buffer-lifetime/**/webots.log
+            ci-artifacts/wwi-buffer-lifetime/**/node.log
+            ci-artifacts/wwi-buffer-lifetime/**/build.log
+            ci-artifacts/wwi-buffer-lifetime/report.json
+          if-no-files-found: warn
