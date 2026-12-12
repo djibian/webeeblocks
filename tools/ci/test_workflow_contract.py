@@ -731,6 +731,81 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs: [select, runtime, webots]", gate)
         self.assertIn("python3 tools/ci/check_ci_gate.py", gate)
 
+    def test_active_negative_shell_oracles_fail_closed(self):
+        # Bash errexit exempts negated commands. Exercise the actual workflow
+        # fragments with all three grep outcomes and a subsequent command.
+        groups = [
+          [
+            "ci-runtime.yml",
+            "Validate observability product sources and semantic invariants",
+            [
+              "call.?stack|developer console|suggested block|automatic diagnosis"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate project file core contract",
+            [
+              "autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate UI experiment sources and canonical fixture",
+            [
+              "vendor/msg/en.js",
+              "#workspaceToolbar .toolbarText { display: none; }"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate semantic equality and STOP reference behavior",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate ordered virtual gates and landing",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:",
+              "WEBEEBLOCKS_CF_POSITION_FAILED"
+            ]
+          ]
+        ]
+        for filename, step_name, patterns in groups:
+            workflow = (WORKFLOWS / filename).read_text(encoding="utf-8")
+            step = workflow.split("      - name: " + step_name + "\n", 1)[1]
+            lines = step.split("\n      - name:", 1)[0].splitlines()
+            for pattern in patterns:
+                matches = [
+                    i for i, line in enumerate(lines)
+                    if pattern in line and line.lstrip().startswith(("! grep ", "grep "))
+                ]
+                self.assertEqual(len(matches), 1, (step_name, pattern))
+                start = end = matches[0]
+                while lines[end].rstrip().endswith("\\"):
+                    end += 1
+                if end + 1 < len(lines) and lines[end + 1].strip() == 'test "$?" -eq 1':
+                    end += 1
+                fragment = textwrap.dedent("\n".join(lines[start:end + 1]))
+                script = 'grep() { return "$STUB_STATUS"; }\n' + fragment + "\nprintf 'continued\\n'\n"
+                for status in (0, 1, 2):
+                    with self.subTest(step=step_name, pattern=pattern, status=status):
+                        run = subprocess.run(
+                            ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", script],
+                            env={**os.environ, "STUB_STATUS": str(status), "LOG": "unused", "RESULT": "unused"},
+                            capture_output=True, text=True, check=False,
+                        )
+                        if status == 1:
+                            self.assertEqual(run.returncode, 0, run.stderr)
+                            self.assertEqual(run.stdout, "continued\n")
+                        else:
+                            self.assertNotEqual(run.returncode, 0)
+                            self.assertNotIn("continued", run.stdout)
+
     def test_student_ui_real_webots_oracle_retained_with_outer_budget(self):
         # Canonical Ready CI 39777648835 proved all seven progression shards,
         # but student-ui was canceled at its old 15-minute outer budget.
@@ -2171,6 +2246,41 @@ esac
         self.assertNotIn('kill "$webots_pid"', strategy)
         subprocess.run([sys.executable, str(ROOT / "tools/ci/test_webots_group_cleanup.py")],
                        cwd=ROOT, check=True, timeout=20)
+
+    def test_x3_selection_requires_complete_diff(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        step = ci.split("      - name: Select bounded X3 observer diagnostic\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = (script.replace("${{ github.event_name }}", "pull_request")
+                  .replace("${{ github.event.pull_request.base.sha }}", "base")
+                  .replace("${{ github.event.pull_request.head.sha }}", "head"))
+        stub = 'git() { printf "%s" "$STUB_PATHS"; return "$STUB_STATUS"; }\n'
+        cases = (
+            ("", "0", "false"),
+            ("README.md\n", "0", "false"),
+            (".github/workflows/ci.yml\n", "0", "true"),
+            ("experiments/crazyflie-ukf-surface-range/apply_x3_prelpf_timing_observer.py\n", "0", "true"),
+            ("", "128", None),
+            ("README.md\n", "128", None),
+            (".github/workflows/ci.yml\n", "128", None),
+        )
+        for paths, status, expected in cases:
+            with self.subTest(paths=paths, status=status), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output),
+                             STUB_PATHS=paths, STUB_STATUS=status),
+                    capture_output=True, text=True,
+                )
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text(), "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"run={expected}\n")
 
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():

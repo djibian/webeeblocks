@@ -27,17 +27,30 @@ class SelectS3BuildTests(unittest.TestCase):
     @mock.patch("select_s3_build.subprocess.run")
     def test_diff_is_exact_and_no_renames(self, run: mock.Mock) -> None:
         run.return_value.stdout = (
-            "controllers/crazyflie_square/pid_controller.c\n"
-            "experiments/crazyflie-ukf-surface-range/run_s3_build_oracle.sh\n"
+            b"controllers/crazyflie_square/pid_controller.c\0"
+            b"experiments/crazyflie-ukf-surface-range/run_s3_build_oracle.sh\0"
         )
         paths = git_changed_paths("base-sha", "head-sha")
         self.assertTrue(selected(paths))
         run.assert_called_once_with(
-            ["git", "diff", "--name-only", "--no-renames", "base-sha...head-sha"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", "base-sha...head-sha"],
             check=True,
             capture_output=True,
-            text=True,
         )
+
+    @mock.patch("select_s3_build.subprocess.run")
+    def test_lossless_git_path_selection(self, run: mock.Mock) -> None:
+        for path, expected in (
+            ("experiments/crazyflie-ukf-surface-range/élève.md", True),
+            ("experiments/crazyflie-ukf-surface-range/line\nbreak.txt", True),
+            ("docs/élève.md", False),
+            ("docs/line\nexperiments/crazyflie-ukf-surface-range/pretend.txt", False),
+        ):
+            with self.subTest(path=path):
+                run.return_value.stdout = path.encode("utf-8") + b"\0"
+                paths = git_changed_paths("base-sha", "head-sha")
+                self.assertEqual(paths, [path])
+                self.assertEqual(selected(paths), expected)
 
 
 if __name__ == "__main__":

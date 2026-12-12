@@ -529,9 +529,10 @@ jobs:
           node tools/ci/test_runtime_v2_observability.js
           # Explicit student-chosen breakpoints are covered by the Node observability tests above;
           # retain the bans on automatic assistance, developer consoles and call-stack UI.
-          ! grep -Eq 'call.?stack|developer console|suggested block|automatic diagnosis' \
+          grep -Eq 'call.?stack|developer console|suggested block|automatic diagnosis' \
             plugins/robot_windows/blockly/webeeblocks/execution_observer.js \
-            plugins/robot_windows/blockly_v2/main.js
+            plugins/robot_windows/blockly_v2/main.js && exit 1
+          test "$?" -eq 1
 
       - name: Pull official Webots R2025a image
         run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
@@ -772,9 +773,10 @@ jobs:
           python3 -m py_compile tools/ci/prepare_runtime_v2_project_files.py
           node tools/ci/test_runtime_v2_project_files.js
           node tools/ci/test_progression_decision_h_variant_ui.js
-          ! grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
+          grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
             plugins/robot_windows/blockly/webeeblocks/project_files.js \
-            plugins/robot_windows/blockly_v2/project_ui.js
+            plugins/robot_windows/blockly_v2/project_ui.js && exit 1
+          test "$?" -eq 1
 
       - name: Pull official Webots R2025a image
         run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
@@ -1558,7 +1560,8 @@ jobs:
           bash -n experiments/runtime-v2-student-ui/browser.sh experiments/runtime-v2-student-ui/run.sh
           grep -F "renderer: 'zelos'" plugins/robot_windows/blockly_v2/main.js
           grep -F '<script src="vendor/msg/fr.js"></script>' plugins/robot_windows/blockly_v2/blockly_v2.html
-          ! grep -F 'vendor/msg/en.js' plugins/robot_windows/blockly_v2/blockly_v2.html
+          grep -F 'vendor/msg/en.js' plugins/robot_windows/blockly_v2/blockly_v2.html && exit 1
+          test "$?" -eq 1
           test -s plugins/robot_windows/blockly_v2/vendor/msg/fr.js
           # Verify actual product Blockly registration, not literal JS formatting.
           node --check tools/ci/test_blockly_v2_product_definitions.js
@@ -1584,7 +1587,8 @@ jobs:
           grep -F "overrideBuiltinBlockStyle('logic_operation', 'operator_blocks')" plugins/robot_windows/blockly_v2/main.js
           grep -F "overrideBuiltinBlockStyle('math_number', 'operator_blocks')" plugins/robot_windows/blockly_v2/main.js
           grep -F "#zoomFit .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css
-          ! grep -F "#workspaceToolbar .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css
+          grep -F "#workspaceToolbar .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css && exit 1
+          test "$?" -eq 1
           # Reusable CI may check out an older exact target with the original fixture path.
           mapfile -t reactive_fixtures < <(git ls-files -- tools/ci/fixtures/CrazyflieReactiveV2.xml controllers/Blockly_Programs/CrazyflieReactiveV2.xml)
           if [ "${#reactive_fixtures[@]}" -ne 1 ]; then
