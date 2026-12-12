@@ -806,6 +806,47 @@ class WorkflowTests(unittest.TestCase):
                             self.assertNotEqual(run.returncode, 0)
                             self.assertNotIn("continued", run.stdout)
 
+    def test_reactive_fixture_discovery_requires_exact_path_and_git_success(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        fragment = workflow.split(
+            "          # Reusable CI may check out an older exact target with the original fixture path.\n", 1
+        )[1].split("          python3 -m json.tool experiments/runtime-v2-student-ui/expected_ast.json", 1)[0]
+        script = textwrap.dedent(fragment) + "\nprintf 'continued\\n'\n"
+        current = "tools/ci/fixtures/CrazyflieReactiveV2.xml"
+        historic = "controllers/Blockly_Programs/CrazyflieReactiveV2.xml"
+        witness = (ROOT / current).read_bytes()
+        cases = (
+            ("current", (current,), True),
+            ("historic", (historic,), True),
+            ("absent", (), False),
+            ("both", (current, historic), False),
+            ("directory-descendant", (current + "/nested",), False),
+            ("wrong-digest", (current,), False),
+            ("partial-git-failure", (current,), False),
+        )
+        for name, paths, expected in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                for path in paths:
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"wrong" if name == "wrong-digest" else witness)
+                subprocess.run(["git", "add", "--", "."], cwd=root, check=True)
+                stub = ('git() { printf "%s\\n" "$STUB_FIXTURE"; return 128; }\n'
+                        if name == "partial-git-failure" else "")
+                run = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", stub + script],
+                    cwd=root, env={**os.environ, "STUB_FIXTURE": current},
+                    capture_output=True, text=True, check=False,
+                )
+                if expected:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stdout, "continued\n")
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertNotIn("continued", run.stdout)
+
     def test_student_ui_real_webots_oracle_retained_with_outer_budget(self):
         # Canonical Ready CI 39777648835 proved all seven progression shards,
         # but student-ui was canceled at its old 15-minute outer budget.
@@ -2246,6 +2287,41 @@ esac
         self.assertNotIn('kill "$webots_pid"', strategy)
         subprocess.run([sys.executable, str(ROOT / "tools/ci/test_webots_group_cleanup.py")],
                        cwd=ROOT, check=True, timeout=20)
+
+    def test_x3_selection_requires_complete_diff(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        step = ci.split("      - name: Select bounded X3 observer diagnostic\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = (script.replace("${{ github.event_name }}", "pull_request")
+                  .replace("${{ github.event.pull_request.base.sha }}", "base")
+                  .replace("${{ github.event.pull_request.head.sha }}", "head"))
+        stub = 'git() { printf "%s" "$STUB_PATHS"; return "$STUB_STATUS"; }\n'
+        cases = (
+            ("", "0", "false"),
+            ("README.md\n", "0", "false"),
+            (".github/workflows/ci.yml\n", "0", "true"),
+            ("experiments/crazyflie-ukf-surface-range/apply_x3_prelpf_timing_observer.py\n", "0", "true"),
+            ("", "128", None),
+            ("README.md\n", "128", None),
+            (".github/workflows/ci.yml\n", "128", None),
+        )
+        for paths, status, expected in cases:
+            with self.subTest(paths=paths, status=status), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output),
+                             STUB_PATHS=paths, STUB_STATUS=status),
+                    capture_output=True, text=True,
+                )
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text(), "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"run={expected}\n")
 
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
