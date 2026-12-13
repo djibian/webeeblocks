@@ -186,7 +186,8 @@ class WorkflowTests(unittest.TestCase):
                     self.assertNotRegex(step, r'(?m)^(?:      - |        )(?:if|continue-on-error)\s*:')
                     return step
 
-                checkout = required_step(r'^(?:      - |        )uses: actions/checkout@v4$')
+                checkout = required_step(r'^(?:      - |        )uses:\s+actions/checkout@')
+                self.assertRegex(checkout, r'(?m)^(?:      - |        )uses: actions/checkout@v4$')
                 self.assertIn('          ref: ${{ inputs.target_sha || github.sha }}\n', checkout)
                 command = required_step(r'^(?:      - |        )run: python3 tools/ci/'
                                         + re.escape(invocation.rstrip('\n')) + r'$')
@@ -212,7 +213,11 @@ class WorkflowTests(unittest.TestCase):
                         with self.assertRaises(AssertionError):
                             check_owner_steps(mutated)
             checkout, command = required[0], required[-1]
+            wrong_checkout = checkout.replace('actions/checkout@v4', 'actions/checkout@v5')
+            wrong_checkout = wrong_checkout.replace('ref: ${{ inputs.target_sha || github.sha }}', 'ref: main')
             for mutated in (section.replace(checkout, ''), section.replace(command, ''),
+                            section.replace(checkout, checkout + wrong_checkout),
+                            section.replace(checkout, wrong_checkout),
                             section.replace(command, command + command),
                             section.replace('ref: ${{ inputs.target_sha || github.sha }}', 'ref: main')):
                 with self.assertRaises(AssertionError):
