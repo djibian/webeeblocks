@@ -42,7 +42,7 @@ async def trial(browser,code,mode='idle',lesson=1):
             await index.evaluate('window.open("/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html?name=test");void 0')
         p=await info.value;p.set_default_timeout(7000);p.on("pageerror",lambda e: errors.append(str(e)))
         p.on("console",lambda e:print('STATE',e.text[:400]) if e.type=='error' else None)
-        await p.wait_for_function('window.WebeeBlocksProjectManager && (window.runtimeBackend?.ready || '+str(mode=="start").lower()+')')
+        await p.wait_for_function('window.WebeeBlocksProjectManager && window.runtimeBackend && (window.runtimeBackend?.ready || '+str(mode=="start").lower()+')')
         await p.evaluate("""() => {let a=workspace.newBlock("webeeblocks_v2_takeoff"), h=workspace.newBlock("math_number"), l=workspace.newBlock("webeeblocks_v2_land");
            h.setFieldValue("0.5","NUM");a.getInput("HEIGHT").connection.connect(h.outputConnection);a.nextConnection.connect(l.previousConnection);
            for(let b of [a,h,l]){b.initSvg();b.render()} window.testHeight=h;window.oldBackend=runtimeBackend;}""")
@@ -85,7 +85,12 @@ async def trial(browser,code,mode='idle',lesson=1):
         if mode in ['healthy','idle']:assert before['state']=='PRÊT'
         if mode=='healthy':assert any(i.endswith(' RESET') for i in sent)
         ws=conns[-1]
-        if code==1006:ws._req.transport.abort()
+        n_msg=len(sent)
+        if code==0:
+            # One Webots message batch: the restart and a plausible stale reply.
+            frames=['WEBEEBLOCKS_RUNTIME_V2 READY','WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK']
+            await ws.send_str('\n'.join('robot:'+json.dumps({"message":x,"name":"test"},separators=(',',':')) for x in frames))
+        elif code==1006:ws._req.transport.abort()
         else:await ws.close(code=code)
         stack.close()
         await asyncio.sleep(.18)
@@ -111,6 +116,10 @@ async def trial(browser,code,mode='idle',lesson=1):
                 assert await p.evaluate('submit.disabled && document.getElementById("resetSimulation").disabled && workspace.getAllBlocks(false).some(b=>b.getFieldValue("NUM")===0.7)')
             else:assert not after['save'] and await p.evaluate('projectOpen.disabled && projectSaveAs.disabled')
             assert len(conns)==1
+            if code==0:assert len(sent)==n_msg
+            if mode=='stop':assert 'pas confirmé' in after['detail']
+            else:assert 'Session Webots interrompue' in after['detail']
+            if mode.startswith('qt'):assert 'non confirmée' in after['files']
     except Exception:
         if not p.is_closed():
             print("EXC",code, mode,errors, [v[:80] for v in sent][-15:], await p.evaluate("({state:document.body.dataset,files:projectFileState.textContent,detail:runtimeDetail.textContent,backend:runtimeBackend?.ready})"))

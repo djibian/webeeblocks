@@ -212,19 +212,10 @@
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
     // The Qt broker also starts only after the Runtime handshake.
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT &&
+        (!runtimeBackend || runtimeBackend.robotWindow !== directRobotWindow))
+      throw new Error('Webots session ended during module import');
     brokerTransport = new window.WebeeBlocksProjectFileWwiTransport(directRobotWindow, {timeoutMs: 5000});
-
-    if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
-      var socket = directRobotWindow.socket;
-      if (socket.readyState !== WebSocket.OPEN) throw new Error('Webots connection closed');
-      socket.addEventListener('close', function() {
-        brokerTransport.disconnect();
-        supported = false;
-        document.body.dataset.projectFileMode = 'unavailable';
-        fileState('Connexion perdue. Accès aux fichiers indisponible.', true);
-        renderButtons();
-      }, {once: true});
-    }
 
     // RobotWindow has one receive callback. Runtime v2 keeps ownership of the
     // existing handler; the broker consumes only its own prefixed responses and
@@ -420,6 +411,13 @@
   }
 
   window.addEventListener('webeeblocks-runtime-v2', function(event) {
+    // Only the WWI broker shares the retired session. Browser handles survive.
+    if (brokerTransport && brokerTransport.robotWindow && runtimeBackend && runtimeBackend.robotWindow === null) {
+      brokerTransport.disconnect();
+      supported = false;
+      document.body.dataset.projectFileMode = 'unavailable';
+      fileState('Session interrompue. Accès aux fichiers indisponible.', true);
+    }
     var state = event && event.detail ? event.detail.state : null;
     setRuntimeLocked(state === 'EXÉCUTION' || state === 'RÉINITIALISATION');
     if (state === 'PRÉPARATION') setRuntimeLocked(true);

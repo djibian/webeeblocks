@@ -181,9 +181,10 @@
     });
   };
 
-  // The socket never reconnects. Retire this receiver and every outstanding
+  // A retired session cannot reconnect. Cancel every outstanding
   // request, including RESET. Losing the transport does not acknowledge STOP.
   RuntimeV2WwiBackend.prototype.disconnect = function() {
+    if (!this.robotWindow) return;
     this.robotWindow = null;
     this.ready = false;
     this.timeObservationEpoch += 1;
@@ -206,6 +207,12 @@
       // recreate evidence on an already-ready backend or after a cancelled wait.
       if (helloReady && (this.ready || this.readyWaiters.length === 0))
         return true;
+      // A host may bind its document to just one controller incarnation.
+      // It arms this callback after the initial liveness handshake.
+      if (startupReady && this.onControllerRestart) {
+        this.onControllerRestart();
+        return true;
+      }
       // The native process may have restarted without reloading its world.
       // No scene identity survives that liveness message as positive evidence.
       if (startupReady) {

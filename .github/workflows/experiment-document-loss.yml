@@ -21,11 +21,14 @@ jobs:
           source "$RUNNER_TEMP/contrast/bin/activate"
           pip -q install playwright==1.55.0 aiohttp==3.12.15
           export CHROME_BIN="$(command -v google-chrome)"
+          node tools/ci/test_grand_prix_progression_profile.js
+          node tools/ci/test_runtime_v2_project_files.js
+          node tools/ci/test_runtime_v2_observability.js
           export CHECK=1
-          python -u experiments/document-loss/contrast.py . 1000/idle 1001/idle 1006/idle 1000/flight 1000/pause/8 1000/stop 1000/poll 1000/reset 1000/qt 1006/qt-save 1001/qt-open 1000/start 1006/picker 1006/healthy 1000/pausing 1000/resume 1000/outcome
+          python -u experiments/document-loss/contrast.py . 1000/start 1006/picker 1006/healthy 1000/pausing 1000/resume 1000/outcome 0/reset 0/stop 0/poll 0/pause/8 0/qt-save 1000/idle 1001/idle 1006/idle 1000/flight 1000/pause/8 1000/stop 1000/poll 1000/reset 1000/qt 1006/qt-save 1001/qt-open
       - name: Firefox with its own picker capabilities
         if: always()
         run: |
           source "$RUNNER_TEMP/contrast/bin/activate"
           playwright install firefox
-          FIREFOX=1 CHECK=1 python -u experiments/document-loss/contrast.py . 1000/qt 1001/qt-save/8 1006/qt-open
+          FIREFOX=1 CHECK=1 python -u experiments/document-loss/contrast.py . 1000/qt 1001/qt-save/8 1006/qt-open 0/qt-open
