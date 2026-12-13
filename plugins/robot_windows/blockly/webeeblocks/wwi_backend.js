@@ -489,6 +489,52 @@
     });
   };
 
+
+  // A single document claims the native incarnation with its first HELLO.
+  // Never claim again after acceptance (or an ambiguous handshake). Tags
+  // correlate broadcast replies, not authenticate a hostile WWI client.
+  RuntimeV2WwiBackend.createDocumentSession = function() {
+    if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function')
+      throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
+    var bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    var token = Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    var prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
+    var dataPrefix = prefix + 'DATA ' + token + ' ';
+    var hello = PREFIX + ' HELLO';
+    var state = 'new';
+    function fail(code) {
+      state = 'closed';
+      throw new RuntimeV2BackendError(code);
+    }
+    return {
+      encode: function(message) {
+        if (state === 'closed') throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
+        if (message === 'init robot window') return message;
+        if (state === 'new' && message === hello) {
+          state = 'claiming';
+          return prefix + 'CLAIM ' + token;
+        }
+        if (state === 'claiming' && message === hello) return null;
+        if (state !== 'active') throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
+        return dataPrefix + message;
+      },
+      decode: function(message) {
+        if (state === 'closed' || typeof message !== 'string') return null;
+        if (message === PREFIX + ' READY') {
+          if (state === 'active') fail('TRANSPORT_CLOSED');
+          return null;
+        }
+        if (message === prefix + 'REFUSED ' + token) fail('DOCUMENT_IN_USE');
+        if (!message.startsWith(dataPrefix)) return null;
+        var inner = message.slice(dataPrefix.length);
+        if (state === 'claiming' && inner === PREFIX + ' READY HELLO') state = 'active';
+        return state === 'active' ? inner : null;
+      },
+      close: function() { state = 'closed'; }
+    };
+  };
+
   RuntimeV2WwiBackend.BackendError = RuntimeV2BackendError;
   return RuntimeV2WwiBackend;
 });

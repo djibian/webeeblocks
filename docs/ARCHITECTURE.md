@@ -95,6 +95,13 @@ native échouée révoque la référence du backend moderne ; un READY tardif
 ne suffit pas à la rétablir via Save/Open. Les interverrouillages pendant
 l'exécution et le diagnostic d'un STOP non confirmé restent obligatoires.
 
+Pour A1–A8, un seul document est admis par incarnation du contrôleur natif.
+Le premier HELLO du document établit la liaison ; un autre document ne peut
+ni agir sur cette simulation ni accepter ses réponses comme les siennes.
+Le RESET conserve cette liaison ; après fermeture, une nouvelle simulation
+est nécessaire, sans reprise implicite. Cette exclusivité d'usage scolaire
+n'est pas une authentification contre des clients malveillants.
+
 Pour A1–A8, une fenêtre déjà chargée reste ouverte si le WebSocket se
 ferme. Une fermeture ou un nouveau READY de démarrage après connexion
 révoque définitivement la session de cette fenêtre, y compris les attentes

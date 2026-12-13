@@ -7,6 +7,8 @@ export default class RobotWindow {
   constructor(options) {
     this.preserveDocument = !!(options && options.preserveDocument);
     this.transportClosed = false;
+    this.documentSession = options && options.documentSession;
+    this.transportFailureCode = null;
     this.closeListeners = [];
     this.name = decodeURI(getGETQueryValue('name', 'undefined'));
     if (window.location.href.includes('/~WEBOTS_HOME/'))
@@ -24,8 +26,10 @@ export default class RobotWindow {
       throw Object.assign(new Error('Robot Window transport closed'), {code:'TRANSPORT_CLOSED'});
     if (this.socket.readyState !== 1)
       this.pendingMsgs.push(message);
-    else
-      this.socket.send('robot:' + this.name + ':' + message);
+    else {
+      const wire = this.documentSession ? this.documentSession.encode(message) : message;
+      if (wire !== null) this.socket.send('robot:' + this.name + ':' + wire);
+    }
   }
 
   addCloseListener(listener) {
@@ -72,16 +76,23 @@ export default class RobotWindow {
         let message = messageMatch[1];
         const robot = robotMatch[1];
         message = message.replace(/\\/g, '');
-        if (this.name === robot) // receive only the messages of our robot.
-          this.receive(message, robot);
+        if (this.name === robot) { // receive only the messages of our robot.
+          if (this.documentSession) {
+            try { message = this.documentSession.decode(message); }
+            catch (error) { this.endSession(error.code); return; }
+          }
+          if (message !== null) this.receive(message, robot);
+        }
       } else if (!ignoreData)
         console.log('WebSocket error: Unknown message received: "' + data + '"');
     }
   }
 
-  endSession() {
+  endSession(code) {
     if (!this.preserveDocument || this.transportClosed) return;
     this.transportClosed = true;
+    this.transportFailureCode = code || 'TRANSPORT_CLOSED';
+    if (this.documentSession) this.documentSession.close();
     this.pendingMsgs.length = 0;
     for (const listener of this.closeListeners.splice(0)) {
       try { listener(); } catch (error) { console.error(error); }

@@ -91,7 +91,9 @@ function setRuntimeStatus(state, detail) {
     runtimeSafetyUnknown = true;
     runtimeTerminal = true;
     state = 'ERREUR';
-    detail = 'Session Webots interrompue. L’arrêt du drone n’est pas confirmé. Prévenez votre enseignant, la réinitialisation est bloquée.';
+    detail = robotWindow.transportFailureCode === 'DOCUMENT_IN_USE' ?
+      'Cette simulation est déjà utilisée par un autre document. Ouvrez une nouvelle simulation.' :
+      'Session Webots interrompue. L’arrêt du drone n’est pas confirmé. Prévenez votre enseignant, la réinitialisation est bloquée.';
   }
   document.getElementById('runtimeState').textContent = state;
   document.getElementById('runtimeDetail').textContent = detail || '';
@@ -780,7 +782,8 @@ window.onload = async function() {
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
     var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
-    robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT});
+    robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT,
+      documentSession: WebeeBlocksActivities.PROJECT_DOCUMENT ? WebeeBlocksWwiBackend.createDocumentSession() : null});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});
     robotWindow.receive = receiveMessage;
     if (WebeeBlocksActivities.PROJECT_DOCUMENT)
