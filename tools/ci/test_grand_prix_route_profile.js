@@ -700,17 +700,23 @@ function proveDocumentSessionComposition() {
   assert(match, 'initial HELLO must discover the native incarnation');
   const epoch = '1'.repeat(32), doc = match[1], sent = [];
   const send = wire => sent.push(wire);
+  // A DISCOVER sent before the native receive loop may be lost. Bare
+  // startup READY triggers only the same non-authoritative discovery.
   assert.equal(session.decode(runtime + 'READY', send), null);
+  assert.deepEqual(sent, [discover]);
   assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
     error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
   assert.equal(session.decode(prefix + 'CHALLENGE ' + epoch + ' ' + doc, send), null);
-  assert.deepEqual(sent, [prefix + 'CLAIM ' + epoch + ' ' + doc]);
+  assert.deepEqual(sent, [discover, prefix + 'CLAIM ' + epoch + ' ' + doc]);
   assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
     error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
   assert.equal(session.decode(prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'READY HELLO', send),
     runtime + 'READY HELLO');
   assert.equal(session.encode(runtime + 'REQUEST 1 STOP'),
     prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'REQUEST 1 STOP');
+  assert.throws(() => session.decode(runtime + 'READY', send),
+    error => error.code === 'TRANSPORT_CLOSED');
+  assert.deepEqual(sent, [discover, prefix + 'CLAIM ' + epoch + ' ' + doc]);
   const backend = new wrapped({send() {}}, {});
   assert.equal(backend.capabilities.simulationAdmission, true);
   assert.equal(backend.capabilities.simulationScenes, undefined);

@@ -523,6 +523,9 @@
         if (state === 'closed' || typeof message !== 'string') return null;
         if (message === PREFIX + ' READY') {
           if (epoch !== null) fail('TRANSPORT_CLOSED');
+          // The first discovery may have preceded the native receive loop.
+          // Re-discover only on the real startup marker, before any claim.
+          if (state === 'discovering') sendWire(prefix + 'DISCOVER ' + token);
           return null;
         }
         var match = /^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED|DATA) ([0-9a-f]{32}) ([0-9a-f]{64})(?: (.+))?$/.exec(message);
