@@ -783,13 +783,14 @@ window.onload = async function() {
     robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});
     robotWindow.receive = receiveMessage;
-    robotWindow.addCloseListener(function() {
-      runtimeSafetyUnknown = true;
-      runtimeTerminal = true;
-      if (runtimeRunning && runtimeDebug) runtimeDebug.cancel();
-      setDebugControls(false);
-      setRuntimeFailure(new Error('Robot Window transport closed'));
-    });
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT)
+      robotWindow.addCloseListener(function() {
+        runtimeSafetyUnknown = true;
+        runtimeTerminal = true;
+        if (runtimeRunning && runtimeDebug) runtimeDebug.cancel();
+        setDebugControls(false);
+        setRuntimeFailure(new Error('Robot Window transport closed'));
+      });
     setRuntimeStatus('INITIALISATION', 'Connexion à la simulation');
     await runtimeBackend.waitUntilReady();
     if (runtimeBackend.capabilities && runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden = false;
