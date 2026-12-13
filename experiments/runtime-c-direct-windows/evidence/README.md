@@ -1,0 +1,6 @@
+# Exact original Windows direct C contrast (non-decision, run RED preserved)
+Run 49150619311, job 151196423885, artifact 16691044983, experiment 99d3e0da5254df1cc9b82ddf0fb176fac4ab80c2, subject main b10e24ac07d5db9022994c02542cd1085439ea6c.
+ZIP 5454438 bytes, 78 entries, SHA256 703411d02222d2733e53ed56c45e6a9c3da61ccf0cec41ec2322e8c71406de3d, Git blob f272fddb07a357de9e340a7dc61a41baa10f6eba.
+All six Windows executables: 433664 bytes; only offsets 136 and 216 differ. PE TimeDateStamp and CheckSum fields; each checksum independently recomputed correctly. After zeroing only those two 4-byte fields, all six SHA256 3f96b2dc749972af26109ab8e4bd43dc253245a4f49c7509bdbbadf984abda28.
+COFF prefix through symbol table offset 39554 identical, including all code/data/relocations. All 95 decoded primary symbol records and auxiliaries identical except .file name; string table adds only crazyflie_runtime_v2.c. No-op and both incremental rebuild contrasts succeeded; canonical source and real header dependencies; no generated C in direct builds.
+The final literal identity assertion FAILED, including baseline repeatability of PE. Do not reclassify the run. No native mission, Windows GUI, package, safety, integration or school acceptance claim. See issue #1176 comment 7679076704.
