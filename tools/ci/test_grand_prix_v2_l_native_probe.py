@@ -430,36 +430,6 @@ class NativeLProbePreparationTests(unittest.TestCase):
             {leg.length for course in courses for leg in course.route.legs},
             {2., 2.5, 3.})
 
-    def test_native_contact_failure_refutes_required_geometry_campaign(self):
-        # Actual campaign orchestration with only native executors replaced:
-        # any missing mandatory route contact must fail after the historical probes,
-        # before the campaign digest can be published. No native PASS claimed.
-        from tools.ci import run_grand_prix_u_geometry as geometry
-        from tools.ci import run_grand_prix_v2_contact_native as contact
-        import sys
-        from types import SimpleNamespace
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            home = root / 'webots'
-            (home / 'resources').mkdir(parents=True)
-            (home / 'resources/version.txt').write_text('R2025a\n')
-            (home / 'bin').mkdir()
-            (home / 'bin/webots-bin').write_bytes(b'host fake, not Webots')
-            out = root / 'evidence'
-            deadline = Mock()
-            with patch.object(geometry, 'OUT', out), \
-                 patch.object(geometry, 'cases', return_value=[]), \
-                 patch.dict(sys.modules, {'run_grand_prix_u_deadline_native':
-                            SimpleNamespace(run_native=deadline)}), \
-                 patch.object(contact, 'native_run', side_effect=RuntimeError(
-                     'real L collider node-ID contact not observed')) as native:
-                with self.assertRaisesRegex(RuntimeError, 'contact not observed'):
-                    geometry.run_native(home)
-            deadline.assert_called_once_with(home)
-            native.assert_called_once_with(home, contact.DEFAULT_INDICES)
-            self.assertFalse((out / 'sha256.json').exists())
-        self.assertEqual(contact.OUT.parent, geometry.OUT)
-
     def test_contact_producer_seals_native_failure_before_simulation_quit(self):
         # A native non-zero exit may retire the controller before Webots
         # forwards stderr. Keep the original exception in a host-readable

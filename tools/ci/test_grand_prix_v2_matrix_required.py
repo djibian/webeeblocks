@@ -33,7 +33,8 @@ class FullNativeMatrixRequiredTests(unittest.TestCase):
         (directory / 'summary.json').write_text(json.dumps({
             version_key: 'R2025a', 'results': records}) + '\n')
 
-    def _run(self, *, incomplete_h=False, incomplete_range=False, fail_l=False):
+    def _run(self, *, incomplete_h=False, incomplete_range=False,
+             fail_l=False, fail_h=False):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
             home = base / 'webots'
@@ -44,13 +45,15 @@ class FullNativeMatrixRequiredTests(unittest.TestCase):
             hroot = out / 'route-h-native'
             range_root = out / 'route-l-range-native'
             def fake_l(home_arg, indices):
+                self.assertEqual(indices, tuple(range(12)))
                 if fail_l:
                     raise RuntimeError('native L refusal')
-                self.assertEqual(indices, tuple(range(12)))
                 self._fake_producer(lroot, indices)
             def fake_h(home_arg, indices, *, output_root):
                 self.assertEqual(indices, tuple(range(12)))
                 self.assertEqual(output_root, hroot)
+                if fail_h:
+                    raise RuntimeError('native H ray missing')
                 self._fake_producer(hroot, indices, omit_last=incomplete_h)
             def fake_range(home_arg, indices, *, output_root):
                 self.assertEqual(indices, tuple(range(12)))
@@ -72,13 +75,20 @@ class FullNativeMatrixRequiredTests(unittest.TestCase):
                     hcall.assert_not_called()
                     range_call.assert_not_called()
                     self.assertFalse((out / 'sha256.json').exists())
+                elif fail_h:
+                    with self.assertRaisesRegex(RuntimeError, 'native H ray missing'):
+                        geometry.run_full_route_matrix_native(home)
+                    range_call.assert_not_called()
+                    self.assertFalse((out / 'sha256.json').exists())
                 else:
                     geometry.run_full_route_matrix_native(home)
                     self.assertEqual(len(json.loads((out / 'sha256.json').read_text())), 39)
-                lcall.assert_called_once()
+                lcall.assert_called_once_with(home, tuple(range(12)))
                 if not fail_l:
-                    hcall.assert_called_once()
-                    range_call.assert_called_once()
+                    hcall.assert_called_once_with(home, tuple(range(12)), output_root=hroot)
+                    if not fail_h:
+                        range_call.assert_called_once_with(home, tuple(range(12)),
+                                                           output_root=range_root)
 
     def test_exact_all_twelve_and_digest_manifest(self):
         self._run()
@@ -90,7 +100,11 @@ class FullNativeMatrixRequiredTests(unittest.TestCase):
         self._run(incomplete_range=True)
 
     def test_l_refutation_prevents_h_or_positive_digest(self):
+        self.assertEqual(contact.OUT.parent, geometry.OUT)
         self._run(fail_l=True)
+
+    def test_h_refutation_prevents_range_or_positive_digest(self):
+        self._run(fail_h=True)
 
     def test_wrong_native_version_fails_closed(self):
         with TemporaryDirectory() as temporary:

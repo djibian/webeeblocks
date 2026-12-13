@@ -42,6 +42,15 @@ contournement du CI Gate. La séparation évite qu’un échec du nouveau probe
 empêche les oracles historiques Runtime/Webots de s’exécuter. Les erreurs, absence de preuve ou version différente
 échouent ; logs, mesures, résumé et SHA-256 sont archivés.
 
+Les contacts L/H des douze parcours variables sont acquis par le job Runtime
+`grand-prix-v2-native-matrix` (`--full-matrix-only`), et les cinq géométries H
+A5 par `grand-prix-progression-a5-native` (`--progression-activity 5`). Les
+acquisitions obligatoires restent fraîches pour le même candidat ; le job U
+ne les répète pas. La commande U conserve ses sondages historiques,
+deadline/pose/range et les géométries H A1–A3 et A6. Pour reproduire les autres
+preuves séparément, utiliser les deux modes explicites ci-dessus (préparer
+Blockly 13.2.1 et Node 22 pour A5 comme dans son job Runtime).
+
 Les probes 0/1/3/4/14/15/17 couvrent toutes les combinaisons de côtés et
 les comptes 1/2/3. Ils imposent des poses dans Webots : ce sont des
 **tests de perception statique, pas des vols, ni des témoins AST**.

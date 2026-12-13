@@ -7,10 +7,10 @@ from tools.ci import run_grand_prix_v2_h_native as h_runner
 
 
 class RequiredNativeHRayTests(unittest.TestCase):
-    def test_required_native_h_mixed_gd_failure_refutes_geometry_digest(self):
+    def test_retained_progression_h_failure_refutes_u_geometry_digest(self):
         # A headless fake can only prove orchestration, never H sensor success.
-        # Native GD H-ray acquisition is now a mandatory separate R2025a
-        # witness after all legacy probes and four real contact configurations.
+        # The U campaign still owns the distinct A1–A3/A6 H witnesses;
+        # a failure of its first retained acquisition must prevent its digest.
         from tools.ci import run_grand_prix_u_geometry as geometry
         from tools.ci import run_grand_prix_v2_contact_native as contact
         from tools.ci import run_grand_prix_v2_h_native as h_probe
@@ -35,8 +35,9 @@ class RequiredNativeHRayTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'native H ray missing'):
                     geometry.run_native(home)
             deadline.assert_called_once_with(home)
-            contacts.assert_called_once_with(home, contact.DEFAULT_INDICES)
-            rays.assert_called_once_with(home, (5,), output_root=out / 'route-h-native')
+            contacts.assert_not_called()
+            rays.assert_called_once_with(home, (1,), activity=1,
+                                         output_root=out / 'progression-h-native' / 'a1')
             self.assertFalse((out / 'sha256.json').exists())
 
     def test_h_native_ci_artifact_scope_refuses_zero_exit_without_evidence(self):
