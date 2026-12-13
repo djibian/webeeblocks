@@ -428,6 +428,8 @@ function proveProgressionProfilesAndFieldOptions() {
   );
 }
 
+// An unresolved Promise alone does not keep Node alive. Only full completion passes.
+process.exitCode = 1;
 (async function() {
   proveProgressionStarterFiles();
   proveProgressionProfilesAndFieldOptions();
@@ -577,6 +579,7 @@ function proveProgressionProfilesAndFieldOptions() {
   await require('./test_grand_prix_route_admission_wait')();
 
   console.log('PASS Runtime v2 preflight + compact #66 pedagogical granularity/current-Webots capability/fail-closed checks');
+  process.exitCode = 0;
 })().catch(error => {
   console.error(error);
   process.exit(1);
