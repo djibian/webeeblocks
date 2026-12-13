@@ -1,0 +1,143 @@
+name: A5 retirement core contrast (non-decision)
+on:
+  push:
+    branches: [experiment/a5-retirement-core-1265]
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Preserve original red and green ZIPs without rewriting any result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/experiment/a5-retirement-core-1265
+          test "$(git rev-parse HEAD^)" = c19024497a6a5b2f047f0ffd42d681dcfa3c9b22
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/a5-retirement-core/evidence
+          mkdir -p "$target"
+          while read -r id size sha blob; do
+            zip="$target/a5-$id.zip"
+            gh api repos/djibian/webeeblocks/actions/artifacts/"$id"/zip > "$zip"
+            echo "$sha  $zip" | sha256sum -c
+            test "$(wc -c < "$zip")" -eq "$size"
+            test "$(git hash-object "$zip")" = "$blob"
+            python3 -m zipfile -t "$zip"
+          done <<'EOF'
+          16666475031 53472 bad539a604d8f29f4f6bd97da5f05599efdd9f66530c0fb41e988a75d7e94ac8 f7a7cac485410be75140bb7fe0612b485737f2be
+          16643528397 53623 9abe1aac001769eace9dc2107da53c218899ff29d3089e5480511ad83ad1bf5e f976040be5ee144ef3788c18987a8c477d1277ef
+          16665624234 99876 efc4101e6bf8918814f6779aab3220fe73e80e1834408ed206e4ea4610aedb90 e7ab4e07d2304f115ebe500279b00f7b1ba16b96
+          EOF
+          cat > "$target/README.md" <<'EOF'
+          # Original A5 retirement counterexamples and contrast
+          16666475031: #1265, d9d28d639bb34aa7493776e916be527676084fd7, run 49089629863 job 151003471711, exit 139 at V2.
+          16643528397: #1278, 1060fbe14eccc89527fe124a4206f0ca3681f82d, run 49038512655 job 150839291868, exit 139 at V2.
+          16665624234: #1280, a81e5a960e814640f2954e6edaa94569c72ebae3, run 49089410622, complete successful A5.
+          All 78 entries CRC checked. See #665 comment 7670571934 and #1266 comment 7670564204 for the original independent comparisons. Source subjects remain their exact Git references, not this archive commit.
+          This archive preserves both red observations after final LAND; no causal claim, PASS transfer or release/physical authorization.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$target"
+          git commit -m 'Preserve both A5 V2 native retirement failures and successful contrast'
+          git push origin HEAD:refs/heads/experiment/a5-retirement-core-1265
+  capture:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare the ordinary pinned Blockly dependency
+        run: bash tools/prepare_runtime_v2.sh
+      - name: Record the narrow experimental adaptation and run existing post-mortem capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c19024497a6a5b2f047f0ffd42d681dcfa3c9b22
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p ci-artifacts/a5-retirement-experiment
+          git rev-parse HEAD HEAD^ > ci-artifacts/a5-retirement-experiment/identity.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(path, old, new):
+              s = path.read_text()
+              assert s.count(old) == 1, (path, old)
+              path.write_text(s.replace(old, new))
+          geometry = Path('tools/ci/run_grand_prix_u_geometry.py')
+          capture = Path('tools/ci/run_grand_prix_u_core_capture.py')
+          runner = Path('tools/ci/run_grand_prix_progression_native.py')
+          # Reuse the same core mount/CID mechanism as the existing prototype.
+          replace(geometry, "        cid=Path(temporary)/'container.cid'",
+              "        from tools.ci.run_grand_prix_u_core_capture import core_mount\n"
+              "        core_options=core_mount(os.environ.get('WEBEEBLOCKS_GP_CORE_DIR'))\n"
+              "        cid=Path(os.environ['WEBEEBLOCKS_GP_CONTAINER_CIDFILE']) if core_options else Path(temporary)/'container.cid'")
+          replace(geometry, "str(cid),'--entrypoint','/bin/bash',",
+              "str(cid),*core_options,'--entrypoint','/bin/bash',")
+          # Keep the canonical generation, all five static H probes, and
+          # actual V1 then V2 dynamic scenarios. No V3-V5 execution claimed.
+          replace(geometry, "        for variant in variants:\n            run_lesson(home, env, 5, variant, project)",
+              "        for variant in variants[:2]:\n            run_lesson(home, env, 5, variant, project)")
+          replace(capture, "str(ROOT / 'tools/ci/run_grand_prix_u_prototype.py')],",
+              "str(ROOT / 'tools/ci/run_grand_prix_u_geometry.py'), '--progression-activity', '5'],")
+          # Attribute by unique actual native shell crash PID and variant log.
+          # The kernel core name uses %p, the PID in the process namespace.
+          replace(capture, "    matches = []\n    for path in OUT.glob('*/startup-failure.json'):",
+              "    matches = []\n"
+              "    for path in (ROOT / 'ci-artifacts/grand-prix-u-geometry').glob('route-a5-*-native/webots.log'):\n"
+              "        lines = path.read_text(errors='replace').splitlines()\n"
+              "        for index, line in enumerate(lines):\n"
+              "            if re.search(r':\\s+' + str(pid) + r'\\s+(Segmentation fault|Aborted)\\b', line):\n"
+              "                before=lines[:index]\n"
+              "                matches.append(dict(trial=path.parent.name, phase='AFTER_FINAL_LAND_ACK' if any(x == 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK' for x in before) else 'UNPROVEN', log_line=index+1))\n"
+              "    if matches:\n"
+              "        return matches[0] if len(matches)==1 else dict(phase='UNPROVEN', matches=len(matches))\n"
+              "    for path in OUT.glob('*/startup-failure.json'):")
+          # Observation only: do not modify stop_groups, signals, timeouts,
+          # native WWI, crash/EOF vetoes, or any production controller.
+          replace(runner, "                    if process.poll() is not None:\n                        raise RuntimeError(f'Webots {label} exited before owned cleanup: {process.returncode}')",
+              "                    status = process.poll()\n"
+              "                    print(f'A5_RETIRE_OBS {label} post_probe wall_ns={time.time_ns()} monotonic_ns={time.monotonic_ns()} wrapper_pid={process.pid} poll={status}', flush=True)\n"
+              "                    if status is not None:\n"
+              "                        raise RuntimeError(f'Webots {label} exited before owned cleanup: {process.returncode}')")
+          replace(runner, "                    stop_groups([process], term_timeout=10)",
+              "                    print(f'A5_RETIRE_OBS {label} before_group_cleanup wall_ns={time.time_ns()} monotonic_ns={time.monotonic_ns()} wrapper_pid={process.pid}', flush=True)\n"
+              "                    try:\n"
+              "                        stop_groups([process], term_timeout=10)\n"
+              "                    finally:\n"
+              "                        print(f'A5_RETIRE_OBS {label} after_group_cleanup wall_ns={time.time_ns()} monotonic_ns={time.monotonic_ns()} wrapper_pid={process.pid} returncode={process.returncode}', flush=True)")
+          PY
+          git diff -- tools/ci/run_grand_prix_u_geometry.py tools/ci/run_grand_prix_u_core_capture.py tools/ci/run_grand_prix_progression_native.py > ci-artifacts/a5-retirement-experiment/adaptation.patch
+          python3 -m py_compile tools/ci/run_grand_prix_u_geometry.py tools/ci/run_grand_prix_u_core_capture.py tools/ci/run_grand_prix_progression_native.py
+          # Existing kernel routing/preflight, pinned debugger and original ELF
+          # snapshot. Raw cores remain private in /tmp and are never uploaded.
+          python3 tools/ci/run_grand_prix_u_core_capture.py
+      - name: Retain bounded evidence (never raw cores)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a5-retirement-core-contrast
+          path: |
+            ci-artifacts/a5-retirement-experiment/
+            ci-artifacts/grand-prix-u/core-capture-*.json
+            ci-artifacts/grand-prix-u/core-capture-*.txt
+            ci-artifacts/grand-prix-u/startup-host-backtrace*.json
+            ci-artifacts/grand-prix-u/startup-host-backtrace*.txt
+            ci-artifacts/grand-prix-u-geometry/route-a5-native/
+            ci-artifacts/grand-prix-u-geometry/route-a5-v*-native/
+            ci-artifacts/grand-prix-u-geometry/docker.log
+          if-no-files-found: error
