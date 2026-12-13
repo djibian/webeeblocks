@@ -251,7 +251,11 @@ class Tests(unittest.TestCase):
                                 patch.object(sys, 'argv', ['runner', *mode]), \
                                 patch.object(entry.subprocess, 'run') as run, \
                                 patch.object(entry.subprocess, 'check_output', side_effect=
-                                    lambda argv, **_: entry.SOURCE if argv[0] == 'git' else 'v22.23.5'), \
+                                    lambda argv, **_: ('' if 'status' in argv else entry.SOURCE)
+                                    if argv[0] == 'git' else 'v22.23.5'), \
+                                patch.object(entry, 'materialize_matrix_project',
+                                             return_value={'source_sha': 'fixture', 'inputs': {}}) as project, \
+                                patch.object(entry, 'verify_matrix_project') as verify, \
                                 patch.object(entry.shutil, 'which', side_effect=
                                     lambda exe: str(node) if exe == 'node' else '/usr/bin/docker'):
                             entry.main()
@@ -259,6 +263,21 @@ class Tests(unittest.TestCase):
                                       if c.args and c.args[0][:2] == ['docker', 'run']]
                             self.assertEqual(len(docker), 1)
                             self.assertEqual(marker + '=U_A5' in docker[0], delegated)
+                            isolated = delegated and name == 'run_full_route_matrix_native'
+                            self.assertEqual(project.call_count, int(isolated))
+                            self.assertEqual(verify.call_count, int(isolated))
+                            self.assertEqual('--network' in docker[0], isolated)
+                            self.assertEqual(':/workspace:ro' in ' '.join(docker[0]), isolated)
+                            if isolated:
+                                self.assertIn('none', docker[0])
+                                self.assertIn(':/workspace/worlds/crazyflie_runtime_v2.wbt:ro',
+                                              ' '.join(docker[0]))
+                                self.assertIn(':/workspace/ci-artifacts/grand-prix-u-geometry',
+                                              ' '.join(docker[0]))
+                                self.assertIn('run_grand_prix_v2_matrix_native.py', docker[0][-1])
+                                self.assertNotIn(f'{root}:/workspace', docker[0])
+                            elif name == 'run_full_route_matrix_native':
+                                self.assertIn('--native --full-matrix-only', docker[0][-1])
                             self.assertEqual('/opt/ci-node:ro' in ' '.join(docker[0]),
                                              name == 'run_progression_native_only')
                             self.assertEqual([c for c in run.call_args_list if c in units],
