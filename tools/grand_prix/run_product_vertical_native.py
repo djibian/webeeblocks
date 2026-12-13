@@ -29,7 +29,8 @@ from tools.grand_prix.launch_linux import (
     ensure_webots_assets, ensure_blockly_assets, webots_home)
 from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.route_courses_v2 import reference_course
-from tools.ci.runtime_v2_supervisor_scope import project_generated
+from tools.ci.runtime_v2_supervisor_scope import (
+    _project, native_configuration, RUNTIME_SELECTORS, BROKER_SELECTORS)
 
 FLIGHT = ROOT / "controllers/grand_prix_route_flight"
 COURSES = {
@@ -63,14 +64,15 @@ def check_sha(expected:str):
 
 def compile_native(home:Path):
     env=dict(os.environ,WEBOTS_HOME=str(home))
-    script = ROOT / "tools/grand_prix/prepare_route_runtime.py"
-    subprocess.run(["python3",str(script)],cwd=ROOT,env=env,check=True,timeout=120)
     subprocess.run(["make","-C",str(FLIGHT),"clean"],cwd=ROOT,env=env,check=True,timeout=120)
-    subprocess.run(["python3",str(script)],cwd=ROOT,env=env,check=True,timeout=120)
     subprocess.run(["make","-C",str(FLIGHT),"release"],cwd=ROOT,env=env,check=True,timeout=180)
     binary=FLIGHT / "grand_prix_route_flight"
-    source=FLIGHT / "build/runtime_u.c"
-    compiled=project_generated(source.read_text(), route=True)
+    source=ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c"
+    broker=ROOT / "controllers/crazyflie_runtime_v2/file_broker_runtime.cpp"
+    if native_configuration(FLIGHT,env) != ((source.resolve(),RUNTIME_SELECTORS),
+                                           (broker.resolve(),BROKER_SELECTORS[:2])):
+        raise RuntimeError("unexpected compiled native Runtime/broker profile")
+    compiled=_project(source.read_text(),True,True)
     for marker in (
         "GP_PRODUCT_SAMPLE",
         "land_touchdown && gp_land_contact_since",
@@ -83,7 +85,8 @@ def compile_native(home:Path):
         if marker not in compiled:
             raise RuntimeError("missing product-native guard/witness: "+marker)
     return {"product_binary_sha256":digest(binary),
-            "generated_source_sha256":digest(source),
+            "runtime_selectors":list(RUNTIME_SELECTORS),
+            "route_profile_sha256":digest(FLIGHT/"gp_route_takeoff_profile.h"),
             "native_evaluator_sha256":digest(ROOT/"controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py"),
             "shared_runtime_sha256":digest(ROOT/"controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c")}
 

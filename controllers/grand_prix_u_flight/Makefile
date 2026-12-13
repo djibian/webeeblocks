@@ -1,8 +1,7 @@
 .DEFAULT_GOAL := release
-C_SOURCES = build/runtime_u.c ../crazyflie_square/pid_controller.c
+C_SOURCES = ../crazyflie_runtime_v2/crazyflie_runtime_v2.c ../crazyflie_square/pid_controller.c
 GP_DEADLINE_SOURCE ?= grand_prix_u_deadline.cpp
-GP_PREPARE_SCRIPT ?= ../../tools/grand_prix/prepare_u_runtime.py
-CFLAGS = -I../crazyflie_square -I../crazyflie_runtime_v2 -I. -DWEBEEBLOCKS_GP_BROKER_FILTER $(GP_EXTRA_CFLAGS)
+CFLAGS = -I../crazyflie_square -I../crazyflie_runtime_v2 -I. -DWEBEEBLOCKS_GP_BROKER_FILTER -DWEBEEBLOCKS_GP_U_COMPOSITION=1 $(GP_EXTRA_CFLAGS)
 CXX_SOURCES = ../crazyflie_runtime_v2/file_broker.cpp ../crazyflie_runtime_v2/qt_file_dialog_provider.cpp ../crazyflie_runtime_v2/file_broker_runtime.cpp $(GP_DEADLINE_SOURCE)
 USE_C_API = true
 ifeq ($(OS),Windows_NT)
@@ -21,6 +20,4 @@ CXX_SOURCES += $(wildcard ../crazyflie_runtime_v2/activity_scene.cpp)
 null :=
 space := $(null) $(null)
 WEBOTS_HOME_PATH?=$(subst $(space),\ ,$(strip $(subst \,/,$(WEBOTS_HOME))))
-build/runtime_u.c: $(GP_PREPARE_SCRIPT) $(GP_PREPARE_DEPENDENCIES) ../../tools/grand_prix/prepare_u_runtime.py ../crazyflie_runtime_v2/crazyflie_runtime_v2.c
-	python3 $(GP_PREPARE_SCRIPT)
 include $(WEBOTS_HOME_PATH)/resources/Makefile.include

@@ -94,7 +94,7 @@ class TestRouteTakeoffProfile(unittest.TestCase):
             route_source = project_generated(raw_route, route=True)
             u_source = project_generated(raw_u, route=False)
             legacy = _project(shared, False)
-            for marker in ('#include "../gp_route_takeoff_profile.h"',
+            for marker in ('#include "../grand_prix_route_flight/gp_route_takeoff_profile.h"',
                            'gp_route_takeoff_profile_t gp_route_takeoff = {origin_z, 0.0};',
                            'gp_route_takeoff_begin(&gp_route_takeoff, z)',
                            'gp_route_takeoff_next(&gp_route_takeoff,'):

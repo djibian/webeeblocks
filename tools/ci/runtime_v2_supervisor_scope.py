@@ -9,6 +9,7 @@ inventory complements, and does not replace, native evidence.
 """
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c"
@@ -70,6 +71,39 @@ _ROUTE_TRACE_TAIL = """    } else {
   }
 
   stop_motors(m1, m2, m3, m4);"""
+
+
+BROKER_SELECTORS = (
+    '-DWEBEEBLOCKS_GP_BROKER_FILTER', '-DWEBEEBLOCKS_GP_ROUTE_MODE',
+    '-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS')
+RUNTIME_SELECTORS = (
+    '-DWEBEEBLOCKS_GP_U_COMPOSITION=1', '-DWEBEEBLOCKS_GP_ROUTE_COMPOSITION=1')
+
+
+def native_configuration(controller, env):
+    """Observe the C and broker subjects of the actual Make configuration."""
+    report = "wb-native-configuration:\n\t@printf '%s\\n' '$(C_SOURCES)' '$(CXX_SOURCES)' '$(CFLAGS)'\n"
+    result = subprocess.run(
+        ['make', '-s', '-f', 'Makefile', '-f', '-', 'wb-native-configuration'],
+        cwd=controller, env=env, input=report, capture_output=True, text=True,
+        check=True, timeout=15)
+    c_sources, cpp_sources, flags = result.stdout.strip().splitlines()
+    runtimes = [Path(controller, token).resolve() for token in c_sources.split()
+                if Path(token).name in ('crazyflie_runtime_v2.c', 'runtime_u.c')]
+    brokers = [Path(controller, token).resolve() for token in cpp_sources.split()
+               if Path(token).name.startswith('file_broker_') and token.endswith('.cpp')]
+    if (len(runtimes) != 1 or not runtimes[0].is_file() or
+            len(brokers) != 1 or not brokers[0].is_file()):
+        raise RuntimeError('missing or ambiguous native Runtime/broker source')
+
+    def selectors(expected):
+        names = tuple(flag[2:].split('=')[0] for flag in expected)
+        return tuple(flag for flag in flags.split()
+                     if flag.startswith(('-D', '-U')) and
+                     flag[2:].split('=')[0] in names)
+
+    return ((runtimes[0], selectors(RUNTIME_SELECTORS)),
+            (brokers[0], selectors(BROKER_SELECTORS)))
 
 
 def _project(source: str, grand_prix: bool, route: bool = False) -> str:
