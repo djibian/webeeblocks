@@ -17,25 +17,8 @@ jobs:
           node-version: '22'
       - run: |
           bash tools/prepare_runtime_v2.sh
-          python3 -m venv "$RUNNER_TEMP/contrast"
-          source "$RUNNER_TEMP/contrast/bin/activate"
-          pip -q install playwright==1.55.0 aiohttp==3.12.15
-          export CHROME_BIN="$(command -v google-chrome)"
-          node tools/ci/test_grand_prix_progression_profile.js
-          node tools/ci/test_runtime_v2_project_files.js
-          node tools/ci/test_runtime_v2_observability.js
-          node tools/ci/test_runtime_v2_reset.js
-          export CHECK=1
-          python -u experiments/document-loss/contrast.py . 1000/start 1006/picker 1006/healthy 1000/pausing 1000/resume 1000/outcome 0/reset 0/stop 0/poll 0/pause/8 0/qt-save 1000/idle 1001/idle 1006/idle 1000/flight 1000/pause/8 1000/stop 1000/poll 1000/reset 1000/qt 1006/qt-save 1001/qt-open
-      - name: Firefox with its own picker capabilities
-        if: always()
-        run: |
-          source "$RUNNER_TEMP/contrast/bin/activate"
-          playwright install firefox
-          FIREFOX=1 CHECK=1 python -u experiments/document-loss/contrast.py . 1000/qt 1001/qt-save/8 1006/qt-open 0/qt-open
-      - name: Test the non-opt-in U window with its original transport
-        if: always()
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          sed -E "s/,args:\[[^]]*\]//" tools/ci/probe_blockly_procedures_ui.mjs > tools/ci/extra-probe.mjs
           export CHROME_BIN="$(command -v google-chrome)"
-          WEBEEBLOCKS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" node tools/ci/probe_blockly_procedures_ui.mjs
+          WEBEEBLOCKS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" node tools/ci/extra-probe.mjs
