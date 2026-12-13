@@ -1542,6 +1542,8 @@ async function proveAltitudeBlocklyProjectRoundTrip(){
   w.dispose();
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async function() {
   await proveOrientationBlocklyProjectRoundTrip();
   await proveAltitudeBlocklyProjectRoundTrip();
@@ -1803,4 +1805,5 @@ async function proveAltitudeBlocklyProjectRoundTrip(){
   assert.doesNotMatch(msg('open',Error('private path /internal/secret')),/private path|\/internal\//);
 
   console.log('PASS project-files: Chrome+WWI direct .wbb/options/same-handle/templates/state/fail-closed/profile-field-injection/no-fallback/no-autosave/scene-ACK-before-project-mutation');
+  process.exitCode = 0;
 })().catch(error => { console.error(error); process.exit(1); });
