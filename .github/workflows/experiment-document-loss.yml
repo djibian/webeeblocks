@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  browser:
+  native:
     runs-on: ubuntu-22.04
-    timeout-minutes: 6
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,20 +16,20 @@ jobs:
         with:
           node-version: '22'
       - run: |
+          set -euo pipefail
           bash tools/prepare_runtime_v2.sh
-          python3 -m venv "$RUNNER_TEMP/contrast"
-          source "$RUNNER_TEMP/contrast/bin/activate"
-          pip -q install playwright==1.55.0 aiohttp==3.12.15
-          export CHROME_BIN="$(command -v google-chrome)"
-          node tools/ci/test_grand_prix_progression_profile.js
-          node tools/ci/test_runtime_v2_project_files.js
-          node tools/ci/test_runtime_v2_observability.js
-          node tools/ci/test_runtime_v2_reset.js
-          export CHECK=1
-          python -u experiments/document-loss/contrast.py . 1000/start 1006/picker 1006/healthy 1000/pausing 1000/resume 1000/outcome 0/reset 0/stop 0/poll 0/pause/8 0/qt-save 1000/idle 1001/idle 1006/idle 1000/flight 1000/pause/8 1000/stop 1000/poll 1000/reset 1000/qt 1006/qt-save 1001/qt-open
-      - name: Firefox with its own picker capabilities
-        if: always()
+          python3 experiments/document-loss/native.py
+          node --check tools/ci/socket_loss.js
+          chmod +x tools/ci/webots_runtime_v2_browser.sh
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          docker run --rm -e LIBGL_ALWAYS_SOFTWARE=true -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true -v "$PWD:/workspace" -w /workspace "$image" python3 tools/ci/socket_loss.py
+      - if: always()
         run: |
-          source "$RUNNER_TEMP/contrast/bin/activate"
-          playwright install firefox
-          FIREFOX=1 CHECK=1 python -u experiments/document-loss/contrast.py . 1000/qt 1001/qt-save/8 1006/qt-open 0/qt-open
+          cd ci-artifacts/socket-loss
+          cat browser-events.jsonl || true
+          grep -E 'READY|GP_U_DEADLINE |ADMISSION |TRACE LAND |2147483646|ERROR|fault' webots.log |tail -40
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-native-socket-loss
+          path: ci-artifacts/socket-loss/
