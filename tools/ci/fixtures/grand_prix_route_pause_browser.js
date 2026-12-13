@@ -73,6 +73,31 @@
          .every(key=>snapshot[key]===true))
       throw Error('SECOND_DOCUMENT_NOT_EXCLUSIVELY_REFUSED '+JSON.stringify(snapshot));
   }
+  async function recoverRefusedDocument(other, block) {
+    const d=other.document;
+    const button=d.getElementById('projectRecover');
+    const dialog=d.getElementById('projectRecoveryDialog');
+    const text=d.getElementById('projectRecoveryText');
+    if(button.hidden || button.disabled || dialog.open || text.value!=='' ||
+       other.WebeeBlocksProjectManager)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_NOT_AVAILABLE');
+    const before=JSON.stringify(other.Blockly.serialization.workspaces.save(other.workspace));
+    button.click();
+    const recovered=text.value;
+    if(!dialog.open || !text.readOnly || typeof recovered!=='string' || !recovered)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_NOT_PRESENTED');
+    const project=other.WebeeBlocksProjectFiles.parseProject(recovered);
+    if(project.activity.id!==other.runtimeProfile.id ||
+       JSON.stringify(project.workspace)!==before ||
+       JSON.stringify(other.Blockly.serialization.workspaces.save(other.workspace))!==before)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_CHANGED_WORKSPACE');
+    dialog.close();
+    await until(()=>text.value==='',2000,'REFUSED_DOCUMENT_RECOVERY_NOT_CLEARED');
+    if(other.WebeeBlocksProjectManager || other.runtimeProjectPending ||
+       Number(block.getFieldValue('NUM'))!==0.6)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_CHANGED_AUTHORITY');
+    return {recoveryText:recovered,recoveryBlockId:block.id};
+  }
   async function openRefusedDocument(backend, stage) {
     // Same native process and robot, fresh real product document and socket.
     // No replacement controller, backend, transport or ACK.
@@ -95,15 +120,19 @@
     if(Number(block.getFieldValue('NUM'))!==0.6 ||
        !backend.ready || backend.robotWindow.transportClosed)
       throw Error('REFUSED_DOCUMENT_EDIT_OR_FIRST_AUTHORITY_LOST '+stage);
+    Object.assign(snapshot,await recoverRefusedDocument(other,block));
+    requireRefusedDocument(refusedDocumentSnapshot(other));
     record(stage,snapshot);
     return {other,block};
   }
-  function requireStillRefused(doc, backend, stage) {
+  async function requireStillRefused(doc, backend, stage) {
     const snapshot=refusedDocumentSnapshot(doc.other);
     requireRefusedDocument(snapshot);
     if(Number(doc.block.getFieldValue('NUM'))!==0.6 ||
        !backend.ready || backend.robotWindow.transportClosed)
       throw Error('EXCLUSIVITY_OR_REFUSED_DOCUMENT_LOST_AFTER_RESET '+stage);
+    Object.assign(snapshot,await recoverRefusedDocument(doc.other,doc.block));
+    requireRefusedDocument(refusedDocumentSnapshot(doc.other));
     record(stage,snapshot);
   }
   async function experiment() {
@@ -342,8 +371,8 @@
       throw Error('RESET_NOT_READY');
     if(second) {
       // Neither refused document acquired authority or lost its own edit.
-      requireStillRefused(second,backend,'SECOND_DOCUMENT_STILL_REFUSED');
-      requireStillRefused(pausedDocument,backend,'PAUSED_DOCUMENT_STILL_REFUSED');
+      await requireStillRefused(second,backend,'SECOND_DOCUMENT_STILL_REFUSED');
+      await requireStillRefused(pausedDocument,backend,'PAUSED_DOCUMENT_STILL_REFUSED');
     }
     record('PASS');
   }

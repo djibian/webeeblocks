@@ -347,12 +347,34 @@ def verify_exclusive_document(items):
                     resetDisabled=True, filesUnavailable=True, openDisabled=True,
                     saveDisabled=True, saveAsDisabled=True, editable=True,
                     filePending=False)
+    recovered = []
     for position in (positions[1], positions[4], *(stages.index(name) for name in survivors)):
         value = items[position].get('value')
-        if (type(value) is not dict or set(value) != set(expected) or
+        if (type(value) is not dict or
+                set(value) != set(expected) | {'recoveryText', 'recoveryBlockId'} or
                 any(type(value[key]) is not type(expected[key]) or
                     value[key] != expected[key] for key in expected)):
             raise RuntimeError('exclusive-document refusal or recovery refuted')
+        text, block_id = value['recoveryText'], value['recoveryBlockId']
+        if type(text) is not str or type(block_id) is not str or not block_id:
+            raise RuntimeError('missing recovered document bytes or identity')
+        try:
+            project = json.loads(text)
+            blocks = project['workspace']['blocks']['blocks']
+            matches = [block for block in blocks if block.get('id') == block_id]
+            if (set(project) != {'activity', 'format', 'version', 'workspace'} or
+                    project['format'] != 'webeeblocks-project' or
+                    type(project['version']) is not int or project['version'] != 1 or
+                    project['activity'] != {'id': 'progression-grand-prix-route-v2',
+                                            'semantics': 'webeeblocks-ast-v1'} or
+                    len(matches) != 1 or matches[0]['type'] != 'math_number' or
+                    matches[0]['fields']['NUM'] not in (0.6, '0.6')):
+                raise ValueError('recovered document does not contain the exact edited block')
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise RuntimeError('invalid recovered document witness') from error
+        recovered.append((block_id, project))
+    if recovered[0] != recovered[2] or recovered[1] != recovered[3]:
+        raise RuntimeError('refused document recovery changed across owner RESET')
 
 
 def verify(log_path, journal, compiled, world):
