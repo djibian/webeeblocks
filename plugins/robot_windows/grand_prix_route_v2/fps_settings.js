@@ -24,7 +24,9 @@
     slider.disabled = disabled;
     container.dataset.locked = disabled ? 'true' : 'false';
     value.textContent = slider.value + ' FPS';
-    if (disabled && (state === 'EXÉCUTION' || window.runtimeRunning === true))
+    if (disabled && (window.runtimeSafetyUnknown || !window.runtimeBackend || !window.runtimeBackend.ready))
+      status.textContent = 'Réglage indisponible.';
+    else if (disabled && (state === 'EXÉCUTION' || window.runtimeRunning === true))
       status.textContent = 'Réglage verrouillé pendant le vol.';
     else if (disabled && (state === 'TERMINÉ' || state === 'ERREUR' || window.runtimeTerminal === true))
       status.textContent = 'Réinitialisez le vol pour modifier le rendu.';
@@ -71,7 +73,15 @@
         status.textContent = 'Lecture native indisponible ; réglage verrouillé.';
       update();
     }, 12000);
-    window.runtimeBackend.robotWindow.send(payload);
+    try { window.runtimeBackend.robotWindow.send(payload); }
+    catch (error) {
+      clearPending();
+      uncertain = true; // A transport failure is never a native refusal or rollback.
+      slider.value = String(current);
+      if (!error || error.code !== 'TRANSPORT_CLOSED') throw error;
+      update();
+      return false;
+    }
     return true;
   }
   function receive(event) {
@@ -153,6 +163,12 @@
   window.addEventListener('webeeblocks-runtime-v2', function (event) {
     state = event && event.detail && event.detail.state || 'INITIALISATION';
     if (!mounted) mount();
+    if (mounted && window.runtimeBackend && window.runtimeBackend.robotWindow &&
+        window.runtimeBackend.robotWindow.transportClosed) {
+      clearPending();
+      uncertain = true;
+      slider.value = String(current);
+    }
     // After first READY or a successful RESET, read the real WorldInfo.FPS.
     if (state === 'PRÊT' && !pending && window.runtimeBackend && window.runtimeBackend.ready)
       send('GET', null);

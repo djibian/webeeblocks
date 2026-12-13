@@ -262,8 +262,15 @@ async function conditionalWhileReentry() {
   assert.equal(pauses[2].reason,'breakpoint');
   assert.deepEqual(b.trace,['takeoff','while-range:1','move:forward'],
     'loop re-entry breakpoint must stop BEFORE the next sensor condition');
+  obs.continueRun();
+  // Whether the condition is false is unknown until the third sensor read.
+  await until(()=>pauses.length===4,'while final condition');
+  assert.equal(pauses[3].blockId,'while-loop');
+  assert.equal(pauses[3].iteration,2);
+  assert.equal(pauses[3].reason,'breakpoint');
+  assert.deepEqual(b.trace,['takeoff','while-range:1','move:forward','while-range:1','move:forward']);
   obs.continueRun();await run;obs.finish();
-  assert.equal(pauses.length,3,'while re-entry skipped/duplicated a breakpoint');
+  assert.equal(pauses.length,4,'while re-entry skipped/duplicated a breakpoint');
   assert.deepEqual(b.trace,['takeoff','while-range:1','move:forward',
     'while-range:1','move:forward','while-range:0','land']);
 }

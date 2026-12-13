@@ -53,6 +53,49 @@
       (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true);
   }
 
+  function projectDependencies() {
+    return {
+      Blockly: Blockly,
+      profiles: WebeeBlocksActivityProfiles,
+      activitiesDocument: WebeeBlocksActivities.DOCUMENT,
+      portableActivitiesDocument: WebeeBlocksActivities.PROJECT_DOCUMENT,
+      blockCatalog: WebeeBlocksActivities.BLOCK_CATALOG,
+      semanticAst: WebeeBlocksSemanticAst,
+      activityContract: WebeeBlocksActivityContract
+    };
+  }
+
+  // Emergency recovery is not Save: it neither writes nor adopts a target.
+  function recoveryAvailable() {
+    return !!WebeeBlocksActivities.PROJECT_DOCUMENT && !!workspace && !!runtimeProfile &&
+      !supported && document.body.dataset.projectFileMode === 'unavailable';
+  }
+
+  function bindDocumentRecovery() {
+    if (!WebeeBlocksActivities.PROJECT_DOCUMENT) return;
+    var button = document.getElementById('projectRecover');
+    var dialog = document.getElementById('projectRecoveryDialog');
+    var text = document.getElementById('projectRecoveryText');
+    if (!button || !dialog || !text) return;
+    dialog.addEventListener('close', function() { text.value = ''; });
+    button.addEventListener('click', function() {
+      if (!recoveryAvailable() || runtimeProjectPending || documentRuntimeLocked() || dialog.open) return;
+      try {
+        // A former portable Open must retain the manager's source-profile
+        // validation. Never fall back to a different profile on its failure.
+        text.value = manager ? manager.encodeCurrent() :
+          WebeeBlocksProjectFiles.encodeProject(runtimeProfile, workspace, projectDependencies());
+        dialog.showModal();
+        text.select();
+      } catch (error) {
+        text.value = '';
+        if (dialog.open) dialog.close();
+        diagnostic('recovery', error);
+        fileState('Récupération du document impossible. Gardez cette fenêtre ouverte et prévenez votre enseignant.', true);
+      }
+    });
+  }
+
   function renderButtons() {
     var activity = document.getElementById('projectActivity');
     var open = document.getElementById('projectOpen');
@@ -77,6 +120,11 @@
     if (open) open.disabled = locked;
     if (saveAs) saveAs.disabled = locked;
     if (save) save.disabled = locked || !manager || !manager.hasCurrentTarget();
+    var recover = document.getElementById('projectRecover');
+    if (recover) {
+      recover.hidden = !recoveryAvailable();
+      recover.disabled = recover.hidden || runtimeProjectPending || editorReadOnly;
+    }
     var variant = document.getElementById('activityVariant');
     if (variant) {
       var simulation = typeof runtimeBackend !== 'undefined' && runtimeBackend &&
@@ -204,7 +252,10 @@
       return browserTransport;
     }
 
-    await import('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy');
+    // The launcher serves classic scripts from a separate origin. The
+    // implicit import base can be about:blank, including on Chromium.
+    await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',
+      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
     // The Qt broker also starts only after the Runtime handshake.
@@ -221,6 +272,13 @@
       }
       return runtimeReceive.call(directRobotWindow, value);
     };
+    if (directRobotWindow.preserveDocument)
+      directRobotWindow.addCloseListener(function() {
+        supported = false;
+        document.body.dataset.projectFileMode = 'unavailable';
+        fileState('Session interrompue. Accès aux fichiers indisponible.', true);
+        renderButtons();
+      });
     await brokerTransport.waitUntilReady();
     window.WebeeBlocksProjectTransport = brokerTransport;
     return brokerTransport;
@@ -414,6 +472,7 @@
 
   window.addEventListener('load', function() {
     var phase = 'interface';
+    bindDocumentRecovery();
     (async function() {
       if (!workspace || !runtimeProfile) {
         fileState('Fichiers projet indisponibles : interface non initialisée.', true);
@@ -437,16 +496,11 @@
       }
       phase = 'files';
       var transport = await createDirectTransport(directRobotWindow, browserTransport);
+      if (brokerTransport && directRobotWindow.transportClosed)
+        throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 
-      manager = WebeeBlocksProjectFiles.createManager({
-        Blockly: Blockly,
-        profiles: WebeeBlocksActivityProfiles,
-        activitiesDocument: WebeeBlocksActivities.DOCUMENT,
-        portableActivitiesDocument: WebeeBlocksActivities.PROJECT_DOCUMENT,
-        blockCatalog: WebeeBlocksActivities.BLOCK_CATALOG,
-        semanticAst: WebeeBlocksSemanticAst,
-        activityContract: WebeeBlocksActivityContract,
+      manager = WebeeBlocksProjectFiles.createManager(Object.assign(projectDependencies(), {
         workspace: workspace,
         getProfile: function() { return runtimeProfile; },
         setProfile: applyProfile,
@@ -454,7 +508,7 @@
         // document/template can never cause a native scene transaction.
         prepareProfile: WebeeBlocksActivities.PROJECT_DOCUMENT ? undefined : prepareProfileScene,
         transport: transport
-      });
+      }));
       window.WebeeBlocksProjectManager = manager;
       supported = manager.nativeFileSystemAccess;
       document.body.dataset.projectFileMode = transport.mode || 'native';

@@ -62,6 +62,7 @@ extern "C" int wb_supervisor_simulation_get_mode();
 #include <vector>
 #include <algorithm>
 #include "grand_prix_u_hook.h"
+#include "document_session.h"
 std::string vehicle, request, evidence, config, reply, sample;
 const std::string canonical="gp-route-v2-L2000-2500-3000-TGD-s17-H2";
 int argsCount=1; double now=2.112; bool present=true, description=true;
@@ -76,10 +77,26 @@ bool overwritePausedTailOnElapsed=false;
 extern "C" int gp_route_test_pause_watchdog_after_ms(int);
 extern "C" void gp_route_test_age_pause_heartbeat_ms(int);
 std::deque<std::string> messages;std::string delivered;
-std::vector<std::string> sent;
+std::vector<std::string> sent,wireRefusals;
+const std::string documentPrefix="WEBEEBLOCKS_DOCUMENT_V1 ";
+const std::string documentOwner(64,'a'),foreignDocument(64,'b');
+std::string documentEpoch,oldDocumentEpoch;
+std::string documentFrame(const std::string& payload,
+                          const std::string& doc=documentOwner,
+                          const std::string& epoch=documentEpoch){
+ return documentPrefix+"DATA "+epoch+" "+doc+" "+payload;
+}
+void enqueueDocument(const std::string& payload){messages.push_back(documentFrame(payload));}
 extern "C" double wb_robot_get_time(){return now;}
 extern "C" double wb_robot_get_basic_time_step(){return basicStep;}
 extern "C" void wb_robot_wwi_send_text(const char* s){
+ const std::string wire=s;
+ const std::string refused=documentPrefix+"REFUSED "+documentEpoch+" "+foreignDocument;
+ if(wire==refused){wireRefusals.push_back(wire);return;}
+ const std::string tag=documentPrefix+"DATA "+documentEpoch+" "+documentOwner+" ";
+ assert(wire.compare(0,tag.size(),tag)==0 && wire.size()>tag.size());
+ const std::string inner=wire.substr(tag.size());
+ s=inner.c_str(); // Existing guard assertions observe only correctly correlated native output.
  reply=s;sent.push_back(s);
  if(overwritePausedTailOnElapsed && std::string(s).rfind("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 54 VALUE ",0)==0){
   // An immediate native reply invalidates unread borrowed frames. The owned
@@ -182,6 +199,19 @@ void query(int expected){
  assert(request==beforeRequest && evidence==beforeEvidence && sample==beforeSample);
 }
 int main(){
+  // Model admission at the normal broker seam, then test the real native
+  // paused WWI pump with both production selectors and the same Session.
+  const auto discover=wbb_document::session.receive((documentPrefix+"DISCOVER "+documentOwner).c_str());
+  const std::string challengePrefix=documentPrefix+"CHALLENGE ";
+  assert(discover.payload==nullptr && discover.reply.compare(0,challengePrefix.size(),challengePrefix)==0);
+  assert(discover.reply.size()==challengePrefix.size()+32+1+documentOwner.size());
+  documentEpoch=discover.reply.substr(challengePrefix.size(),32);
+  assert(documentEpoch.find_first_not_of("0123456789abcdef")==std::string::npos);
+  assert(discover.reply==challengePrefix+documentEpoch+" "+documentOwner);
+  oldDocumentEpoch=documentEpoch;
+  oldDocumentEpoch[0]=oldDocumentEpoch[0]=='0'?'1':'0';
+  const auto claim=wbb_document::session.receive((documentPrefix+"CLAIM "+documentEpoch+" "+documentOwner).c_str());
+  assert(claim.reply.empty() && claim.payload && !std::strcmp(claim.payload,"WEBEEBLOCKS_RUNTIME_V2 HELLO"));
 
   // Forced-LAND velocity braking is admitted only for a FAILED native A6
   // attempt of the same canonical evaluator incarnation. This tests the
@@ -279,9 +309,9 @@ int main(){
   std::string resume="GP_ROUTE_PAUSE_V1 RESUME nonce="+nonce+" attempt=1 seq=1";
   assert(gp_u_filter_raw(pause.c_str())==0);
   int steps=zeroSteps;double frozen=now;
-  messages.push_back("GP_ROUTE_PAUSE_V1 RESUME nonce="+nonce+" attempt=1 seq=2");
-  messages.push_back("GP_ROUTE_PAUSE_V1 PING nonce="+nonce+" attempt=1 seq=1");
-  messages.push_back(resume);
+  enqueueDocument("GP_ROUTE_PAUSE_V1 RESUME nonce="+nonce+" attempt=1 seq=2");
+  enqueueDocument("GP_ROUTE_PAUSE_V1 PING nonce="+nonce+" attempt=1 seq=1");
+  enqueueDocument(resume);
   assert(gp_u_next_step(32)==32);
   assert(simMode==WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME);
   assert(now==frozen && zeroSteps>=steps+2);
@@ -308,9 +338,16 @@ int main(){
   fresh();ready();assert(gp_u_filter_raw(sub.c_str())==0);
   assert(gp_u_start(now)==1);
   assert(gp_u_filter_raw(pause.c_str())==0);
-  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 54 ELAPSED");
-  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 55 STOP");
-  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 56 MOVE forward 0.1");
+  const auto beforeForeign=sent.size(),beforeRefusals=wireRefusals.size();
+  messages.push_back(documentPrefix+"DISCOVER "+foreignDocument);
+  messages.push_back("WEBEEBLOCKS_RUNTIME_V2 REQUEST 10 STOP");
+  messages.push_back(documentFrame("WEBEEBLOCKS_RUNTIME_V2 REQUEST 11 STOP",foreignDocument));
+  messages.push_back(documentFrame("WEBEEBLOCKS_RUNTIME_V2 REQUEST 12 STOP",documentOwner,oldDocumentEpoch));
+  messages.push_back(documentFrame("WEBEEBLOCKS_RUNTIME_V2 REQUEST 13 ELAPSED",foreignDocument));
+  messages.push_back(documentFrame("WEBEEBLOCKS_RUNTIME_V2 REQUEST 14 RESET",documentOwner,oldDocumentEpoch));
+  enqueueDocument("WEBEEBLOCKS_RUNTIME_V2 REQUEST 54 ELAPSED");
+  enqueueDocument("WEBEEBLOCKS_RUNTIME_V2 REQUEST 55 STOP");
+  enqueueDocument("WEBEEBLOCKS_RUNTIME_V2 REQUEST 56 MOVE forward 0.1");
   overwritePausedTailOnElapsed=true;
   steps=zeroSteps;
   assert(gp_u_next_step(32)==32 && zeroSteps>=steps+2);
@@ -318,6 +355,11 @@ int main(){
   assert(std::count(sent.begin(),sent.end(),resumeAck)==1);
   const char *stop=gp_u_receive();
   assert(!overwritePausedTailOnElapsed);
+  assert(wireRefusals.size()==beforeRefusals+1);
+  assert(std::none_of(sent.begin()+beforeForeign,sent.end(),[](const std::string& s){
+    return s.find("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 13 ")==0 ||
+           s.find("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 14 ")==0;
+  }));
   assert(stop&&!std::strcmp(stop,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 55 STOP"));
   assert(gp_u_receive()==nullptr); // No paused trailing MOVE becomes flight traffic.
   assert(std::none_of(sent.begin(),sent.end(),[](const std::string& s){
@@ -334,7 +376,7 @@ int main(){
   assert(gp_u_filter_raw(sub.c_str())==0);
   assert(gp_u_start(now)==1);
   assert(gp_u_filter_raw(pause.c_str())==0);
-  messages.push_back(resume);
+  enqueueDocument(resume);
   const int acknowledgements=std::count(sent.begin(),sent.end(),resumeAck);
   assert(gp_u_next_step(32)==32); // Return from PAUSE, still RESUMING.
   assert(std::count(sent.begin(),sent.end(),resumeAck)==acknowledgements);
@@ -361,6 +403,15 @@ int main(){
   assert(gp_u_filter_raw(pause.c_str())==0);
   const auto before=sent.size();
   loseBrowserOnPauseAck=true;
+  const std::string ping="GP_ROUTE_PAUSE_V1 PING nonce="+nonce+" attempt=1 seq=1";
+  // A correct debugger nonce is not enough: foreign, raw and stale document
+  // messages cannot keep this freeze alive or resume the lost document.
+  messages.push_back(ping);
+  messages.push_back(resume);
+  messages.push_back(documentFrame(ping,foreignDocument));
+  messages.push_back(documentFrame(resume,foreignDocument));
+  messages.push_back(documentFrame(ping,documentOwner,oldDocumentEpoch));
+  messages.push_back(documentFrame(resume,documentOwner,oldDocumentEpoch));
   const double frozen=now;
   assert(gp_u_next_step(32)==32 && !loseBrowserOnPauseAck);
   assert(simMode==WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME && now==frozen);
@@ -403,7 +454,7 @@ int main(){
   const std::string resumed="GP_ROUTE_PAUSE_V1 RESUMED nonce="+nonce+
                             " attempt=1 seq=1";
   const auto countBefore=std::count(sent.begin(),sent.end(),resumed);
-  messages.push_back("GP_ROUTE_PAUSE_V1 RESUME nonce="+nonce+" attempt=1 seq=1");
+  enqueueDocument("GP_ROUTE_PAUSE_V1 RESUME nonce="+nonce+" attempt=1 seq=1");
   const double frozen=now;
   assert(gp_u_next_step(32)==32 && now==frozen);
   assert(std::count(sent.begin(),sent.end(),resumed)==countBefore);
@@ -739,7 +790,7 @@ int main(){
             binary = base / 'test'
             subprocess.run([
                 compiler, '-std=c++17', '-DWEBEEBLOCKS_GP_ROUTE_MODE',
-                '-DWEBEEBLOCKS_GP_ROUTE_TEST_HOOKS',
+                '-DWEBEEBLOCKS_GP_BROKER_FILTER', '-DWEBEEBLOCKS_GP_ROUTE_TEST_HOOKS',
                 '-I' + str(base), '-I' + str(ROOT / 'controllers/grand_prix_u_flight'),
                 str(test), str(ROOT / 'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp'),
                 '-o', str(binary),

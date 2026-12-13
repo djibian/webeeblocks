@@ -95,6 +95,39 @@ native échouée révoque la référence du backend moderne ; un READY tardif
 ne suffit pas à la rétablir via Save/Open. Les interverrouillages pendant
 l'exécution et le diagnostic d'un STOP non confirmé restent obligatoires.
 
+Pour A1–A8, un seul document est admis par incarnation du contrôleur natif.
+Le protocole DISCOVER/CHALLENGE/CLAIM lie le premier document admis à
+l'incarnation native ; seul son READY HELLO corrélé établit la disponibilité.
+Les commandes et réponses WWI portent les deux identités, y compris pendant
+PAUSE. Un autre document ne peut ni agir sur cette simulation ni accepter
+ses réponses comme les siennes. Le RESET conserve cette liaison ; après
+fermeture, une nouvelle simulation est nécessaire, sans reprise implicite.
+Cette exclusivité d'usage scolaire n'est pas une authentification contre
+des clients malveillants.
+
+Pour A1–A8, une fenêtre déjà chargée reste ouverte si le WebSocket se
+ferme. Une fermeture ou un nouveau READY de démarrage après connexion
+révoque définitivement la session de cette fenêtre, y compris les attentes
+de RESET, de verdict et de fichiers Qt. READY HELLO reste une réponse de
+connexion. La perte de session ne confirme ni STOP ni la pose du drone.
+Pour reprendre un vol, ouvrir une nouvelle session avec sa propre
+attestation et son admission native.
+
+Après interruption de l’interpréteur, l’élève peut encore modifier les
+blocs. Avec File System Access, il peut enregistrer explicitement le projet
+et le rouvrir dans la nouvelle session. Le module du broker Qt est chargé
+depuis la même origine que le script principal, même si Webots sert la page
+sur un autre port. Une perte de session rend cet accès indisponible et une
+écriture sans réponse reste non confirmée. Si les fichiers deviennent
+indisponibles, le document moderne propose une récupération exceptionnelle :
+afficher les octets .wbb validés dans une zone en lecture seule, pour que
+l'enseignant les copie manuellement dans un fichier. Ce geste n'est pas
+Enregistrer : il ne confirme aucune écriture, ne change pas la cible et ne
+rétablit pas la liaison. La validation conserve la provenance des imports
+portables ; un document non sérialisable reste ouvert sans prétendre être
+récupéré. Aucune copie automatique ne protège contre la fermeture ou la
+perte du navigateur lui-même.
+
 ### Distributions Windows : dépendances et preuves distinctes
 
 Le constructeur unifié A1–A8 (`compose_unified` dans

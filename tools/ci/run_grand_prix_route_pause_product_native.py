@@ -40,10 +40,12 @@ HTML = ROOT / 'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.htm
 BROWSER = ROOT / 'tools/ci/webots_runtime_v2_browser.sh'
 SCHEMA = 'gp-route-native-pause-browser-v1'
 EXPECTED = (
-    'REAL_UI_READY', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
-    'BEFORE_TAKEOFF_RESUMED', 'FROZEN_CLOCK_START', 'FROZEN_CLOCK_END',
+    'REAL_UI_READY', 'SECOND_DOCUMENT_REFUSED', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
+    'BEFORE_TAKEOFF_RESUMED', 'FROZEN_CLOCK_START', 'PAUSED_DOCUMENT_REFUSED',
+    'FROZEN_CLOCK_END',
     'INFLIGHT_RESUMED', 'STOP_WHILE_TRULY_PAUSED', 'STOP_RELEASED',
-    'NATIVE_LAND_ACK_BEFORE_RESET', 'RESET_CONFIRMED', 'PASS')
+    'NATIVE_LAND_ACK_BEFORE_RESET', 'RESET_CONFIRMED',
+    'SECOND_DOCUMENT_STILL_REFUSED', 'PAUSED_DOCUMENT_STILL_REFUSED', 'PASS')
 QT_SETTINGS = r"""
 import sys
 from PyQt5.QtCore import QSettings
@@ -324,6 +326,57 @@ def verify_native_stop_postconditions(native, items):
     return 'low-outside-zone'  # Native failed mission remains failed.
 
 
+def verify_exclusive_document(items):
+    """Require fresh real-document refusals at idle and native PAUSE, both surviving RESET."""
+    stages = [item['stage'] for item in items]
+    names = ('REAL_UI_READY', 'SECOND_DOCUMENT_REFUSED', 'BLOCKLY_PROGRAM_BUILT',
+             'FROZEN_CLOCK_START', 'PAUSED_DOCUMENT_REFUSED', 'FROZEN_CLOCK_END',
+             'RESET_CONFIRMED', 'PASS')
+    survivors = ('SECOND_DOCUMENT_STILL_REFUSED', 'PAUSED_DOCUMENT_STILL_REFUSED')
+    if any(stages.count(name) != 1 for name in names + survivors):
+        raise RuntimeError('missing or duplicate exclusive-document checkpoint')
+    positions = [stages.index(name) for name in names]
+    paused = [i for i, stage in enumerate(stages) if stage == 'NATIVE_PAUSED']
+    resumed = [i for i, stage in enumerate(stages) if stage == 'NATIVE_RESUMED']
+    if (positions != sorted(positions) or len(paused) != 3 or len(resumed) != 2 or
+            not paused[1] < positions[3] < positions[4] < positions[5] < resumed[1] or
+            any(not positions[6] < stages.index(name) < positions[7] for name in survivors)):
+        raise RuntimeError('exclusive-document checkpoint order invalid')
+    expected = dict(refusal='DOCUMENT_IN_USE', closed=True, backendAbsent=True,
+                    state='ERREUR', explicitRefusal=True, runDisabled=True,
+                    resetDisabled=True, filesUnavailable=True, openDisabled=True,
+                    saveDisabled=True, saveAsDisabled=True, editable=True,
+                    filePending=False)
+    recovered = []
+    for position in (positions[1], positions[4], *(stages.index(name) for name in survivors)):
+        value = items[position].get('value')
+        if (type(value) is not dict or
+                set(value) != set(expected) | {'recoveryText', 'recoveryBlockId'} or
+                any(type(value[key]) is not type(expected[key]) or
+                    value[key] != expected[key] for key in expected)):
+            raise RuntimeError('exclusive-document refusal or recovery refuted')
+        text, block_id = value['recoveryText'], value['recoveryBlockId']
+        if type(text) is not str or type(block_id) is not str or not block_id:
+            raise RuntimeError('missing recovered document bytes or identity')
+        try:
+            project = json.loads(text)
+            blocks = project['workspace']['blocks']['blocks']
+            matches = [block for block in blocks if block.get('id') == block_id]
+            if (set(project) != {'activity', 'format', 'version', 'workspace'} or
+                    project['format'] != 'webeeblocks-project' or
+                    type(project['version']) is not int or project['version'] != 1 or
+                    project['activity'] != {'id': 'progression-grand-prix-route-v2',
+                                            'semantics': 'webeeblocks-ast-v1'} or
+                    len(matches) != 1 or matches[0]['type'] != 'math_number' or
+                    matches[0]['fields']['NUM'] not in (0.6, '0.6')):
+                raise ValueError('recovered document does not contain the exact edited block')
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise RuntimeError('invalid recovered document witness') from error
+        recovered.append((block_id, project))
+    if recovered[0] != recovered[2] or recovered[1] != recovered[3]:
+        raise RuntimeError('refused document recovery changed across owner RESET')
+
+
 def verify(log_path, journal, compiled, world):
     items = events(journal)
     stages = [e['stage'] for e in items]
@@ -333,6 +386,7 @@ def verify(log_path, journal, compiled, world):
     if not all(stage in stages for stage in EXPECTED):
         raise RuntimeError('native product proof missing stages: ' +
                            repr([stage for stage in EXPECTED if stage not in stages]))
+    verify_exclusive_document(items)
     native_events = [e for e in items if e['stage'] in
                      ('NATIVE_PAUSED','NATIVE_RESUMED')]
     expected_native = (('PAUSED',1), ('RESUMED',1), ('PAUSED',2),
@@ -376,6 +430,8 @@ def verify(log_path, journal, compiled, world):
               'flight_binary_sha256': compiled['product_binary_sha256'],
               'browser_fixture_sha256': sha(FIXTURE),
               'native_ack_count': ack_count, 'clock_samples_s': clocks,
+              'exclusive_document_before_flight_and_after_reset': True,
+              'fresh_document_refused_during_native_pause_and_preserved_after_reset': True,
               'negative_mission_oracle': negative_oracle,
               'grand_prix_mission_success_claimed': False,
               'evidence_sha256': sha(journal), 'webots_log_sha256': sha(log_path),

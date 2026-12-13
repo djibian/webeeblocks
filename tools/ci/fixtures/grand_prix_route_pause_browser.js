@@ -5,16 +5,27 @@
  */
 (function () {
   'use strict';
+  // A second real, same-origin Robot Window loads the normal product. Force
+  // its Qt fallback before load, but do not run a second copy of this driver.
+  if(location.hash==='#qualification-second-document') {
+    window.showSaveFilePicker=window.showOpenFilePicker=undefined;
+    return;
+  }
   const endpoint = 'http://127.0.0.1:__TRACE_PORT__/trace';
   // This build-time replacement applies only to the temporary CI page, never
   // the shipped student UI. The second native run deliberately loses Chrome.
   const nativeWindowLossProbe = '__WINDOW_LOSS_MODE__' === 'true';
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Preserve browser observation order at the durable host journal. The host
+  // fsyncs each event before answering; independent POSTs can arrive out of
+  // order (including PASS before a required predecessor). Native callbacks
+  // remain non-blocking; missing observations still fail the host oracle.
+  let traceTail = Promise.resolve();
   function record(stage, value) {
     const event = JSON.stringify({schema:'gp-route-native-pause-browser-v1',
       stage, wall_ms:Math.round(performance.now()), value:value===undefined?null:value});
-    fetch(endpoint, {method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
-      body:event,keepalive:true}).catch(()=>{});
+    traceTail = traceTail.then(()=>fetch(endpoint, {method:'POST',mode:'no-cors',
+      headers:{'Content-Type':'text/plain'},body:event,keepalive:true})).catch(()=>{});
   }
   async function until(check, limitMs, failure) {
     const stop=Date.now()+limitMs;
@@ -40,6 +51,95 @@
     resumeCount++;
     record('UI_RESUMED',resumeCount);
   });
+  function refusedDocumentSnapshot(other) {
+    const d=other.document;
+    const rw=other.robotWindow;
+    return {
+      refusal:rw && rw.transportFailureCode,
+      closed:!!(rw && rw.transportClosed),
+      backendAbsent:other.runtimeBackend===null,
+      state:d.getElementById('runtimeState').textContent,
+      explicitRefusal:d.getElementById('runtimeDetail').textContent.includes('déjà utilisée par un autre document'),
+      runDisabled:d.getElementById('submit').disabled,
+      resetDisabled:d.getElementById('resetSimulation').disabled,
+      filesUnavailable:d.body.dataset.projectFileMode==='unavailable',
+      openDisabled:d.getElementById('projectOpen').disabled,
+      saveDisabled:d.getElementById('projectSave').disabled,
+      saveAsDisabled:d.getElementById('projectSaveAs').disabled,
+      editable:!!other.workspace && !other.workspace.isReadOnly() && !d.getElementById('blocklyDiv').inert,
+      filePending:other.runtimeProjectPending===true
+    };
+  }
+  function requireRefusedDocument(snapshot) {
+    if(snapshot.refusal!=='DOCUMENT_IN_USE' || snapshot.state!=='ERREUR' ||
+       snapshot.filePending!==false ||
+       !['closed','backendAbsent','explicitRefusal','runDisabled','resetDisabled',
+         'filesUnavailable','openDisabled','saveDisabled','saveAsDisabled','editable']
+         .every(key=>snapshot[key]===true))
+      throw Error('SECOND_DOCUMENT_NOT_EXCLUSIVELY_REFUSED '+JSON.stringify(snapshot));
+  }
+  async function recoverRefusedDocument(other, block) {
+    const d=other.document;
+    const button=d.getElementById('projectRecover');
+    const dialog=d.getElementById('projectRecoveryDialog');
+    const text=d.getElementById('projectRecoveryText');
+    if(button.hidden || button.disabled || dialog.open || text.value!=='' ||
+       other.WebeeBlocksProjectManager)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_NOT_AVAILABLE');
+    const before=JSON.stringify(other.Blockly.serialization.workspaces.save(other.workspace));
+    button.click();
+    const recovered=text.value;
+    if(!dialog.open || !text.readOnly || typeof recovered!=='string' || !recovered)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_NOT_PRESENTED');
+    const project=other.WebeeBlocksProjectFiles.parseProject(recovered);
+    if(project.activity.id!==other.runtimeProfile.id ||
+       JSON.stringify(project.workspace)!==before ||
+       JSON.stringify(other.Blockly.serialization.workspaces.save(other.workspace))!==before)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_CHANGED_WORKSPACE');
+    dialog.close();
+    await until(()=>text.value==='',2000,'REFUSED_DOCUMENT_RECOVERY_NOT_CLEARED');
+    if(other.WebeeBlocksProjectManager || other.runtimeProjectPending ||
+       Number(block.getFieldValue('NUM'))!==0.6)
+      throw Error('REFUSED_DOCUMENT_RECOVERY_CHANGED_AUTHORITY');
+    return {recoveryText:recovered,recoveryBlockId:block.id};
+  }
+  async function openRefusedDocument(backend, stage) {
+    // Same native process and robot, fresh real product document and socket.
+    // No replacement controller, backend, transport or ACK.
+    const frame=document.createElement('iframe');
+    frame.src=location.href.split('#')[0]+'#qualification-second-document';
+    frame.style.cssText='position:absolute;left:-10000px;width:900px;height:700px';
+    document.body.appendChild(frame);
+    await until(()=>{
+      const candidate=frame.contentWindow;
+      return candidate && candidate.robotWindow && candidate.robotWindow.transportClosed &&
+        candidate.workspace && candidate.document.body.dataset.projectFileMode==='unavailable' &&
+        candidate.runtimeBackend===null;
+    },65000,'REAL_DOCUMENT_REFUSAL_NOT_OBSERVED '+stage);
+    const other=frame.contentWindow;
+    const snapshot=refusedDocumentSnapshot(other);
+    requireRefusedDocument(snapshot);
+    const block=other.workspace.newBlock('math_number');
+    block.initSvg();block.render();
+    block.setFieldValue('0.6','NUM');
+    if(Number(block.getFieldValue('NUM'))!==0.6 ||
+       !backend.ready || backend.robotWindow.transportClosed)
+      throw Error('REFUSED_DOCUMENT_EDIT_OR_FIRST_AUTHORITY_LOST '+stage);
+    Object.assign(snapshot,await recoverRefusedDocument(other,block));
+    requireRefusedDocument(refusedDocumentSnapshot(other));
+    record(stage,snapshot);
+    return {other,block};
+  }
+  async function requireStillRefused(doc, backend, stage) {
+    const snapshot=refusedDocumentSnapshot(doc.other);
+    requireRefusedDocument(snapshot);
+    if(Number(doc.block.getFieldValue('NUM'))!==0.6 ||
+       !backend.ready || backend.robotWindow.transportClosed)
+      throw Error('EXCLUSIVITY_OR_REFUSED_DOCUMENT_LOST_AFTER_RESET '+stage);
+    Object.assign(snapshot,await recoverRefusedDocument(doc.other,doc.block));
+    requireRefusedDocument(refusedDocumentSnapshot(doc.other));
+    record(stage,snapshot);
+  }
   async function experiment() {
     await until(()=>window.runtimeBackend && window.runtimeBackend.ready &&
       window.runtimeDebug && window.workspace &&
@@ -51,6 +151,9 @@
        window.runtimeProfile.id!=='progression-grand-prix-route-v2')
       throw Error('ROUTE_NATIVE_DEBUG_NOT_BOUND');
     const backend=window.runtimeBackend;
+    let second=null, pausedDocument=null;
+    if(!nativeWindowLossProbe)
+      second=await openRefusedDocument(backend,'SECOND_DOCUMENT_REFUSED');
     const realSend=backend.robotWindow.send.bind(backend.robotWindow);
     backend.robotWindow.send=function(message) {
       const m=typeof message==='string' &&
@@ -193,6 +296,14 @@
     }
     const elapsedA=await backend.readElapsedTime();
     record('FROZEN_CLOCK_START',elapsedA);
+    // DISCOVER from a fresh real Robot Window must be refused by the PAUSE
+    // pump itself, not just by the ordinary flight-loop broker.
+    pausedDocument=await openRefusedDocument(backend,'PAUSED_DOCUMENT_REFUSED');
+    if(pausedDocument.other===second.other ||
+       pausedDocument.other.robotWindow===second.other.robotWindow ||
+       nativePauseCount!==2 || nativeResumeCount!==1 ||
+       window.runtimeRunning!==true || window.runtimeDebug.waiter.ready!==true)
+      throw Error('PAUSED_DOCUMENT_NOT_FRESH_OR_PAUSE_LOST');
     await delay(1600);
     const elapsedB=await backend.readElapsedTime();
     record('FROZEN_CLOCK_END',elapsedB);
@@ -263,6 +374,11 @@
       nativeResumeCount});
     if(document.getElementById('runtimeState').textContent!=='PRÊT')
       throw Error('RESET_NOT_READY');
+    if(second) {
+      // Neither refused document acquired authority or lost its own edit.
+      await requireStillRefused(second,backend,'SECOND_DOCUMENT_STILL_REFUSED');
+      await requireStillRefused(pausedDocument,backend,'PAUSED_DOCUMENT_STILL_REFUSED');
+    }
     record('PASS');
   }
   experiment().catch(function(error) {

@@ -44,6 +44,7 @@
     this.pending = Object.create(null);
     this.ready = false;
     this.readyWaiters = [];
+    this.connectedOnce = false;
     this.simulationStopped = false;
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
@@ -70,9 +71,24 @@
     if (options && options.simulationAdmission === true)
       capabilities.simulationAdmission = true;
     this.capabilities = Object.freeze(capabilities);
+    var self = this;
+    if (typeof robotWindow.addCloseListener === 'function')
+      robotWindow.addCloseListener(function() { self._transportClosed(); });
   }
 
+  RuntimeV2WwiBackend.prototype._transportClosed = function() {
+    this.ready = false;
+    this.timeObservationEpoch += 1;
+    this.sceneIdentity = null;
+    this.readyWaiters.splice(0).forEach(function(waiter) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
+    });
+    this._cancelPending('TRANSPORT_CLOSED');
+  };
+
   RuntimeV2WwiBackend.prototype.waitUntilReady = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     if (this.ready)
       return Promise.resolve();
     var self = this;
@@ -104,6 +120,7 @@
   };
 
   RuntimeV2WwiBackend.prototype._request = function(parts, waitMs) {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     var self = this;
     var sceneNonce = null;
     if (parts[0] === 'SCENE') {
@@ -170,18 +187,19 @@
     });
   };
 
-  RuntimeV2WwiBackend.prototype._cancelPendingForReset = function() {
+  RuntimeV2WwiBackend.prototype._cancelPending = function(code) {
     var pending = this.pending;
     this.pending = Object.create(null);
     Object.keys(pending).forEach(function(id) {
       clearTimeout(pending[id].timer);
-      pending[id].reject(new RuntimeV2BackendError('RESET_CANCELLED'));
+      pending[id].reject(new RuntimeV2BackendError(code));
     });
   };
 
   RuntimeV2WwiBackend.prototype.handleMessage = function(message) {
     if (typeof message !== 'string' || message.indexOf(PREFIX + ' ') !== 0)
       return false;
+    if (this.robotWindow.transportClosed) return true;
     var startupReady = message === PREFIX + ' READY';
     var helloReady = message === PREFIX + ' READY HELLO';
     if (startupReady || helloReady) {
@@ -190,12 +208,19 @@
       // recreate evidence on an already-ready backend or after a cancelled wait.
       if (helloReady && (this.ready || this.readyWaiters.length === 0))
         return true;
+      // Bare READY is one-shot per controller. A new process sharing a live
+      // socket cannot confirm the previous one's RESET, STOP, files or verdict.
+      if (startupReady && this.connectedOnce && this.robotWindow.preserveDocument) {
+        this.robotWindow.endSession();
+        return true;
+      }
+      this.connectedOnce = true;
       // The native process may have restarted without reloading its world.
       // No scene identity survives that liveness message as positive evidence.
       if (startupReady) {
         this.timeObservationEpoch += 1;
         this._cancelAdmissionRequests('RESET_CANCELLED');
-        if (this.ready) this._cancelPendingForReset();
+        if (this.ready) this._cancelPending('RESET_CANCELLED');
         this.sceneIdentity = null;
       }
       this.ready = true;
@@ -263,6 +288,7 @@
   };
 
   RuntimeV2WwiBackend.prototype._guardSimulationStopped = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     return this.simulationStopped ? Promise.reject(new RuntimeV2BackendError('USER_STOPPED')) : null;
   };
 
@@ -447,19 +473,77 @@
       return Promise.reject(new Error('Runtime v2 simulation reset unavailable'));
     this.timeObservationEpoch += 1;
     this.sceneIdentity = null;
-    this._cancelPendingForReset();
+    this._cancelPending('RESET_CANCELLED');
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
     this.ready = false;
     var self = this;
     return this._request(['RESET']).then(function(value) {
+      if (self.robotWindow.transportClosed) throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
       self.ready = true;
       self.simulationStopped = false;
       return value;
     }, function(error) {
-      self.ready = true;
+      if (!self.robotWindow.transportClosed) self.ready = true;
       throw error;
     });
+  };
+
+
+  // DISCOVER does not grant authority. The native process supplies an
+  // independent challenge before a document may claim it. Only a real
+  // tagged Runtime HELLO reply completes readiness, never an admission ACK.
+  RuntimeV2WwiBackend.createDocumentSession = function() {
+    if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function')
+      throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
+    var bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    var token = Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
+    var prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
+    var epoch = null;
+    var state = 'new';
+    var hello = PREFIX + ' HELLO';
+    function fail(code) {
+      state = 'closed';
+      throw new RuntimeV2BackendError(code);
+    }
+    return {
+      encode: function(message) {
+        if (state === 'closed') throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
+        if (message === 'init robot window') return message;
+        if (state === 'new' && message === hello) {
+          state = 'discovering';
+          return prefix + 'DISCOVER ' + token;
+        }
+        if ((state === 'discovering' || state === 'claiming') && message === hello) return null;
+        if (state !== 'active') throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
+        return prefix + 'DATA ' + epoch + ' ' + token + ' ' + message;
+      },
+      decode: function(message, sendWire) {
+        if (state === 'closed' || typeof message !== 'string') return null;
+        if (message === PREFIX + ' READY') {
+          if (epoch !== null) fail('TRANSPORT_CLOSED');
+          // The first discovery may have preceded the native receive loop.
+          // Re-discover only on the real startup marker, before any claim.
+          if (state === 'discovering') sendWire(prefix + 'DISCOVER ' + token);
+          return null;
+        }
+        var match = /^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED|DATA) ([0-9a-f]{32}) ([0-9a-f]{64})(?: (.+))?$/.exec(message);
+        if (!match || match[3] !== token || (match[1] === 'DATA') !== (match[4] !== undefined)) return null;
+        if (match[1] === 'CHALLENGE' && state === 'discovering') {
+          epoch = match[2];
+          state = 'claiming';
+          sendWire(prefix + 'CLAIM ' + epoch + ' ' + token);
+          return null;
+        }
+        if (match[1] === 'REFUSED' && (state === 'discovering' || epoch === match[2]))
+          fail('DOCUMENT_IN_USE');
+        if (match[1] !== 'DATA' || epoch !== match[2]) return null;
+        if (state === 'claiming' && match[4] === PREFIX + ' READY HELLO') state = 'active';
+        return state === 'active' ? match[4] : null;
+      },
+      close: function() { state = 'closed'; }
+    };
   };
 
   RuntimeV2WwiBackend.BackendError = RuntimeV2BackendError;

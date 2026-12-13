@@ -72,9 +72,22 @@
     // Chromium picker and the local WWI broker provide direct same-file access.
     this.nativeFileSystemAccess = true;
     this.mode = 'wwi-native';
+    var self = this;
+    if (typeof robotWindow.addCloseListener === 'function')
+      robotWindow.addCloseListener(function() {
+        self.capabilities = null;
+        self.readyPromise = null;
+        var pending = self.pending;
+        self.pending = Object.create(null);
+        Object.keys(pending).forEach(function(id) {
+          clearTimeout(pending[id].timer);
+          pending[id].reject(new BrokerError('TRANSPORT_CLOSED'));
+        });
+      });
   }
 
   WwiProjectFileTransport.prototype._request = function(operation, args) {
+    if (this.robotWindow.transportClosed) return Promise.reject(new BrokerError('TRANSPORT_CLOSED'));
     var self = this;
     var id = this.nextId++;
     var suffix = args && args.length ? ' ' + args.join(' ') : '';
@@ -95,16 +108,19 @@
       } catch (error) {
         clearTimeout(timer);
         delete self.pending[id];
-        reject(error);
+        reject(error && error.code === 'TRANSPORT_CLOSED' ?
+          new BrokerError('TRANSPORT_CLOSED') : error);
       }
     });
   };
 
   WwiProjectFileTransport.prototype.waitUntilReady = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new BrokerError('TRANSPORT_CLOSED'));
     if (this.readyPromise) return this.readyPromise;
     var self = this;
     function discover() {
       return self._request('CAPABILITIES', []).then(function(capabilities) {
+        if (self.robotWindow.transportClosed) throw new BrokerError('TRANSPORT_CLOSED');
         if (!capabilities || capabilities.protocol !== 1 || capabilities.operationsReady !== true ||
             capabilities.sameFileSave !== true || capabilities.canonicalExtension !== '.wbb')
           throw new BrokerError('CAPABILITY_UNAVAILABLE');
@@ -130,6 +146,7 @@
   WwiProjectFileTransport.prototype.handleMessage = function(message) {
     if (typeof message !== 'string' || message.indexOf(PREFIX + ' RESPONSE ') !== 0)
       return false;
+    if (this.robotWindow.transportClosed) return true;
     var match = message.match(/^WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE (\d+) (.+)$/);
     if (!match) return true;
     var id = Number(match[1]);

@@ -19,8 +19,20 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+#include "document_session.h"
+#endif
 
 namespace {
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+void sendBrokerText(const char *text) {
+  const auto wire = wbb_document::session.frame(text);
+  if (!wire.empty()) wb_robot_wwi_send_text(wire.c_str());
+}
+#else
+// Preserve the original call sites in the locked non-route controller.
+#define sendBrokerText wb_robot_wwi_send_text
+#endif
 constexpr const char *kPrefix = "WEBEEBLOCKS_FILE_BROKER_V1 ";
 constexpr const char *kRuntimeHello = "WEBEEBLOCKS_RUNTIME_V2 HELLO";
 constexpr const char *kRuntimeReady = "WEBEEBLOCKS_RUNTIME_V2 READY";
@@ -87,7 +99,7 @@ void sendUnavailable(const char *message) {
   if (id < 1)
     return;
   const std::string response = "WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE " + std::to_string(id) + " ERR UNAVAILABLE";
-  wb_robot_wwi_send_text(response.c_str());
+  sendBrokerText(response.c_str());
 }
 
 bool isSafeOracle(const char *oracle) {
@@ -237,13 +249,13 @@ bool ensureActivityChannel(void) {
 void sendRuntimeError(int id, const char *code) {
   char response[192];
   std::snprintf(response, sizeof(response), "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR %s", id, code);
-  wb_robot_wwi_send_text(response);
+  sendBrokerText(response);
 }
 
 void sendRuntimeState(int id, const char *status) {
   char response[192];
   std::snprintf(response, sizeof(response), "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d STATE %s", id, status);
-  wb_robot_wwi_send_text(response);
+  sendBrokerText(response);
 }
 
 bool handleMissionCompletionRequest(const char *message) {
@@ -271,7 +283,7 @@ bool handleMissionCompletionRequest(const char *message) {
     publishActivityCompletion(oracle);
   char response[192];
   std::snprintf(response, sizeof(response), "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d OK", id);
-  wb_robot_wwi_send_text(response);
+  sendBrokerText(response);
   return true;
 }
 
@@ -300,7 +312,7 @@ bool handleMissionFailureProbeRequest(const char *message) {
     publishActivityFailureProbe(oracle);
   char response[192];
   std::snprintf(response, sizeof(response), "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d OK", id);
-  wb_robot_wwi_send_text(response);
+  sendBrokerText(response);
   return true;
 }
 
@@ -349,7 +361,7 @@ bool handleOutcomeRequest(const char *message) {
     std::snprintf(response, sizeof(response),
                   "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d STATE %s reason=%s",
                   id, status.c_str(), reason.c_str());
-    wb_robot_wwi_send_text(response);
+    sendBrokerText(response);
   }
   return true;
 }
@@ -452,6 +464,12 @@ extern "C" const char *webeeblocks_file_broker_receive_text(void) {
   ensureActivityChannel();
   const char *message = nullptr;
   while ((message = receiveOwnedMessage()) != nullptr) {
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+    const auto incoming = wbb_document::session.receive(message);
+    if (!incoming.reply.empty()) wb_robot_wwi_send_text(incoming.reply.c_str());
+    if (!incoming.payload) continue;
+    message = incoming.payload;
+#endif
 #if defined(WEBEEBLOCKS_GP_BROKER_FILTER)
     if (!gp_u_filter_raw(message)) continue;
 #endif
@@ -461,7 +479,7 @@ extern "C" const char *webeeblocks_file_broker_receive_text(void) {
     if (isRuntimeHello(message)) {
       // Liveness is not a new controller process. The bare startup READY must
       // remain distinguishable so the browser can revoke old scene evidence.
-      wb_robot_wwi_send_text(kRuntimeHelloReady);
+      sendBrokerText(kRuntimeHelloReady);
       continue;
     }
     if (handleMissionCompletionRequest(message))
@@ -483,7 +501,7 @@ extern "C" const char *webeeblocks_file_broker_receive_text(void) {
     }
     const char *response = wb_file_broker_handle_message(gBroker, message);
     if (response)
-      wb_robot_wwi_send_text(response);
+      sendBrokerText(response);
   }
   return nullptr;
 }
@@ -493,7 +511,15 @@ extern "C" void webeeblocks_file_broker_send(const char *data, int size) {
   if (message && std::strcmp(message, kRuntimeReady) == 0)
     ensureActivityChannel();
   observeRuntimeResponse(message);
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+  if (message) {
+    const auto wire = wbb_document::session.frame(message);
+    if (!wire.empty() && wire.size() < INT_MAX)
+      wb_robot_wwi_send(wire.c_str(), static_cast<int>(wire.size() + 1));
+  }
+#else
   wb_robot_wwi_send(data, size);
+#endif
 }
 
 extern "C" void webeeblocks_file_broker_robot_cleanup(void) {

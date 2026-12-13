@@ -189,6 +189,151 @@ static void process(std::initializer_list<std::string> messages) {
   assert(webeeblocks_file_broker_receive_text() == nullptr);
 }
 
+#ifdef WB_DOCUMENT_BROKER_TEST
+// The production broker is compiled with both route selectors. The filter
+// and Qt are spies; no physical flight or native GUI PASS is claimed.
+#include "document_session.h"
+static const std::string epoch(32, '1'), otherEpoch(32, '2');
+static const std::string owner(64, 'a'), foreign(64, 'b');
+static const std::string prefix(wbb_document::prefix);
+static std::vector<std::string> filtered;
+static int entropyCalls = 0;
+std::string wbb_document::freshEpoch() { ++entropyCalls; return epoch; }
+extern "C" int gp_u_filter_raw(const char *raw) {
+  filtered.emplace_back(raw);
+  return filtered.back().rfind("GP_ROUTE_FPS_V1 ", 0) != 0;
+}
+static std::string discover(const std::string &doc) { return prefix+"DISCOVER "+doc; }
+static std::string claim(const std::string &e, const std::string &doc) { return prefix+"CLAIM "+e+" "+doc; }
+static std::string data(const std::string &e, const std::string &doc, const std::string &payload) {
+  return prefix+"DATA "+e+" "+doc+" "+payload;
+}
+static std::string owned(const std::string &payload) { return data(epoch, owner, payload); }
+static void native_send(const std::string &payload) {
+  webeeblocks_file_broker_send(payload.c_str(), static_cast<int>(payload.size()+1));
+}
+static void test_document_session() {
+  using wbb_document::Session;
+  const auto &a=owner, &b=foreign, &e=epoch, &f=otherEpoch, &p=prefix;
+  auto oldEpoch=[]()->std::string { return epoch; };
+  auto newEpoch=[]()->std::string { return otherEpoch; };
+  auto absent=[]()->std::string { return {}; };
+  Session s; assert(!s.receive("WEBEEBLOCKS_RUNTIME_V2 HELLO",oldEpoch).payload);
+  assert(s.receive(discover(a).c_str(),absent).reply.empty());
+  assert(s.receive(claim(e,a).c_str(),oldEpoch).reply.empty());
+  assert(s.receive(discover(a).c_str(),oldEpoch).reply==p+"CHALLENGE "+e+" "+a);
+  assert(s.receive(discover(b).c_str(),newEpoch).reply==p+"CHALLENGE "+e+" "+b);
+  assert(!s.receive(data(e,a,"STOP").c_str(),oldEpoch).payload);
+  assert(s.frame("OK").empty());
+  assert(std::string(s.receive(claim(e,a).c_str(),oldEpoch).payload)==wbb_document::hello);
+  assert(std::string(s.receive(claim(e,a).c_str(),newEpoch).payload)==wbb_document::hello);
+  assert(s.receive(claim(e,b).c_str(),oldEpoch).reply==p+"REFUSED "+e+" "+b);
+  assert(s.receive(discover(b).c_str(),oldEpoch).reply==p+"REFUSED "+e+" "+b);
+  for(auto msg:{"WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 STOP","WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 RESET","WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 2 SAVE_AS x y","GP_ROUTE_PAUSE_V1 PING nonce=x","GP_ROUTE_CLOCK_V1 SUBSCRIBE nonce=x","GP_ROUTE_FPS_V1 GET nonce=x"}){
+    assert(!s.receive(msg,oldEpoch).payload);
+    assert(!s.receive(data(e,b,msg).c_str(),oldEpoch).payload);
+    assert(!s.receive(data(f,a,msg).c_str(),oldEpoch).payload);
+    const auto wire=data(e,a,msg); assert(std::string(s.receive(wire.c_str(),oldEpoch).payload)==msg);
+    assert(s.frame(msg)==wire);
+  }
+  assert(!s.receive(data(e,a,"").c_str(),oldEpoch).payload);
+  assert(!s.receive(data(e,a,"a\nb").c_str(),oldEpoch).payload);
+  assert(!s.receive((claim(e,b)+" extra").c_str(),oldEpoch).payload);
+  assert(s.frame(wbb_document::startup)==wbb_document::startup);
+  Session next; assert(next.receive(discover(a).c_str(),newEpoch).reply==p+"CHALLENGE "+f+" "+a);
+  assert(!next.receive(claim(e,a).c_str(),newEpoch).payload);
+  assert(!next.receive(data(e,a,"STOP").c_str(),newEpoch).payload);
+  assert(next.receive(discover(b).c_str(),newEpoch).reply==p+"CHALLENGE "+f+" "+b);
+  assert(next.receive(claim(f,b).c_str(),newEpoch).payload);
+  assert(next.frame("OK")==data(f,b,"OK"));assert(s.frame("OK")==data(e,a,"OK"));
+  std::cout<<"PASS exclusive document session with native challenge\n";
+}
+int main() {
+  test_document_session();
+  reset_harness();
+  const std::string save="WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 2 SAVE_AS bmFtZQ== dGV4dA==";
+  const std::string complete="WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 COMPLETE grand-prix-route-v2";
+  const std::string failure="WEBEEBLOCKS_RUNTIME_V2 REQUEST 4 FAILURE grand-prix-route-v2";
+  const std::string reset="WEBEEBLOCKS_RUNTIME_V2 REQUEST 5 RESET";
+  const std::string fps="GP_ROUTE_FPS_V1 GET nonce=123";
+  const std::string stop="WEBEEBLOCKS_RUNTIME_V2 REQUEST 6 STOP";
+  const std::string hello=wbb_document::hello;
+  const std::string helloReady="WEBEEBLOCKS_RUNTIME_V2 READY HELLO";
+  const std::string startup(wbb_document::startup);
+  native_send(startup);
+  native_send(helloReady);
+  assert(sent_binary==std::vector<std::string>{startup+char(0)});
+  process({request1, request2, hello, save, complete, failure, reset, fps, stop,
+           claim(epoch, owner), owned(stop), discover(owner+"a")});
+  assert(filtered.empty() && sent_text.empty() && provider_creations==0 && entropyCalls==0);
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1");
+  process({discover(owner)});
+  assert(sent_text==std::vector<std::string>{prefix+"CHALLENGE "+epoch+" "+owner});
+
+  // Challenge emission may refill the Webots borrowed cursor. The already
+  // queued CLAIM must survive exactly once, with no raw refilled effects.
+  borrowed_mode=true;
+  borrowed_length=overwrite_native(discover(foreign).c_str(), claim(epoch,owner).c_str());
+  refill_on_send=true;
+  process({});
+  assert(!refill_on_send && next_length>0);
+  assert(filtered==std::vector<std::string>{hello});
+  assert(sent_text.size()==3 && sent_text[1]==prefix+"CHALLENGE "+epoch+" "+foreign);
+  assert(sent_text[2]==owned(helloReady));
+  borrowed_cursor=0; borrowed_length=next_length;
+  process({});
+  borrowed_mode=false;
+  assert(filtered.size()==1 && sent_text.size()==3 && entropyCalls==1);
+  process({claim(epoch,foreign), claim(otherEpoch,foreign)});
+  assert(sent_text.size()==4 && sent_text.back()==prefix+"REFUSED "+epoch+" "+foreign);
+  for (const auto &payload : {save, complete, failure, reset, fps, stop})
+    process({payload, data(epoch,foreign,payload), data(otherEpoch,owner,payload)});
+  assert(filtered.size()==1 && sent_text.size()==4 && provider_creations==0);
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1");
+
+  // A raw/foreign RESET must not register the pending-reset observer.
+  native_send("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 5 OK");
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1");
+  assert(sent_binary.back()==owned("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 5 OK")+char(0));
+  provider_available=false;
+  process({owned(save)});
+  assert(provider_creations==1 && provider_messages==0);
+  assert(sent_text.back()==owned("WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE 2 ERR UNAVAILABLE"));
+  provider_available=true;
+  process({owned(save)});
+  assert(provider_creations==2 && provider_messages==1);
+  assert(sent_text.back()==owned("WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE 2 ERR FAKE_PROVIDER"));
+  process({owned(complete), owned(fps)});
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=1 oracle=grand-prix-route-v2");
+  assert(sent_text.back()==owned("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK"));
+  custom_data="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt=1 oracle=grand-prix-route-v2 status=not-achieved reason=altitude";
+  process({owned(failure), owned("WEBEEBLOCKS_RUNTIME_V2 REQUEST 7 OUTCOME grand-prix-route-v2")});
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt=1 oracle=grand-prix-route-v2 status=not-achieved reason=altitude");
+  assert(sent_text.back()==owned("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 7 STATE not-achieved reason=altitude"));
+  incoming.push_back(owned(reset));
+  const char *command=webeeblocks_file_broker_receive_text();
+  assert(command && reset==command);
+  native_send("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 5 OK");
+  assert(custom_data=="WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2");
+  process({claim(epoch,foreign), discover(foreign), data(epoch,foreign,save)});
+  assert(sent_text.back()==prefix+"REFUSED "+epoch+" "+foreign && provider_messages==1);
+  incoming.push_back(owned(stop));
+  command=webeeblocks_file_broker_receive_text();
+  assert(command && stop==command);
+  const auto count=sent_binary.size();
+  const std::string malformed=std::string("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 6 OK")+char(0)+"tail";
+  webeeblocks_file_broker_send(malformed.data(), static_cast<int>(malformed.size()));
+  assert(sent_binary.size()==count);
+  native_send("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 6 OK");
+  assert(sent_binary.back()==owned("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 6 OK")+char(0));
+  assert((filtered==std::vector<std::string>{hello,save,save,complete,fps,failure,
+    "WEBEEBLOCKS_RUNTIME_V2 REQUEST 7 OUTCOME grand-prix-route-v2",reset,stop}));
+  assert(webeeblocks_file_broker_receive_text()==nullptr && entropyCalls==1);
+  webeeblocks_file_broker_robot_cleanup();
+  assert(provider_destructions==1);
+  std::cout << "PASS route document boundary through production broker and borrowed WWI batch\n";
+}
+#else
 static void expect_unavailable_after_complete(const std::string &seed) {
   reset_harness();
   custom_data = seed;
@@ -664,6 +809,7 @@ int main() {
   std::cout << "PASS native mission broker: COMPLETE preserves exact terminal outcomes; FAILURE scopes non-completion world probes; stale/cross/malformed evidence is not promoted; Reset rotates freshness\n";
   return 0;
 }
+#endif
 '''
 
 
@@ -704,6 +850,8 @@ def main() -> int:
         for variant, selectors in (
                 ("shared", []),
                 ("route", ["-DWEBEEBLOCKS_GP_ROUTE_MODE", "-DWB_ROUTE_REASON_TEST"]),
+                ("route_document", ["-DWEBEEBLOCKS_GP_ROUTE_MODE", "-DWEBEEBLOCKS_GP_BROKER_FILTER",
+                                    "-DWB_DOCUMENT_BROKER_TEST"]),
                 ("classroom", ["-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS",
                                "-DWB_ROUTE_REASON_TEST", "-DWB_CLASSROOM_A4_REASON_TEST"])):
             executable = temp / ("probe_" + variant)

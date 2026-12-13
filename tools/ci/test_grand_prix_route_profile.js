@@ -12,7 +12,7 @@ const variable = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setu
 const historical = fs.readFileSync('plugins/robot_windows/grand_prix_u/setup.js', 'utf8');
 const html = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html', 'utf8');
 
-function load(source, catalog) {
+function load(source, catalog, Backend = function (_window, options) { this.options = options; }) {
   const context = {
     WebeeBlocksActivities: {BLOCK_CATALOG: catalog, DOCUMENT: Activities.DOCUMENT},
     WebeeBlocksRuntimeOutcome: {classify: () => null},
@@ -20,7 +20,7 @@ function load(source, catalog) {
       execute() {}, preflightWorkspace() {}, applyFieldBounds() {}
     },
     Blockly: {inject: (_element, options) => options},
-    WebeeBlocksWwiBackend: function (_window, options) { this.options = options; }
+    WebeeBlocksWwiBackend: Backend
   };
   context.window = context;
   vm.runInNewContext(source, context);
@@ -411,6 +411,25 @@ async function proveRouteLiveClock() {
   assert.equal(span.textContent, '00min 10s / 03min 30s',
     'in-flight wall-polled fallback overwrote an already bound native tick');
   change('ARRÊTÉ');
+  // The RobotWindow can already refuse sends while the close event is queued.
+  const closing = ()=>{throw Object.assign(new Error('closing'),{code:'TRANSPORT_CLOSED'});};
+  backend = {ready:true,robotWindow:{send:closing},readElapsedTime(){throw new Error('unexpected fallback');}};
+  change('PRÊT');
+  const beforeClose = sent.length;
+  assert.doesNotThrow(()=>change('EXÉCUTION'));
+  assert.equal(timers.size,0,'no fallback interval on initial transport refusal');
+  await flush();
+  assert.equal(sent.length,beforeClose);
+  // Separate nominal transport contrast; next interval discovers the loss.
+  backend = {ready:true,robotWindow:{send(message){sent.push(message);}},
+    readElapsedTime(){return Promise.reject(new Error('not-admitted'));}};
+  change('PRÊT');change('EXÉCUTION');await flush();
+  assert.equal(timers.size,1);
+  backend.robotWindow.send=closing;
+  assert.doesNotThrow(()=>[...timers.values()][0]());
+  assert.equal(timers.size,0,'terminal send refusal retires the existing interval');
+  assert.equal(sent.length,beforeClose+1);
+  change('ERREUR');
   console.log('PASS native route clock: simulated-second pushes, 59→60, nonce/attempt binding, STOP/RESET, late fallback exclusion, no wall extrapolation');
 }
 
@@ -687,6 +706,46 @@ async function proveBoundedRouteTakeoffReply() {
   console.log('PASS route-only 90s TAKEOFF ACK: exact admission, stale/reset rejection, STOP 35s, no physical/generic opt-in, no replay');
 }
 
+function proveDocumentSessionComposition() {
+  const {context} = load(variable, Activities.BLOCK_CATALOG, WwiBackend);
+  const wrapped = context.WebeeBlocksWwiBackend;
+  assert.equal(wrapped.createDocumentSession, WwiBackend.createDocumentSession,
+    'the route constructor must preserve the real document-session factory used by main.js');
+  const session = wrapped.createDocumentSession();
+  const runtime = 'WEBEEBLOCKS_RUNTIME_V2 ';
+  const prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
+  const discover = session.encode(runtime + 'HELLO');
+  const match = /^WEBEEBLOCKS_DOCUMENT_V1 DISCOVER ([0-9a-f]{64})$/.exec(discover);
+  assert(match, 'initial HELLO must discover the native incarnation');
+  const epoch = '1'.repeat(32), doc = match[1], sent = [];
+  const send = wire => sent.push(wire);
+  // A DISCOVER sent before the native receive loop may be lost. Bare
+  // startup READY triggers only the same non-authoritative discovery.
+  assert.equal(session.decode(runtime + 'READY', send), null);
+  assert.deepEqual(sent, [discover]);
+  assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
+    error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
+  assert.equal(session.decode(prefix + 'CHALLENGE ' + epoch + ' ' + doc, send), null);
+  assert.deepEqual(sent, [discover, prefix + 'CLAIM ' + epoch + ' ' + doc]);
+  assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
+    error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
+  assert.equal(session.decode(prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'READY HELLO', send),
+    runtime + 'READY HELLO');
+  assert.equal(session.encode(runtime + 'REQUEST 1 STOP'),
+    prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'REQUEST 1 STOP');
+  assert.throws(() => session.decode(runtime + 'READY', send),
+    error => error.code === 'TRANSPORT_CLOSED');
+  assert.deepEqual(sent, [discover, prefix + 'CLAIM ' + epoch + ' ' + doc]);
+  const backend = new wrapped({send() {}}, {});
+  assert.equal(backend.capabilities.simulationAdmission, true);
+  assert.equal(backend.capabilities.simulationScenes, undefined);
+  assert.equal(backend.routeTakeoffTimeoutMs, 90000);
+  context.WebeeBlocksActivityContract = undefined;
+  assert.throws(() => new wrapped({send() {}}, {}), error => error.code === 'BLOCKLY_ASSET_MISMATCH');
+  session.close();
+}
+
+proveDocumentSessionComposition();
 run(false);
 run(true);
 for (const id of ['projectActivity', 'projectOpen', 'projectSave', 'projectSaveAs',

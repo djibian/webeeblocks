@@ -24,9 +24,20 @@
 #include <string>
 #include <vector>
 #endif
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+#include "document_session.h"
+#endif
 extern "C" const char *webeeblocks_file_broker_receive_text(void);
 extern "C" void webeeblocks_file_broker_send(const char *, int);
 namespace {
+void sendRouteText(const char *text) {
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+  const auto wire = wbb_document::session.frame(text);
+  if (!wire.empty()) wb_robot_wwi_send_text(wire.c_str());
+#else
+  wb_robot_wwi_send_text(text);
+#endif
+}
 long long begin=-1;
 unsigned long long attempt=0;
 bool expired=false,landed=false,success=false;
@@ -65,7 +76,7 @@ void routeFpsReply(const char *result,const std::string& token,const char *key,c
   char reply[160];
   std::snprintf(reply,sizeof(reply),"GP_ROUTE_FPS_V1 %s nonce=%s %s=%s",
     result,token.c_str(),key,value);
-  wb_robot_wwi_send_text(reply);
+  sendRouteText(reply);
 }
 void routeFpsReplyValue(const char *result,const std::string& token,int value) {
   char valueText[16];std::snprintf(valueText,sizeof(valueText),"%d",value);
@@ -183,6 +194,20 @@ void clearRouteEpoch() {
   routeClockNonce.clear();routeClockLastSecond=-1;
   resetRoutePause();routePauseLastSeq=0;
 }
+bool freshNativeToken(char (&token)[33]) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
+  unsigned char epoch[16];
+  if (BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),
+                      BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return false;
+  for (int i = 0; i < 16; ++i)
+    std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));
+#else
+  std::random_device random;
+  if (random.entropy() <= 0) return false;
+  for(int i=0;i<4;++i)std::snprintf(token+i*8,9,"%08x",static_cast<unsigned>(random()));
+#endif
+  return true;
+}
 void challengeRoute() {
   unsigned long long current=0;std::string config;long long now=0;
   WbFieldRef f=channel();
@@ -191,26 +216,17 @@ void challengeRoute() {
   if(routeEpoch.empty() || current!=routeAttempt || config!=routeConfig) {
     clearRouteEpoch();
     try {
-#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
       char token[33];
-      /* Only Windows route mode. A failed OS CSPRNG never permits admission.
-       * Keep the original independent pilot/evaluator epoch binding. */
-      unsigned char epoch[16];
-      if (BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),
-                          BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+      if (!freshNativeToken(token)) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
         std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\n");
         clearRouteEpoch();
+#endif
         return;
       }
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
       std::printf("GP_ROUTE_EPOCH_CNG_ACQUIRED attempt=%llu\n", current);
       std::fflush(stdout);
-      for (int i = 0; i < 16; ++i)
-        std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));
-#else
-      std::random_device random;
-      if(random.entropy()<=0)return; // Unavailable process freshness is never READY.
-      char token[33];
-      for(int i=0;i<4;++i)std::snprintf(token+i*8,9,"%08x",static_cast<unsigned>(random()));
 #endif
       routeEpoch=token;routeConfig=config;routeAttempt=current;routeIssued=now;
     } catch(...) {clearRouteEpoch();return;}
@@ -477,7 +493,7 @@ extern "C" int gp_u_deadline(double now,int nativeLanded) {
       std::snprintf(event,sizeof(event),
         "GP_ROUTE_CLOCK_V1 TICK nonce=%s attempt=%llu seconds=%lld",
         routeClockNonce.c_str(),attempt,second);
-      wb_robot_wwi_send_text(event);
+      sendRouteText(event);
       routeClockLastSecond=second;
     }
   }
@@ -601,7 +617,7 @@ static void routePauseStep() {
   std::snprintf(ack,sizeof(ack),
     "GP_ROUTE_PAUSE_V1 PAUSED nonce=%s attempt=%llu seq=%llu",
     routePauseNonce.c_str(),routePauseAttempt,routePauseSeq);
-  wb_robot_wwi_send_text(ack);
+  sendRouteText(ack);
   bool stopped=false,failed=false;
   // While Webots is PAUSED only step(0) may service the actual Robot Window.
   // No positive step, evaluator tick or 210-s clock is advanced here.
@@ -623,6 +639,12 @@ static void routePauseStep() {
     }
     for(const auto &owned : pausedBatch) {
       const char *message=owned.c_str();
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+      const auto incoming = wbb_document::session.receive(message);
+      if (!incoming.reply.empty()) wb_robot_wwi_send_text(incoming.reply.c_str());
+      if (!incoming.payload) continue;
+      message = incoming.payload;
+#endif
       if(routePauseMessage(message))continue;
       // STOP is the only actuation allowed to break a paused interpreter.
       // Preserve the exact original message for the unchanged flight parser.
@@ -646,13 +668,13 @@ static void routePauseStep() {
           std::snprintf(reply,sizeof(reply),
             "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR TIME_UNAVAILABLE",id);
         }
-        wb_robot_wwi_send_text(reply);
+        sendRouteText(reply);
       } else if(id>0) {
         // Defensive rejection of any attempted motion/RESET during PAUSE.
         char reply[128];
         std::snprintf(reply,sizeof(reply),
           "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR BUSY",id);
-        wb_robot_wwi_send_text(reply);
+        sendRouteText(reply);
       }
     }
     if(stopped || routePauseResume)break;
@@ -691,7 +713,7 @@ static void routePauseAcknowledgePositiveStep() {
   std::snprintf(ack,sizeof(ack),
     "GP_ROUTE_PAUSE_V1 RESUMED nonce=%s attempt=%llu seq=%llu",
     routePauseNonce.c_str(),routePauseAttempt,routePauseSeq);
-  wb_robot_wwi_send_text(ack);
+  sendRouteText(ack);
   resetRoutePause();
 }
 #endif
@@ -777,7 +799,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
     if(std::sscanf(message,"WEBEEBLOCKS_FILE_BROKER_V1 REQUEST %d",&fileId)==1 && fileId>=1) {
       char reply[128];
       std::snprintf(reply,sizeof(reply),"WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE %d ERR BUSY",fileId);
-      wb_robot_wwi_send_text(reply);
+      sendRouteText(reply);
     }
     return 0;
   }
@@ -853,7 +875,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
           char reply[128];
           std::snprintf(reply,sizeof(reply),
             "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR BUSY",requestId);
-          wb_robot_wwi_send_text(reply);
+          sendRouteText(reply);
         }
         return 0;
       }
@@ -877,7 +899,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
       std::snprintf(ack,sizeof(ack),
         "GP_ROUTE_CLOCK_V1 ACK nonce=%s attempt=%llu",
         routeClockNonce.c_str(),current);
-      wb_robot_wwi_send_text(ack);
+      sendRouteText(ack);
     }
     return 0; // Never forward unsupported clock messages to the flight parser.
   }
@@ -897,7 +919,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
       char reply[128];
       std::snprintf(reply,sizeof(reply),"WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d VALUE %d",
                     queryId,available?1:0);
-      wb_robot_wwi_send_text(reply);return 0;
+      sendRouteText(reply);return 0;
     }
   }
 #endif
@@ -907,11 +929,11 @@ extern "C" int gp_u_filter_raw(const char *message) {
   // Filtering here precedes the broker's pending-reset/attempt bookkeeping.
   if(begin>=0 && parsed && !std::strcmp(cmd,"RESET") && !landed) {
     char reply[128];std::snprintf(reply,sizeof(reply),"WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR %s",id,expired?"TIME_LIMIT":"LANDING_UNCONFIRMED");
-    wb_robot_wwi_send_text(reply);return 0;
+    sendRouteText(reply);return 0;
   }
   if(expired && parsed && std::strcmp(cmd,"OUTCOME") && !(landed && !std::strcmp(cmd,"RESET"))) {
     char reply[128];std::snprintf(reply,sizeof(reply),"WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR TIME_LIMIT",id);
-    wb_robot_wwi_send_text(reply);return 0;
+    sendRouteText(reply);return 0;
   }
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
   if(parsed && !std::strcmp(cmd,"STOP")) {
@@ -925,6 +947,15 @@ extern "C" int gp_u_filter_raw(const char *message) {
   if(begin>=0 && !expired && parsed && !std::strcmp(cmd,"STOP"))publish("failed");
   return 1;
 }
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+std::string wbb_document::freshEpoch() {
+  try {
+    char token[33];
+    if (freshNativeToken(token)) return token;
+  } catch (...) {}
+  return {};  // No document admission if native freshness is unavailable.
+}
+#endif
 extern "C" const char *gp_u_receive(void) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
   if(!routeDeferredStop.empty()) {
