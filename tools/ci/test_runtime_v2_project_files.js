@@ -516,7 +516,7 @@ async function proveHistoricalVariantButton() {
   const gpPage=fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'),'utf8');
   assert.strictEqual(gpPage.includes('id="activityVariant"'),false);
-  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261211-document-session'),true,
+  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261213-document-recovery'),true,
     'old cached project_ui.js URL is still in the Grand Prix page');
 }
 
@@ -552,6 +552,103 @@ async function provePortableUiNeverFallsBack() {
     assert.strictEqual(newOpen,portable?1:0);
     assert.strictEqual(elements.projectFileState.dataset.error,portable?'false':'true');
     if(!portable)assert.match(elements.projectFileState.textContent,/prévenez votre enseignant/);
+  }
+}
+
+async function proveEmergencyDocumentRecovery() {
+  const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8');
+  // Node's VM has no browser module loader. Only the import is substituted;
+  // the existing broker selection, close listener and document UI remain real.
+  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
+  assert.strictEqual(uiSource.split(importSeam).length,2);
+  const source=uiSource.replace(importSeam,'await Promise.resolve();');
+  for(const mode of ['initial-refusal','broker-loss','browser-native']){
+    const listeners={},elements={},closeListeners=[];
+    const live=buildWorkspace(.3,.6,true);
+    const profile=activityProfile('progression-sequence-v1');
+    const foreign=activityProfile('grand-prix-a6-native-experimental-v1');
+    const deps={Blockly,profiles:Profiles,activitiesDocument:Activities.DOCUMENT,
+      portableActivitiesDocument:Activities.DOCUMENT,blockCatalog:Activities.BLOCK_CATALOG,
+      semanticAst:SemanticAst,activityContract:ActivityContract};
+    const currentText=ProjectFiles.encodeProject(profile,live,deps);
+    const foreignText=ProjectFiles.encodeProject(foreign,live,deps);
+    let encodes=0,managerEncodes=0,managerCreates=0,managerFailure=false;
+    const manager={nativeFileSystemAccess:true,hasCurrentTarget:()=>true,
+      encodeCurrent(){managerEncodes++;if(managerFailure)throw Error('portable validation failed');return foreignText;}};
+    const element=id=>elements[id]||(elements[id]={dataset:{},handlers:{},value:'',open:false,
+      addEventListener(name,fn){this.handlers[name]=fn;},select(){this.selected=true;},
+      showModal(){this.open=true;},close(){this.open=false;this.handlers.close();}});
+    const document={body:{dataset:{}},getElementById:id=>id==='activityVariant'?null:element(id)};
+    const robotWindow={preserveDocument:true,transportClosed:false,send(){},receive(){},
+      addCloseListener(fn){closeListeners.push(fn);}};
+    const window={addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){},
+      WebeeBlocksProjectFileWwiTransport:function(){return {nativeFileSystemAccess:true,mode:'wwi-native',
+        async waitUntilReady(){},handleMessage(){return false;}};}};
+    const context={window,document,workspace:live,runtimeProfile:profile,robotWindow,
+      runtimeRunning:false,runtimeOutcomePending:false,runtimeProjectPending:false,
+      runtimeBackend:{async waitUntilReady(){if(mode==='initial-refusal')throw Error('DOCUMENT_IN_USE');}},
+      Blockly,WebeeBlocksActivities:{...Activities,PROJECT_DOCUMENT:Activities.DOCUMENT},
+      WebeeBlocksActivityProfiles:Profiles,WebeeBlocksSemanticAst:SemanticAst,WebeeBlocksActivityContract:ActivityContract,
+      WebeeBlocksProjectFiles:{...ProjectFiles,
+        createBrowserTransport:()=>({nativeFileSystemAccess:mode==='browser-native'}),
+        createManager(){managerCreates++;return manager;},
+        encodeProject(...args){encodes++;return ProjectFiles.encodeProject(...args);}},
+      CustomEvent:function(){},console:{error(){}},Date};
+    try {
+      vm.runInNewContext(source,context);
+      listeners.load();
+      for(let i=0;i<32;i++)await Promise.resolve();
+      const recover=element('projectRecover'),dialog=element('projectRecoveryDialog'),text=element('projectRecoveryText');
+      if(mode==='browser-native'){
+        robotWindow.transportClosed=true;
+        listeners['webeeblocks-runtime-v2']({detail:{state:'ERREUR'}});
+        assert.strictEqual(recover.hidden,true);
+        assert.strictEqual(element('projectSaveAs').disabled,false);
+        recover.handlers.click();
+        assert.strictEqual(dialog.open,false);
+        assert.strictEqual(encodes+managerEncodes,0);
+        continue;
+      }
+      if(mode==='broker-loss'){
+        assert.strictEqual(recover.hidden,true);
+        assert.strictEqual(managerCreates,1);
+        robotWindow.transportClosed=true;
+        for(const fn of closeListeners)fn();
+      } else assert.strictEqual(managerCreates,0);
+      assert.strictEqual(recover.hidden,false);
+      assert.strictEqual(element('projectSaveAs').disabled,true);
+      // The existing interpreter/outcome and project transaction fences apply.
+      context.runtimeOutcomePending=true;
+      listeners['webeeblocks-runtime-v2']({detail:{state:'ERREUR'}});
+      assert.strictEqual(recover.disabled,true);
+      recover.handlers.click();
+      assert.strictEqual(dialog.open,false);
+      context.runtimeOutcomePending=false;
+      context.runtimeProjectPending=true;
+      listeners['webeeblocks-runtime-v2-outcome-settled']();
+      assert.strictEqual(recover.disabled,true);
+      recover.handlers.click();
+      assert.strictEqual(dialog.open,false);
+      context.runtimeProjectPending=false;
+      listeners['webeeblocks-runtime-v2-outcome-settled']();
+      assert.strictEqual(recover.disabled,false);
+      recover.handlers.click();
+      assert.strictEqual(dialog.open,true);
+      assert.strictEqual(text.value,mode==='broker-loss'?foreignText:currentText);
+      assert.strictEqual(text.selected,true);
+      assert.strictEqual(encodes,mode==='broker-loss'?0:1);
+      assert.strictEqual(managerEncodes,mode==='broker-loss'?1:0);
+      dialog.close();
+      assert.strictEqual(text.value,'');
+      if(mode==='broker-loss'){
+        managerFailure=true;
+        recover.handlers.click();
+        assert.strictEqual(dialog.open,false);
+        assert.strictEqual(text.value,'');
+        assert.strictEqual(encodes,0,'portable recovery must not silently retag');
+        assert.strictEqual(manager.hasCurrentTarget(),true);
+      }
+    } finally {live.dispose();}
   }
 }
 
@@ -1069,7 +1166,10 @@ async function provePortableSaveKeepsValidNumericSource() {
         /décoller.*0\.9.*Choisissez une valeur de .* à /.test(error.studentDetail));
     assert.strictEqual(effects,0,'invalid import reached native execution');
     assert.deepStrictEqual(SemanticAst.compileWorkspace(w),sourceAst,'launch clamp changed portable program');
+    const recovery=manager.encodeCurrent();
+    assert.strictEqual(ProjectFiles.parseProject(recovery).activity.id,source.id);
     await manager.save();
+    assert.strictEqual(transport.state.currentText,recovery,'recovery must expose the same canonical bytes as Save');
     assert.strictEqual(ProjectFiles.parseProject(transport.state.currentText).activity.id,source.id,
       'Save must not relabel a source-valid height outside current bounds');
     const saved=transport.state.currentText;
@@ -1680,6 +1780,7 @@ async function proveAltitudeBlocklyProjectRoundTrip(){
   await proveHistoricalVariantButton();
   await provePortableUiNeverFallsBack();
   await proveSaveAsUiDiagnostics();
+  await proveEmergencyDocumentRecovery();
   // D4 file diagnostics: exact source failures, not raw parser/host messages.
   const validProject=JSON.parse(ProjectFiles.createStarterText('reactive-obstacle-v2'));
   for(const [text, pattern] of [

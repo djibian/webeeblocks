@@ -53,6 +53,49 @@
       (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true);
   }
 
+  function projectDependencies() {
+    return {
+      Blockly: Blockly,
+      profiles: WebeeBlocksActivityProfiles,
+      activitiesDocument: WebeeBlocksActivities.DOCUMENT,
+      portableActivitiesDocument: WebeeBlocksActivities.PROJECT_DOCUMENT,
+      blockCatalog: WebeeBlocksActivities.BLOCK_CATALOG,
+      semanticAst: WebeeBlocksSemanticAst,
+      activityContract: WebeeBlocksActivityContract
+    };
+  }
+
+  // Emergency recovery is not Save: it neither writes nor adopts a target.
+  function recoveryAvailable() {
+    return !!WebeeBlocksActivities.PROJECT_DOCUMENT && !!workspace && !!runtimeProfile &&
+      !supported && document.body.dataset.projectFileMode === 'unavailable';
+  }
+
+  function bindDocumentRecovery() {
+    if (!WebeeBlocksActivities.PROJECT_DOCUMENT) return;
+    var button = document.getElementById('projectRecover');
+    var dialog = document.getElementById('projectRecoveryDialog');
+    var text = document.getElementById('projectRecoveryText');
+    if (!button || !dialog || !text) return;
+    dialog.addEventListener('close', function() { text.value = ''; });
+    button.addEventListener('click', function() {
+      if (!recoveryAvailable() || runtimeProjectPending || documentRuntimeLocked() || dialog.open) return;
+      try {
+        // A former portable Open must retain the manager's source-profile
+        // validation. Never fall back to a different profile on its failure.
+        text.value = manager ? manager.encodeCurrent() :
+          WebeeBlocksProjectFiles.encodeProject(runtimeProfile, workspace, projectDependencies());
+        dialog.showModal();
+        text.select();
+      } catch (error) {
+        text.value = '';
+        if (dialog.open) dialog.close();
+        diagnostic('recovery', error);
+        fileState('Récupération du document impossible. Gardez cette fenêtre ouverte et prévenez votre enseignant.', true);
+      }
+    });
+  }
+
   function renderButtons() {
     var activity = document.getElementById('projectActivity');
     var open = document.getElementById('projectOpen');
@@ -77,6 +120,11 @@
     if (open) open.disabled = locked;
     if (saveAs) saveAs.disabled = locked;
     if (save) save.disabled = locked || !manager || !manager.hasCurrentTarget();
+    var recover = document.getElementById('projectRecover');
+    if (recover) {
+      recover.hidden = !recoveryAvailable();
+      recover.disabled = recover.hidden || runtimeProjectPending || editorReadOnly;
+    }
     var variant = document.getElementById('activityVariant');
     if (variant) {
       var simulation = typeof runtimeBackend !== 'undefined' && runtimeBackend &&
@@ -424,6 +472,7 @@
 
   window.addEventListener('load', function() {
     var phase = 'interface';
+    bindDocumentRecovery();
     (async function() {
       if (!workspace || !runtimeProfile) {
         fileState('Fichiers projet indisponibles : interface non initialisée.', true);
@@ -451,14 +500,7 @@
         throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 
-      manager = WebeeBlocksProjectFiles.createManager({
-        Blockly: Blockly,
-        profiles: WebeeBlocksActivityProfiles,
-        activitiesDocument: WebeeBlocksActivities.DOCUMENT,
-        portableActivitiesDocument: WebeeBlocksActivities.PROJECT_DOCUMENT,
-        blockCatalog: WebeeBlocksActivities.BLOCK_CATALOG,
-        semanticAst: WebeeBlocksSemanticAst,
-        activityContract: WebeeBlocksActivityContract,
+      manager = WebeeBlocksProjectFiles.createManager(Object.assign(projectDependencies(), {
         workspace: workspace,
         getProfile: function() { return runtimeProfile; },
         setProfile: applyProfile,
@@ -466,7 +508,7 @@
         // document/template can never cause a native scene transaction.
         prepareProfile: WebeeBlocksActivities.PROJECT_DOCUMENT ? undefined : prepareProfileScene,
         transport: transport
-      });
+      }));
       window.WebeeBlocksProjectManager = manager;
       supported = manager.nativeFileSystemAccess;
       document.body.dataset.projectFileMode = transport.mode || 'native';
