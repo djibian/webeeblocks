@@ -2,8 +2,9 @@
 """Non-decision experiment: can three static probes share one native incarnation?
 
 No product, oracle, Gate or checkpoint change. Original validators and native
-probe bodies remain the scientific authorities. Two opposite orderings expose
-carry-over; success is NOT permission to replace independent startup sampling.
+probe bodies remain the scientific authorities. The prior paired experiment
+refuted arbitrary ordering. Full forward only; compare offline to exact archived
+canonical baseline rather than launch it again. No startup sampling waiver.
 """
 import hashlib
 import json
@@ -20,13 +21,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 SELF = Path(__file__).resolve()
 OUT = ROOT / 'ci-artifacts/experiment-shared-incarnation'
-INDICES = (0, 5, 6, 11)
+INDICES = tuple(range(12))
 PROBES = {
     'l': ('grand_prix_v2_l_probe', 'GP_V2_L_NATIVE', 'GP_V2_L_NATIVE'),
     'h': ('grand_prix_v2_h_probe', 'GP_V2_H_NATIVE', 'GP_V2_H_NATIVE'),
     'contact': ('grand_prix_v2_contact_probe', 'GP_V2_CONTACT', 'GP_V2_CONTACT_NATIVE'),
 }
-ORDERS = (('l', 'h', 'contact'), ('contact', 'h', 'l'))
+ORDERS = (('l', 'h', 'contact'),)
 COMBINED = 'experiment_shared_static_probe'
 
 
@@ -101,38 +102,10 @@ def native_main():
             raise RuntimeError('missing or duplicate exact native witness: ' + str(proof))
         return record
 
-    baseline = {}
     timings = {}
-    start = time.monotonic()
-    for key in ('contact', 'h', 'l'):
-        dest = OUT / 'baseline' / key
-        before = time.monotonic()
-        if key == 'contact':
-            contact.OUT = dest
-            contact.native_run(home, INDICES)
-        else:
-            modules[key].native_run(home, INDICES, output_root=dest)
-        timings['baseline_' + key] = time.monotonic() - before
-        folders = list(dest.glob('invocation-*'))
-        if len(folders) != 1:
-            raise RuntimeError('ambiguous baseline directory')
-        summary = json.loads((folders[0] / 'summary.json').read_text())
-        if len(summary['results']) != len(INDICES):
-            raise RuntimeError('incomplete baseline')
-        for position, index in enumerate(INDICES):
-            course = reference_course(index)
-            case = folders[0] / f'{position:02d}-{course.identifier}'
-            proof = case / 'native.json'
-            rec = summary['results'][position]
-            if (rec['configuration'] != course.identifier or
-                    rec['evidence_file'] != proof.relative_to(folders[0]).as_posix() or
-                    rec['evidence_sha256'] != sha(proof)):
-                raise RuntimeError('baseline evidence identity mismatch')
-            baseline[index, key] = check(key, proof, case / 'native.log', course)
-    timings['baseline_total'] = time.monotonic() - start
 
-    # Compare every numeric ray reading, not only a selected successful value.
-    # No equality of ODE contact cardinality, absolute clocks or IDs is assumed.
+    # Inventory all four-direction readings for independent offline comparison.
+    # Native validators still execute on every observation.
     def rays(record, prefix=()):
         result = {}
         if isinstance(record, dict):
@@ -196,13 +169,8 @@ def native_main():
                 for key in order:
                     proof = case / (key + '.json')
                     record = check(key, proof, log, course)
-                    old, new = rays(baseline[index, key]), rays(record)
-                    if old.keys() != new.keys():
-                        raise RuntimeError('ray observation inventory differs')
                     observations.append(dict(order=arm, configuration=course.identifier,
-                                             probe=key, sha256=sha(proof), rays=len(old),
-                                             max_abs_ray_delta_m=max((abs(old[k] - new[k])
-                                                                      for k in old), default=0.0)))
+                                             probe=key, sha256=sha(proof), rays=len(rays(record))))
                 dump(case / 'case.json', dict(world_sha256=sha(case / 'world.wbt'),
                                               seconds=time.monotonic() - case_start,
                                               order=order))
@@ -213,11 +181,13 @@ def native_main():
                 world.unlink(missing_ok=True)
                 world.with_name('.' + world.stem + '.wbproj').unlink(missing_ok=True)
         timings[arm] = time.monotonic() - before
-    if len(observations) != 24:
-        raise RuntimeError('incomplete paired experiment')
+    if len(observations) != 36:
+        raise RuntimeError('incomplete full forward experiment')
     dump(OUT / 'result.json', dict(claim='experimental-static-observations-not-CI-Gate',
-                                  indices=INDICES, baseline_native_starts=12,
-                                  each_shared_order_native_starts=4,
+                                  indices=INDICES, baseline_native_starts=0,
+                                  archived_baseline_run=49167709642,
+                                  archived_baseline_artifact=16699410260,
+                                  each_shared_order_native_starts=12,
                                   observations=observations, seconds=timings,
                                   engine_sha256=sha(home / 'bin/webots-bin')))
     print('EXPERIMENT_ALL_NATIVE_ORACLES_PASSED ' + json.dumps(timings), flush=True)
