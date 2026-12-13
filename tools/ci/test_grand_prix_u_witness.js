@@ -53,4 +53,6 @@ async function proveFinalApproach() {
  }
  console.log('PASS terminal sensor approach stays high before bounded descent');
 }
-proveFinalApproach().catch(error=>{console.error(error);process.exitCode=1;});
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
+proveFinalApproach().then(()=>{process.exitCode=0;}).catch(error=>{console.error(error);process.exitCode=1;});

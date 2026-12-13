@@ -647,6 +647,8 @@ async function testTerminalTransportRevocation() {
   }
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async () => {
   await testTerminalTransportRevocation();
   await testBackendReadyHandshake();
@@ -661,6 +663,7 @@ async function testTerminalTransportRevocation() {
   testNativeAirborneIdleSafetyContract();
   testNativeCompletedIdStopContract();
   console.log('PASS: startup readiness is actively recoverable, file-broker readiness starts only after Runtime readiness, reset cancels stale requests, project-file effects stay attached while readiness stays bounded, reset stays retryable, Blockly/Open lock while pending, and project reset gating remains simulation-only.');
+  process.exitCode = 0;
 })().catch(error => {
   console.error(error.stack || error);
   process.exit(1);

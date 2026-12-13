@@ -4,7 +4,7 @@ const Activities=require('../../plugins/robot_windows/blockly/webeeblocks/activi
 const Profiles=require('../../plugins/robot_windows/blockly/webeeblocks/activity_profiles');
 const source=fs.readFileSync('plugins/robot_windows/grand_prix_u/setup.js','utf8');
 // Cross-profile guard: the variable Linux route keeps the same motion contract.
-require('./test_grand_prix_route_profile.js');
+const proveRouteProfileCompletion = require('./test_grand_prix_route_profile.js');
 function compose(loops){
  const catalog=Object.assign({},Activities.BLOCK_CATALOG);
  if(loops)catalog.controls_whileUntil={category:'control'};else delete catalog.controls_whileUntil;
@@ -59,9 +59,15 @@ assert(source.includes('210 secondes'));assert(source.includes('0,60 m'));assert
 const legacy=Activities.DOCUMENT.activities.find(p=>p.brief && p.brief.goal && !p.brief.mission);
 assert(legacy,'existing goal-only activity must remain covered');
 const both=Object.assign({},grandPrix,{brief:Object.assign({},grandPrix.brief,{goal:'Incorrect fallback'})});
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 Promise.all([
+ proveRouteProfileCompletion(),
  checkStartupBrief(grandPrix,grandPrix.brief.mission),
  checkStartupBrief(both,grandPrix.brief.mission),
  checkStartupBrief(legacy,legacy.brief.goal)
-]).then(()=>console.log('PASS U mission visible at startup; mission priority and existing goal profiles preserved'))
+]).then(()=>{
+  console.log('PASS U mission visible at startup; mission priority and existing goal profiles preserved');
+  process.exitCode = 0;
+})
  .catch(error=>{console.error(error);process.exitCode=1;});

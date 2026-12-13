@@ -860,6 +860,9 @@ async function proveDocumentSessionSeparation() {
   console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 proveDocumentSessionSeparation().then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
+  process.exitCode = 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

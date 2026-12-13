@@ -757,6 +757,16 @@ assert.equal(html.split('<script src="setup.js?rev=20261126-portable-open"></scr
 assert(!html.includes('src="setup.js"'), 'stale unversioned setup must not be loaded');
 assert(html.includes('../blockly_v2/main.js'));
 assert(!html.includes('grand_prix_u'));
-Promise.all([proveSameFileAcrossHostRoutes(), proveRouteTechnicalDiagnostics(), proveRouteLiveClock(), proveRouteOnlyNativePauseBrowser(), proveSinglePauseRecoveryOwner(), proveBoundedRouteTakeoffReply()]).then(() => {
-  console.log('PASS isolated Grand Prix variable profile: stable .wbb world, generic blocks, unfinished same-file Save/Open across host routes');
-}).catch(error => { console.error(error); process.exitCode = 1; });
+function proveRouteProfileCompletion() {
+  return Promise.all([proveSameFileAcrossHostRoutes(), proveRouteTechnicalDiagnostics(), proveRouteLiveClock(), proveRouteOnlyNativePauseBrowser(), proveSinglePauseRecoveryOwner(), proveBoundedRouteTakeoffReply()]).then(() => {
+    console.log('PASS isolated Grand Prix variable profile: stable .wbb world, generic blocks, unfinished same-file Save/Open across host routes');
+  });
+}
+module.exports = proveRouteProfileCompletion;
+
+if (require.main === module) {
+  // A standalone CLI owns the exit code; callers must await the exported proof.
+  process.exitCode = 1;
+  proveRouteProfileCompletion().then(() => { process.exitCode = 0; })
+    .catch(error => { console.error(error); process.exitCode = 1; });
+}
