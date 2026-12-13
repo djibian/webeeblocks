@@ -53,9 +53,8 @@ void gp_test_teleport(WbFieldRef,const double*);
 '''
 
 def instrument(base):
-    prepare()
-    composed=ROOT/'controllers/grand_prix_u_flight/build'
-    runtime=(composed/'runtime_u.c').read_text()
+    prepare(base, legacy_worlds=False)
+    runtime=(base/'runtime_u.c').read_text()
     motor='      wb_motor_set_velocity(m4, motor_power(power.m4));'
     if runtime.count(motor)!=1:raise RuntimeError('composed motor anchor changed')
     runtime=runtime.replace(motor,motor+'''
@@ -83,8 +82,7 @@ def instrument(base):
 
 class PoseTests(unittest.TestCase):
     def test_bounded_angle_and_imu_domain(self):
-        prepare()
-        source=(ROOT/'controllers/grand_prix_u_flight/build/runtime_u.c').read_text()
+        source=(ROOT/'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c').read_text()
         helper_start = '#ifdef WEBEEBLOCKS_GP_U_COMPOSITION\n/* Every composed angle path'
         helpers=source[source.index(helper_start):source.index('static void stop_motors')]
         with tempfile.TemporaryDirectory(prefix='gp-u-angles-') as tmp:

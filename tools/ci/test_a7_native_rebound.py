@@ -203,7 +203,10 @@ class ReboundTraceOracleTest(unittest.TestCase):
 
     def test_isolated_internal_pilot_keeps_webots_qt_loader_config(self):
         def link_controller(command, **kwargs):
+            self.assertIn('C_SOURCES=build/runtime_u.c ../crazyflie_square/pid_controller.c', command)
+            self.assertIn('GP_DEADLINE_SOURCE=build/rebound_deadline.cpp', command)
             flight = Path(command[2])
+            self.assertIn('A7_V5_CYCLE', (flight / 'build/runtime_u.c').read_text())
             binary = flight / flight.name
             binary.touch()
             binary.chmod(0o755)

@@ -1,16 +1,12 @@
-"""Build the isolated route pilot from shared native Runtime; never launch it.
-
-Windows must get its process-fresh epoch from CNG, not from a MinGW entropy
-estimate. Other platforms keep their original controller source/entropy path.
-"""
+"""Compatibility preflight for existing route build callers; never generate C or worlds."""
 from pathlib import Path
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-from tools.grand_prix.prepare_u_runtime import prepare
-
 
 if __name__ == '__main__':
-    destination = ROOT / 'controllers/grand_prix_route_flight/build'
-    prepare(destination, legacy_worlds=False, route_observations=True)
+    for relative in (
+        'controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c',
+        'controllers/grand_prix_route_flight/gp_route_takeoff_profile.h',
+    ):
+        if not (ROOT / relative).is_file():
+            raise FileNotFoundError(relative)

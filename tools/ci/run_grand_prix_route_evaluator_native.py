@@ -12,6 +12,8 @@ import tempfile
 
 from tools.grand_prix.course_active_world_v2 import active_course_world
 from tools.grand_prix.route_courses_v2 import reference_course
+from tools.ci.runtime_v2_supervisor_scope import (
+    native_configuration, RUNTIME_SELECTORS, BROKER_SELECTORS)
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'ci-artifacts/grand-prix-u-geometry/route-evaluator-native'
@@ -556,28 +558,6 @@ def run_case(home, env, mode, index=5, *, profile_policy=None):
         return data, case
 
 
-BROKER_SELECTORS = (
-    '-DWEBEEBLOCKS_GP_BROKER_FILTER', '-DWEBEEBLOCKS_GP_ROUTE_MODE',
-    '-DWEBEEBLOCKS_CLASSROOM_BROKER_REASONS')
-
-
-def broker_configuration(controller, env):
-    """Read the actual Make configuration without building or running a pilot."""
-    report = "wb-broker-configuration:\n\t@printf '%s\\n' '$(CXX_SOURCES)' '$(CFLAGS)'\n"
-    result = subprocess.run(
-        ['make', '-s', '-f', 'Makefile', '-f', '-', 'wb-broker-configuration'],
-        cwd=controller, env=env, input=report, capture_output=True, text=True,
-        check=True, timeout=15)
-    sources, flags = result.stdout.strip().splitlines()
-    brokers = [Path(controller, token).resolve() for token in sources.split()
-               if Path(token).name.startswith('file_broker_') and token.endswith('.cpp')]
-    if len(brokers) != 1 or not brokers[0].is_file():
-        raise RuntimeError('missing or ambiguous native broker source')
-    selectors = tuple(flag for flag in flags.split()
-                      if any(flag.startswith(selector) for selector in BROKER_SELECTORS))
-    return brokers[0], selectors
-
-
 def run_native(home, env):
     OUT.mkdir(parents=True, exist_ok=True)
     with (OUT / 'pilot-probe-build.log').open('w') as log:
@@ -586,19 +566,19 @@ def run_native(home, env):
     controllers = ROOT / 'controllers'
     flight = controllers / 'grand_prix_route_flight'
     probe_dir = controllers / 'grand_prix_route_publisher_probe'
-    production = (flight / 'build/runtime_u.c').read_bytes()
-    probe = (probe_dir / 'build/runtime_u.c').read_bytes()
-    if production != probe:
-        raise RuntimeError('native pilot probe drifted from production C')
+    runtime = controllers / 'crazyflie_runtime_v2/crazyflie_runtime_v2.c'
     broker = controllers / 'crazyflie_runtime_v2/file_broker_runtime.cpp'
-    expected = (broker.resolve(), BROKER_SELECTORS[:2])
-    if (broker_configuration(flight, env) != expected or
-            broker_configuration(probe_dir, env) != expected):
-        raise RuntimeError('native pilot probe drifted from production broker/profile')
-    identities = {'runtime_u.c': hashlib.sha256(production).hexdigest(),
+    expected = ((runtime.resolve(), RUNTIME_SELECTORS),
+                (broker.resolve(), BROKER_SELECTORS[:2]))
+    if (native_configuration(flight, env) != expected or
+            native_configuration(probe_dir, env) != expected):
+        raise RuntimeError('native pilot probe drifted from production Runtime/broker/profile')
+    identities = {'crazyflie_runtime_v2.c': hashlib.sha256(runtime.read_bytes()).hexdigest(),
+                  'runtime_selectors': list(expected[0][1]),
                   'file_broker_runtime.cpp': hashlib.sha256(broker.read_bytes()).hexdigest(),
-                  'broker_selectors': list(expected[1])}
+                  'broker_selectors': list(expected[1][1])}
     for path in (flight / 'Makefile', probe_dir / 'Makefile',
+                 flight / 'gp_route_takeoff_profile.h',
                  controllers / 'grand_prix_u_flight/Makefile',
                  controllers / 'grand_prix_u_flight/grand_prix_u_hook.h'):
         identities[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()

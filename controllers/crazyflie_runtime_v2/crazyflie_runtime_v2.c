@@ -16,7 +16,7 @@
 
 #include "pid_controller.h"
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
-#include "../gp_route_takeoff_profile.h"
+#include "../grand_prix_route_flight/gp_route_takeoff_profile.h"
 #endif
 #include "activity_scene.h"
 

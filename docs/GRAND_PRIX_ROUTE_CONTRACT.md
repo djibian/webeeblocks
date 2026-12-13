@@ -91,8 +91,9 @@ pupil program and obtaining pedagogical acceptance are subsequent obligations.
 
 `grand_prix_route_flight` composes the existing U flight/PID, Runtime v2 broker,
 Qt file provider, full native ground confirmation and RESET. It builds in its
-own directory with `prepare_route_runtime.py`; it never generates or activates
-a variable world. The shared deadline hook enables this protocol only with
+own directory directly from the canonical shared C and broker, with
+Makefile profile selectors. The compatibility preflight `prepare_route_runtime.py`
+checks input presence; it never generates or activates a variable world. The shared deadline hook enables this protocol only with
 `WEBEEBLOCKS_GP_ROUTE_MODE`; the historical U uses its unchanged protocol.
 
 Native fields have one writer per direction on `DEF GP_ROUTE_EVALUATOR`:
