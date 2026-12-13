@@ -1,0 +1,44 @@
+name: Archive refuted native retirement (archive only)
+on:
+  push:
+    branches: [archive/runtime-v2-retirement-1274]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Preserve exact original native refusal
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/archive/runtime-v2-retirement-1274
+          test "$(git rev-parse HEAD^)" = cdd2311d08b885ce8a96492c38f8baf25dbbeaf1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/runtime-v2-retirement/evidence
+          mkdir -p "$target"
+          zip="$target/runtime-v2-retirement-16638294725.zip"
+          gh api repos/djibian/webeeblocks/actions/artifacts/16638294725/zip > "$zip"
+          echo "d00994fed75b7080062ffe2bcda7f056ad0485443c22280892a8274304b593a7  $zip" | sha256sum -c
+          test "$(wc -c < "$zip")" -eq 1450117
+          test "$(git hash-object "$zip")" = ed2b5f7358522b8e8c17c9131c516e22472dc439
+          python3 -m zipfile -t "$zip"
+          cat > "$target/README.md" <<'EOF'
+          # Refuted native retirement experiment #1274
+          Exact subject cdd2311d08b885ce8a96492c38f8baf25dbbeaf1, canonical run 49025556236 attempt 1, job 150797243496, original artifact 16638294725.
+          ZIP 1450117 bytes, 42 entries CRC checked, SHA256 d00994fed75b7080062ffe2bcda7f056ad0485443c22280892a8274304b593a7, git blob ed2b5f7358522b8e8c17c9131c516e22472dc439.
+          Independent NO_GO 6315486239; protocol replay and counterexamples in PR comment 7662503433. Final native retirement request refused not_terminal despite LAND ACK and browser completion; exit 124. Individual conjunct causal attribution remains unproved. Existing malformed/BUSY protocol evidence remains valid for this subject, not a retirement PASS. Post-DONE latency is not demonstrated critical-path saving (7660769501). No product change, no gate or release/physical authorization. This archive preserves the original red result and exact experiment source ancestry; not a new workflow on main.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$zip" "$target/README.md"
+          git commit -m 'Preserve exact native retirement refusal and protocol evidence'
+          git push origin HEAD:refs/heads/archive/runtime-v2-retirement-1274
+          git rev-parse HEAD
