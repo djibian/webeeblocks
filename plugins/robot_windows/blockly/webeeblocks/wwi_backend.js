@@ -44,6 +44,7 @@
     this.pending = Object.create(null);
     this.ready = false;
     this.readyWaiters = [];
+    this.connectedOnce = false;
     this.simulationStopped = false;
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
@@ -83,12 +84,7 @@
       clearTimeout(waiter.timer);
       waiter.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     });
-    var pending = this.pending;
-    this.pending = Object.create(null);
-    Object.keys(pending).forEach(function(id) {
-      clearTimeout(pending[id].timer);
-      pending[id].reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
-    });
+    this._cancelPending('TRANSPORT_CLOSED');
   };
 
   RuntimeV2WwiBackend.prototype.waitUntilReady = function() {
@@ -191,12 +187,12 @@
     });
   };
 
-  RuntimeV2WwiBackend.prototype._cancelPendingForReset = function() {
+  RuntimeV2WwiBackend.prototype._cancelPending = function(code) {
     var pending = this.pending;
     this.pending = Object.create(null);
     Object.keys(pending).forEach(function(id) {
       clearTimeout(pending[id].timer);
-      pending[id].reject(new RuntimeV2BackendError('RESET_CANCELLED'));
+      pending[id].reject(new RuntimeV2BackendError(code));
     });
   };
 
@@ -212,12 +208,19 @@
       // recreate evidence on an already-ready backend or after a cancelled wait.
       if (helloReady && (this.ready || this.readyWaiters.length === 0))
         return true;
+      // Bare READY is one-shot per controller. A new process sharing a live
+      // socket cannot confirm the previous one's RESET, STOP, files or verdict.
+      if (startupReady && this.connectedOnce && this.robotWindow.preserveDocument) {
+        this.robotWindow.endSession();
+        return true;
+      }
+      this.connectedOnce = true;
       // The native process may have restarted without reloading its world.
       // No scene identity survives that liveness message as positive evidence.
       if (startupReady) {
         this.timeObservationEpoch += 1;
         this._cancelAdmissionRequests('RESET_CANCELLED');
-        if (this.ready) this._cancelPendingForReset();
+        if (this.ready) this._cancelPending('RESET_CANCELLED');
         this.sceneIdentity = null;
       }
       this.ready = true;
@@ -470,7 +473,7 @@
       return Promise.reject(new Error('Runtime v2 simulation reset unavailable'));
     this.timeObservationEpoch += 1;
     this.sceneIdentity = null;
-    this._cancelPendingForReset();
+    this._cancelPending('RESET_CANCELLED');
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
     this.ready = false;

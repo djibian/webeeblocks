@@ -204,7 +204,10 @@
       return browserTransport;
     }
 
-    await import('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy');
+    // The launcher serves classic scripts from a separate origin. The
+    // implicit import base can be about:blank, including on Chromium.
+    await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',
+      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
     // The Qt broker also starts only after the Runtime handshake.
@@ -221,6 +224,13 @@
       }
       return runtimeReceive.call(directRobotWindow, value);
     };
+    if (directRobotWindow.preserveDocument)
+      directRobotWindow.addCloseListener(function() {
+        supported = false;
+        document.body.dataset.projectFileMode = 'unavailable';
+        fileState('Session interrompue. Accès aux fichiers indisponible.', true);
+        renderButtons();
+      });
     await brokerTransport.waitUntilReady();
     window.WebeeBlocksProjectTransport = brokerTransport;
     return brokerTransport;
@@ -437,6 +447,8 @@
       }
       phase = 'files';
       var transport = await createDirectTransport(directRobotWindow, browserTransport);
+      if (brokerTransport && directRobotWindow.transportClosed)
+        throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 
       manager = WebeeBlocksProjectFiles.createManager({

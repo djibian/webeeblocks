@@ -95,6 +95,22 @@ native échouée révoque la référence du backend moderne ; un READY tardif
 ne suffit pas à la rétablir via Save/Open. Les interverrouillages pendant
 l'exécution et le diagnostic d'un STOP non confirmé restent obligatoires.
 
+Pour A1–A8, une fenêtre déjà chargée reste ouverte si le WebSocket se
+ferme. Une fermeture ou un nouveau READY de démarrage après connexion
+révoque définitivement la session de cette fenêtre, y compris les attentes
+de RESET, de verdict et de fichiers Qt. READY HELLO reste une réponse de
+connexion. La perte de session ne confirme ni STOP ni la pose du drone.
+Pour reprendre un vol, ouvrir une nouvelle session avec sa propre
+attestation et son admission native.
+
+Après interruption de l’interpréteur, l’élève peut encore modifier les
+blocs. Avec File System Access, il peut enregistrer explicitement le projet
+et le rouvrir dans la nouvelle session. Le module du broker Qt est chargé
+depuis la même origine que le script principal, même si Webots sert la page
+sur un autre port. Une perte de session rend cet accès indisponible et une
+écriture sans réponse reste non confirmée. Aucune copie automatique ne
+protège contre la fermeture ou la perte du navigateur lui-même.
+
 ### Distributions Windows : dépendances et preuves distinctes
 
 Le constructeur unifié A1–A8 (`compose_unified` dans

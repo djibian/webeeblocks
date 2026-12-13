@@ -577,7 +577,7 @@ function testNativeResetTimeoutSourceContract() {
 
 async function testTerminalTransportRevocation() {
   const source = fs.readFileSync(path.join(__dirname, '../../plugins/robot_windows/blockly_v2/webots/RobotWindow.js'), 'utf8');
-  for (const code of [1000, 1001, 1006]) {
+  for (const code of [1000, 1001, 1006, 'restart']) {
     for (const operation of ['OPEN', 'SAVE', 'STOP', 'RESET', 'RESET_ACK', 'CAPABILITIES', 'CAPABILITIES_ACK', 'CLOSING_OPEN']) {
       const sent = [];
       let closes = 0;
@@ -615,8 +615,15 @@ async function testTerminalTransportRevocation() {
       if (operation === 'RESET_ACK') backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK');
       if (operation === 'CAPABILITIES_ACK') broker.handleMessage(capabilityReply);
       if (operation === 'CLOSING_OPEN') await rejected; // Refuse even before onclose.
-      transport.socket.readyState = 3;
-      transport.socket.onclose({code});
+      if (code === 'restart') {
+        backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
+        assert.strictEqual(transport.transportClosed, false);
+        backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
+        backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK');
+      } else {
+        transport.socket.readyState = 3;
+        transport.socket.onclose({code});
+      }
       await rejected;
       assert.strictEqual(closes, 0);
       assert.strictEqual(backend.ready, false);

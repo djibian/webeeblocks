@@ -63,8 +63,7 @@
              typeof error.studentDetail === 'string' && error.studentDetail)
       detail = error.studentDetail;
     else if (error && error.name === 'ProjectFileBrokerError' && error.code === 'TRANSPORT_CLOSED')
-      detail = saving ? 'Connexion perdue : enregistrement non confirmé. Prévenez votre enseignant avant de poursuivre.' :
-        'Connexion perdue. Prévenez votre enseignant avant de poursuivre.';
+      detail = 'Connexion perdue. Opération non confirmée. Prévenez votre enseignant avant de poursuivre.';
     else if (error && error.name === 'ProjectFileBrokerError' && error.code === 'BUSY')
       detail = 'Attendez la fin de l’opération en cours.';
     else if (saving && error && error.name === 'ProjectFileBrokerError' && error.code === 'TARGET_UNAVAILABLE')

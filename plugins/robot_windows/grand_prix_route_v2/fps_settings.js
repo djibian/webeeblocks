@@ -24,7 +24,9 @@
     slider.disabled = disabled;
     container.dataset.locked = disabled ? 'true' : 'false';
     value.textContent = slider.value + ' FPS';
-    if (disabled && (state === 'EXÉCUTION' || window.runtimeRunning === true))
+    if (disabled && (window.runtimeSafetyUnknown || !window.runtimeBackend || !window.runtimeBackend.ready))
+      status.textContent = 'Réglage indisponible.';
+    else if (disabled && (state === 'EXÉCUTION' || window.runtimeRunning === true))
       status.textContent = 'Réglage verrouillé pendant le vol.';
     else if (disabled && (state === 'TERMINÉ' || state === 'ERREUR' || window.runtimeTerminal === true))
       status.textContent = 'Réinitialisez le vol pour modifier le rendu.';

@@ -57,9 +57,9 @@ export default class RobotWindow {
   }
 
   #onSocketMessage(event) {
-    if (this.transportClosed) return;
     const socketData = event.data.split(/\r?\n/);
     for (let i = 0, len = socketData.length; i < len; i++) {
+      if (this.transportClosed) return; // A restart can retire us mid-batch.
       const data = socketData[i];
       const ignoreData = ['application/json:', 'stdout:', 'stderr:'].some(sw => data.startsWith(sw));
       if (data.startsWith('robot:')) {
@@ -79,16 +79,18 @@ export default class RobotWindow {
     }
   }
 
-  #onSocketClose(event) {
-    if (this.preserveDocument) {
-      if (this.transportClosed) return;
-      this.transportClosed = true;
-      this.pendingMsgs.length = 0;
-      for (const listener of this.closeListeners.splice(0)) {
-        try { listener(); } catch (error) { console.error(error); }
-      }
-      return;
+  endSession() {
+    if (!this.preserveDocument || this.transportClosed) return;
+    this.transportClosed = true;
+    this.pendingMsgs.length = 0;
+    for (const listener of this.closeListeners.splice(0)) {
+      try { listener(); } catch (error) { console.error(error); }
     }
+    if (this.socket.readyState === 1) this.socket.close();
+  }
+
+  #onSocketClose(event) {
+    if (this.preserveDocument) return this.endSession();
     // https://tools.ietf.org/html/rfc6455#section-7.4.1
     if ((event.code > 1001 && event.code < 1016) || (event.code === 1001)) {
       if (this.socket)

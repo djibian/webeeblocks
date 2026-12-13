@@ -91,7 +91,7 @@ function setRuntimeStatus(state, detail) {
     runtimeSafetyUnknown = true;
     runtimeTerminal = true;
     state = 'ERREUR';
-    detail = 'Connexion à la simulation perdue. L’arrêt du drone n’est pas confirmé. Ne relancez pas le programme. Prévenez votre enseignant.';
+    detail = 'Session Webots interrompue. L’arrêt du drone n’est pas confirmé. Prévenez votre enseignant, la réinitialisation est bloquée.';
   }
   document.getElementById('runtimeState').textContent = state;
   document.getElementById('runtimeDetail').textContent = detail || '';
