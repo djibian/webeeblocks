@@ -4,12 +4,13 @@ These tests never claim any real Webots result: missing native raw files fail.
 """
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools.ci import run_grand_prix_u_geometry as geometry
+from tools.ci import run_grand_prix_v2_matrix_native as geometry
 from tools.ci import run_grand_prix_v2_contact_native as contact
 from tools.ci import run_grand_prix_v2_h_native as h_probe
 from tools.ci import run_grand_prix_v2_l_native as l_range
@@ -89,6 +90,55 @@ class FullNativeMatrixRequiredTests(unittest.TestCase):
                     if not fail_h:
                         range_call.assert_called_once_with(home, tuple(range(12)),
                                                            output_root=range_root)
+
+    def test_exact_git_projection_and_refusals(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / 'checkout'
+            root.mkdir()
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+            git('init', '-q')
+            for name in geometry.MATRIX_INPUTS:
+                p = root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(name.encode())
+            (root / 'unrelated').write_text('must not be mounted')
+            git('add', '.')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture')
+            project = base / 'projection'
+            manifest = geometry.materialize_matrix_project(root, project)
+            self.assertEqual(manifest['source_sha'], git('rev-parse', 'HEAD'))
+            self.assertEqual({p.relative_to(project).as_posix()
+                              for p in project.rglob('*') if p.is_file()},
+                             set(geometry.MATRIX_INPUTS))
+            geometry.verify_matrix_project(project, manifest)
+            target = root / geometry.MATRIX_INPUTS[0]
+            before = target.read_bytes()
+            target.write_bytes(b'dirty checkout')
+            with self.assertRaisesRegex(RuntimeError, 'differs from exact Git blob'):
+                geometry.materialize_matrix_project(root, base / 'dirty')
+            target.write_bytes(before)
+            target.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, 'regular non-executable'):
+                geometry.materialize_matrix_project(root, base / 'mode')
+            target.chmod(0o644)
+            target.unlink()
+            with self.assertRaisesRegex(RuntimeError, 'regular non-executable'):
+                geometry.materialize_matrix_project(root, base / 'missing')
+            target.symlink_to(root / 'unrelated')
+            with self.assertRaisesRegex(RuntimeError, 'regular non-executable'):
+                geometry.materialize_matrix_project(root, base / 'symlink')
+            target.unlink()
+            git('add', '-u')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'missing tracked input')
+            with self.assertRaisesRegex(RuntimeError, 'incomplete matrix Git input inventory'):
+                geometry.materialize_matrix_project(root, base / 'missing-in-head')
+            (project / geometry.MATRIX_INPUTS[0]).write_bytes(b'tampered after run')
+            with self.assertRaisesRegex(RuntimeError, 'differs from exact Git blob'):
+                geometry.verify_matrix_project(project, manifest)
 
     def test_exact_all_twelve_and_digest_manifest(self):
         self._run()
