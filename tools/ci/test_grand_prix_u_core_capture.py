@@ -489,6 +489,57 @@ class CoreCaptureTests(unittest.TestCase):
                     capture.retire_container(cid)
             self.assertEqual(run.call_count, 1)
 
+    def test_native_runners_share_owned_container_retirement(self):
+        from tools.ci import run_grand_prix_u_geometry as geometry
+        from tools.ci import run_grand_prix_u_prototype as prototype
+        self.assertIs(capture.retire_container, geometry.retire_container)
+        self.assertIs(prototype.retire_container, geometry.retire_container)
+
+    def test_owned_container_retirement_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cid = Path(tmp)/'container.cid'
+            identity = 'a'*64
+            with patch.object(capture.subprocess, 'run') as run:
+                capture.retire_container(cid)
+                run.assert_not_called()
+                cid.write_text('invalid')
+                with self.assertRaisesRegex(RuntimeError, 'identity'):
+                    capture.retire_container(cid)
+                run.assert_not_called()
+            cid.write_text(identity)
+            for code, stdout, stderr, refused in (
+                (0, 'false\n', '', False),
+                (1, '', 'Error: No such object: ' + identity, False),
+                (1, '', 'Error: No such container: ' + identity, False),
+                (0, 'unknown\n', '', True),
+                (1, '', 'Cannot connect to Docker', True),
+            ):
+                with self.subTest(code=code, stdout=stdout, stderr=stderr), \
+                        patch.object(capture.subprocess, 'run', return_value=
+                            subprocess.CompletedProcess([], code, stdout, stderr)) as run:
+                    if refused:
+                        with self.assertRaises(RuntimeError):
+                            capture.retire_container(cid)
+                    else:
+                        capture.retire_container(cid)
+                    run.assert_called_once_with(
+                        ['docker', 'inspect', '--format', '{{.State.Running}}', identity],
+                        capture_output=True, text=True, timeout=10, check=False)
+            running = subprocess.CompletedProcess([], 0, 'true\n', '')
+            for stop_result in (subprocess.CompletedProcess([], 0),
+                                subprocess.CalledProcessError(1, ['docker', 'stop'])):
+                with self.subTest(stop_result=stop_result), \
+                        patch.object(capture.subprocess, 'run',
+                            side_effect=[running, stop_result]) as run:
+                    if isinstance(stop_result, Exception):
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            capture.retire_container(cid)
+                    else:
+                        capture.retire_container(cid)
+                    self.assertEqual(run.call_count, 2)
+                    run.assert_called_with(['docker', 'stop', '--time', '5', identity],
+                                           stdout=subprocess.DEVNULL, check=True, timeout=20)
+
     def test_post_ready_core_is_not_attributed_to_startup(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
