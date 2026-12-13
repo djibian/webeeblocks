@@ -115,7 +115,7 @@ def require_no_fatal_exit_statuses(children):
                 str(index) + ' code=' + str(code))
 
 
-def stop_groups(children, *, term_timeout=5):
+def stop_groups(children, *, term_timeout=5, via_launcher=False):
     """Retire the entire owned group, not just the direct xvfb-run launcher.
 
     A direct wrapper can exit on SIGTERM while Webots stays alive in its PGID,
@@ -124,10 +124,18 @@ def stop_groups(children, *, term_timeout=5):
     The independent EOF, crash and startup seals remain mandatory.
     """
     for child in reversed(children):
-        try:os.killpg(child.pid,signal.SIGTERM)
-        except ProcessLookupError:pass
+        # R2025a's Linux webots script forwards TERM to webots-bin. Sending
+        # TERM to its whole group also hits the engine directly and races
+        # its internal controllers. xvfb-run is not that launcher.
+        escalated = False
+        if via_launcher:
+            child.terminate()
+        else:
+            try:os.killpg(child.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
         try:child.wait(timeout=term_timeout)
         except subprocess.TimeoutExpired:
+            escalated = True
             try:os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError:pass
             child.wait(timeout=5)
@@ -135,6 +143,7 @@ def stop_groups(children, *, term_timeout=5):
         if group['status']=='unknown':
             raise RuntimeError('owned native process group status unproven after wrapper exit')
         if group['status']=='nonempty':
+            escalated = True
             # The leader's return code is not the descendants' exit evidence.
             try:os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError:pass
@@ -147,6 +156,8 @@ def stop_groups(children, *, term_timeout=5):
                 if time.monotonic()>=deadline:
                     raise RuntimeError('owned native process group survived SIGKILL')
                 time.sleep(.05)
+        if via_launcher and escalated:
+            raise RuntimeError('Webots launcher required group escalation; refuse seal')
 
 def owned_process_group_state(pgid):
     """Kernel-only existence probe of the runner-owned process group.

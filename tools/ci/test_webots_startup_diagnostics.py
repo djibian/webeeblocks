@@ -79,6 +79,8 @@ class ModernProgressionTeardownTests(unittest.TestCase):
             ('early-zero', 'exited before owned cleanup'),
             ('fatal-status', 'fatal native direct-child'),
             ('late-log', 'native crash reported'),
+            ('killed', 'launcher failed to retire'),
+            ('xvfb', 'fatal native direct-child'),
         )
         for case, message in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
@@ -105,14 +107,16 @@ class ModernProgressionTeardownTests(unittest.TestCase):
                     state['node_done'] = True
                     return subprocess.CompletedProcess(['node'], 0)
 
-                def retire(children, *, term_timeout):
+                def retire(children, *, term_timeout, via_launcher):
+                    self.assertEqual(via_launcher, case not in ('early-zero', 'xvfb'))
                     self.assertEqual(children, [process])
                     self.assertEqual(term_timeout, 10)
                     self.assertTrue(state['node_done'])
                     if case == 'late-log':
                         os.write(state['stdout'].fileno(), b'malloc(): corrupted top size\n')
                     if process.returncode is None:
-                        process.returncode = -11 if case == 'fatal-status' else -15
+                        process.returncode = {'fatal-status': 139, 'killed': -9,
+                                              'xvfb': -11}.get(case, 0)
 
                 with (patch.object(runner, 'OUT', root / 'out'),
                       patch.object(runner, 'progression_course', return_value=object()),
@@ -121,7 +125,7 @@ class ModernProgressionTeardownTests(unittest.TestCase):
                       patch.object(runner.subprocess, 'run', side_effect=run_probe) as probe,
                       patch.object(runner, 'stop_groups', side_effect=retire) as cleanup):
                     with self.assertRaisesRegex(RuntimeError, message):
-                        runner.run_native(home, {'DISPLAY': ':test'}, 1)
+                        runner.run_native(home, {} if case == 'xvfb' else {'DISPLAY': ':test'}, 1)
                 probe.assert_called_once()
                 cleanup.assert_called_once()
                 log = root / 'out/route-a1-native/webots.log'

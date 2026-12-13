@@ -151,6 +151,17 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
             call(223,runner.signal.SIGTERM), call(223,runner.signal.SIGKILL)])
         self.assertEqual(membership.call_count,2)
 
+    def test_direct_launcher_forwards_term_but_cannot_hide_a_survivor(self):
+        child = unittest.mock.Mock(pid=223)
+        with (patch.object(runner.os, 'killpg') as kill,
+              patch.object(process_support, 'owned_process_group_state', side_effect=[
+                  {'status': 'nonempty'}, {'status': 'empty'}])):
+            with self.assertRaisesRegex(RuntimeError, 'required group escalation'):
+                process_support.stop_groups([child], term_timeout=10, via_launcher=True)
+        child.terminate.assert_called_once_with()
+        child.wait.assert_called_once_with(timeout=10)
+        kill.assert_called_once_with(223, runner.signal.SIGKILL)
+
     def test_clean_group_needs_no_extra_sigkill(self):
         child=SimpleNamespace(pid=145, wait=lambda timeout: -15)
         with (patch.object(runner.os,'killpg') as kill,
