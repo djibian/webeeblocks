@@ -173,12 +173,50 @@ class WorkflowTests(unittest.TestCase):
                 ("grand-prix-progression-a5-native", "run_grand_prix_u_geometry.py --progression-activity 5\n")):
             section = re.split(r"\n  [a-z][a-z0-9-]+:\n",
                                workflow.split("\n  " + job + ":\n", 1)[1], maxsplit=1)[0]
-            self.assertNotRegex(section.split("\n    steps:", 1)[0],
-                                r"(?m)^    (?:if|needs|continue-on-error):")
-            self.assertIn("runs-on: ubuntu-22.04", section)
-            self.assertIn("ref: ${{ inputs.target_sha || github.sha }}", section)
-            self.assertIn("run: python3 tools/ci/" + invocation, section)
-            self.assertNotIn("continue-on-error:", section)
+            def check_owner_steps(section):
+                header, steps_text = section.split('\n    steps:\n', 1)
+                self.assertNotRegex(header, r'(?m)^    (?:if|needs|continue-on-error):')
+                self.assertIn('runs-on: ubuntu-22.04', header)
+                steps = re.split(r'(?m)(?=^      - )', steps_text)
+
+                def required_step(pattern):
+                    matches = [step for step in steps if re.search(pattern, step, re.M)]
+                    self.assertEqual(len(matches), 1, pattern)
+                    step = matches[0]
+                    self.assertNotRegex(step, r'(?m)^(?:      - |        )(?:if|continue-on-error)\s*:')
+                    return step
+
+                checkout = required_step(r'^(?:      - |        )uses: actions/checkout@v4$')
+                self.assertIn('          ref: ${{ inputs.target_sha || github.sha }}\n', checkout)
+                command = required_step(r'^(?:      - |        )run: python3 tools/ci/'
+                                        + re.escape(invocation.rstrip('\n')) + r'$')
+                required = [checkout]
+                if job == 'grand-prix-progression-a5-native':
+                    node = required_step(r'^(?:      - |        )uses: actions/setup-node@v4$')
+                    self.assertIn("          node-version: '22'\n", node)
+                    required.extend([node, required_step(
+                        r'^(?:      - |        )run: bash tools/prepare_runtime_v2\.sh$')])
+                required.append(command)
+                self.assertEqual([steps.index(step) for step in required],
+                                 sorted(steps.index(step) for step in required))
+                self.assertNotIn('continue-on-error:', section)
+                return required
+
+            required = check_owner_steps(section)
+            for step in required:
+                first, rest = step.split('\n', 1)
+                for guard in ('if: false', 'continue-on-error: true'):
+                    with self.subTest(job=job, step=first, guard=guard):
+                        mutated = section.replace(step, first + '\n        ' + guard + '\n' + rest, 1)
+                        self.assertNotEqual(mutated, section)
+                        with self.assertRaises(AssertionError):
+                            check_owner_steps(mutated)
+            checkout, command = required[0], required[-1]
+            for mutated in (section.replace(checkout, ''), section.replace(command, ''),
+                            section.replace(command, command + command),
+                            section.replace('ref: ${{ inputs.target_sha || github.sha }}', 'ref: main')):
+                with self.assertRaises(AssertionError):
+                    check_owner_steps(mutated)
         for path in ("grand-prix-native.yml", "human-checkpoint.yml"):
             self.assertNotIn(marker, (WORKFLOWS / path).read_text(encoding="utf-8"))
 
