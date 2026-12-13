@@ -33,7 +33,7 @@ namespace {
 void sendRouteText(const char *text) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
   const auto wire = wbb_document::session.frame(text);
-  wb_robot_wwi_send_text(wire.c_str());
+  if (!wire.empty()) wb_robot_wwi_send_text(wire.c_str());
 #else
   wb_robot_wwi_send_text(text);
 #endif
@@ -194,6 +194,20 @@ void clearRouteEpoch() {
   routeClockNonce.clear();routeClockLastSecond=-1;
   resetRoutePause();routePauseLastSeq=0;
 }
+bool freshNativeToken(char (&token)[33]) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
+  unsigned char epoch[16];
+  if (BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),
+                      BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return false;
+  for (int i = 0; i < 16; ++i)
+    std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));
+#else
+  std::random_device random;
+  if (random.entropy() <= 0) return false;
+  for(int i=0;i<4;++i)std::snprintf(token+i*8,9,"%08x",static_cast<unsigned>(random()));
+#endif
+  return true;
+}
 void challengeRoute() {
   unsigned long long current=0;std::string config;long long now=0;
   WbFieldRef f=channel();
@@ -202,26 +216,17 @@ void challengeRoute() {
   if(routeEpoch.empty() || current!=routeAttempt || config!=routeConfig) {
     clearRouteEpoch();
     try {
-#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
       char token[33];
-      /* Only Windows route mode. A failed OS CSPRNG never permits admission.
-       * Keep the original independent pilot/evaluator epoch binding. */
-      unsigned char epoch[16];
-      if (BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),
-                          BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+      if (!freshNativeToken(token)) {
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
         std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\n");
         clearRouteEpoch();
+#endif
         return;
       }
+#ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
       std::printf("GP_ROUTE_EPOCH_CNG_ACQUIRED attempt=%llu\n", current);
       std::fflush(stdout);
-      for (int i = 0; i < 16; ++i)
-        std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));
-#else
-      std::random_device random;
-      if(random.entropy()<=0)return; // Unavailable process freshness is never READY.
-      char token[33];
-      for(int i=0;i<4;++i)std::snprintf(token+i*8,9,"%08x",static_cast<unsigned>(random()));
 #endif
       routeEpoch=token;routeConfig=config;routeAttempt=current;routeIssued=now;
     } catch(...) {clearRouteEpoch();return;}
@@ -636,7 +641,7 @@ static void routePauseStep() {
       const char *message=owned.c_str();
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
       const auto incoming = wbb_document::session.receive(message);
-      if (!incoming.refusal.empty()) wb_robot_wwi_send_text(incoming.refusal.c_str());
+      if (!incoming.reply.empty()) wb_robot_wwi_send_text(incoming.reply.c_str());
       if (!incoming.payload) continue;
       message = incoming.payload;
 #endif
@@ -942,6 +947,15 @@ extern "C" int gp_u_filter_raw(const char *message) {
   if(begin>=0 && !expired && parsed && !std::strcmp(cmd,"STOP"))publish("failed");
   return 1;
 }
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+std::string wbb_document::freshEpoch() {
+  try {
+    char token[33];
+    if (freshNativeToken(token)) return token;
+  } catch (...) {}
+  return {};  // No document admission if native freshness is unavailable.
+}
+#endif
 extern "C" const char *gp_u_receive(void) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
   if(!routeDeferredStop.empty()) {

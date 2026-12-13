@@ -27,7 +27,7 @@ namespace {
 void sendBrokerText(const char *text) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
   const auto wire = wbb_document::session.frame(text);
-  wb_robot_wwi_send_text(wire.c_str());
+  if (!wire.empty()) wb_robot_wwi_send_text(wire.c_str());
 #else
   wb_robot_wwi_send_text(text);
 #endif
@@ -465,7 +465,7 @@ extern "C" const char *webeeblocks_file_broker_receive_text(void) {
   while ((message = receiveOwnedMessage()) != nullptr) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
     const auto incoming = wbb_document::session.receive(message);
-    if (!incoming.refusal.empty()) wb_robot_wwi_send_text(incoming.refusal.c_str());
+    if (!incoming.reply.empty()) wb_robot_wwi_send_text(incoming.reply.c_str());
     if (!incoming.payload) continue;
     message = incoming.payload;
 #endif
@@ -513,11 +513,12 @@ extern "C" void webeeblocks_file_broker_send(const char *data, int size) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
   if (message) {
     const auto wire = wbb_document::session.frame(message);
-    if (wire.size() < INT_MAX) wb_robot_wwi_send(wire.c_str(), static_cast<int>(wire.size() + 1));
-    return;
+    if (!wire.empty() && wire.size() < INT_MAX)
+      wb_robot_wwi_send(wire.c_str(), static_cast<int>(wire.size() + 1));
   }
-#endif
+#else
   wb_robot_wwi_send(data, size);
+#endif
 }
 
 extern "C" void webeeblocks_file_broker_robot_cleanup(void) {

@@ -384,7 +384,7 @@ function testStartupHandshakeSourceContract() {
     path.join(__dirname, '../../controllers/crazyflie_runtime_v2/file_broker_runtime.cpp'), 'utf8');
   assert.match(brokerSource, /WEBEEBLOCKS_RUNTIME_V2 HELLO/);
   assert.match(brokerSource, /WEBEEBLOCKS_RUNTIME_V2 READY/);
-  assert.match(brokerSource, /if \(isRuntimeHello\(message\)\) \{[\s\S]*wb_robot_wwi_send_text\(kRuntimeHelloReady\);[\s\S]*continue;/,
+  assert.match(brokerSource, /if \(isRuntimeHello\(message\)\) \{[\s\S]*sendBrokerText\(kRuntimeHelloReady\);[\s\S]*continue;/,
     'controller receive seam must answer HELLO without forging a startup READY or forwarding an action');
 
   const projectSource = fs.readFileSync(

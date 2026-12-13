@@ -55,7 +55,7 @@ export default class RobotWindow {
   }
 
   #onSocketOpen(event) {
-    if (this.transportClosed) return;
+    if (this.transportClosed) { this.socket.close(); return; }
     while (this.pendingMsgs.length > 0)
       this.send(this.pendingMsgs.shift());
   }
@@ -78,7 +78,7 @@ export default class RobotWindow {
         message = message.replace(/\\/g, '');
         if (this.name === robot) { // receive only the messages of our robot.
           if (this.documentSession) {
-            try { message = this.documentSession.decode(message); }
+            try { message = this.documentSession.decode(message, wire => this.socket.send('robot:' + this.name + ':' + wire)); }
             catch (error) { this.endSession(error.code); return; }
           }
           if (message !== null) this.receive(message, robot);

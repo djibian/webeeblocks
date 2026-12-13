@@ -746,7 +746,10 @@ function failRuntimeStartup(error) {
   // The modern Grand Prix document can outlive a failed initial connection.
   // Revoke the active backend reference before publishing the error. A late
   // READY from that abandoned backend must not re-enable flight on Save/Open.
-  if (WebeeBlocksActivities.PROJECT_DOCUMENT) runtimeBackend = null;
+  if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
+    runtimeBackend = null;
+    if (robotWindow && !robotWindow.transportClosed) robotWindow.endSession('STARTUP_FAILED');
+  }
   setRuntimeFailure(error);
 }
 

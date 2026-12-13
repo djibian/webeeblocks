@@ -490,9 +490,9 @@
   };
 
 
-  // A single document claims the native incarnation with its first HELLO.
-  // Never claim again after acceptance (or an ambiguous handshake). Tags
-  // correlate broadcast replies, not authenticate a hostile WWI client.
+  // DISCOVER does not grant authority. The native process supplies an
+  // independent challenge before a document may claim it. Only a real
+  // tagged Runtime HELLO reply completes readiness, never an admission ACK.
   RuntimeV2WwiBackend.createDocumentSession = function() {
     if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function')
       throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
@@ -500,9 +500,9 @@
     globalThis.crypto.getRandomValues(bytes);
     var token = Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
     var prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
-    var dataPrefix = prefix + 'DATA ' + token + ' ';
-    var hello = PREFIX + ' HELLO';
+    var epoch = null;
     var state = 'new';
+    var hello = PREFIX + ' HELLO';
     function fail(code) {
       state = 'closed';
       throw new RuntimeV2BackendError(code);
@@ -512,24 +512,32 @@
         if (state === 'closed') throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
         if (message === 'init robot window') return message;
         if (state === 'new' && message === hello) {
-          state = 'claiming';
-          return prefix + 'CLAIM ' + token;
+          state = 'discovering';
+          return prefix + 'DISCOVER ' + token;
         }
-        if (state === 'claiming' && message === hello) return null;
+        if ((state === 'discovering' || state === 'claiming') && message === hello) return null;
         if (state !== 'active') throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
-        return dataPrefix + message;
+        return prefix + 'DATA ' + epoch + ' ' + token + ' ' + message;
       },
-      decode: function(message) {
+      decode: function(message, sendWire) {
         if (state === 'closed' || typeof message !== 'string') return null;
         if (message === PREFIX + ' READY') {
-          if (state === 'active') fail('TRANSPORT_CLOSED');
+          if (epoch !== null) fail('TRANSPORT_CLOSED');
           return null;
         }
-        if (message === prefix + 'REFUSED ' + token) fail('DOCUMENT_IN_USE');
-        if (!message.startsWith(dataPrefix)) return null;
-        var inner = message.slice(dataPrefix.length);
-        if (state === 'claiming' && inner === PREFIX + ' READY HELLO') state = 'active';
-        return state === 'active' ? inner : null;
+        var match = /^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED|DATA) ([0-9a-f]{32}) ([0-9a-f]{64})(?: (.+))?$/.exec(message);
+        if (!match || match[3] !== token || (match[1] === 'DATA') !== (match[4] !== undefined)) return null;
+        if (match[1] === 'CHALLENGE' && state === 'discovering') {
+          epoch = match[2];
+          state = 'claiming';
+          sendWire(prefix + 'CLAIM ' + epoch + ' ' + token);
+          return null;
+        }
+        if (match[1] === 'REFUSED' && (state === 'discovering' || epoch === match[2]))
+          fail('DOCUMENT_IN_USE');
+        if (match[1] !== 'DATA' || epoch !== match[2]) return null;
+        if (state === 'claiming' && match[4] === PREFIX + ' READY HELLO') state = 'active';
+        return state === 'active' ? match[4] : null;
       },
       close: function() { state = 'closed'; }
     };
