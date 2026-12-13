@@ -344,6 +344,23 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
   assert.strictEqual(elements.runtimeDetail.textContent, warning);
   context.runtimeSafetyUnknown = false; // Independent pending-Open schedule below.
 
+  // Exercise the same pending state already consumed by main.js and FPS.
+  // Simulate an occupied transaction at the UI boundary: no private idle
+  // copy may permit a late callback or unlock the editing surface.
+  context.runtimeProjectPending = true;
+  runtimeStatusHandler({detail:{state:'PRÊT'}});
+  assert.strictEqual(elements.blocklyDiv.inert,true);
+  for (const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
+    assert.strictEqual(elements[id].disabled,true,id+' ignored the shared transaction fence');
+  openHandler();
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.strictEqual(openCalls,2,'shared pending state allowed another Open');
+  assert.strictEqual(context.runtimeProjectPending,true,'rejected Open released an occupied fence');
+  context.runtimeProjectPending = false;
+  runtimeStatusHandler({detail:{state:'PRÊT'}});
+  assert.strictEqual(elements.blocklyDiv.inert,false);
+  assert.strictEqual(elements.projectOpen.disabled,false);
+
   let finishOpen;
   manager.openIntoCurrentActivity = async () => { openCalls += 1; await new Promise(resolve => {finishOpen=resolve;}); return {name:'opened.wbb'}; };
   openHandler();
@@ -352,6 +369,10 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
   runtimeStatusHandler({detail:{state:'PRÊT'}}); // unsolicited ready status, project not applied yet
   assert.strictEqual(elements.blocklyDiv.inert,true,'ready status unlocked edits before project application');
   assert.strictEqual(elements.projectOpen.disabled,true,'ready status unlocked another Open before project application');
+  openHandler(); // Bypass the disabled button: the operation guard must reject reentry.
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.strictEqual(openCalls,3,'concurrent Open reached the manager');
+  assert.strictEqual(context.runtimeProjectPending,true,'reentry released the active fence');
   finishOpen();
   await new Promise(resolve => setTimeout(resolve,0));
   assert.strictEqual(context.runtimeProjectPending,false,'completed project operation kept execution locked');

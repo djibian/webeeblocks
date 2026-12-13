@@ -411,7 +411,7 @@ async function proveProjectStartupRace() {
           addEventListener(name,fn){this.handlers[name]=fn;}}))};
     const context = {
       window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(event){diagnostics.push(event);}},document,
-      workspace:{},runtimeProfile:{id:'reactive-obstacle-v2'},
+      workspace:{},runtimeProfile:{id:'reactive-obstacle-v2'},runtimeProjectPending:false,
       WebeeBlocksProjectFiles:{createBrowserTransport:()=>{
           transportCalls++;
           if(phase==='files')throw new Error('file transport unavailable');
