@@ -40,10 +40,11 @@ HTML = ROOT / 'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.htm
 BROWSER = ROOT / 'tools/ci/webots_runtime_v2_browser.sh'
 SCHEMA = 'gp-route-native-pause-browser-v1'
 EXPECTED = (
-    'REAL_UI_READY', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
+    'REAL_UI_READY', 'SECOND_DOCUMENT_REFUSED', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
     'BEFORE_TAKEOFF_RESUMED', 'FROZEN_CLOCK_START', 'FROZEN_CLOCK_END',
     'INFLIGHT_RESUMED', 'STOP_WHILE_TRULY_PAUSED', 'STOP_RELEASED',
-    'NATIVE_LAND_ACK_BEFORE_RESET', 'RESET_CONFIRMED', 'PASS')
+    'NATIVE_LAND_ACK_BEFORE_RESET', 'RESET_CONFIRMED',
+    'SECOND_DOCUMENT_STILL_REFUSED', 'PASS')
 QT_SETTINGS = r"""
 import sys
 from PyQt5.QtCore import QSettings
@@ -324,6 +325,29 @@ def verify_native_stop_postconditions(native, items):
     return 'low-outside-zone'  # Native failed mission remains failed.
 
 
+def verify_exclusive_document(items):
+    """Require both real-browser refusal snapshots, before flight and after RESET."""
+    stages = [item['stage'] for item in items]
+    names = ('REAL_UI_READY', 'SECOND_DOCUMENT_REFUSED', 'BLOCKLY_PROGRAM_BUILT',
+             'RESET_CONFIRMED', 'SECOND_DOCUMENT_STILL_REFUSED', 'PASS')
+    if any(stages.count(name) != 1 for name in names):
+        raise RuntimeError('missing or duplicate exclusive-document checkpoint')
+    positions = [stages.index(name) for name in names]
+    if positions != sorted(positions):
+        raise RuntimeError('exclusive-document checkpoint order invalid')
+    expected = dict(refusal='DOCUMENT_IN_USE', closed=True, backendAbsent=True,
+                    state='ERREUR', explicitRefusal=True, runDisabled=True,
+                    resetDisabled=True, filesUnavailable=True, openDisabled=True,
+                    saveDisabled=True, saveAsDisabled=True, editable=True,
+                    filePending=False)
+    for position in (positions[1], positions[4]):
+        value = items[position].get('value')
+        if (type(value) is not dict or set(value) != set(expected) or
+                any(type(value[key]) is not type(expected[key]) or
+                    value[key] != expected[key] for key in expected)):
+            raise RuntimeError('exclusive-document refusal or recovery refuted')
+
+
 def verify(log_path, journal, compiled, world):
     items = events(journal)
     stages = [e['stage'] for e in items]
@@ -333,6 +357,7 @@ def verify(log_path, journal, compiled, world):
     if not all(stage in stages for stage in EXPECTED):
         raise RuntimeError('native product proof missing stages: ' +
                            repr([stage for stage in EXPECTED if stage not in stages]))
+    verify_exclusive_document(items)
     native_events = [e for e in items if e['stage'] in
                      ('NATIVE_PAUSED','NATIVE_RESUMED')]
     expected_native = (('PAUSED',1), ('RESUMED',1), ('PAUSED',2),
@@ -376,6 +401,7 @@ def verify(log_path, journal, compiled, world):
               'flight_binary_sha256': compiled['product_binary_sha256'],
               'browser_fixture_sha256': sha(FIXTURE),
               'native_ack_count': ack_count, 'clock_samples_s': clocks,
+              'exclusive_document_before_flight_and_after_reset': True,
               'negative_mission_oracle': negative_oracle,
               'grand_prix_mission_success_claimed': False,
               'evidence_sha256': sha(journal), 'webots_log_sha256': sha(log_path),

@@ -5,6 +5,12 @@
  */
 (function () {
   'use strict';
+  // A second real, same-origin Robot Window loads the normal product. Force
+  // its Qt fallback before load, but do not run a second copy of this driver.
+  if(location.hash==='#qualification-second-document') {
+    window.showSaveFilePicker=window.showOpenFilePicker=undefined;
+    return;
+  }
   const endpoint = 'http://127.0.0.1:__TRACE_PORT__/trace';
   // This build-time replacement applies only to the temporary CI page, never
   // the shipped student UI. The second native run deliberately loses Chrome.
@@ -40,6 +46,33 @@
     resumeCount++;
     record('UI_RESUMED',resumeCount);
   });
+  function refusedDocumentSnapshot(other) {
+    const d=other.document;
+    const rw=other.robotWindow;
+    return {
+      refusal:rw && rw.transportFailureCode,
+      closed:!!(rw && rw.transportClosed),
+      backendAbsent:other.runtimeBackend===null,
+      state:d.getElementById('runtimeState').textContent,
+      explicitRefusal:d.getElementById('runtimeDetail').textContent.includes('déjà utilisée par un autre document'),
+      runDisabled:d.getElementById('submit').disabled,
+      resetDisabled:d.getElementById('resetSimulation').disabled,
+      filesUnavailable:d.body.dataset.projectFileMode==='unavailable',
+      openDisabled:d.getElementById('projectOpen').disabled,
+      saveDisabled:d.getElementById('projectSave').disabled,
+      saveAsDisabled:d.getElementById('projectSaveAs').disabled,
+      editable:!!other.workspace && !other.workspace.isReadOnly() && !d.getElementById('blocklyDiv').inert,
+      filePending:other.runtimeProjectPending===true
+    };
+  }
+  function requireRefusedDocument(snapshot) {
+    if(snapshot.refusal!=='DOCUMENT_IN_USE' || snapshot.state!=='ERREUR' ||
+       snapshot.filePending!==false ||
+       !['closed','backendAbsent','explicitRefusal','runDisabled','resetDisabled',
+         'filesUnavailable','openDisabled','saveDisabled','saveAsDisabled','editable']
+         .every(key=>snapshot[key]===true))
+      throw Error('SECOND_DOCUMENT_NOT_EXCLUSIVELY_REFUSED '+JSON.stringify(snapshot));
+  }
   async function experiment() {
     await until(()=>window.runtimeBackend && window.runtimeBackend.ready &&
       window.runtimeDebug && window.workspace &&
@@ -51,6 +84,32 @@
        window.runtimeProfile.id!=='progression-grand-prix-route-v2')
       throw Error('ROUTE_NATIVE_DEBUG_NOT_BOUND');
     const backend=window.runtimeBackend;
+    let second=null, secondBlock=null;
+    if(!nativeWindowLossProbe) {
+      // Reuse the same native process, same robot and ordinary product
+      // HTML. No replacement controller, backend, transport or ACK.
+      const frame=document.createElement('iframe');
+      frame.src=location.href.split('#')[0]+'#qualification-second-document';
+      frame.style.cssText='position:absolute;left:-10000px;width:900px;height:700px';
+      document.body.appendChild(frame);
+      await until(()=>{
+        const candidate=frame.contentWindow;
+        return candidate && candidate.robotWindow && candidate.robotWindow.transportClosed &&
+          candidate.workspace && candidate.document.body.dataset.projectFileMode==='unavailable' &&
+          candidate.runtimeBackend===null;
+      },65000,'SECOND_REAL_DOCUMENT_REFUSAL_NOT_OBSERVED');
+      second=frame.contentWindow;
+      const snapshot=refusedDocumentSnapshot(second);
+      requireRefusedDocument(snapshot);
+      // A refused document must remain editable, not merely visible.
+      secondBlock=second.workspace.newBlock('math_number');
+      secondBlock.initSvg();secondBlock.render();
+      secondBlock.setFieldValue('0.6','NUM');
+      if(Number(secondBlock.getFieldValue('NUM'))!==0.6 ||
+         !backend.ready || backend.robotWindow.transportClosed)
+        throw Error('SECOND_DOCUMENT_EDIT_OR_FIRST_AUTHORITY_LOST');
+      record('SECOND_DOCUMENT_REFUSED',snapshot);
+    }
     const realSend=backend.robotWindow.send.bind(backend.robotWindow);
     backend.robotWindow.send=function(message) {
       const m=typeof message==='string' &&
@@ -263,6 +322,16 @@
       nativeResumeCount});
     if(document.getElementById('runtimeState').textContent!=='PRÊT')
       throw Error('RESET_NOT_READY');
+    if(second) {
+      // The first document just executed STOP/LAND/RESET in the same process;
+      // the refused document never regained permission or lost its own edit.
+      const snapshot=refusedDocumentSnapshot(second);
+      requireRefusedDocument(snapshot);
+      if(Number(secondBlock.getFieldValue('NUM'))!==0.6 ||
+         !backend.ready || backend.robotWindow.transportClosed)
+        throw Error('EXCLUSIVITY_OR_SECOND_DOCUMENT_LOST_AFTER_RESET');
+      record('SECOND_DOCUMENT_STILL_REFUSED',snapshot);
+    }
     record('PASS');
   }
   experiment().catch(function(error) {
