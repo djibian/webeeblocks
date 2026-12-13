@@ -14,7 +14,7 @@ class WindowsNativeRouteEpochTest(unittest.TestCase):
         self.assertIn("unsigned char epoch[16];", source)
         self.assertIn("BCryptGenRandom(nullptr, epoch, static_cast<ULONG>(sizeof(epoch)),", source)
         self.assertIn("BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return false;", source)
-        self.assertIn('std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\\n");\n        clearRouteEpoch();\n        return;', source)
+        self.assertIn('std::fprintf(stderr, "GP_ROUTE_EPOCH_CNG_UNAVAILABLE\\n");\n        clearRouteEpoch();\n#endif\n        return;', source)
         self.assertIn('std::snprintf(token + i * 2, 3, "%02x", static_cast<unsigned>(epoch[i]));', source)
         self.assertEqual(source.count("routeEpoch=token;routeConfig=config;"), 1)
         self.assertIn("#else\n  std::random_device random;", source)
