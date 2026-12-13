@@ -4,7 +4,10 @@
 import {getGETQueryValue} from './request_methods.js';
 
 export default class RobotWindow {
-  constructor() {
+  constructor(options) {
+    this.preserveDocument = !!(options && options.preserveDocument);
+    this.transportClosed = false;
+    this.closeListeners = [];
     this.name = decodeURI(getGETQueryValue('name', 'undefined'));
     if (window.location.href.includes('/~WEBOTS_HOME/'))
       this.wsServer = window.location.href.substring(0, window.location.href.indexOf('/~WEBOTS_HOME/') + 1);
@@ -17,10 +20,18 @@ export default class RobotWindow {
   };
 
   send(message) {
+    if (this.preserveDocument && (this.transportClosed || this.socket.readyState >= 2))
+      throw new Error('Robot Window transport closed');
     if (this.socket.readyState !== 1)
       this.pendingMsgs.push(message);
     else
       this.socket.send('robot:' + this.name + ':' + message);
+  }
+
+  addCloseListener(listener) {
+    if (!this.preserveDocument) return;
+    if (this.transportClosed) listener();
+    else this.closeListeners.push(listener);
   }
 
   receive(message, robot) { // to be overridden
@@ -40,11 +51,13 @@ export default class RobotWindow {
   }
 
   #onSocketOpen(event) {
+    if (this.transportClosed) return;
     while (this.pendingMsgs.length > 0)
       this.send(this.pendingMsgs.shift());
   }
 
   #onSocketMessage(event) {
+    if (this.transportClosed) return;
     const socketData = event.data.split(/\r?\n/);
     for (let i = 0, len = socketData.length; i < len; i++) {
       const data = socketData[i];
@@ -67,6 +80,15 @@ export default class RobotWindow {
   }
 
   #onSocketClose(event) {
+    if (this.preserveDocument) {
+      if (this.transportClosed) return;
+      this.transportClosed = true;
+      this.pendingMsgs.length = 0;
+      for (const listener of this.closeListeners.splice(0)) {
+        try { listener(); } catch (error) { console.error(error); }
+      }
+      return;
+    }
     // https://tools.ietf.org/html/rfc6455#section-7.4.1
     if ((event.code > 1001 && event.code < 1016) || (event.code === 1001)) {
       if (this.socket)

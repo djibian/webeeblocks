@@ -574,7 +574,60 @@ function testNativeResetTimeoutSourceContract() {
   assert.match(source, /both_ready=%lu max_stable=%\.6f/);
 }
 
+
+async function testTerminalTransportRevocation() {
+  const source = fs.readFileSync(path.join(__dirname, '../../plugins/robot_windows/blockly_v2/webots/RobotWindow.js'), 'utf8');
+  for (const code of [1000, 1001, 1006]) {
+    for (const operation of ['OPEN', 'SAVE', 'STOP', 'RESET', 'RESET_ACK']) {
+      const sent = [];
+      let closes = 0;
+      class Socket {
+        constructor() { this.readyState = 0; }
+        send(message) { sent.push(message); }
+        close() { this.readyState = 3; }
+      }
+      const context = {window:{location:{href:'http://localhost/robot_windows/r/index.html'},close(){closes++;}},
+        WebSocket:Socket, getGETQueryValue:()=> 'r', console};
+      const RobotWindow = vm.runInNewContext(source.replace(/^import .*$/m, '').replace('export default class', 'class') + '\nRobotWindow;', context);
+      const transport = new RobotWindow({preserveDocument:true});
+      const backend = new WwiBackend(transport, {simulationStop:true, simulationReset:true, timeoutMs:1000});
+      const broker = new WwiProjectFileTransport(transport, {timeoutMs:1000});
+      transport.socket.readyState = 1;
+      transport.socket.onopen({});
+      const ready = backend.waitUntilReady();
+      backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
+      await ready;
+      const capabilities = broker.waitUntilReady();
+      broker.handleMessage('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE 1 CAPABILITIES {"protocol":1,"operationsReady":true,"sameFileSave":true,"canonicalExtension":".wbb"}');
+      await capabilities;
+      const pending = operation === 'OPEN' ? broker.open() : operation === 'SAVE' ?
+        broker._request('SAVE', ['a', 'e30=']) :
+        operation === 'STOP' ? backend.stopSimulation() : backend.resetSimulation();
+      const rejected = assert.rejects(pending, error=>error.code === 'TRANSPORT_CLOSED');
+      await Promise.resolve();
+      if (operation === 'RESET_ACK') backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK');
+      transport.socket.readyState = 3;
+      transport.socket.onclose({code});
+      await rejected;
+      assert.strictEqual(closes, 0);
+      assert.strictEqual(backend.ready, false);
+      assert.strictEqual(Object.keys(broker.pending).length, 0);
+      assert.strictEqual(Object.keys(backend.pending).length, 0);
+      backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
+      assert.strictEqual(backend.ready, false);
+      const count = sent.length;
+      await assert.rejects(backend.resetSimulation(), error=>error.code === 'TRANSPORT_CLOSED');
+      await assert.rejects(backend.waitUntilReady(), error=>error.code === 'TRANSPORT_CLOSED');
+      await assert.rejects(broker.open(), error=>error.code === 'TRANSPORT_CLOSED');
+      assert.throws(()=>transport.send('late'));
+      assert.strictEqual(transport.pendingMsgs.length, 0);
+      assert.strictEqual(sent.length, count);
+    }
+  }
+}
+
 (async () => {
+  await testTerminalTransportRevocation();
   await testBackendReadyHandshake();
   await testHelloReplyDoesNotForgeRestart();
   await testBackendResetContract();

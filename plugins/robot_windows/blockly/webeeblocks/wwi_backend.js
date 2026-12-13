@@ -70,9 +70,29 @@
     if (options && options.simulationAdmission === true)
       capabilities.simulationAdmission = true;
     this.capabilities = Object.freeze(capabilities);
+    var self = this;
+    if (typeof robotWindow.addCloseListener === 'function')
+      robotWindow.addCloseListener(function() { self._transportClosed(); });
   }
 
+  RuntimeV2WwiBackend.prototype._transportClosed = function() {
+    this.ready = false;
+    this.timeObservationEpoch += 1;
+    this.sceneIdentity = null;
+    this.readyWaiters.splice(0).forEach(function(waiter) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
+    });
+    var pending = this.pending;
+    this.pending = Object.create(null);
+    Object.keys(pending).forEach(function(id) {
+      clearTimeout(pending[id].timer);
+      pending[id].reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
+    });
+  };
+
   RuntimeV2WwiBackend.prototype.waitUntilReady = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     if (this.ready)
       return Promise.resolve();
     var self = this;
@@ -104,6 +124,7 @@
   };
 
   RuntimeV2WwiBackend.prototype._request = function(parts, waitMs) {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     var self = this;
     var sceneNonce = null;
     if (parts[0] === 'SCENE') {
@@ -182,6 +203,7 @@
   RuntimeV2WwiBackend.prototype.handleMessage = function(message) {
     if (typeof message !== 'string' || message.indexOf(PREFIX + ' ') !== 0)
       return false;
+    if (this.robotWindow.transportClosed) return true;
     var startupReady = message === PREFIX + ' READY';
     var helloReady = message === PREFIX + ' READY HELLO';
     if (startupReady || helloReady) {
@@ -263,6 +285,7 @@
   };
 
   RuntimeV2WwiBackend.prototype._guardSimulationStopped = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     return this.simulationStopped ? Promise.reject(new RuntimeV2BackendError('USER_STOPPED')) : null;
   };
 
@@ -453,11 +476,12 @@
     this.ready = false;
     var self = this;
     return this._request(['RESET']).then(function(value) {
+      if (self.robotWindow.transportClosed) throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
       self.ready = true;
       self.simulationStopped = false;
       return value;
     }, function(error) {
-      self.ready = true;
+      if (!self.robotWindow.transportClosed) self.ready = true;
       throw error;
     });
   };

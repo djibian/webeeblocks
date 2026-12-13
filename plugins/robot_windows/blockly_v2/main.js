@@ -87,6 +87,12 @@ function updateRuntimeActions() {
 }
 
 function setRuntimeStatus(state, detail) {
+  if (robotWindow && robotWindow.transportClosed) {
+    runtimeSafetyUnknown = true;
+    runtimeTerminal = true;
+    state = 'ERREUR';
+    detail = 'Connexion à la simulation perdue. L’arrêt du drone n’est pas confirmé. Ne relancez pas le programme. Prévenez votre enseignant.';
+  }
   document.getElementById('runtimeState').textContent = state;
   document.getElementById('runtimeDetail').textContent = detail || '';
   document.body.dataset.runtimeState = state;
@@ -526,6 +532,7 @@ async function stopSimulation() {
 async function finishManualStop() {
   try {
     await runtimeBackend.stopSimulation();
+    if (robotWindow && robotWindow.transportClosed) throw new Error('Robot Window transport closed');
     runtimeTerminal = true;
     setRuntimeFailure(userStoppedError());
     return true;
@@ -564,6 +571,7 @@ async function resetSimulation() {
   setRuntimeStatus('RÉINITIALISATION', 'Retour à l’état initial de la simulation');
   try {
     await runtimeBackend.resetSimulation();
+    if (robotWindow && robotWindow.transportClosed) throw new Error('Robot Window transport closed');
     var after = serializedWorkspace();
     if (after !== before)
       throw new Error('Simulation reset changed Blockly workspace');
@@ -619,6 +627,7 @@ async function runProgram() {
       preserveWorkspace: portableProjectWorkspace(),
       hooks: hooks,
       onAst: function(ast) {
+        if (robotWindow && robotWindow.transportClosed) throw new Error('Robot Window transport closed');
         window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-ast', {detail: ast}));
         runtimeRunning = true; setDebugControls(false); setRuntimeStatus('EXÉCUTION', 'Programme en cours — vol non confirmé');
       }
@@ -771,9 +780,16 @@ window.onload = async function() {
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
     var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
-    robotWindow = new module.default();
+    robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});
     robotWindow.receive = receiveMessage;
+    robotWindow.addCloseListener(function() {
+      runtimeSafetyUnknown = true;
+      runtimeTerminal = true;
+      if (runtimeRunning && runtimeDebug) runtimeDebug.cancel();
+      setDebugControls(false);
+      setRuntimeFailure(new Error('Robot Window transport closed'));
+    });
     setRuntimeStatus('INITIALISATION', 'Connexion à la simulation');
     await runtimeBackend.waitUntilReady();
     if (runtimeBackend.capabilities && runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden = false;
