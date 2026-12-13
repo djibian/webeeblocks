@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  browser:
+  native:
     runs-on: ubuntu-22.04
-    timeout-minutes: 6
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,8 +16,48 @@ jobs:
         with:
           node-version: '22'
       - run: |
+          set -euo pipefail
+          bash tools/prepare_runtime_v2.sh
+          python3 experiments/document-loss/native.py
+          python3 experiments/document-loss/qt.py
+          cp experiments/document-loss/dialog.py tools/ci/qt_loss_dialog.py
+          node --check tools/ci/qt_loss.js
+          chmod +x tools/ci/webots_runtime_v2_browser.sh
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          docker run --rm -e LIBGL_ALWAYS_SOFTWARE=true -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true -v "$PWD:/workspace" -w /workspace "$image" bash -ec "python3 tools/ci/socket_loss.py && python3 tools/ci/qt_loss.py"
+      - if: always()
+        run: |
+          tail -32 ci-artifacts/qt-loss/webots.log || true
+          cat ci-artifacts/qt-loss/browser-events.jsonl || true
+          cd ci-artifacts/socket-loss
+          cat browser-events.jsonl || true
+          grep -E 'READY|GP_U_DEADLINE |ADMISSION |TRACE LAND |2147483646|ERROR|fault' webots.log |tail -40
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-native-socket-loss
+          path: |
+            ci-artifacts/socket-loss/
+            ci-artifacts/qt-loss/
+  opt-out:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
           bash tools/prepare_runtime_v2.sh
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright@1.55.0
-          sed -E "s/,args:\[[^]]*\]//" tools/ci/probe_blockly_procedures_ui.mjs > tools/ci/extra-probe.mjs
+          export WEBEEBLOCKS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright/index.mjs"
           export CHROME_BIN="$(command -v google-chrome)"
-          WEBEEBLOCKS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" node tools/ci/extra-probe.mjs
+          python3 experiments/document-loss/u.py
+          EVIDENCE=/tmp/after.json node tools/ci/check-u.mjs
+          git restore --source=93daab2e3579619d9b1e41624797605b1a9d6e0d -- plugins
+          EVIDENCE=/tmp/before.json node tools/ci/check-u.mjs
+          cmp /tmp/before.json /tmp/after.json
