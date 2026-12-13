@@ -248,10 +248,15 @@ def witness():
     if discrimination is not None:
         evidence["a6_discrimination"] = discrimination
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(evidence, allow_nan=False, sort_keys=True) + "\n")
+    # Keep raw observations on failure, but publish native.json only after
+    # the stdout grace step actually completes in this incarnation.
+    pending = output.with_suffix(".pending.json")
+    pending.write_text(json.dumps(evidence, allow_nan=False, sort_keys=True) + "\n")
     print("GP_V2_H_NATIVE " + json.dumps(evidence, allow_nan=False, sort_keys=True),
           flush=True)
-    robot.step(step)
+    if robot.step(step) == -1:
+        raise RuntimeError("native H stdout grace step interrupted")
+    pending.replace(output)
     robot.simulationQuit(0)
 
 
