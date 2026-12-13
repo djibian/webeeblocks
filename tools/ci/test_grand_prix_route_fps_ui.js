@@ -23,14 +23,16 @@ const document={
   addEventListener() {}
 };
 const sent=[];
-let id=0;
+let id=0, timerId=0;
+const timers=new Map();
 const window={
   crypto:{getRandomValues(arr){for(let i=0;i<arr.length;i++)arr[i]=(i+id)%256;id++;}},
   runtimeBackend:{ready:true,robotWindow:{send(msg){sent.push(msg);}}},
   runtimeRunning:false,runtimeTerminal:false,runtimeResetPending:false,runtimeStopPending:false,
   runtimeOutcomePending:false,runtimeScenePending:false,runtimeProjectPending:false,
   addEventListener(name,fn){(listeners[name]??=[]).push(fn);},
-  setTimeout(){return 1;},clearTimeout(){}
+  setTimeout(fn){const key=++timerId;timers.set(key,fn);return key;},
+  clearTimeout(key){timers.delete(key);}
 };
 const context={window,document,Uint8Array,Number,Array,String};
 vm.runInNewContext(
@@ -83,6 +85,37 @@ assert.equal(elements.gpFpsPanel.hidden,false,'popover opens');
 assert.equal(elements.gpFpsToggle.attributes['aria-expanded'],'true');
 elements.gpFpsToggle.fire('click');
 assert.equal(elements.gpFpsPanel.hidden,true,'popover closes');
+// Closing may precede the WebSocket close event. No uncaught UI error,
+// retransmission or residual timer, and no fabricated native SET outcome.
+const rw=window.runtimeBackend.robotWindow;
+const ordinarySend=rw.send;
+const countBeforeClose=sent.length;
+rw.send=()=>{throw Object.assign(new Error('closing'),{code:'TRANSPORT_CLOSED'});};
+slider.value='25';
+assert.doesNotThrow(()=>slider.fire('change'));
+assert.equal(timers.size,0);
+assert.equal(slider.value,'23');
+assert.equal(slider.disabled,true);
+assert.doesNotThrow(()=>event('webeeblocks-runtime-v2',{state:'PRÊT'}));
+assert.equal(timers.size,0);
+assert.equal(sent.length,countBeforeClose);
+// Independent nominal contrast in this transport double, not reconnection.
+rw.send=ordinarySend;
+event('webeeblocks-runtime-v2',{state:'PRÊT'});
+response('CURRENT',sent.at(-1),23);
+slider.value='27';slider.fire('change');
+const ambiguousSet=sent.at(-1);
+assert.match(ambiguousSet,/^GP_ROUTE_FPS_V1 SET fps=27 /);
+assert.equal(timers.size,1);
+rw.transportClosed=true;window.runtimeBackend.ready=false;window.runtimeSafetyUnknown=true;
+event('webeeblocks-runtime-v2',{state:'ERREUR'});
+assert.equal(timers.size,0);
+assert.equal(slider.disabled,true);
+assert.equal(slider.value,'23');
+response('APPLIED',ambiguousSet,27); // Even a directly injected late UI event has no authority.
+assert.equal(slider.value,'23');
+assert.match(status.textContent,/indisponible/i);
+assert.equal(sent.length,countBeforeClose+2);
 // Execute the actual shared onload up to the injection call, with the
 // original setup in scope. This same oracle runs inside the extracted ZIP.
 // The document base deliberately differs from the immutable script origin.

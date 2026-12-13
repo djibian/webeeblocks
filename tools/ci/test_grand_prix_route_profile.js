@@ -411,6 +411,25 @@ async function proveRouteLiveClock() {
   assert.equal(span.textContent, '00min 10s / 03min 30s',
     'in-flight wall-polled fallback overwrote an already bound native tick');
   change('ARRÊTÉ');
+  // The RobotWindow can already refuse sends while the close event is queued.
+  const closing = ()=>{throw Object.assign(new Error('closing'),{code:'TRANSPORT_CLOSED'});};
+  backend = {ready:true,robotWindow:{send:closing},readElapsedTime(){throw new Error('unexpected fallback');}};
+  change('PRÊT');
+  const beforeClose = sent.length;
+  assert.doesNotThrow(()=>change('EXÉCUTION'));
+  assert.equal(timers.size,0,'no fallback interval on initial transport refusal');
+  await flush();
+  assert.equal(sent.length,beforeClose);
+  // Separate nominal transport contrast; next interval discovers the loss.
+  backend = {ready:true,robotWindow:{send(message){sent.push(message);}},
+    readElapsedTime(){return Promise.reject(new Error('not-admitted'));}};
+  change('PRÊT');change('EXÉCUTION');await flush();
+  assert.equal(timers.size,1);
+  backend.robotWindow.send=closing;
+  assert.doesNotThrow(()=>[...timers.values()][0]());
+  assert.equal(timers.size,0,'terminal send refusal retires the existing interval');
+  assert.equal(sent.length,beforeClose+1);
+  change('ERREUR');
   console.log('PASS native route clock: simulated-second pushes, 59→60, nonce/attempt binding, STOP/RESET, late fallback exclusion, no wall extrapolation');
 }
 

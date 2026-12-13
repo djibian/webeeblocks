@@ -230,7 +230,11 @@ if (typeof window.addEventListener === 'function') {
     var backend=window.runtimeBackend;
     if (!backend || !backend.ready || !backend.robotWindow ||
         typeof backend.robotWindow.send!=='function') return;
-    backend.robotWindow.send('GP_ROUTE_CLOCK_V1 SUBSCRIBE nonce='+clockNonce);
+    try { backend.robotWindow.send('GP_ROUTE_CLOCK_V1 SUBSCRIBE nonce='+clockNonce); }
+    catch (error) {
+      if (!error || error.code !== 'TRANSPORT_CLOSED') throw error;
+      finish(); // The transport owner will publish the terminal Runtime state.
+    }
   }
   function mount() {
     if (!element && typeof document !== 'undefined' && document &&
@@ -311,6 +315,7 @@ if (typeof window.addEventListener === 'function') {
     running = true;
     clockNonce=newNonce();
     subscribe();
+    if (!running) return;
     sample();
     interval = window.setInterval(function() {
       subscribe();
