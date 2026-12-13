@@ -16,11 +16,16 @@
   // the shipped student UI. The second native run deliberately loses Chrome.
   const nativeWindowLossProbe = '__WINDOW_LOSS_MODE__' === 'true';
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Preserve browser observation order at the durable host journal. The host
+  // fsyncs each event before answering; independent POSTs can arrive out of
+  // order (including PASS before a required predecessor). Native callbacks
+  // remain non-blocking; missing observations still fail the host oracle.
+  let traceTail = Promise.resolve();
   function record(stage, value) {
     const event = JSON.stringify({schema:'gp-route-native-pause-browser-v1',
       stage, wall_ms:Math.round(performance.now()), value:value===undefined?null:value});
-    fetch(endpoint, {method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
-      body:event,keepalive:true}).catch(()=>{});
+    traceTail = traceTail.then(()=>fetch(endpoint, {method:'POST',mode:'no-cors',
+      headers:{'Content-Type':'text/plain'},body:event,keepalive:true})).catch(()=>{});
   }
   async function until(check, limitMs, failure) {
     const stop=Date.now()+limitMs;
