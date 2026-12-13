@@ -1,0 +1,63 @@
+name: Direct C Windows R2025a contrast (non-decision)
+on:
+  push:
+    branches: [experiment/runtime-c-direct-windows-20261213]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Verify experimental subject
+        shell: pwsh
+        run: |
+          $changed = @(git diff --name-only b10e24ac07d5db9022994c02542cd1085439ea6c HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 2 -or $changed -notcontains '.github/workflows/experiment-runtime-c-direct-windows.yml' -or $changed -notcontains 'experiments/runtime-c-direct-windows/contrast.py') { throw 'Unexpected experiment subject' }
+          New-Item -ItemType Directory -Force runtime-c-windows-evidence | Out-Null
+          git rev-parse HEAD b10e24ac07d5db9022994c02542cd1085439ea6c | Set-Content runtime-c-windows-evidence/identity.txt
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\webots-R2025a_setup.exe
+          key: webots-R2025a-windows-9e326a54c104fc5
+      - name: Install exact verified native R2025a (no substitutions)
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'webots-R2025a_setup.exe'
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+            Invoke-WebRequest -Uri 'https://github.com/cyberbotics/webots/releases/download/R2025a/webots-R2025a_setup.exe' -OutFile $installer
+          }
+          $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '9e326a54c104fc5fc88121e26014a409d1e35f0bbf30e23f3a712e7f842b08e7') {
+            throw "Pinned Webots R2025a installer mismatch: $actual"
+          }
+          $webotsInstallRoot = Join-Path $env:ProgramFiles 'Webots'
+          if (-not (Test-Path -LiteralPath (Join-Path $webotsInstallRoot 'msys64\mingw64\bin\webots.exe'))) {
+            $p=Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Webots install failed: $($p.ExitCode)" }
+          }
+          $version = (& (Join-Path $webotsInstallRoot 'msys64\mingw64\bin\webots.exe') --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'R2025a') { throw "Wrong native engine: $version" }
+          "WEBOTS_HOME=$webotsInstallRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Compare original and direct builds at the same paths
+        shell: pwsh
+        run: |
+          python experiments/runtime-c-direct-windows/contrast.py
+          $status = $LASTEXITCODE
+          git diff -- controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c controllers/grand_prix_u_flight/Makefile controllers/grand_prix_route_flight/Makefile | Set-Content runtime-c-windows-evidence/experimental.patch
+          if ($status -ne 0) { exit $status }
+      - name: Retain original evidence even if refuted
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-c-direct-windows
+          path: runtime-c-windows-evidence/
+          if-no-files-found: error
