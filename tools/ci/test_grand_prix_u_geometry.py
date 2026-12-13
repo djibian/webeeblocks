@@ -178,6 +178,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(layout.landing_target(3), (.7,2.5))
 
     def test_common_units_have_one_host_owner_and_remain_required_in_native_modes(self):
+        import os
         from unittest.mock import call, patch
         from tools.ci import run_grand_prix_u_geometry as entry
         modes = [[], ['--evaluator-only'], ['--full-matrix-only']]
@@ -199,11 +200,94 @@ class Tests(unittest.TestCase):
             for failure in range(len(units)):
                 with self.subTest(native=mode, failure=failure), \
                         patch.object(sys, 'argv', ['runner', '--native', *mode]), \
+                        patch.dict(os.environ, {'WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS': ''}), \
                         patch.object(entry.subprocess, 'run', side_effect=[None] * failure +
                                      [RuntimeError('unit failure')]) as run:
                     with self.assertRaisesRegex(RuntimeError, 'unit failure'):
                         entry.main()
                     self.assertEqual(run.call_args_list, units[:failure + 1])
+
+    def test_common_unit_delegation_has_two_owners_and_preserves_native_dispatch(self):
+        import os
+        import tempfile
+        from unittest.mock import DEFAULT, call, patch
+        from tools.ci import run_grand_prix_u_geometry as entry
+        marker = 'WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS'
+        modes = [([], 'run_native', False),
+                 (['--evaluator-only'], 'run_evaluator_native_only', True),
+                 (['--full-matrix-only'], 'run_full_route_matrix_native', True)]
+        modes += [(['--progression-activity', str(n)], 'run_progression_native_only', n < 5)
+                  for n in range(1, 6)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.ci-grand-prix-u-webots').mkdir()
+            node = root / 'node/bin/node'
+            node.parent.mkdir(parents=True)
+            node.touch()
+            units = [call([sys.executable, str(root / 'tools/ci' / name)], check=True)
+                     for name in ('test_grand_prix_u_geometry.py', 'test_grand_prix_route_solid_v2.py')]
+            with patch.object(entry, 'ROOT', root), patch.object(entry, 'OUT', root / 'out'), \
+                    patch.multiple(entry, **{name: DEFAULT for _, name, _ in modes}) as dispatch:
+                for runner in dispatch.values():
+                    runner.side_effect = RuntimeError('native boundary')
+                for value in ('', 'unknown', 'U_A5'):
+                    for mode, name, optional in modes:
+                        delegated = value == 'U_A5' and optional
+                        with self.subTest(value=value, mode=mode), \
+                                patch.dict(os.environ, {marker: value, 'WEBOTS_HOME': '/not-used'}), \
+                                patch.object(sys, 'argv', ['runner', '--native', *mode]), \
+                                patch.object(entry.subprocess, 'run') as run:
+                            for runner in dispatch.values():
+                                runner.reset_mock()
+                            with self.assertRaisesRegex(RuntimeError, 'native boundary'):
+                                entry.main()
+                            dispatch[name].assert_called_once()
+                            self.assertEqual(sum(r.call_count for r in dispatch.values()), 1)
+                            self.assertEqual(run.call_args_list, [] if delegated else units)
+                        # Exercise the actual outer dispatcher through its Docker argv.
+                        # No real engine or successful native outcome is simulated.
+                        with self.subTest(value=value, host_mode=mode), \
+                                patch.dict(os.environ, {marker: value}), \
+                                patch.object(sys, 'argv', ['runner', *mode]), \
+                                patch.object(entry.subprocess, 'run') as run, \
+                                patch.object(entry.subprocess, 'check_output', side_effect=
+                                    lambda argv, **_: entry.SOURCE if argv[0] == 'git' else 'v22.23.5'), \
+                                patch.object(entry.shutil, 'which', side_effect=
+                                    lambda exe: str(node) if exe == 'node' else '/usr/bin/docker'):
+                            entry.main()
+                            docker = [c.args[0] for c in run.call_args_list
+                                      if c.args and c.args[0][:2] == ['docker', 'run']]
+                            self.assertEqual(len(docker), 1)
+                            self.assertEqual(marker + '=U_A5' in docker[0], delegated)
+                            self.assertEqual('/opt/ci-node:ro' in ' '.join(docker[0]),
+                                             name == 'run_progression_native_only')
+                            self.assertEqual([c for c in run.call_args_list if c in units],
+                                             units if not mode else [])
+                # The two owners and explicit TCP still refuse either failed unit,
+                # even if a caller accidentally supplies the delegation marker.
+                for mode, name in (([], 'run_native'),
+                                   (['--progression-activity', '5'], 'run_progression_native_only'),
+                                   (['--tcp'], 'run_native')):
+                    for failure in range(len(units)):
+                        with self.subTest(owner=mode, failure=failure), \
+                                patch.dict(os.environ, {marker: 'U_A5', 'WEBOTS_HOME': '/not-used'}), \
+                                patch.object(sys, 'argv', ['runner', '--native', *mode]), \
+                                patch.object(entry.subprocess, 'run', side_effect=
+                                    [None] * failure + [RuntimeError('unit failure')]) as run:
+                            for runner in dispatch.values():
+                                runner.reset_mock()
+                            with self.assertRaisesRegex(RuntimeError, 'unit failure'):
+                                entry.main()
+                            self.assertEqual(sum(r.call_count for r in dispatch.values()), 0)
+                            self.assertEqual(run.call_args_list, units[:failure + 1])
+                for invalid in (['--native', '--evaluator-only', '--full-matrix-only'],
+                                ['--tcp'], ['--native', '--tcp', '--progression-activity', '1']):
+                    with patch.dict(os.environ, {marker: 'U_A5'}), \
+                            patch.object(sys, 'argv', ['runner', *invalid]), \
+                            patch.object(entry.subprocess, 'run') as run:
+                        with self.assertRaises(ValueError):
+                            entry.main()
+                        run.assert_not_called()
 
     def test_current_evaluator_campaign_preserves_native_static_obligations(self):
         # The old A/B comparison is archived, not converted to a PASS.

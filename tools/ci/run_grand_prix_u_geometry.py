@@ -303,13 +303,18 @@ def main():
         raise ValueError('evaluator, matrix and progression modes are exclusive')
     if args.tcp and (not args.native or any(modes)):
         raise ValueError('--tcp requires full --native geometry')
-    # Each Runtime job uses the same Ubuntu host and exact target checkout.
-    # The required default U job owns the host unit suite; every native
-    # invocation (including standalone and manual diagnostics) still runs it.
-    # Other Docker launchers need not repeat the same host-only regressions.
-    if args.native or not any(modes):
+    # The required default U job owns host and no-Node container units;
+    # A5 owns the Node/Blockly-prepared container units. Only the exact
+    # Runtime PR suite opts into this delegation. Standalone runs retain
+    # their original unit checks, and unknown marker values never delegate.
+    delegated = (os.environ.get('WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS') == 'U_A5'
+                 and (args.evaluator_only or args.full_matrix_only
+                      or args.progression_activity in (1, 2, 3, 4)))
+    if not any(modes) or (args.native and not delegated):
         subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_u_geometry.py')], check=True)
         subprocess.run([sys.executable, str(ROOT/'tools/ci/test_grand_prix_route_solid_v2.py')], check=True)
+    elif args.native:
+        print('GP_U_COMMON_UNITS delegated to required U/A5 owners', flush=True)
     if args.native:
         if args.evaluator_only:
             run_evaluator_native_only(Path(os.environ['WEBOTS_HOME']))
@@ -369,6 +374,7 @@ def main():
               '-e',f'WEBEEBLOCKS_GP_WEBOTS_IMAGE={IMAGE}',
               '-v',f'{ROOT}:/workspace',
               '-v',f'{assets / "projects"}:/usr/local/webots/projects:ro',
+              *(['-e','WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS=U_A5'] if delegated else []),
               *node_mount, '-w','/workspace',
               IMAGE,'-lc',
               ('export PATH=/opt/ci-node/bin:$PATH\n' if node_mount else '')

@@ -51,6 +51,17 @@ deadline/pose/range et les géométries H A1–A3 et A6. Pour reproduire les aut
 preuves séparément, utiliser les deux modes explicites ci-dessus (préparer
 Blockly 13.2.1 et Node 22 pour A5 comme dans son job Runtime).
 
+Dans la suite Runtime des pull requests, les deux agrégats de tests unitaires
+communs ont deux propriétaires obligatoires : U (hôte et conteneur sans
+Node) et A5 (conteneur avec Node et Blockly). Les six autres jobs ne
+réexécutent pas ces agrégats, mais acquièrent toujours leurs propres preuves
+natives fraîches et gardent leurs tests spécifiques. Le marqueur interne
+`WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS=U_A5` ne représente ni un PASS ni un
+cache : les deux propriétaires restent requis par la suite Runtime et CI Gate.
+Sans ce marqueur (reproduction autonome, maintenance, checkpoint), les
+invocations natives conservent leurs agrégats de tests. U, A5 et TCP les
+conservent même si le marqueur est fourni.
+
 Les probes 0/1/3/4/14/15/17 couvrent toutes les combinaisons de côtés et
 les comptes 1/2/3. Ils imposent des poses dans Webots : ce sont des
 **tests de perception statique, pas des vols, ni des témoins AST**.

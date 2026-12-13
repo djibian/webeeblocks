@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# U and A5 are unconditional owners of the two common unit environments.
+# Keep manual/maintenance and exact historical checkpoint invocations unchanged.
+env:
+  WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS: ${{ github.event_name == 'pull_request' && 'U_A5' || '' }}
+
 jobs:
   grand-prix-u-geometry:
     runs-on: ubuntu-22.04
