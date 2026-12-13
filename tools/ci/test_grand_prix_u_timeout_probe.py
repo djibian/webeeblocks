@@ -151,8 +151,16 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
             call(223,runner.signal.SIGTERM), call(223,runner.signal.SIGKILL)])
         self.assertEqual(membership.call_count,2)
 
+    def test_zero_exit_observed_by_terminate_cannot_seal_the_trial(self):
+        with subprocess.Popen([sys.executable, '-c', 'pass'], start_new_session=True) as child:
+            # Deliver a finished but unreaped child to Popen.terminate().
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            self.assertIsNone(child.returncode)
+            with self.assertRaisesRegex(RuntimeError, 'exited before TERM: 0'):
+                process_support.stop_groups([child], via_launcher=True)
+
     def test_direct_launcher_forwards_term_but_cannot_hide_a_survivor(self):
-        child = unittest.mock.Mock(pid=223)
+        child = unittest.mock.Mock(pid=223, returncode=None)
         with (patch.object(runner.os, 'killpg') as kill,
               patch.object(process_support, 'owned_process_group_state', side_effect=[
                   {'status': 'nonempty'}, {'status': 'empty'}])):

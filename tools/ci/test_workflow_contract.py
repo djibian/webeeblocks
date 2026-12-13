@@ -18,7 +18,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 EXPECTED = {
     "human-checkpoint.yml": {"validate", "historical-boost-support", "runtime", "webots", "physical", "grand-prix-linux", "publish"},
-    "ci.yml": {"select", "runtime", "webots", "gate"},
+    "ci.yml": {"select", "runtime", "webots", "x3", "gate"},
     "grand-prix-native.yml": {"native"},
     # Isolated native Floor-contact A2 diagnostic, Draft-only and never CI Gate.
     "ci-progression-a2-draft.yml": {"a2-grounded-flight-draft"},
@@ -738,7 +738,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(required, outcome)
         gate = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/ci-runtime.yml", gate)
-        self.assertIn("needs: [select, runtime, webots]", gate)
+        self.assertIn("needs: [select, runtime, webots, x3]", gate)
         self.assertIn("python3 tools/ci/check_ci_gate.py", gate)
 
     def test_active_negative_shell_oracles_fail_closed(self):
@@ -1405,7 +1405,7 @@ class WorkflowTests(unittest.TestCase):
     def test_ready_gate_is_exact_head_and_nondecision_checks_have_distinct_names(self):
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         candidate = "${{ github.event.pull_request.head.sha || github.sha }}"
-        self.assertEqual(text.count(candidate), 4)
+        self.assertEqual(text.count(candidate), 5)
         self.assertNotIn("target_sha: ${{ github.sha }}", text)
         gate = text.split("\n  gate:\n", 1)[1]
         self.assertEqual(
@@ -2322,10 +2322,32 @@ esac
         subprocess.run([sys.executable, str(ROOT / "tools/ci/test_webots_group_cleanup.py")],
                        cwd=ROOT, check=True, timeout=20)
 
+    def test_selected_x3_diagnostic_has_independent_required_owner(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        selector, remaining = ci.split("\n  x3:\n", 1)
+        x3, _ = remaining.split("\n  runtime:\n", 1)
+        header = x3.split("\n    steps:", 1)[0]
+        self.assertIn("x3: ${{ steps.x3-scope.outputs.run }}", selector)
+        self.assertNotIn("Build isolated X3 observer diagnostic", selector)
+        self.assertIn("needs: select", header)
+        self.assertIn("if: ${{ needs.select.outputs.x3 == 'true' }}", header)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", x3)
+        self.assertIn("ref: 54f31e243a0b28b67efef5ba20dbb6d9890a5478", x3)
+        self.assertIn("python3 tools/ci/test_x3_reset_firmware_semantics.py .x3-crazyflie-firmware", x3)
+        self.assertIn("bash experiments/crazyflie-ukf-surface-range/run_x3_prelpf_build_oracle.sh .x3-crazyflie-firmware", x3)
+        self.assertIn("set -o pipefail", x3)
+        self.assertIn("name: x3-prelpf-observer-build-evidence-2026-08", x3)
+        self.assertEqual(x3.count("if: ${{ always() }}"), 2)
+        self.assertIn("if-no-files-found: error", x3)
+        gate = ci.split("\n  gate:\n", 1)[1]
+        self.assertIn("needs: [select, runtime, webots, x3]", gate)
+        self.assertIn('"x3":"${{ needs.select.outputs.x3 }}"', gate)
+        self.assertIn('"x3":{"result":"${{ needs.x3.result }}"}', gate)
+
     def test_x3_selection_requires_complete_diff(self):
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         step = ci.split("      - name: Select bounded X3 observer diagnostic\n", 1)[1]
-        step = step.split("\n      - name:", 1)[0]
+        step = step.split("\n  x3:\n", 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         script = (script.replace("${{ github.event_name }}", "pull_request")
                   .replace("${{ github.event.pull_request.base.sha }}", "base")

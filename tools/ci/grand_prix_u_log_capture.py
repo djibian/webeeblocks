@@ -130,6 +130,9 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
         escalated = False
         if via_launcher:
             child.terminate()
+            # Popen checks again and skips TERM if it observes an exit.
+            # Still contain the group before refusing this early exit.
+            exited_before_term = child.returncode is not None
         else:
             try:os.killpg(child.pid,signal.SIGTERM)
             except ProcessLookupError:pass
@@ -158,6 +161,8 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
                 time.sleep(.05)
         if via_launcher and escalated:
             raise RuntimeError('Webots launcher required group escalation; refuse seal')
+        if via_launcher and exited_before_term:
+            raise RuntimeError(f'Webots launcher exited before TERM: {child.returncode}')
 
 def owned_process_group_state(pgid):
     """Kernel-only existence probe of the runner-owned process group.
