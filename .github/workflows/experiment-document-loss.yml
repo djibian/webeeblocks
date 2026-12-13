@@ -1,0 +1,24 @@
+name: Grand Prix document lifetime contrast (non-decision)
+on:
+  push:
+    branches: [experiment/gp-document-socket-loss]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          bash tools/prepare_runtime_v2.sh
+          python3 -m venv "$RUNNER_TEMP/contrast"
+          source "$RUNNER_TEMP/contrast/bin/activate"
+          pip -q install playwright==1.55.0 aiohttp==3.12.15
+          export CHROME_BIN="$(command -v google-chrome)"
+          python -u experiments/document-loss/contrast.py . 1000/idle 1001/idle 1006/idle 1000/qt 1000/flight 1000/pause/8 1000/stop 1000/poll 1000/reset
