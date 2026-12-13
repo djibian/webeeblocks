@@ -5,7 +5,15 @@ const {setTimeout: delay} = require('node:timers/promises');
 const Backend = require('../../plugins/robot_windows/blockly/webeeblocks/wwi_backend.js');
 const robot = 'Crazyflie WebeeBlocks';
 const socket = new WebSocket('ws://127.0.0.1:' + Number(process.argv[2]) + '/');
-const send = payload => socket.send('robot:' + robot + ':' + payload);
+const documentSession = Backend.createDocumentSession();
+const rawSend = wire => {
+  if (socket.readyState !== WebSocket.OPEN) throw new Error('native WWI socket closed');
+  socket.send('robot:' + robot + ':' + wire);
+};
+const send = payload => {
+  const wire = documentSession.encode(payload);
+  if (wire !== null) rawSend(wire);
+};
 const backend = new Backend({send}, {
   simulationStop: true, simulationReset: true, simulationAdmission: true,
   routeTakeoffTimeoutMs: 90000
@@ -19,9 +27,13 @@ socket.onmessage = event => {
       const reply = JSON.parse(line.slice(6));
       if (reply.name !== robot)
         continue;
-      if (reply.message === 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK')
+      let message;
+      try { message = documentSession.decode(reply.message, rawSend); }
+      catch (error) { console.error(error); process.exit(1); }
+      if (message === null) continue;
+      if (message === 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK')
         forcedLandings++;
-      backend.handleMessage(reply.message);
+      backend.handleMessage(message);
     }
   }
 };

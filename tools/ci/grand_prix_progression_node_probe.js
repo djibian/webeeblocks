@@ -9,9 +9,17 @@ const robot = 'Crazyflie WebeeBlocks';
 const rebound = process.env.WEBEEBLOCKS_A7_V5_CASE;
 const events = process.env.WEBEEBLOCKS_A7_V5_EVENTS;
 const socket = new WebSocket('ws://127.0.0.1:' + Number(process.argv[2]) + '/');
+const documentSession = Backend.createDocumentSession();
+const rawSend = wire => {
+  if (socket.readyState !== WebSocket.OPEN) throw new Error('native WWI socket closed');
+  socket.send('robot:' + robot + ':' + wire);
+};
 const send = payload => {
-  socket.send('robot:' + robot + ':' + payload);
-  if (rebound) console.log('A7_V5_WWI > ' + payload);
+  const wire = documentSession.encode(payload);
+  if (wire === null) return;
+  rawSend(wire);
+  if (rebound && wire.startsWith('WEBEEBLOCKS_DOCUMENT_V1 DATA '))
+    console.log('A7_V5_WWI > ' + payload);
 };
 const backend = new Backend({send}, {
   simulationStop: true, simulationReset: true, simulationAdmission: true,
@@ -27,13 +35,17 @@ socket.onmessage = event => {
       const reply = JSON.parse(line.slice(6));
       if (reply.name !== robot)
         continue;
-      if (rebound) console.log('A7_V5_WWI < ' + reply.message);
-      if (reply.message === 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK')
+      let message;
+      try { message = documentSession.decode(reply.message, rawSend); }
+      catch (error) { console.error(error); process.exit(1); }
+      if (message === null) continue;
+      if (rebound) console.log('A7_V5_WWI < ' + message);
+      if (message === 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK')
         forcedLandings++;
-      if (typeof reply.message === 'string' &&
-          reply.message.startsWith('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 ERR '))
-        forcedLandingError = reply.message;
-      backend.handleMessage(reply.message);
+      if (typeof message === 'string' &&
+          message.startsWith('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 ERR '))
+        forcedLandingError = message;
+      backend.handleMessage(message);
     }
   }
 };

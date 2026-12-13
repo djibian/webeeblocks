@@ -9,7 +9,16 @@ const port=Number(process.argv[2]), events=process.argv[3];
 if (!Number.isSafeInteger(port)||!events) throw new Error('Usage: node probe PORT events.jsonl extracted-root');
 const out=(event,data)=>fs.appendFileSync(events,JSON.stringify({event,data,time:new Date().toISOString()})+'\n');
 const socket=new WebSocket('ws://127.0.0.1:'+port+'/');
-const backend=new backendClass({send:payload=>socket.send('robot:Crazyflie WebeeBlocks:'+payload)},{
+const documentSession=backendClass.createDocumentSession();
+const rawSend=wire=>{
+  if(socket.readyState!==WebSocket.OPEN) throw new Error('native WWI socket closed');
+  socket.send('robot:Crazyflie WebeeBlocks:'+wire);
+};
+const send=payload=>{
+  const wire=documentSession.encode(payload);
+  if(wire!==null)rawSend(wire);
+};
+const backend=new backendClass({send},{
   simulationReset:true,simulationStop:true,simulationAdmission:true,timeoutMs:60000,outcomeSettleMs:60000
 });
 const fpsRequests=new Map();
@@ -20,7 +29,7 @@ function requestNativeFps(action,value) {
     fpsRequests.set(token,{action,value,resolve,reject,timeout});
     const payload=action==='GET' ? 'GP_ROUTE_FPS_V1 GET nonce='+token :
       'GP_ROUTE_FPS_V1 SET fps='+value+' nonce='+token;
-    socket.send('robot:Crazyflie WebeeBlocks:'+payload);
+    send(payload);
   });
 }
 let ended=false;
@@ -31,9 +40,13 @@ socket.onmessage=e=>{
   let info;
   try{info=JSON.parse(line.slice(6));}catch{continue;}
   if(info.name==='Crazyflie WebeeBlocks') {
-   out('native-message',info.message);
-   if(typeof info.message==='string' && info.message.startsWith('GP_ROUTE_FPS_V1 ')) {
-     const reply=/^GP_ROUTE_FPS_V1 (CURRENT|APPLIED|REFUSED) nonce=([0-9a-f]{32}) (fps=([1-9]|[1-5][0-9]|60)|reason=([A-Z_]+))$/.exec(info.message);
+   let message;
+   try{message=documentSession.decode(info.message,rawSend);}
+   catch(error){out('transport-error',String(error));finish(1);return;}
+   if(message===null)continue;
+   out('native-message',message);
+   if(typeof message==='string' && message.startsWith('GP_ROUTE_FPS_V1 ')) {
+     const reply=/^GP_ROUTE_FPS_V1 (CURRENT|APPLIED|REFUSED) nonce=([0-9a-f]{32}) (fps=([1-9]|[1-5][0-9]|60)|reason=([A-Z_]+))$/.exec(message);
      const request=reply&&fpsRequests.get(reply[2]);
      if(request) {
        fpsRequests.delete(reply[2]);
@@ -41,14 +54,14 @@ socket.onmessage=e=>{
        request.resolve(reply[1]==='REFUSED' ? {refused:reply[5]} :
          {kind:reply[1],fps:Number(reply[4])});
      }
-   } else backend.handleMessage(info.message);
+   } else backend.handleMessage(message);
   }
  }
 };
 socket.onerror=e=>{out('transport-error',String(e));finish(1)};
 socket.onopen=async()=>{
  try{
-  socket.send('robot:Crazyflie WebeeBlocks:init robot window');
+  send('init robot window');
   await backend.waitUntilReady();out('runtime-ready',true);
   // Genuine Webots Supervisor field reads/writes, not a synthetic browser ACK.
   const initial=await requestNativeFps('GET');

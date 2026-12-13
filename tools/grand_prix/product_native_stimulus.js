@@ -16,10 +16,16 @@ function log(kind, value) {
   console.log('GP_SEQUENCE_EVENT ' + JSON.stringify(data));
 }
 const socket = new WebSocket('ws://127.0.0.1:' + port + '/');
-const backend = new Backend({send: request => {
+const documentSession = Backend.createDocumentSession();
+const rawSend = wire => {
   if (socket.readyState !== WebSocket.OPEN) throw new Error('native WWI socket closed');
-  log('request', request);
-  socket.send('robot:Crazyflie WebeeBlocks:' + request);
+  socket.send('robot:Crazyflie WebeeBlocks:' + wire);
+};
+const backend = new Backend({send: request => {
+  const wire = documentSession.encode(request);
+  if (wire === null) return;
+  rawSend(wire);
+  if (wire.startsWith('WEBEEBLOCKS_DOCUMENT_V1 DATA ')) log('request', request);
 }}, {simulationAdmission:true, simulationReset:true, simulationStop:true, timeoutMs:300000});
 socket.onmessage = event => {
   for (const line of String(event.data).split(/\r?\n/)) {
@@ -28,9 +34,12 @@ socket.onmessage = event => {
     try { message = JSON.parse(line.slice(6)); }
     catch (_) { log('malformed', line); continue; }
     if (message.name !== 'Crazyflie WebeeBlocks') continue;
-    if (typeof message.message !== 'string') continue;
-    log('response', message.message);
-    backend.handleMessage(message.message);
+    let inner;
+    try { inner = documentSession.decode(message.message, rawSend); }
+    catch (error) { log('socket-error', String(error)); process.exit(2); }
+    if (inner === null) continue;
+    log('response', inner);
+    backend.handleMessage(inner);
   }
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
