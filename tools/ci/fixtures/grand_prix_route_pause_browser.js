@@ -73,6 +73,39 @@
          .every(key=>snapshot[key]===true))
       throw Error('SECOND_DOCUMENT_NOT_EXCLUSIVELY_REFUSED '+JSON.stringify(snapshot));
   }
+  async function openRefusedDocument(backend, stage) {
+    // Same native process and robot, fresh real product document and socket.
+    // No replacement controller, backend, transport or ACK.
+    const frame=document.createElement('iframe');
+    frame.src=location.href.split('#')[0]+'#qualification-second-document';
+    frame.style.cssText='position:absolute;left:-10000px;width:900px;height:700px';
+    document.body.appendChild(frame);
+    await until(()=>{
+      const candidate=frame.contentWindow;
+      return candidate && candidate.robotWindow && candidate.robotWindow.transportClosed &&
+        candidate.workspace && candidate.document.body.dataset.projectFileMode==='unavailable' &&
+        candidate.runtimeBackend===null;
+    },65000,'REAL_DOCUMENT_REFUSAL_NOT_OBSERVED '+stage);
+    const other=frame.contentWindow;
+    const snapshot=refusedDocumentSnapshot(other);
+    requireRefusedDocument(snapshot);
+    const block=other.workspace.newBlock('math_number');
+    block.initSvg();block.render();
+    block.setFieldValue('0.6','NUM');
+    if(Number(block.getFieldValue('NUM'))!==0.6 ||
+       !backend.ready || backend.robotWindow.transportClosed)
+      throw Error('REFUSED_DOCUMENT_EDIT_OR_FIRST_AUTHORITY_LOST '+stage);
+    record(stage,snapshot);
+    return {other,block};
+  }
+  function requireStillRefused(doc, backend, stage) {
+    const snapshot=refusedDocumentSnapshot(doc.other);
+    requireRefusedDocument(snapshot);
+    if(Number(doc.block.getFieldValue('NUM'))!==0.6 ||
+       !backend.ready || backend.robotWindow.transportClosed)
+      throw Error('EXCLUSIVITY_OR_REFUSED_DOCUMENT_LOST_AFTER_RESET '+stage);
+    record(stage,snapshot);
+  }
   async function experiment() {
     await until(()=>window.runtimeBackend && window.runtimeBackend.ready &&
       window.runtimeDebug && window.workspace &&
@@ -84,32 +117,9 @@
        window.runtimeProfile.id!=='progression-grand-prix-route-v2')
       throw Error('ROUTE_NATIVE_DEBUG_NOT_BOUND');
     const backend=window.runtimeBackend;
-    let second=null, secondBlock=null;
-    if(!nativeWindowLossProbe) {
-      // Reuse the same native process, same robot and ordinary product
-      // HTML. No replacement controller, backend, transport or ACK.
-      const frame=document.createElement('iframe');
-      frame.src=location.href.split('#')[0]+'#qualification-second-document';
-      frame.style.cssText='position:absolute;left:-10000px;width:900px;height:700px';
-      document.body.appendChild(frame);
-      await until(()=>{
-        const candidate=frame.contentWindow;
-        return candidate && candidate.robotWindow && candidate.robotWindow.transportClosed &&
-          candidate.workspace && candidate.document.body.dataset.projectFileMode==='unavailable' &&
-          candidate.runtimeBackend===null;
-      },65000,'SECOND_REAL_DOCUMENT_REFUSAL_NOT_OBSERVED');
-      second=frame.contentWindow;
-      const snapshot=refusedDocumentSnapshot(second);
-      requireRefusedDocument(snapshot);
-      // A refused document must remain editable, not merely visible.
-      secondBlock=second.workspace.newBlock('math_number');
-      secondBlock.initSvg();secondBlock.render();
-      secondBlock.setFieldValue('0.6','NUM');
-      if(Number(secondBlock.getFieldValue('NUM'))!==0.6 ||
-         !backend.ready || backend.robotWindow.transportClosed)
-        throw Error('SECOND_DOCUMENT_EDIT_OR_FIRST_AUTHORITY_LOST');
-      record('SECOND_DOCUMENT_REFUSED',snapshot);
-    }
+    let second=null, pausedDocument=null;
+    if(!nativeWindowLossProbe)
+      second=await openRefusedDocument(backend,'SECOND_DOCUMENT_REFUSED');
     const realSend=backend.robotWindow.send.bind(backend.robotWindow);
     backend.robotWindow.send=function(message) {
       const m=typeof message==='string' &&
@@ -252,6 +262,14 @@
     }
     const elapsedA=await backend.readElapsedTime();
     record('FROZEN_CLOCK_START',elapsedA);
+    // DISCOVER from a fresh real Robot Window must be refused by the PAUSE
+    // pump itself, not just by the ordinary flight-loop broker.
+    pausedDocument=await openRefusedDocument(backend,'PAUSED_DOCUMENT_REFUSED');
+    if(pausedDocument.other===second.other ||
+       pausedDocument.other.robotWindow===second.other.robotWindow ||
+       nativePauseCount!==2 || nativeResumeCount!==1 ||
+       window.runtimeRunning!==true || window.runtimeDebug.waiter.ready!==true)
+      throw Error('PAUSED_DOCUMENT_NOT_FRESH_OR_PAUSE_LOST');
     await delay(1600);
     const elapsedB=await backend.readElapsedTime();
     record('FROZEN_CLOCK_END',elapsedB);
@@ -323,14 +341,9 @@
     if(document.getElementById('runtimeState').textContent!=='PRÊT')
       throw Error('RESET_NOT_READY');
     if(second) {
-      // The first document just executed STOP/LAND/RESET in the same process;
-      // the refused document never regained permission or lost its own edit.
-      const snapshot=refusedDocumentSnapshot(second);
-      requireRefusedDocument(snapshot);
-      if(Number(secondBlock.getFieldValue('NUM'))!==0.6 ||
-         !backend.ready || backend.robotWindow.transportClosed)
-        throw Error('EXCLUSIVITY_OR_SECOND_DOCUMENT_LOST_AFTER_RESET');
-      record('SECOND_DOCUMENT_STILL_REFUSED',snapshot);
+      // Neither refused document acquired authority or lost its own edit.
+      requireStillRefused(second,backend,'SECOND_DOCUMENT_STILL_REFUSED');
+      requireStillRefused(pausedDocument,backend,'PAUSED_DOCUMENT_STILL_REFUSED');
     }
     record('PASS');
   }
