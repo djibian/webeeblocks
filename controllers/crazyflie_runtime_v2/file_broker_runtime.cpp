@@ -24,14 +24,15 @@
 #endif
 
 namespace {
-void sendBrokerText(const char *text) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+void sendBrokerText(const char *text) {
   const auto wire = wbb_document::session.frame(text);
   if (!wire.empty()) wb_robot_wwi_send_text(wire.c_str());
-#else
-  wb_robot_wwi_send_text(text);
-#endif
 }
+#else
+// Preserve the original call sites in the locked non-route controller.
+#define sendBrokerText wb_robot_wwi_send_text
+#endif
 constexpr const char *kPrefix = "WEBEEBLOCKS_FILE_BROKER_V1 ";
 constexpr const char *kRuntimeHello = "WEBEEBLOCKS_RUNTIME_V2 HELLO";
 constexpr const char *kRuntimeReady = "WEBEEBLOCKS_RUNTIME_V2 READY";
