@@ -23,6 +23,25 @@ SOURCE = 'c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b'
 OUT = ROOT/'ci-artifacts/grand-prix-u-geometry'
 
 
+def retire_container(cid):
+    """Retire only the exact container identified by the owned cidfile."""
+    if not cid.exists():
+        return
+    identity = cid.read_text().strip()
+    if not re.fullmatch('[0-9a-f]{64}', identity):
+        raise RuntimeError('invalid owned container identity')
+    state = subprocess.run(['docker', 'inspect', '--format', '{{.State.Running}}', identity],
+                           capture_output=True, text=True, timeout=10, check=False)
+    if state.returncode == 0:
+        if state.stdout.strip() == 'true':
+            subprocess.run(['docker', 'stop', '--time', '5', identity],
+                           stdout=subprocess.DEVNULL, check=True, timeout=20)
+        elif state.stdout.strip() != 'false':
+            raise RuntimeError('owned container state unknown')
+    elif 'No such object' not in state.stderr and 'No such container' not in state.stderr:
+        raise RuntimeError('owned container retirement unproven')
+
+
 def cases():
     # Cover all three counts and every side, plus variations in position.
     selected, seen = [], set()
@@ -375,16 +394,7 @@ def main():
                 log.write('GP_U_CONTAINER_START image='+IMAGE+'\n');log.flush()
                 subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=1400)
         finally:
-            if cid.exists():
-                identifier=cid.read_text().strip()
-                if not re.fullmatch('[0-9a-f]{64}',identifier):
-                    raise RuntimeError('invalid owned container identity; cleanup unproven')
-                state=subprocess.run(['docker','inspect','--format','{{.State.Running}}',identifier],
-                                     capture_output=True,text=True,timeout=10)
-                if state.returncode==0 and state.stdout.strip()=='true':
-                    stop=subprocess.run(['docker','stop','--time','5',identifier],
-                                        capture_output=True,text=True,timeout=20)
-                    if stop.returncode:raise RuntimeError('owned container retirement unproven')
+            retire_container(cid)
 
 
 if __name__ == '__main__': main()

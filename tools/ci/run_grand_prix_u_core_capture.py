@@ -19,7 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.ci.run_grand_prix_u_geometry import IMAGE
+from tools.ci.run_grand_prix_u_geometry import IMAGE, retire_container
 
 CORE_LIMIT = 1024 * 1024 * 1024
 TEXT_LIMIT = 65536
@@ -329,25 +329,6 @@ def analyse(core, binary, label):
             return result.returncode
         finally:
             retire_container(cid)
-
-
-def retire_container(cid):
-    """Only retire the container whose creation returned this exact identity."""
-    if not cid.exists():
-        return
-    identity = cid.read_text().strip()
-    if not re.fullmatch('[0-9a-f]{64}', identity):
-        raise RuntimeError('invalid capture container identity')
-    state = subprocess.run(['docker', 'inspect', '--format', '{{.State.Running}}', identity],
-                           capture_output=True, text=True, timeout=10, check=False)
-    if state.returncode == 0:
-        if state.stdout.strip() == 'true':
-            subprocess.run(['docker', 'stop', '--time', '5', identity],
-                           stdout=subprocess.DEVNULL, check=True, timeout=20)
-        elif state.stdout.strip() != 'false':
-            raise RuntimeError('capture container state unknown')
-    elif 'No such object' not in state.stderr and 'No such container' not in state.stderr:
-        raise RuntimeError('capture container retirement unproven')
 
 
 def preflight(directory):
