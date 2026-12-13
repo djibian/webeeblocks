@@ -1,0 +1,32 @@
+name: C4 historical square input closure (non-decision)
+on:
+  push:
+    branches: [experiment/1266-square-closed-inputs-93daab2e]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch exact historical subject
+        run: |
+          set -euo pipefail
+          for sha in 088c983a7bcb9b250928f435019f617c1997726f 93daab2e3579619d9b1e41624797605b1a9d6e0d; do
+            git cat-file -e "$sha^{commit}" || git fetch --no-tags --depth=1 origin "$sha"
+          done
+      - name: Run bounded native contrast
+        run: |
+          set -euo pipefail
+          bash tools/ci/pull_pinned_historical_webots.sh
+          python3 experiments/c4-square-closure/contrast.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c4-square-input-closure
+          path: ci-artifacts/c4-square-closure/
+          if-no-files-found: error
