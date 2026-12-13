@@ -556,7 +556,8 @@ async function provePortableUiNeverFallsBack() {
 }
 
 async function proveEmergencyDocumentRecovery() {
-  const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8');
+  // Match the exact VM import seam independently of Git checkout line endings.
+  const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8').replace(/\r\n/g,'\n');
   // Node's VM has no browser module loader. Only the import is substituted;
   // the existing broker selection, close listener and document UI remain real.
   const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
