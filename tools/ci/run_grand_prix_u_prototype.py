@@ -410,7 +410,7 @@ def native_container_command(cid, assets, node, command, core_options=()):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--native',action='store_true');parser.add_argument('--tcp',action='store_true')
-    parser.add_argument('--suite',choices=('short','timeout','timeout-gate','wrong-landing','low-outside','collision','reverse','unavailable','reset','reset-idle','witness','all','sizes','camera-contrast'),default='all')
+    parser.add_argument('--suite',choices=('short','timeout','timeout-gate','wrong-landing','low-outside','collision','reverse','unavailable','reset','reset-idle','witness','all','sizes','camera-contrast'),default='camera-contrast')
     parser.add_argument('--seed',type=int,default=4);parser.add_argument('--side',type=float,default=2.)
     args=parser.parse_args();OUT.mkdir(parents=True,exist_ok=True)
     print('GP_U_ENTRY native='+str(args.native)+' suite='+args.suite,flush=True)
@@ -466,16 +466,40 @@ def main():
     if args.suite=='camera-contrast' and args.tcp:
         raise ValueError('camera contrast requires an in-process Webots controller')
     if args.suite in ('all','camera-contrast') and not args.tcp:
+        # NON-GATE experiment: identical tracking worlds and fresh private XDG
+        # state, differing only in the lifetime of Mesa's shader-cache directory.
         contrast=[]
-        # Bounded order crossover: seed 1, same controller and renderer.
-        # A crash fails closed immediately with per-attempt native artifacts.
-        for sequence,camera in enumerate(('static','tracking','tracking','static'),1):
-            record=trial(home,1,args.side,
-                         'camera-'+camera+'-crossover-'+str(sequence),
-                         args.tcp,sequence_index=sequence,camera_probe=camera,expected_trials=expected_trials)
-            record['sequence']=sequence
-            contrast.append(record)
-            (OUT/'camera-comparison.json').write_text(json.dumps(contrast,indent=2)+'\n')
+        def inventory(directory):
+            files=[p for p in directory.rglob('*') if p.is_file()]
+            return {'files':len(files),'bytes':sum(p.stat().st_size for p in files)}
+        old=os.environ.get('MESA_SHADER_CACHE_DIR')
+        with tempfile.TemporaryDirectory(prefix='gp-mesa-cache-contrast-') as root:
+            try:
+                for sequence,arm in enumerate(('fresh','shared','shared','fresh','shared','fresh'),1):
+                    cache=Path(root)/('shared' if arm=='shared' else 'fresh-'+str(sequence))
+                    cache.mkdir(mode=0o700,exist_ok=True)
+                    before=inventory(cache)
+                    os.environ['MESA_SHADER_CACHE_DIR']=str(cache)
+                    prior=expected_trials.copy()
+                    record=trial(home,1,args.side,'camera-tracking-crossover-'+str(sequence),
+                                 args.tcp,sequence_index=sequence,camera_probe='tracking',
+                                 expected_trials=expected_trials)
+                    names=expected_trials-prior
+                    if len(names)!=1: raise RuntimeError('ambiguous trial identity')
+                    trial_dir=OUT/next(iter(names))
+                    ready=json.loads((trial_dir/'startup-ready.json').read_text())
+                    record.update(sequence=sequence,arm=arm,cache_before=before,
+                                  cache_after=inventory(cache),elapsed_s=ready['elapsed_s'],
+                                  mesa_cache_disable=os.environ.get('MESA_SHADER_CACHE_DISABLE'),
+                                  world_sha256=hashlib.sha256((trial_dir/'world.wbt').read_bytes()).hexdigest())
+                    contrast.append(record)
+                    (OUT/'camera-comparison.json').write_text(json.dumps(contrast,indent=2)+'\n')
+                    print('MESA_CACHE_CONTRAST '+json.dumps(record,sort_keys=True),flush=True)
+            finally:
+                if old is None: os.environ.pop('MESA_SHADER_CACHE_DIR',None)
+                else: os.environ['MESA_SHADER_CACHE_DIR']=old
+        if len({r['world_sha256'] for r in contrast})!=1:
+            raise RuntimeError('world mismatch across cache arms')
         if args.suite=='camera-contrast':
             verify_new_capture_seals(OUT,seal_baseline,expected_trials)
             return

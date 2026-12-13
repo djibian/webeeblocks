@@ -1,0 +1,25 @@
+name: NON-GATE U Mesa cache contrast
+on:
+  push:
+    branches:
+      - experiment/1266-u-shader-cache-contrast
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 tools/ci/run_grand_prix_u_core_capture.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mesa-cache-contrast
+          path: ci-artifacts/grand-prix-u/
+          if-no-files-found: error
