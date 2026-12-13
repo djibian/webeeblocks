@@ -18,7 +18,7 @@ import time
 import uuid
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from tools.grand_prix.layout_u import generate,world_text
-from tools.ci.run_grand_prix_u_geometry import IMAGE,SOURCE
+from tools.ci.run_grand_prix_u_geometry import IMAGE,SOURCE,retire_container
 from tools.ci.webots_startup_diagnostics import StartupEvidence, process_group
 from tools.ci.grand_prix_u_capture_seals import verify_new_capture_seals
 from tools.ci.grand_prix_u_log_capture import (
@@ -445,13 +445,7 @@ def main():
                         print((OUT/'docker.log').read_text()[-16000:],file=sys.stderr,flush=True)
                         raise
             finally:
-                if cid.exists():
-                    identity=cid.read_text().strip()
-                    if not re.fullmatch('[0-9a-f]{64}',identity):raise RuntimeError('invalid owned container identity')
-                    state=subprocess.run(['docker','inspect','--format','{{.State.Running}}',identity],capture_output=True,text=True,timeout=10)
-                    if state.returncode==0 and state.stdout.strip()=='true':
-                        stopped=subprocess.run(['docker','stop','--time','5',identity],capture_output=True,text=True,timeout=20)
-                        if stopped.returncode:raise RuntimeError('container retirement unproven')
+                retire_container(cid)
         return
     home=Path(os.environ['WEBOTS_HOME'])
     if (home/'resources/version.txt').read_text().strip()!='R2025a':raise RuntimeError('wrong Webots version')

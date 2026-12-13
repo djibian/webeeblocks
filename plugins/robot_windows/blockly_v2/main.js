@@ -651,8 +651,12 @@ async function runProgram() {
     var verticalRefused = error && error.code === 'VERTICAL_LIMIT' && runtimeBackend &&
       runtimeBackend.capabilities && runtimeBackend.capabilities.simulationStop === true &&
       runtimeBackend.capabilities.simulationReset === true;
-    if ((WebeeBlocksRuntimeOutcome.requiresSafeStop(error) || verticalRefused) && takeoffRequested) {
-      // Never retry or RESET before STOP ACK after a recoverable in-flight error.
+    // Native PAUSE/RESUME recovery also applies before the first TAKEOFF.
+    // The observer reports failure; only this execution owner may send STOP.
+    var nativeDebugUnconfirmed = error && error.code === 'NATIVE_DEBUG_UNCONFIRMED';
+    if (nativeDebugUnconfirmed ||
+        ((WebeeBlocksRuntimeOutcome.requiresSafeStop(error) || verticalRefused) && takeoffRequested)) {
+      // Never retry or RESET before STOP ACK after a recoverable execution error.
       try {
         if (!runtimeBackend || !runtimeBackend.capabilities ||
             runtimeBackend.capabilities.simulationStop !== true ||

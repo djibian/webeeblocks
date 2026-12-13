@@ -486,6 +486,114 @@ async function proveRouteOnlyNativePauseBrowser() {
   console.log('PASS route-only browser native PAUSE: ACK fences, wrong seq, old attempt, STOP cancellation and no opt-in');
 }
 
+// Exercise the real Route observer composition and main Runtime recovery
+// together. Only the transport and AST execution stimulus are synthetic.
+async function proveSinglePauseRecoveryOwner() {
+  const Observer = require('../../plugins/robot_windows/blockly/webeeblocks/execution_observer');
+  const Outcome = require('../../plugins/robot_windows/blockly/webeeblocks/runtime_outcome');
+  const main = fs.readFileSync('plugins/robot_windows/blockly_v2/main.js', 'utf8');
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const nonce = 'a'.repeat(32);
+  for (const phase of ['PAUSE', 'RESUME']) {
+    for (const failure of ['send', 'timeout', 'manual']) {
+      for (const stopFails of [false, true]) {
+        const sent = [], elements = new Map(), timeouts = new Map();
+        let timerId = 0;
+        const element = id => {
+          if (!elements.has(id)) elements.set(id, {
+            disabled:false, hidden:false, checked:id === 'stepMode', textContent:'',
+            setAttribute(){}
+          });
+          return elements.get(id);
+        };
+        const context = {
+          console:{error(){}},
+          Blockly:{Theme:{defineTheme(){return{};}},Themes:{Classic:{}}},
+          document:{currentScript:{src:'https://example.invalid/main.js',getAttribute(){return null;}},
+            getElementById:element,body:{dataset:{}}},
+          CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
+          dispatchEvent(){},
+          WebeeBlocksActivities:{BLOCK_CATALOG:{}},
+          WebeeBlocksRuntimeOutcome:Outcome,
+          WebeeBlocksExecutionObserver:{...Observer},
+          WebeeBlocksActivityContract:{
+            preflightWorkspace(){},applyFieldBounds(){},
+            async execute(_profile,_workspace,_compiler,_interpreter,_backend,options){
+              options.onAst({});
+              await options.hooks.beforeStep({path:['program',0],role:'statement',
+                node:{kind:'takeoff'}});
+              sent.push('NEXT_EFFECT');
+            }
+          },
+          WebeeBlocksWwiBackend:function(){
+            this.ready=true;
+            this.capabilities={simulationStop:true,simulationReset:true,simulationDebug:true};
+            this.robotWindow={send(message){
+              sent.push(message);
+              if(failure==='send' && message.startsWith('GP_ROUTE_PAUSE_V1 '+phase+' '))
+                throw new Error('injected debug transport failure');
+            }};
+            this.handleMessage=function(){return false;};
+            this.stopSimulation=async function(){
+              sent.push('STOP');
+              if(stopFails)throw new Error('injected STOP failure');
+            };
+            this.resetSimulation=async function(){sent.push('RESET');};
+          },
+          WebeeBlocksSemanticAst:{},WebeeBlocksInterpreter:{},
+          setTimeout(fn){const id=++timerId;timeouts.set(id,fn);return id;},
+          clearTimeout(id){timeouts.delete(id);},
+          setInterval(){return ++timerId;},clearInterval(){}
+        };
+        context.window=context;
+        vm.createContext(context);
+        vm.runInContext(variable,context);
+        vm.runInContext(main,context);
+        context.WebeeBlocksRouteClockBinding=()=>({nonce,attempt:4});
+        context.runtimeProfile={runtime:{},evaluation:{}};
+        context.workspace={getBlockById(){return null;},highlightBlock(){}};
+        context.runtimeBackend=new context.WebeeBlocksWwiBackend({},{});
+        context.runtimeDebug=context.WebeeBlocksExecutionObserver.create(context.workspace,{});
+        const run=context.runProgram();
+        await flush();
+        assert.equal(sent[0],'GP_ROUTE_PAUSE_V1 PAUSE nonce='+nonce+' attempt=4 seq=1');
+        if(phase==='RESUME'){
+          context.runtimeBackend.handleMessage('GP_ROUTE_PAUSE_V1 PAUSED nonce='+nonce+' attempt=4 seq=1');
+          await flush();
+          assert.equal(context.runtimeDebug.next(),true);
+          await flush();
+          assert.equal(sent[1],'GP_ROUTE_PAUSE_V1 RESUME nonce='+nonce+' attempt=4 seq=1');
+        }
+        if(failure==='timeout'){
+          assert.equal(timeouts.size,1);
+          const [id,expire]=timeouts.entries().next().value;
+          timeouts.delete(id);
+          expire();
+        } else if(failure==='manual'){
+          assert.equal(await context.stopSimulation(),!stopFails);
+        }
+        await run;
+        await flush(); // Include the cancelled hook's late rejection.
+        assert.equal(sent.filter(message=>message==='STOP').length,1,
+          phase+' '+failure+' must have exactly one STOP owner');
+        assert.equal(sent.includes('NEXT_EFFECT'),false);
+        assert.equal(context.runtimeSafetyUnknown,stopFails);
+        assert.equal(context.runtimeTerminal,true);
+        assert.equal(element('submit').disabled,true);
+        assert.equal(element('resetSimulation').disabled,stopFails);
+        if(stopFails){
+          assert.match(element('runtimeDetail').textContent,/arrêt du drone n’est pas confirmé/);
+          await context.resetSimulation();
+          await context.runProgram();
+          assert.equal(sent.includes('RESET'),false);
+          assert.equal(sent.filter(message=>message==='STOP').length,1);
+        }
+      }
+    }
+  }
+  console.log('PASS single native PAUSE/RESUME recovery owner: send/timeout/manual STOP, refusal and late cancellation');
+}
+
 async function proveBoundedRouteTakeoffReply() {
   // Native R2025a executed TAKEOFF for 52.319 s wall-clock while the default
   // 35 s pending promise expired. Test only the explicit TAKEOFF wall budget:
@@ -590,6 +698,6 @@ assert.equal(html.split('<script src="setup.js?rev=20261126-portable-open"></scr
 assert(!html.includes('src="setup.js"'), 'stale unversioned setup must not be loaded');
 assert(html.includes('../blockly_v2/main.js'));
 assert(!html.includes('grand_prix_u'));
-Promise.all([proveSameFileAcrossHostRoutes(), proveRouteTechnicalDiagnostics(), proveRouteLiveClock(), proveRouteOnlyNativePauseBrowser(), proveBoundedRouteTakeoffReply()]).then(() => {
+Promise.all([proveSameFileAcrossHostRoutes(), proveRouteTechnicalDiagnostics(), proveRouteLiveClock(), proveRouteOnlyNativePauseBrowser(), proveSinglePauseRecoveryOwner(), proveBoundedRouteTakeoffReply()]).then(() => {
   console.log('PASS isolated Grand Prix variable profile: stable .wbb world, generic blocks, unfinished same-file Save/Open across host routes');
 }).catch(error => { console.error(error); process.exitCode = 1; });

@@ -124,20 +124,17 @@ if(window.WebeeBlocksExecutionObserver &&
       routeNativePause.cancel();
       if(typeof previousFinish==='function')previousFinish(event);
     };
-    async function safely(callback){
+    async function reportFailure(callback){
       try{return await callback();}
       catch(error){
-        // Lost native ACK must never allow a next Blockly effect. An ordinary
-        // native STOP is always prioritized even while the simulator is PAUSED.
-        const backend=window.runtimeBackend;
-        if(backend&&backend.ready&&typeof backend.stopSimulation==='function'){
-          try{await backend.stopSimulation();}catch(ignored){}
-        }
-        throw error;
+        // The Runtime execution owner performs STOP and retains its unknown
+        // outcome fence. A cancelled/late observer must never send another STOP.
+        throw Object.assign(new Error(error && error.message ? error.message : String(error)),
+          {code:'NATIVE_DEBUG_UNCONFIRMED',cause:error});
       }
     }
-    callbacks.beforePause=function(){return safely(function(){return routeNativePause.pause();});};
-    callbacks.beforeResume=function(){return safely(function(){return routeNativePause.resume();});};
+    callbacks.beforePause=function(){return reportFailure(routeNativePause.pause);};
+    callbacks.beforeResume=function(){return reportFailure(routeNativePause.resume);};
     return originalCreate(workspace,callbacks);
   };
 }

@@ -45,19 +45,21 @@
     return null;
   }
 
+  function documentRuntimeLocked() {
+    // STOP status may precede the interrupted interpreter's settlement.
+    // The evaluator may also still own an attempt after execution finishes.
+    return runtimeLocked ||
+      (typeof runtimeRunning !== 'undefined' && runtimeRunning === true) ||
+      (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true);
+  }
+
   function renderButtons() {
     var activity = document.getElementById('projectActivity');
     var open = document.getElementById('projectOpen');
     var save = document.getElementById('projectSave');
     var saveAs = document.getElementById('projectSaveAs');
-    // An interpreter can finish while its independent native evaluator is
-    // still deciding the outcome. Never change the scene or project then.
-    var outcomePending = typeof runtimeOutcomePending !== 'undefined' &&
-      runtimeOutcomePending === true;
-    var locked = runtimeProjectPending || !supported || runtimeLocked || outcomePending;
-    // A stale READY event must not unlock Blockly while the native mission
-    // verdict still belongs to the running attempt. Match the button gate.
-    var editorReadOnly = runtimeLocked || outcomePending;
+    var editorReadOnly = documentRuntimeLocked();
+    var locked = runtimeProjectPending || !supported || editorReadOnly;
     var blocklyDiv = document.getElementById('blocklyDiv');
     // Blockly 13's native read-only mode blocks editing while keeping its scrollbars live.
     // Project transactions still require a fully inert editor.
@@ -101,8 +103,7 @@
   }
 
   async function operation(name, action) {
-    if (runtimeProjectPending || !supported || runtimeLocked ||
-        (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true))
+    if (runtimeProjectPending || !supported || documentRuntimeLocked())
       return null;
     runtimeProjectPending = true;
     updateRuntimeActions();

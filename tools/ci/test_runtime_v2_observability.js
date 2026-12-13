@@ -18,7 +18,8 @@ assert.doesNotMatch(mainSource, /getElementById\('stepContinue'\)\.disabled = !r
 assert.match(classroomFixesSource, /body\[data-runtime-state="À CORRIGER"\] #runtimeState/);
 assert.match(projectUiSource, /setRuntimeLocked\(state === 'EXÉCUTION' \|\| state === 'RÉINITIALISATION'\);/);
 // Native mission outcome may still be pending after an interpreter has finished.
-assert(projectUiSource.includes('var editorReadOnly = runtimeLocked || outcomePending;'));
+assert(projectUiSource.includes('var editorReadOnly = documentRuntimeLocked();'));
+assert(projectUiSource.includes('var locked = runtimeProjectPending || !supported || editorReadOnly;'));
 assert(projectUiSource.includes('workspace.setIsReadOnly(editorReadOnly)'));
 assert(!projectUiSource.includes('workspace.setIsReadOnly(runtimeLocked)'),
   'legacy runtime-only edit lock would permit stale READY to unlock blocks');
@@ -32,7 +33,7 @@ assert.match(projectUiSource, /blocklyDiv\.inert = runtimeProjectPending;/);
 assert.doesNotMatch(projectUiSource, /\bvar busy\b/, 'document transaction must not have a second mutable busy flag');
 assert.doesNotMatch(projectUiSource, /blocklyDiv\.inert = runtimeLocked;/);
 assert.match(projectUiSource, /if \(open\) open\.disabled = locked;/);
-assert.match(projectUiSource, /if \(runtimeProjectPending \|\| !supported \|\| runtimeLocked \|\|\s*\(typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true\)\)\s*return null;/);
+assert.match(projectUiSource, /if \(runtimeProjectPending \|\| !supported \|\| documentRuntimeLocked\(\)\)\s*return null;/);
 assert.match(mainSource, /getElementById\('stopSimulation'\)/);
 assert.match(mainSource, /await runtimeBackend\.stopSimulation\(\)/);
 assert.match(controllerSource, /request\.kind == REQUEST_STOP/);
@@ -407,6 +408,82 @@ function proveReadonlyStepNavigation() {
 }
 
 
+async function proveDocumentFenceAfterStopReply() {
+  // A STOP response may arrive while a different WWI request is still
+  // pending. Exercise actual main.js, project_ui.js and WwiBackend with
+  // controlled delivery (no Webots or native effect is claimed).
+  for (const stopReply of ['OK', 'ERR UNSAFE_OR_TIMEOUT']) {
+    const controls={}, listeners={}, sent=[];
+    let opens=0, writes=0;
+    const element=id=>controls[id]||(controls[id]={disabled:false,checked:false,
+      hidden:false,textContent:'',dataset:{},handlers:{},setAttribute(){},
+      addEventListener(name,fn){this.handlers[name]=fn;}});
+    const editor={readOnly:false,isReadOnly(){return this.readOnly;},
+      setIsReadOnly(value){this.readOnly=value;}};
+    const context={
+      console:{error(){}},Blockly:{Theme:{defineTheme(){return{};}},Themes:{Classic:{}}},
+      document:{currentScript:null,getElementById:element,body:{dataset:{}}},
+      CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
+      WebeeBlocksActivities:{DOCUMENT:{activities:[]},PROJECT_DOCUMENT:{}},
+      WebeeBlocksRuntimeOutcome:Outcome,WebeeBlocksSemanticAst:{},WebeeBlocksInterpreter:{},
+      WebeeBlocksActivityProfiles:{},
+      WebeeBlocksActivityContract:{async execute(p,w,c,i,b,o){
+        o.onAst({});await b.move('forward',2);
+      }},
+      WebeeBlocksProjectFiles:{
+        createBrowserTransport(){return {nativeFileSystemAccess:true};},
+        createManager(){return {nativeFileSystemAccess:true,hasCurrentTarget(){return true;},
+          async openIntoCurrentActivity(){opens++;return {name:'pupil.wbb'};},
+          async save(){writes++;return {name:'pupil.wbb'};}};}
+      }
+    };
+    context.window=context;
+    context.addEventListener=(name,fn)=>(listeners[name]||(listeners[name]=[])).push(fn);
+    context.dispatchEvent=event=>{for(const fn of listeners[event.type]||[])fn(event);};
+    vm.createContext(context);
+    vm.runInContext(mainSource,context);
+    context.workspace=editor;context.runtimeProfile={runtime:{maxSteps:100},world:'test'};
+    const backend=new WwiBackend({send:raw=>sent.push(raw)},
+      {timeoutMs:1000,simulationStop:true,simulationReset:true});
+    backend.ready=true;context.runtimeBackend=backend;
+    vm.runInContext(projectUiSource,context);
+    context.dispatchEvent({type:'load'});
+    await until(()=>typeof element('projectOpen').handlers.click==='function','document controls ready');
+    assert.equal(element('projectOpen').disabled,false);
+    const execution=context.runProgram();
+    assert.equal(context.runtimeRunning,true);
+    assert.equal(editor.readOnly,true);
+    assert.match(sent[0],/ REQUEST 1 MOVE forward /);
+    const stopping=context.stopSimulation();
+    assert.match(sent[1],/ REQUEST 2 STOP$/);
+    backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 '+stopReply);
+    assert.equal(await stopping,stopReply==='OK');
+    assert.equal(context.runtimeRunning,true,'MOVE must still be awaiting its own reply');
+    assert.equal(context.runtimeOutcomePending,false);
+    assert.equal(context.runtimeStopPending,false);
+    const warning=element('runtimeDetail').textContent;
+    assert.equal(editor.readOnly,true,'STOP result unlocked the still-running interpreter');
+    assert.equal(element('blocklyDiv').inert,false,'keep Blockly navigation usable');
+    for(const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
+      assert.equal(element(id).disabled,true,id+' unlocked before interpreter settlement');
+    element('projectOpen').handlers.click();element('projectSave').handlers.click();
+    assert.equal(opens,0,'direct Open callback bypassed the document fence');
+    assert.equal(writes,0,'direct Save callback bypassed the document fence');
+    assert.equal(context.runtimeProjectPending,false);
+    backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 ERR USER_STOPPED');
+    await execution;
+    assert.equal(context.runtimeRunning,false);
+    assert.equal(editor.readOnly,false,'settled interruption must restore editing');
+    assert.equal(element('projectOpen').disabled,false);
+    assert.equal(element('submit').disabled,true,'document availability cannot restore execution');
+    assert.equal(element('resetSimulation').disabled,stopReply!=='OK');
+    element('projectOpen').handlers.click();
+    await until(()=>opens===1&&!context.runtimeProjectPending,'Open after settlement');
+    assert.equal(element('runtimeDetail').textContent,warning,'document must preserve native stop warning');
+    assert.equal(sent.length,2,'no new native effect');
+  }
+}
+
 async function proveResetFromPausedDebugger() {
   // STOP must be acknowledged by the native backend before RESET may be sent.
   // A JS-only debugger promise release is not sufficient native authority.
@@ -624,6 +701,7 @@ async function proveOptInNativePauseAcknowledgements() {
   await require('./test_runtime_v2_breakpoints.js')();
   await proveOptInNativePauseAcknowledgements();
   await proveResetFromPausedDebugger();
+  await proveDocumentFenceAfterStopReply();
   proveReadonlyStepNavigation();
   await proveProgramInvalidRetryWithoutReset();
   await proveOutcomePendingBlocksResetAndLateVerdicts();
