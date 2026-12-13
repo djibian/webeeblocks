@@ -412,7 +412,7 @@ async function proveDocumentFenceAfterStopReply() {
   // A STOP response may arrive while a different WWI request is still
   // pending. Exercise actual main.js, project_ui.js and WwiBackend with
   // controlled delivery (no Webots or native effect is claimed).
-  for (const stopReply of ['OK', 'ERR UNSAFE_OR_TIMEOUT']) {
+  for (const stopReply of ['OK', 'ERR UNSAFE_OR_TIMEOUT', 'disconnect']) {
     const controls={}, listeners={}, sent=[];
     let opens=0, writes=0;
     const element=id=>controls[id]||(controls[id]={disabled:false,checked:false,
@@ -456,6 +456,25 @@ async function proveDocumentFenceAfterStopReply() {
     assert.match(sent[0],/ REQUEST 1 MOVE forward /);
     const stopping=context.stopSimulation();
     assert.match(sent[1],/ REQUEST 2 STOP$/);
+    if (stopReply === 'disconnect') {
+      context.disconnectSimulation();
+      assert.equal(editor.readOnly,true,'unlock only after interpreter settlement');
+      context.receiveMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK');
+      context.receiveMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
+      assert.equal(await stopping,false);
+      await execution;
+      assert.equal(context.runtimeSafetyUnknown,true);
+      assert.match(element('runtimeDetail').textContent,/réinitialisation est bloquée/);
+      assert.equal(editor.readOnly,false);
+      element('projectSave').handlers.click();
+      await until(()=>writes===1&&!context.runtimeProjectPending,'browser Save without WWI');
+      await context.resetSimulation();
+      await context.runProgram();
+      assert.equal(element('resetSimulation').disabled,true);
+      assert.equal(element('submit').disabled,true);
+      assert.equal(sent.length,2,'no new command or retry after close');
+      continue;
+    }
     backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 '+stopReply);
     assert.equal(await stopping,stopReply==='OK');
     assert.equal(context.runtimeRunning,true,'MOVE must still be awaiting its own reply');
@@ -697,6 +716,9 @@ async function proveOptInNativePauseAcknowledgements() {
   console.log('PASS opt-in awaited PAUSE/RESUME: exact ACK-before-UI/AST, STOP interrupts both gates, double clicks and stale epoch rejected');
 }
 
+// An unresolved debugger wait alone does not keep Node alive. Only the
+// completed suite, including the document and STOP checks, earns success.
+process.exitCode = 1;
 (async()=>{
   await require('./test_runtime_v2_breakpoints.js')();
   await proveOptInNativePauseAcknowledgements();
@@ -738,4 +760,5 @@ async function proveOptInNativePauseAcknowledgements() {
   var physical=new WwiBackend({send:m=>sent.push(m)},{timeoutMs:500,simulationDebug:false});assert.notStrictEqual(physical.capabilities.simulationDebug,true);assert.deepStrictEqual(physical.capabilities.rangeDirections,['front','back','left','right','up']);assert.deepStrictEqual(physical.capabilities.moveDirections,['forward','back','left','right']);
   console.log('PASS: native read-only Blockly scrolling, explicit current-block return and no recenter after manual navigation.');
   console.log('PASS: invalid programs are retryable through the real UI runtime without reset, execution state stays coherent, Continue is pause-only, observability remains optional, semantic stepping hides branch outcomes, raw sensor is fresh, movement waits for its own step, and machine codes remain testable.');
+  process.exitCode = 0;
 })().catch(e=>{console.error(e.stack||e);process.exit(1);});

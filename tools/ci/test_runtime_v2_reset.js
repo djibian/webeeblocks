@@ -159,6 +159,31 @@ async function testRecoveryRequiresExactAck() {
   }
 }
 
+async function testRetiredSession() {
+  const prefix = 'WEBEEBLOCKS_RUNTIME_V2 ';
+  const closed = error => error.code === 'SESSION_CLOSED';
+  for (const before of [true,false]) {
+    const sent = [];
+    const backend = new WwiBackend({send:m=>sent.push(m)}, {simulationReset:true, timeoutMs:500});
+    backend.handleMessage(prefix+'READY');
+    backend.onControllerRestart = () => backend.disconnect();
+    const reset = assert.rejects(backend.resetSimulation(), closed);
+    backend.handleMessage(prefix+'READY HELLO');
+    assert.equal(backend.ready,false);
+    // Both orders in a single incoming batch, before the RESET continuation.
+    if (before) backend.handleMessage(prefix+'RESPONSE 1 OK');
+    backend.handleMessage(prefix+'READY');
+    if (!before) backend.handleMessage(prefix+'RESPONSE 1 OK');
+    await reset;
+    backend.handleMessage(prefix+'READY');
+    await assert.rejects(backend.waitUntilReady(), closed);
+    await assert.rejects(backend.resetSimulation(), closed);
+    await assert.rejects(backend.move('forward',0.2), closed);
+    assert.equal(backend.ready,false);
+    assert.deepEqual(sent,[prefix+'REQUEST 1 RESET']);
+  }
+}
+
 async function testProjectFileOperationsOutliveReadinessTimeout() {
   const sent = [];
   const transport = new WwiProjectFileTransport(
@@ -211,6 +236,20 @@ async function testProjectFileOperationsOutliveReadinessTimeout() {
   );
   const resaved = await pending;
   assert.strictEqual(resaved.handle.reference, 'delayed_save');
+
+  // A slow file operation stays attached, but actual transport loss ends it
+  // with an unknown result. Neither late success nor another write is allowed.
+  const interrupted = assert.rejects(transport.save(saved.handle,'delayed.wbb','{}'), e=>e.code==='SESSION_CLOSED');
+  await new Promise(resolve=>setImmediate(resolve));
+  const last = requestId();
+  assert.equal(last, id + 1);
+  const count = sent.length;
+  transport.disconnect();
+  transport.handleMessage('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE '+last+' SAVE OK delayed_save ZmlsZS53YmI=');
+  await interrupted;
+  await assert.rejects(transport.save(saved.handle,saved.name,'{}'), e=>e.code==='SESSION_CLOSED');
+  assert.equal(sent.length,count);
+  assert.equal(Object.keys(transport.pending).length,0);
 
   const unavailable = new WwiProjectFileTransport({send: () => {}}, {timeoutMs: 5});
   await assert.rejects(
@@ -579,6 +618,7 @@ function testNativeResetTimeoutSourceContract() {
   await testHelloReplyDoesNotForgeRestart();
   await testBackendResetContract();
   await testRecoveryRequiresExactAck();
+  await testRetiredSession();
   await testProjectFileOperationsOutliveReadinessTimeout();
   await testProjectOpenKeepsResetRequirementAndLocksDuringReset();
   testStartupHandshakeSourceContract();

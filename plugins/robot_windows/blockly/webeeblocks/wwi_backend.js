@@ -73,6 +73,7 @@
   }
 
   RuntimeV2WwiBackend.prototype.waitUntilReady = function() {
+    if (!this.robotWindow) return Promise.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
     if (this.ready)
       return Promise.resolve();
     var self = this;
@@ -105,6 +106,7 @@
 
   RuntimeV2WwiBackend.prototype._request = function(parts, waitMs) {
     var self = this;
+    if (!this.robotWindow) return Promise.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
     var sceneNonce = null;
     if (parts[0] === 'SCENE') {
       // Numeric request IDs restart at each Robot Window. A fresh correlation
@@ -170,16 +172,31 @@
     });
   };
 
-  RuntimeV2WwiBackend.prototype._cancelPendingForReset = function() {
+  RuntimeV2WwiBackend.prototype._cancelPending = function(code) {
     var pending = this.pending;
     this.pending = Object.create(null);
     Object.keys(pending).forEach(function(id) {
       clearTimeout(pending[id].timer);
-      pending[id].reject(new RuntimeV2BackendError('RESET_CANCELLED'));
+      pending[id].reject(new RuntimeV2BackendError(code));
+    });
+  };
+
+  // A retired session cannot reconnect. Cancel every outstanding
+  // request, including RESET. Losing the transport does not acknowledge STOP.
+  RuntimeV2WwiBackend.prototype.disconnect = function() {
+    if (!this.robotWindow) return;
+    this.robotWindow = null;
+    this.ready = false;
+    this.timeObservationEpoch += 1;
+    this._cancelPending('SESSION_CLOSED');
+    this.readyWaiters.splice(0).forEach(function(waiter) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
     });
   };
 
   RuntimeV2WwiBackend.prototype.handleMessage = function(message) {
+    if (!this.robotWindow) return false;
     if (typeof message !== 'string' || message.indexOf(PREFIX + ' ') !== 0)
       return false;
     var startupReady = message === PREFIX + ' READY';
@@ -190,12 +207,18 @@
       // recreate evidence on an already-ready backend or after a cancelled wait.
       if (helloReady && (this.ready || this.readyWaiters.length === 0))
         return true;
+      // A host may bind its document to just one controller incarnation.
+      // It arms this callback after the initial liveness handshake.
+      if (startupReady && this.onControllerRestart) {
+        this.onControllerRestart();
+        return true;
+      }
       // The native process may have restarted without reloading its world.
       // No scene identity survives that liveness message as positive evidence.
       if (startupReady) {
         this.timeObservationEpoch += 1;
         this._cancelAdmissionRequests('RESET_CANCELLED');
-        if (this.ready) this._cancelPendingForReset();
+        if (this.ready) this._cancelPending('RESET_CANCELLED');
         this.sceneIdentity = null;
       }
       this.ready = true;
@@ -447,17 +470,18 @@
       return Promise.reject(new Error('Runtime v2 simulation reset unavailable'));
     this.timeObservationEpoch += 1;
     this.sceneIdentity = null;
-    this._cancelPendingForReset();
+    this._cancelPending('RESET_CANCELLED');
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
     this.ready = false;
     var self = this;
     return this._request(['RESET']).then(function(value) {
+      if (!self.robotWindow) throw new RuntimeV2BackendError('SESSION_CLOSED');
       self.ready = true;
       self.simulationStopped = false;
       return value;
     }, function(error) {
-      self.ready = true;
+      self.ready = !!self.robotWindow;
       throw error;
     });
   };

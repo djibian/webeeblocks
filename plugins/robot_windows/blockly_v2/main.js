@@ -86,7 +86,15 @@ function updateRuntimeActions() {
   }
 }
 
+// A retired backend has relinquished its transport permanently. A temporary
+// ready=false (startup, RESET) does not mean the session has ended.
+function runtimeSessionEnded() {
+  return !!(runtimeBackend && runtimeBackend.robotWindow === null);
+}
+
 function setRuntimeStatus(state, detail) {
+  // A verdict or ACK can already be queued when the session is lost.
+  if (state !== 'ERREUR' && runtimeSessionEnded()) return;
   document.getElementById('runtimeState').textContent = state;
   document.getElementById('runtimeDetail').textContent = detail || '';
   document.body.dataset.runtimeState = state;
@@ -95,6 +103,9 @@ function setRuntimeStatus(state, detail) {
 }
 
 function setRuntimeFailure(error, missionOutcome) {
+  // The interpreter may report cancellation after the session was retired.
+  // Never present it as a voluntary STOP or overwrite the connection warning.
+  if (!runtimeSafetyUnknown && runtimeSessionEnded()) return;
   var outcome = WebeeBlocksRuntimeOutcome.classify(error);
   // A lost STOP acknowledgement is an existing safety interlock, not a
   // confirmed stop or a pupil-correctable failure. Do not invite RESET.
@@ -234,6 +245,7 @@ function buildToolbox(profile) {
 }
 
 function receiveMessage(value) {
+  if (runtimeSessionEnded()) return;
   if (runtimeBackend && runtimeBackend.handleMessage(value)) {
     window.dispatchEvent(new CustomEvent('webeeblocks-wwi', {detail: value}));
     return;
@@ -731,11 +743,23 @@ function wireWorkspaceControls() {
   if (legacyStop) legacyStop.addEventListener('click', stopSimulation);
 }
 
+function disconnectSimulation() {
+  if (!runtimeBackend || !runtimeBackend.robotWindow) return;
+  runtimeBackend.disconnect();
+  // Interrupt a paused interpreter without issuing or inferring native STOP.
+  if (runtimeRunning && runtimeDebug) runtimeDebug.cancel();
+  if (runtimeSafetyUnknown) setRuntimeFailure(new Error('Webots session ended'));
+  else setRuntimeStatus('ERREUR', 'Session Webots interrompue. État du drone inconnu. Ne relancez pas le vol dans cette fenêtre.');
+}
+
 function failRuntimeStartup(error) {
   // The modern Grand Prix document can outlive a failed initial connection.
   // Revoke the active backend reference before publishing the error. A late
   // READY from that abandoned backend must not re-enable flight on Save/Open.
-  if (WebeeBlocksActivities.PROJECT_DOCUMENT) runtimeBackend = null;
+  if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
+    runtimeBackend = null;
+    if (error && error.code === 'SESSION_CLOSED') return; // already reported
+  }
   setRuntimeFailure(error);
 }
 
@@ -771,11 +795,13 @@ window.onload = async function() {
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
     var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
-    robotWindow = new module.default();
+    robotWindow = new module.default(WebeeBlocksActivities.PROJECT_DOCUMENT ? disconnectSimulation : null);
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});
     robotWindow.receive = receiveMessage;
     setRuntimeStatus('INITIALISATION', 'Connexion à la simulation');
     await runtimeBackend.waitUntilReady();
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT)
+      runtimeBackend.onControllerRestart = disconnectSimulation;
     if (runtimeBackend.capabilities && runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden = false;
     updateRuntimeActions();
     setRuntimeStatus('PRÊT', 'Simulation connectée');
