@@ -149,8 +149,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("run_evaluator(home,env)", deadlines)
         self.assertIn("run_pose_native(home,env)", deadlines)
         self.assertIn("run_route_observation_native(home,env)", deadlines)
-        self.assertIn("run_contact(home, DEFAULT_INDICES)", runner)
-        self.assertIn("run_h(home, (5,)", runner)
+        # The full reference matrix and the complete A5 H/flight campaign
+        # are mandatory independent jobs, not path-selected or full-only.
+        for job, invocation in (
+                ("grand-prix-v2-native-matrix", "run_grand_prix_u_geometry.py --full-matrix-only"),
+                ("grand-prix-progression-a5-native", "run_grand_prix_u_geometry.py --progression-activity 5")):
+            section = re.split(r"\n  [a-z][a-z0-9-]+:\n",
+                               workflow.split("\n  " + job + ":\n", 1)[1], maxsplit=1)[0]
+            job_header = section.split("\n    steps:", 1)[0]
+            self.assertNotIn("\n    if:", job_header)
+            self.assertNotIn("\n    needs:", job_header)
+            self.assertIn("ref: ${{ inputs.target_sha || github.sha }}", section)
+            self.assertIn("run: python3 tools/ci/" + invocation, section)
+        self.assertIn("run_h(home, variants, activity=5, output_root=evidence / 'geometry')", runner)
 
     def test_only_approved_workflows_exist(self):
         names = {path.name for path in workflow_files()}
