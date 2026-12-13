@@ -1,0 +1,22 @@
+name: Experiment shared static Webots incarnation
+on:
+  push:
+    branches: ['experiment/1266-shared-incarnation-644f85f8']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate experiment syntax
+        run: python3 -m py_compile tools/ci/experiment_matrix_shared_incarnation.py
+      - name: Run paired independent and shared native static probes
+        run: python3 tools/ci/experiment_matrix_shared_incarnation.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-static-incarnation-contrast
+          path: ci-artifacts/experiment-shared-incarnation/
+          if-no-files-found: error
