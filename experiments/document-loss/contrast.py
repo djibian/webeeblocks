@@ -56,7 +56,7 @@ async def trial(browser,code,mode='idle',lesson=1):
                 await p.wait_for_function('!runtimeProjectPending && !projectSave.disabled')
                 await p.click('#projectOpen')
         elif mode=='picker':
-            await p.evaluate('window.showSaveFilePicker=()=>new Promise(r=>window.resolvePick=r)')
+            await p.evaluate('() => {window.showSaveFilePicker=()=>new Promise(r=>window.resolvePick=r)}')
             await p.click('#projectSaveAs')
         else:
             await p.click('#projectSaveAs')
@@ -132,7 +132,8 @@ async def main():
         print(browser.version)
         for pair in sys.argv[2:]:
             code,mode,*lesson=pair.split('/')
-            try:await trial(browser,int(code),mode,int(lesson[0]) if lesson else 1)
+            print("TEST",pair,flush=True)
+            try:await asyncio.wait_for(trial(browser,int(code),mode,int(lesson[0]) if lesson else 1),25)
             except Exception as e:
                 if "closed" in str(e) and not os.environ.get("CHECK"):print("CLOSED",pair,str(e)[:100]);continue
                 raise

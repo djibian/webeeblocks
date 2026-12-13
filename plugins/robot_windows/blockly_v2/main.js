@@ -86,9 +86,15 @@ function updateRuntimeActions() {
   }
 }
 
+// A retired backend has relinquished its transport permanently. A temporary
+// ready=false (startup, RESET) does not mean the session has ended.
+function runtimeSessionEnded() {
+  return !!(runtimeBackend && runtimeBackend.robotWindow === null);
+}
+
 function setRuntimeStatus(state, detail) {
   // A verdict or ACK can already be queued when the session is lost.
-  if (state !== 'ERREUR' && runtimeBackend && runtimeBackend.robotWindow === null) return;
+  if (state !== 'ERREUR' && runtimeSessionEnded()) return;
   document.getElementById('runtimeState').textContent = state;
   document.getElementById('runtimeDetail').textContent = detail || '';
   document.body.dataset.runtimeState = state;
@@ -99,7 +105,7 @@ function setRuntimeStatus(state, detail) {
 function setRuntimeFailure(error, missionOutcome) {
   // The interpreter may report cancellation after the session was retired.
   // Never present it as a voluntary STOP or overwrite the connection warning.
-  if (!runtimeSafetyUnknown && runtimeBackend && runtimeBackend.robotWindow === null) return;
+  if (!runtimeSafetyUnknown && runtimeSessionEnded()) return;
   var outcome = WebeeBlocksRuntimeOutcome.classify(error);
   // A lost STOP acknowledgement is an existing safety interlock, not a
   // confirmed stop or a pupil-correctable failure. Do not invite RESET.
@@ -239,7 +245,7 @@ function buildToolbox(profile) {
 }
 
 function receiveMessage(value) {
-  if (runtimeBackend && runtimeBackend.robotWindow === null) return;
+  if (runtimeSessionEnded()) return;
   if (runtimeBackend && runtimeBackend.handleMessage(value)) {
     window.dispatchEvent(new CustomEvent('webeeblocks-wwi', {detail: value}));
     return;

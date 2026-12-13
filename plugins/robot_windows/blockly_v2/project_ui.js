@@ -412,7 +412,7 @@
 
   window.addEventListener('webeeblocks-runtime-v2', function(event) {
     // Only the WWI broker shares the retired session. Browser handles survive.
-    if (brokerTransport && brokerTransport.robotWindow && runtimeBackend && runtimeBackend.robotWindow === null) {
+    if (brokerTransport && brokerTransport.robotWindow && runtimeSessionEnded()) {
       brokerTransport.disconnect();
       supported = false;
       document.body.dataset.projectFileMode = 'unavailable';
@@ -451,6 +451,9 @@
       }
       phase = 'files';
       var transport = await createDirectTransport(directRobotWindow, browserTransport);
+      // A CAPABILITIES reply and a restart may share one WebSocket frame.
+      if (brokerTransport && !brokerTransport.robotWindow)
+        throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 
       manager = WebeeBlocksProjectFiles.createManager({
