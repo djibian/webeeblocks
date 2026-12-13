@@ -1,0 +1,4 @@
+# Refuted native retirement experiment #1274
+Exact subject cdd2311d08b885ce8a96492c38f8baf25dbbeaf1, canonical run 49025556236 attempt 1, job 150797243496, original artifact 16638294725.
+ZIP 1450117 bytes, 42 entries CRC checked, SHA256 d00994fed75b7080062ffe2bcda7f056ad0485443c22280892a8274304b593a7, git blob ed2b5f7358522b8e8c17c9131c516e22472dc439.
+Independent NO_GO 6315486239; protocol replay and counterexamples in PR comment 7662503433. Final native retirement request refused not_terminal despite LAND ACK and browser completion; exit 124. Individual conjunct causal attribution remains unproved. Existing malformed/BUSY protocol evidence remains valid for this subject, not a retirement PASS. Post-DONE latency is not demonstrated critical-path saving (7660769501). No product change, no gate or release/physical authorization. This archive preserves the original red result and exact experiment source ancestry; not a new workflow on main.
