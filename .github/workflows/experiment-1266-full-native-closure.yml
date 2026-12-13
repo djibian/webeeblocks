@@ -1,0 +1,101 @@
+name: C4 complete native closure contrast (non-decision)
+on:
+  push:
+    branches: [experiment/1266-full-native-closure-93daab2e]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Materialize isolated exact projection
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/projection" "$RUNNER_TEMP/evidence"
+          paths=(
+            controllers/grand_prix_v2_h_probe/grand_prix_v2_h_probe.py
+            controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py
+            controllers/grand_prix_v2_l_probe/grand_prix_v2_l_probe.py
+            tools/ci/run_grand_prix_v2_h_native.py
+            tools/ci/run_grand_prix_v2_contact_native.py
+            tools/ci/run_grand_prix_v2_l_native.py
+            tools/grand_prix/corridor_sweep_v2.py
+            tools/grand_prix/course_footprint_v2.py
+            tools/grand_prix/course_static_world_v2.py
+            tools/grand_prix/native_collider_contract_v2.py
+            tools/grand_prix/native_field_lookup_v2.py
+            tools/grand_prix/native_sfbbool_v2.py
+            tools/grand_prix/progression_courses.py
+            tools/grand_prix/route_courses_v2.py
+            tools/grand_prix/route_open_h_v2.py
+            tools/grand_prix/route_solid_v2.py
+            tools/grand_prix/route_terminal_v2.py
+            tools/grand_prix/route_v2.py
+            worlds/crazyflie_runtime_v2.wbt
+          )
+          git ls-tree -r 93daab2e3579619d9b1e41624797605b1a9d6e0d -- "${paths[@]}" > "$RUNNER_TEMP/evidence/base.tree"
+          test "$(wc -l < "$RUNNER_TEMP/evidence/base.tree")" = 19
+          for sha in 088c983a7bcb9b250928f435019f617c1997726f da02ad72c6120a713be51abdf7cbc16994e6079f d478a98e5c062ef74be11b4ed4d6e7e03efe36cf ffb775c3770f66b91760bb4faf6a588227bb84b2; do
+            git cat-file -e "$sha^{commit}" || git fetch --no-tags origin "$sha"
+            git ls-tree -r "$sha" -- "${paths[@]}" > "$RUNNER_TEMP/evidence/$sha.tree"
+            cmp "$RUNNER_TEMP/evidence/base.tree" "$RUNNER_TEMP/evidence/$sha.tree"
+          done
+          git archive 93daab2e3579619d9b1e41624797605b1a9d6e0d -- "${paths[@]}" | tar -xf - -C "$RUNNER_TEMP/projection"
+          test "$(find "$RUNNER_TEMP/projection" -type f | wc -l)" = 19
+          while IFS=$'\t' read -r meta path; do
+            read -r mode type oid <<< "$meta"
+            test "$mode:$type" = 100644:blob
+            test ! -L "$RUNNER_TEMP/projection/$path"
+            test "$(git hash-object --no-filters "$RUNNER_TEMP/projection/$path")" = "$oid"
+          done < "$RUNNER_TEMP/evidence/base.tree"
+          (cd "$RUNNER_TEMP/projection"; sha256sum "${paths[@]}") > "$RUNNER_TEMP/evidence/projection.sha256"
+      - name: Download exact previous replay evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/16684023432/zip" -o "$RUNNER_TEMP/evidence/replay.zip"
+          echo "1986fe9fb35ab728103f560bc205e9f62dccc36bf8bf274ddff1946734133ab4  $RUNNER_TEMP/evidence/replay.zip" | sha256sum -c -
+      - uses: actions/checkout@v4
+        with:
+          repository: cyberbotics/webots
+          ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+          path: .experiment-webots
+          sparse-checkout: |
+            projects/robots/bitcraze/crazyflie
+            projects/objects/backgrounds
+            projects/objects/floors
+            projects/appearances
+            projects/default
+          persist-credentials: false
+      - name: Acquire all 36 fresh native observations in isolated source projection
+        env:
+          IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
+        run: |
+          set -euo pipefail
+          test "$(git -C .experiment-webots rev-parse HEAD)" = c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+          docker pull "$IMAGE"
+          docker image inspect --format 'webots_image_id={{.Id}}' "$IMAGE" | tee "$RUNNER_TEMP/evidence/image.txt"
+          docker run --rm --init --network none --entrypoint /bin/bash \
+            -e WEBOTS_HOME=/usr/local/webots \
+            -v "$RUNNER_TEMP/projection:/workspace" -w /workspace \
+            -v "$RUNNER_TEMP/evidence:/evidence:ro" \
+            -v "$PWD/.experiment-webots/projects:/usr/local/webots/projects:ro" \
+            -v "$PWD/experiments/1266-full-native-closure:/opt/experiment:ro" \
+            "$IMAGE" -ec 'timeout -k 5s 1350s xvfb-run -a python3 -I -B /opt/experiment/contrast.py'
+          (cd "$RUNNER_TEMP/projection"; sha256sum -c "$RUNNER_TEMP/evidence/projection.sha256")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-full-native-closure
+          path: |
+            ${{ runner.temp }}/evidence/
+            ${{ runner.temp }}/projection/ci-artifacts/
+            ${{ runner.temp }}/projection/contrast.json
+          if-no-files-found: error
