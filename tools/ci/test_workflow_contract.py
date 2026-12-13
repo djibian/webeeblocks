@@ -1402,14 +1402,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("develop", text)
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
 
-    def test_ready_gate_is_exact_head_and_draft_has_distinct_check_name(self):
+    def test_ready_gate_is_exact_head_and_nondecision_checks_have_distinct_names(self):
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         candidate = "${{ github.event.pull_request.head.sha || github.sha }}"
         self.assertEqual(text.count(candidate), 4)
         self.assertNotIn("target_sha: ${{ github.sha }}", text)
-        self.assertIn(
-            "github.event.pull_request.draft && 'CI Gate (Draft)' || 'CI Gate'",
-            text,
+        gate = text.split("\n  gate:\n", 1)[1]
+        self.assertEqual(
+            gate.splitlines()[0],
+            "    name: ${{ github.event_name == 'pull_request' && "
+            "toJSON(github.event.pull_request.draft) == 'false' && 'CI Gate' || "
+            "github.event_name == 'pull_request' && 'CI Gate (Draft)' || "
+            "'CI Gate (Maintenance)' }}",
         )
         self.assertIn('--draft "${{ github.event.pull_request.draft || false }}"', text)
 
