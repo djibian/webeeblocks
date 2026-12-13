@@ -4,7 +4,7 @@ const Activities=require('../../plugins/robot_windows/blockly/webeeblocks/activi
 const Profiles=require('../../plugins/robot_windows/blockly/webeeblocks/activity_profiles');
 const source=fs.readFileSync('plugins/robot_windows/grand_prix_u/setup.js','utf8');
 // Cross-profile guard: the variable Linux route keeps the same motion contract.
-require('./test_grand_prix_route_profile.js');
+const proveRouteProfileCompletion = require('./test_grand_prix_route_profile.js');
 function compose(loops){
  const catalog=Object.assign({},Activities.BLOCK_CATALOG);
  if(loops)catalog.controls_whileUntil={category:'control'};else delete catalog.controls_whileUntil;
@@ -62,6 +62,7 @@ const both=Object.assign({},grandPrix,{brief:Object.assign({},grandPrix.brief,{g
 // An unresolved Promise alone does not keep Node alive. Require suite completion.
 process.exitCode = 1;
 Promise.all([
+ proveRouteProfileCompletion(),
  checkStartupBrief(grandPrix,grandPrix.brief.mission),
  checkStartupBrief(both,grandPrix.brief.mission),
  checkStartupBrief(legacy,legacy.brief.goal)
