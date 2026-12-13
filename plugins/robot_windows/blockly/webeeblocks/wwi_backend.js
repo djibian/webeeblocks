@@ -44,6 +44,7 @@
     this.pending = Object.create(null);
     this.ready = false;
     this.readyWaiters = [];
+    this.connectedOnce = false;
     this.simulationStopped = false;
     this.completedMissionOracle = null;
     this.failureProbeMissionOracle = null;
@@ -70,10 +71,24 @@
     if (options && options.simulationAdmission === true)
       capabilities.simulationAdmission = true;
     this.capabilities = Object.freeze(capabilities);
+    var self = this;
+    if (typeof robotWindow.addCloseListener === 'function')
+      robotWindow.addCloseListener(function() { self._transportClosed(); });
   }
 
+  RuntimeV2WwiBackend.prototype._transportClosed = function() {
+    this.ready = false;
+    this.timeObservationEpoch += 1;
+    this.sceneIdentity = null;
+    this.readyWaiters.splice(0).forEach(function(waiter) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
+    });
+    this._cancelPending('TRANSPORT_CLOSED');
+  };
+
   RuntimeV2WwiBackend.prototype.waitUntilReady = function() {
-    if (!this.robotWindow) return Promise.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     if (this.ready)
       return Promise.resolve();
     var self = this;
@@ -105,8 +120,8 @@
   };
 
   RuntimeV2WwiBackend.prototype._request = function(parts, waitMs) {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     var self = this;
-    if (!this.robotWindow) return Promise.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
     var sceneNonce = null;
     if (parts[0] === 'SCENE') {
       // Numeric request IDs restart at each Robot Window. A fresh correlation
@@ -181,24 +196,10 @@
     });
   };
 
-  // A retired session cannot reconnect. Cancel every outstanding
-  // request, including RESET. Losing the transport does not acknowledge STOP.
-  RuntimeV2WwiBackend.prototype.disconnect = function() {
-    if (!this.robotWindow) return;
-    this.robotWindow = null;
-    this.ready = false;
-    this.timeObservationEpoch += 1;
-    this._cancelPending('SESSION_CLOSED');
-    this.readyWaiters.splice(0).forEach(function(waiter) {
-      clearTimeout(waiter.timer);
-      waiter.reject(new RuntimeV2BackendError('SESSION_CLOSED'));
-    });
-  };
-
   RuntimeV2WwiBackend.prototype.handleMessage = function(message) {
-    if (!this.robotWindow) return false;
     if (typeof message !== 'string' || message.indexOf(PREFIX + ' ') !== 0)
       return false;
+    if (this.robotWindow.transportClosed) return true;
     var startupReady = message === PREFIX + ' READY';
     var helloReady = message === PREFIX + ' READY HELLO';
     if (startupReady || helloReady) {
@@ -207,12 +208,13 @@
       // recreate evidence on an already-ready backend or after a cancelled wait.
       if (helloReady && (this.ready || this.readyWaiters.length === 0))
         return true;
-      // A host may bind its document to just one controller incarnation.
-      // It arms this callback after the initial liveness handshake.
-      if (startupReady && this.onControllerRestart) {
-        this.onControllerRestart();
+      // Bare READY is one-shot per controller. A new process sharing a live
+      // socket cannot confirm the previous one's RESET, STOP, files or verdict.
+      if (startupReady && this.connectedOnce && this.robotWindow.preserveDocument) {
+        this.robotWindow.endSession();
         return true;
       }
+      this.connectedOnce = true;
       // The native process may have restarted without reloading its world.
       // No scene identity survives that liveness message as positive evidence.
       if (startupReady) {
@@ -286,6 +288,7 @@
   };
 
   RuntimeV2WwiBackend.prototype._guardSimulationStopped = function() {
+    if (this.robotWindow.transportClosed) return Promise.reject(new RuntimeV2BackendError('TRANSPORT_CLOSED'));
     return this.simulationStopped ? Promise.reject(new RuntimeV2BackendError('USER_STOPPED')) : null;
   };
 
@@ -476,12 +479,12 @@
     this.ready = false;
     var self = this;
     return this._request(['RESET']).then(function(value) {
-      if (!self.robotWindow) throw new RuntimeV2BackendError('SESSION_CLOSED');
+      if (self.robotWindow.transportClosed) throw new RuntimeV2BackendError('TRANSPORT_CLOSED');
       self.ready = true;
       self.simulationStopped = false;
       return value;
     }, function(error) {
-      self.ready = !!self.robotWindow;
+      if (!self.robotWindow.transportClosed) self.ready = true;
       throw error;
     });
   };

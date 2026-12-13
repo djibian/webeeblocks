@@ -117,8 +117,7 @@
           (name === 'variant' ? 'Impossible de changer de parcours' :
             ((name === 'open' || name === 'activity') ? 'Impossible d’ouvrir ce projet' : 'Impossible d’enregistrer ce projet')) +
             ' — Prévenez votre enseignant si le problème persiste.';
-        fileState(error && error.code === 'SESSION_CLOSED' ?
-          'Connexion perdue. Opération non confirmée. Vérifiez le fichier avec votre enseignant.' : detail, true);
+        fileState(detail, true);
       }
       return null;
     } finally {
@@ -205,16 +204,13 @@
       return browserTransport;
     }
 
-    // A classic script served from the launcher's separate asset origin
-    // cannot rely on its implicit import base (about:blank in Chromium).
+    // The launcher serves classic scripts from a separate origin. The
+    // implicit import base can be about:blank, including on Chromium.
     await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',
       WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
     // The Qt broker also starts only after the Runtime handshake.
-    if (WebeeBlocksActivities.PROJECT_DOCUMENT &&
-        (!runtimeBackend || runtimeBackend.robotWindow !== directRobotWindow))
-      throw new Error('Webots session ended during module import');
     brokerTransport = new window.WebeeBlocksProjectFileWwiTransport(directRobotWindow, {timeoutMs: 5000});
 
     // RobotWindow has one receive callback. Runtime v2 keeps ownership of the
@@ -228,6 +224,13 @@
       }
       return runtimeReceive.call(directRobotWindow, value);
     };
+    if (directRobotWindow.preserveDocument)
+      directRobotWindow.addCloseListener(function() {
+        supported = false;
+        document.body.dataset.projectFileMode = 'unavailable';
+        fileState('Session interrompue. Accès aux fichiers indisponible.', true);
+        renderButtons();
+      });
     await brokerTransport.waitUntilReady();
     window.WebeeBlocksProjectTransport = brokerTransport;
     return brokerTransport;
@@ -411,13 +414,6 @@
   }
 
   window.addEventListener('webeeblocks-runtime-v2', function(event) {
-    // Only the WWI broker shares the retired session. Browser handles survive.
-    if (brokerTransport && brokerTransport.robotWindow && runtimeSessionEnded()) {
-      brokerTransport.disconnect();
-      supported = false;
-      document.body.dataset.projectFileMode = 'unavailable';
-      fileState('Session interrompue. Accès aux fichiers indisponible.', true);
-    }
     var state = event && event.detail ? event.detail.state : null;
     setRuntimeLocked(state === 'EXÉCUTION' || state === 'RÉINITIALISATION');
     if (state === 'PRÉPARATION') setRuntimeLocked(true);
@@ -451,8 +447,7 @@
       }
       phase = 'files';
       var transport = await createDirectTransport(directRobotWindow, browserTransport);
-      // A CAPABILITIES reply and a restart may share one WebSocket frame.
-      if (brokerTransport && !brokerTransport.robotWindow)
+      if (brokerTransport && directRobotWindow.transportClosed)
         throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 

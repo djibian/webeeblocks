@@ -62,6 +62,8 @@
     else if (error && (error.code === 'PROJECT_INVALID' || error.code === 'PROGRAM_INVALID') &&
              typeof error.studentDetail === 'string' && error.studentDetail)
       detail = error.studentDetail;
+    else if (error && error.name === 'ProjectFileBrokerError' && error.code === 'TRANSPORT_CLOSED')
+      detail = 'Connexion perdue. Opération non confirmée. Prévenez votre enseignant avant de poursuivre.';
     else if (error && error.name === 'ProjectFileBrokerError' && error.code === 'BUSY')
       detail = 'Attendez la fin de l’opération en cours.';
     else if (saving && error && error.name === 'ProjectFileBrokerError' && error.code === 'TARGET_UNAVAILABLE')

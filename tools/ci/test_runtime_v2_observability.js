@@ -443,7 +443,9 @@ async function proveDocumentFenceAfterStopReply() {
     vm.createContext(context);
     vm.runInContext(mainSource,context);
     context.workspace=editor;context.runtimeProfile={runtime:{maxSteps:100},world:'test'};
-    const backend=new WwiBackend({send:raw=>sent.push(raw)},
+    const transport={send:raw=>sent.push(raw),addCloseListener(fn){this.close=fn;}};
+    context.robotWindow=transport;
+    const backend=new WwiBackend(transport,
       {timeoutMs:1000,simulationStop:true,simulationReset:true});
     backend.ready=true;context.runtimeBackend=backend;
     vm.runInContext(projectUiSource,context);
@@ -457,7 +459,9 @@ async function proveDocumentFenceAfterStopReply() {
     const stopping=context.stopSimulation();
     assert.match(sent[1],/ REQUEST 2 STOP$/);
     if (stopReply === 'disconnect') {
-      context.disconnectSimulation();
+      transport.transportClosed=true;
+      transport.close();
+      context.setRuntimeFailure(new Error('transport closed'));
       assert.equal(editor.readOnly,true,'unlock only after interpreter settlement');
       context.receiveMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK');
       context.receiveMessage('WEBEEBLOCKS_RUNTIME_V2 READY');

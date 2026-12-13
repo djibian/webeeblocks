@@ -4,7 +4,10 @@
 import {getGETQueryValue} from './request_methods.js';
 
 export default class RobotWindow {
-  constructor(onDisconnect) {
+  constructor(options) {
+    this.preserveDocument = !!(options && options.preserveDocument);
+    this.transportClosed = false;
+    this.closeListeners = [];
     this.name = decodeURI(getGETQueryValue('name', 'undefined'));
     if (window.location.href.includes('/~WEBOTS_HOME/'))
       this.wsServer = window.location.href.substring(0, window.location.href.indexOf('/~WEBOTS_HOME/') + 1);
@@ -13,14 +16,22 @@ export default class RobotWindow {
     this.wsServer = this.wsServer.replace('https://', 'wss://').replace('http://', 'ws://');
     this.socket = new WebSocket(this.wsServer);
     this.pendingMsgs = [];
-    this.connect(onDisconnect);
+    this.connect();
   };
 
   send(message) {
+    if (this.preserveDocument && (this.transportClosed || this.socket.readyState >= 2))
+      throw Object.assign(new Error('Robot Window transport closed'), {code:'TRANSPORT_CLOSED'});
     if (this.socket.readyState !== 1)
       this.pendingMsgs.push(message);
     else
       this.socket.send('robot:' + this.name + ':' + message);
+  }
+
+  addCloseListener(listener) {
+    if (!this.preserveDocument) return;
+    if (this.transportClosed) listener();
+    else this.closeListeners.push(listener);
   }
 
   receive(message, robot) { // to be overridden
@@ -31,20 +42,16 @@ export default class RobotWindow {
     document.title = title;
   }
 
-  connect(onDisconnect) {
+  connect() {
     this.socket.onopen = (event) => { this.#onSocketOpen(event); };
     this.socket.onmessage = (event) => { this.#onSocketMessage(event); };
-    // A host with an independent document owns its lifetime after WWI loss.
-    // Other profiles keep the original R2025a close behaviour.
-    this.socket.onclose = onDisconnect ? event => {
-      this.pendingMsgs.length = 0;
-      onDisconnect(event);
-    } : event => this.#onSocketClose(event);
+    this.socket.onclose = (event) => { this.#onSocketClose(event); };
     this.socket.onerror = (event) => { };
     this.send('init robot window');
   }
 
   #onSocketOpen(event) {
+    if (this.transportClosed) return;
     while (this.pendingMsgs.length > 0)
       this.send(this.pendingMsgs.shift());
   }
@@ -52,6 +59,7 @@ export default class RobotWindow {
   #onSocketMessage(event) {
     const socketData = event.data.split(/\r?\n/);
     for (let i = 0, len = socketData.length; i < len; i++) {
+      if (this.transportClosed) return; // A restart can retire us mid-batch.
       const data = socketData[i];
       const ignoreData = ['application/json:', 'stdout:', 'stderr:'].some(sw => data.startsWith(sw));
       if (data.startsWith('robot:')) {
@@ -71,7 +79,18 @@ export default class RobotWindow {
     }
   }
 
+  endSession() {
+    if (!this.preserveDocument || this.transportClosed) return;
+    this.transportClosed = true;
+    this.pendingMsgs.length = 0;
+    for (const listener of this.closeListeners.splice(0)) {
+      try { listener(); } catch (error) { console.error(error); }
+    }
+    if (this.socket.readyState === 1) this.socket.close();
+  }
+
   #onSocketClose(event) {
+    if (this.preserveDocument) return this.endSession();
     // https://tools.ietf.org/html/rfc6455#section-7.4.1
     if ((event.code > 1001 && event.code < 1016) || (event.code === 1001)) {
       if (this.socket)
