@@ -12,7 +12,7 @@ const variable = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setu
 const historical = fs.readFileSync('plugins/robot_windows/grand_prix_u/setup.js', 'utf8');
 const html = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html', 'utf8');
 
-function load(source, catalog) {
+function load(source, catalog, Backend = function (_window, options) { this.options = options; }) {
   const context = {
     WebeeBlocksActivities: {BLOCK_CATALOG: catalog, DOCUMENT: Activities.DOCUMENT},
     WebeeBlocksRuntimeOutcome: {classify: () => null},
@@ -20,7 +20,7 @@ function load(source, catalog) {
       execute() {}, preflightWorkspace() {}, applyFieldBounds() {}
     },
     Blockly: {inject: (_element, options) => options},
-    WebeeBlocksWwiBackend: function (_window, options) { this.options = options; }
+    WebeeBlocksWwiBackend: Backend
   };
   context.window = context;
   vm.runInNewContext(source, context);
@@ -687,6 +687,40 @@ async function proveBoundedRouteTakeoffReply() {
   console.log('PASS route-only 90s TAKEOFF ACK: exact admission, stale/reset rejection, STOP 35s, no physical/generic opt-in, no replay');
 }
 
+function proveDocumentSessionComposition() {
+  const {context} = load(variable, Activities.BLOCK_CATALOG, WwiBackend);
+  const wrapped = context.WebeeBlocksWwiBackend;
+  assert.equal(wrapped.createDocumentSession, WwiBackend.createDocumentSession,
+    'the route constructor must preserve the real document-session factory used by main.js');
+  const session = wrapped.createDocumentSession();
+  const runtime = 'WEBEEBLOCKS_RUNTIME_V2 ';
+  const prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
+  const discover = session.encode(runtime + 'HELLO');
+  const match = /^WEBEEBLOCKS_DOCUMENT_V1 DISCOVER ([0-9a-f]{64})$/.exec(discover);
+  assert(match, 'initial HELLO must discover the native incarnation');
+  const epoch = '1'.repeat(32), doc = match[1], sent = [];
+  const send = wire => sent.push(wire);
+  assert.equal(session.decode(runtime + 'READY', send), null);
+  assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
+    error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
+  assert.equal(session.decode(prefix + 'CHALLENGE ' + epoch + ' ' + doc, send), null);
+  assert.deepEqual(sent, [prefix + 'CLAIM ' + epoch + ' ' + doc]);
+  assert.throws(() => session.encode(runtime + 'REQUEST 1 STOP'),
+    error => error.code === 'DOCUMENT_SESSION_UNAVAILABLE');
+  assert.equal(session.decode(prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'READY HELLO', send),
+    runtime + 'READY HELLO');
+  assert.equal(session.encode(runtime + 'REQUEST 1 STOP'),
+    prefix + 'DATA ' + epoch + ' ' + doc + ' ' + runtime + 'REQUEST 1 STOP');
+  const backend = new wrapped({send() {}}, {});
+  assert.equal(backend.capabilities.simulationAdmission, true);
+  assert.equal(backend.capabilities.simulationScenes, undefined);
+  assert.equal(backend.routeTakeoffTimeoutMs, 90000);
+  context.WebeeBlocksActivityContract = undefined;
+  assert.throws(() => new wrapped({send() {}}, {}), error => error.code === 'BLOCKLY_ASSET_MISMATCH');
+  session.close();
+}
+
+proveDocumentSessionComposition();
 run(false);
 run(true);
 for (const id of ['projectActivity', 'projectOpen', 'projectSave', 'projectSaveAs',

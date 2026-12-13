@@ -179,6 +179,8 @@ window.WebeeBlocksWwiBackend=function(robotWindow,options){
  }
  return backend;
 };
+// Preserve the session factory on the decorated route constructor.
+window.WebeeBlocksWwiBackend.createDocumentSession=OriginalBackend.createDocumentSession;
 const originalOutcome=window.WebeeBlocksRuntimeOutcome;
 window.WebeeBlocksRuntimeOutcome=Object.assign({},originalOutcome,{
  classify(error){return error&&error.code==='TIME_LIMIT'?{state:'ARRÊTÉ',detail:'Vol interrompu — résultat de mission non confirmé',machineCode:'TIME_LIMIT'}:originalOutcome.classify(error);}
