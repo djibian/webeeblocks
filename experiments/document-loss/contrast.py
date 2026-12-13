@@ -39,6 +39,7 @@ async def trial(browser,code,mode='idle',lesson=1):
         async with ctx.expect_page() as info:
             await index.evaluate('window.open("/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html?name=test");void 0')
         p=await info.value;p.set_default_timeout(7000);p.on("pageerror",lambda e: errors.append(str(e)))
+        p.on("console",lambda e:print('STATE',e.text[:400]) if e.type=='error' else None)
         await p.wait_for_function('window.WebeeBlocksProjectManager && (window.runtimeBackend?.ready || '+str(mode=="start").lower()+')')
         await p.evaluate("""() => {let a=workspace.newBlock("webeeblocks_v2_takeoff"), h=workspace.newBlock("math_number"), l=workspace.newBlock("webeeblocks_v2_land");
            h.setFieldValue("0.5","NUM");a.getInput("HEIGHT").connection.connect(h.outputConnection);a.nextConnection.connect(l.previousConnection);
@@ -77,12 +78,12 @@ async def trial(browser,code,mode='idle',lesson=1):
             return
         if mode=='picker':await p.evaluate('resolvePick(pick())')
         await p.wait_for_timeout(110)
-        after=await p.evaluate("""({state:runtimeState.textContent,detail:runtimeDetail.textContent,ready:runtimeBackend?.ready,run:!submit.disabled,reset:!resetSimulation.disabled,save:!projectSave.disabled,readonly:workspace.isReadOnly(),busy:runtimeProjectPending,files:projectFileState.textContent,queued:robotWindow.pendingMsgs.length, blocks:workspace.getAllBlocks(false).length,active:runtimeRunning||runtimeOutcomePending||runtimeResetPending||runtimeStopPending})""")
+        after=await p.evaluate("""({state:runtimeState.textContent,detail:runtimeDetail.textContent,ready:runtimeBackend?.ready,run:!submit.disabled,reset:!document.querySelector('#resetSimulation').disabled,save:!projectSave.disabled,readonly:workspace.isReadOnly(),busy:runtimeProjectPending,files:projectFileState.textContent,queued:robotWindow.pendingMsgs.length, blocks:workspace.getAllBlocks(false).length,active:runtimeRunning||runtimeOutcomePending||runtimeResetPending||runtimeStopPending})""")
         print(code,mode, before,after,[v.split(' ')[3] if ' REQUEST ' in v else v[:21] for v in sent][-10:],errors,flush=True)
         if os.environ.get("CHECK"):
             assert not errors and not any(after[k] for k in ['run','reset','readonly','active','busy','queued']) and after["blocks"]==3 and after['state']=='ERREUR'
             await p.evaluate('async()=>{oldBackend.handleMessage("WEBEEBLOCKS_RUNTIME_V2 READY");oldBackend.handleMessage("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK");await Promise.all([resetSimulation(),runProgram(),stopSimulation()]);}')
-            assert await p.evaluate('submit.disabled && resetSimulation.disabled && !oldBackend.ready && robotWindow.pendingMsgs.length===0')
+            assert await p.evaluate('submit.disabled && document.getElementById("resetSimulation").disabled && !oldBackend.ready && robotWindow.pendingMsgs.length===0')
             if not mode.startswith("qt"):
                 assert after['save']
                 await p.evaluate('testHeight.setFieldValue("0.7","NUM")')
@@ -90,9 +91,13 @@ async def trial(browser,code,mode='idle',lesson=1):
                 assert await p.evaluate('async()=> JSON.parse(await (await (await pick()).getFile()).text()).workspace.blocks.blocks[0].inputs.HEIGHT.block.fields.NUM===0.7')
                 await p.evaluate("workspace.clear()")
                 await p.click('#projectOpen');await p.wait_for_function("!runtimeProjectPending && workspace.getAllBlocks(false).length === 3")
-                assert await p.evaluate('submit.disabled && resetSimulation.disabled && workspace.getAllBlocks(false).some(b=>b.getFieldValue("NUM")===0.7)')
+                assert await p.evaluate('submit.disabled && document.getElementById("resetSimulation").disabled && workspace.getAllBlocks(false).some(b=>b.getFieldValue("NUM")===0.7)')
             else:assert not after['save'] and await p.evaluate('projectOpen.disabled && projectSaveAs.disabled')
             assert len(conns)==1
+    except Exception:
+        if not p.is_closed():
+            print("EXC",code, mode,errors, [v[:80] for v in sent][-15:], await p.evaluate("({state:document.body.dataset,files:projectFileState.textContent,detail:runtimeDetail.textContent,backend:runtimeBackend?.ready})"))
+        raise
     finally:
         stack.close();await ctx.close();await runner.cleanup()
 async def main():
