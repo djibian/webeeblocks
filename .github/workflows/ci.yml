@@ -24,6 +24,7 @@ jobs:
       webots: ${{ steps.scope.outputs.webots }}
       full: ${{ steps.scope.outputs.full }}
       reason: ${{ steps.scope.outputs.reason }}
+      x3: ${{ steps.x3-scope.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -251,8 +252,18 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "X3_PRELPF_BUILD=$run"
+
+  x3:
+    name: X3 observer diagnostic
+    needs: select
+    if: ${{ needs.select.outputs.x3 == 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
       - name: Checkout pinned Crazyflie firmware for X3 observer
-        if: steps.x3-scope.outputs.run == 'true'
         uses: actions/checkout@v4
         with:
           repository: bitcraze/crazyflie-firmware
@@ -261,10 +272,8 @@ jobs:
           submodules: recursive
           fetch-depth: 1
       - name: Verify pinned X3 reset firmware semantics
-        if: steps.x3-scope.outputs.run == 'true'
         run: python3 tools/ci/test_x3_reset_firmware_semantics.py .x3-crazyflie-firmware
       - name: Build isolated X3 observer diagnostic
-        if: steps.x3-scope.outputs.run == 'true'
         shell: bash
         run: |
           mkdir -p ci-artifacts/x3-prelpf-observer
@@ -272,7 +281,7 @@ jobs:
           bash experiments/crazyflie-ukf-surface-range/run_x3_prelpf_build_oracle.sh .x3-crazyflie-firmware \
             2>&1 | tee ci-artifacts/x3-prelpf-observer/build-oracle.log
       - name: Record X3 observer diagnostic evidence
-        if: ${{ always() && steps.x3-scope.outputs.run == 'true' }}
+        if: ${{ always() }}
         shell: bash
         run: |
           mkdir -p ci-artifacts/x3-prelpf-observer
@@ -286,7 +295,7 @@ jobs:
             sha256sum .x3-crazyflie-firmware/build/cf2.bin > ci-artifacts/x3-prelpf-observer/cf2.bin.sha256
           fi
       - name: Upload X3 observer diagnostic evidence
-        if: ${{ always() && steps.x3-scope.outputs.run == 'true' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: x3-prelpf-observer-build-evidence-2026-08
@@ -313,7 +322,7 @@ jobs:
   gate:
     name: ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false' && 'CI Gate' || github.event_name == 'pull_request' && 'CI Gate (Draft)' || 'CI Gate (Maintenance)' }}
     if: ${{ always() }}
-    needs: [select, runtime, webots]
+    needs: [select, runtime, webots, x3]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -322,7 +331,7 @@ jobs:
       - name: Verify selected suite results
         env:
           CI_SELECTION: >-
-            {"runtime":"${{ needs.select.outputs.runtime }}","webots":"${{ needs.select.outputs.webots }}"}
+            {"runtime":"${{ needs.select.outputs.runtime }}","webots":"${{ needs.select.outputs.webots }}","x3":"${{ needs.select.outputs.x3 }}"}
           CI_NEEDS: >-
-            {"select":{"result":"${{ needs.select.result }}"},"runtime":{"result":"${{ needs.runtime.result }}"},"webots":{"result":"${{ needs.webots.result }}"}}
+            {"select":{"result":"${{ needs.select.result }}"},"runtime":{"result":"${{ needs.runtime.result }}"},"webots":{"result":"${{ needs.webots.result }}"},"x3":{"result":"${{ needs.x3.result }}"}}
         run: python3 tools/ci/check_ci_gate.py

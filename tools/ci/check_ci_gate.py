@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail closed unless every selected reusable suite succeeded."""
+"""Fail closed unless every selected qualification job succeeded."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ import sys
 
 
 def evaluate_gate(selection: object, needs: object) -> list[str]:
-    if not isinstance(selection, dict) or set(selection) != {"runtime", "webots"}:
-        return ["invalid CI evidence: selection must name runtime and webots"]
+    if not isinstance(selection, dict) or set(selection) != {"runtime", "webots", "x3"}:
+        return ["invalid CI evidence: selection must name runtime, webots and x3"]
     failures: list[str] = []
     for suite, selected in selection.items():
         if not isinstance(selected, str) or selected not in ("true", "false"):
             failures.append(f"invalid CI evidence: selection for {suite} is {selected!r}")
-    if not isinstance(needs, dict) or set(needs) != {"select", "runtime", "webots"}:
-        return failures + ["invalid CI evidence: needs must name select, runtime and webots"]
+    if not isinstance(needs, dict) or set(needs) != {"select", "runtime", "webots", "x3"}:
+        return failures + ["invalid CI evidence: needs must name select, runtime, webots and x3"]
     for job, evidence in needs.items():
         if not isinstance(evidence, dict) or not isinstance(evidence.get("result"), str):
             failures.append(f"invalid CI evidence: missing result for {job}")
@@ -25,7 +25,7 @@ def evaluate_gate(selection: object, needs: object) -> list[str]:
 
     if needs["select"]["result"] != "success":
         failures.append("selection job did not succeed")
-    for suite in ("runtime", "webots"):
+    for suite in ("runtime", "webots", "x3"):
         expected = "success" if selection[suite] == "true" else "skipped"
         result = needs[suite]["result"]
         if result != expected:

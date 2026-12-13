@@ -104,10 +104,13 @@ There is no Candidate Evidence workflow. Deterministic evidence required to
 integrate a PR belongs in CI Gate.
 
 `check_ci_gate.py` requires explicit string selections `"true"`/`"false"` for
-both suites and observed results for `select`, `runtime` and `webots`. A selected
-suite must succeed; an unselected suite must be skipped. Missing/malformed or
-duplicate JSON input fails the gate. The Ready selector always selects both suites;
-explicit skipped selections remain available for non-decision Draft checks.
+`runtime`, `webots` and the bounded `x3` diagnostic, plus observed results for
+`select` and all three owners. A selected owner must succeed; an unselected
+owner must be skipped. Missing/malformed or duplicate JSON input fails the gate.
+The Ready selector always selects both full suites; explicit skipped selections
+remain available for non-decision Draft checks. The existing X3 path selection
+is unchanged; its selected build runs independently alongside the suites after
+selection, with the same pinned firmware, oracles and artifact.
 The topology contract inventories both `.yml` and `.yaml` workflow files.
 
 ### Authority changes
