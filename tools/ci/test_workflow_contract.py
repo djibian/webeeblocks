@@ -163,6 +163,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("run: python3 tools/ci/" + invocation, section)
         self.assertIn("run_h(home, variants, activity=5, output_root=evidence / 'geometry')", runner)
 
+    def test_geometry_common_unit_owners_are_unconditional_and_exact_target(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        marker = "WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS"
+        self.assertIn("env:\n  " + marker +
+                      ": ${{ github.event_name == 'pull_request' && 'U_A5' || '' }}\n\njobs:", workflow)
+        for job, invocation in (
+                ("grand-prix-u-geometry", "run_grand_prix_u_geometry.py\n"),
+                ("grand-prix-progression-a5-native", "run_grand_prix_u_geometry.py --progression-activity 5\n")):
+            section = re.split(r"\n  [a-z][a-z0-9-]+:\n",
+                               workflow.split("\n  " + job + ":\n", 1)[1], maxsplit=1)[0]
+            self.assertNotRegex(section.split("\n    steps:", 1)[0],
+                                r"(?m)^    (?:if|needs|continue-on-error):")
+            self.assertIn("runs-on: ubuntu-22.04", section)
+            self.assertIn("ref: ${{ inputs.target_sha || github.sha }}", section)
+            self.assertIn("run: python3 tools/ci/" + invocation, section)
+            self.assertNotIn("continue-on-error:", section)
+        for path in ("grand-prix-native.yml", "human-checkpoint.yml"):
+            self.assertNotIn(marker, (WORKFLOWS / path).read_text(encoding="utf-8"))
+
     def test_only_approved_workflows_exist(self):
         names = {path.name for path in workflow_files()}
         self.assertEqual(names, set(EXPECTED))
