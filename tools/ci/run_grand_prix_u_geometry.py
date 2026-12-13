@@ -15,6 +15,9 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.layout_u import generate, world_text
+from tools.ci.run_grand_prix_v2_matrix_native import (
+    materialize_matrix_project, verify_matrix_project, run_full_route_matrix_native,
+)
 
 # M2: default Linux Webots B parent-safe runtime, exact OCI identity. No fallback
 # to the upstream image; the historical image remains an upstream source pin.
@@ -151,53 +154,6 @@ def run_native(home, tcp=False):
                 for p in OUT.rglob('*') if p.is_file() and p != OUT/'sha256.json'}
     (OUT/'sha256.json').write_text(json.dumps(manifest, indent=2)+'\n')
 
-
-
-def run_full_route_matrix_native(home):
-    """Check native L ranges, L contacts and H geometry on all 12 courses.
-
-    The existing probe implementations own their real observations, refusal
-    rules and per-case 120-s caps. Never replace missing proof with a mock.
-    """
-    if (home / 'resources/version.txt').read_text().strip() != 'R2025a':
-        raise RuntimeError('full native matrix needs pinned Webots R2025a')
-    from tools.grand_prix.route_courses_v2 import reference_course
-    from tools.ci import run_grand_prix_v2_contact_native as contact
-    from tools.ci import run_grand_prix_v2_h_native as h_probe
-    from tools.ci import run_grand_prix_v2_l_native as l_range
-
-    indices = tuple(range(12))
-    contact.native_run(home, indices)
-    h_root = OUT / 'route-h-native'
-    range_root = OUT / 'route-l-range-native'
-    h_probe.native_run(home, indices, output_root=h_root)
-    l_range.native_run(home, indices, output_root=range_root)
-    expected = [reference_course(index).identifier for index in indices]
-    for source, version_key in ((contact.OUT, 'webots'), (h_root, 'webots'),
-                                (range_root, 'webots_version')):
-        summaries = list(source.glob('invocation-*/summary.json'))
-        if len(summaries) != 1:
-            raise RuntimeError('missing or ambiguous full native matrix summary')
-        summary_path = summaries[0]
-        summary = json.loads(summary_path.read_text())
-        results = summary.get('results') if type(summary) is dict else None
-        if (type(summary) is not dict or summary.get(version_key) != 'R2025a'
-                or type(results) is not list
-                or [r.get('configuration') for r in results
-                    if type(r) is dict] != expected or len(results) != 12):
-            raise RuntimeError('incomplete full native matrix')
-        for position, (identifier, record) in enumerate(zip(expected, results)):
-            expected_file = f'{position:02d}-{identifier}/native.json'
-            if record.get('evidence_file') != expected_file:
-                raise RuntimeError('native matrix evidence path mismatch')
-            file = summary_path.parent / expected_file
-            if (not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest()
-                    != record.get('evidence_sha256')):
-                raise RuntimeError('native matrix evidence digest mismatch')
-    OUT.mkdir(parents=True, exist_ok=True)
-    manifest = {file.relative_to(OUT).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-                for file in OUT.rglob('*') if file.is_file() and file != OUT / 'sha256.json'}
-    (OUT / 'sha256.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 
 def run_evaluator_native_only(home):
@@ -352,6 +308,28 @@ def main():
                                               'gp-progression-mission-' if args.progression_activity is not None else
                                               'gp-u-geometry-')) as temporary:
         cid=Path(temporary)/'container.cid'
+        # Only the canonical PR matrix uses the closed source subject. The
+        # exact historical/standalone caller retains its full common units.
+        matrix_manifest = None
+        matrix_project = Path(temporary) / 'matrix-project'
+        matrix_mounts = ['-v', f'{ROOT}:/workspace']
+        if args.full_matrix_only and delegated:
+            if subprocess.check_output(
+                    ['git', '-C', str(assets), 'status', '--porcelain', '--untracked-files=all'],
+                    text=True).strip():
+                raise RuntimeError('dirty pinned matrix assets')
+            matrix_manifest = materialize_matrix_project(ROOT, matrix_project)
+            (matrix_project / 'ci-artifacts/grand-prix-u-geometry').mkdir(parents=True)
+            # Native producers create temporary worlds. Keep their template
+            # and all other source files read-only, with output mounted apart.
+            template = matrix_project / 'worlds/crazyflie_runtime_v2.wbt'
+            matrix_mounts = [
+                '--network', 'none', '-e', 'PYTHONDONTWRITEBYTECODE=1',
+                '-v', f'{matrix_project}:/workspace:ro',
+                '-v', f'{matrix_project / "worlds"}:/workspace/worlds',
+                '-v', f'{template}:/workspace/worlds/crazyflie_runtime_v2.wbt:ro',
+                '-v', f'{OUT}:/workspace/ci-artifacts/grand-prix-u-geometry',
+            ]
         # The pinned native R2025a image has no Node.js runtime. Reuse the
         # same host Node 22 mount already proven by the common #1095 harness.
         # Do not alter geometry, evaluator or historical Runtime campaigns.
@@ -372,7 +350,7 @@ def main():
         args=['docker','run','--rm','--init','--cidfile',str(cid),'--entrypoint','/bin/bash',
               '-e','WEBOTS_HOME=/usr/local/webots',
               '-e',f'WEBEEBLOCKS_GP_WEBOTS_IMAGE={IMAGE}',
-              '-v',f'{ROOT}:/workspace',
+              *matrix_mounts,
               '-v',f'{assets / "projects"}:/usr/local/webots/projects:ro',
               *(['-e','WEBEEBLOCKS_GEOMETRY_COMMON_UNIT_OWNERS=U_A5'] if delegated else []),
               *node_mount, '-w','/workspace',
@@ -388,6 +366,8 @@ def main():
               # per-Webots bound; 1350 s leaves a complete last-case window.
               + ('timeout -k 5s 1350s xvfb-run -a python3 -u tools/ci/run_grand_prix_u_geometry.py --native --evaluator-only'
                  if args.evaluator_only else
+                 'timeout -k 5s 1350s xvfb-run -a python3 -u tools/ci/run_grand_prix_v2_matrix_native.py'
+                 if matrix_manifest is not None else
                  'timeout -k 5s 1350s xvfb-run -a python3 -u tools/ci/run_grand_prix_u_geometry.py --native --full-matrix-only'
                  if args.full_matrix_only else
                  f'timeout -k 5s 1350s xvfb-run -a python3 -u tools/ci/run_grand_prix_u_geometry.py --native --progression-activity {args.progression_activity}'
@@ -397,10 +377,17 @@ def main():
                  'timeout -k 5s 1350s xvfb-run -a python3 -u tools/ci/run_grand_prix_u_geometry.py --native')]
         try:
             with (OUT/'docker.log').open('w') as log:
-                log.write('GP_U_CONTAINER_START image='+IMAGE+'\n');log.flush()
+                log.write('GP_U_CONTAINER_START image='+IMAGE+'\n')
+                if matrix_manifest is not None:
+                    log.write('GP_MATRIX_SOURCE ' + json.dumps(
+                        dict(matrix_manifest, webots_image=IMAGE, webots_assets=SOURCE),
+                        sort_keys=True) + '\n')
+                log.flush()
                 subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=1400)
         finally:
             retire_container(cid)
+        if matrix_manifest is not None:
+            verify_matrix_project(matrix_project, matrix_manifest)
 
 
 if __name__ == '__main__': main()
