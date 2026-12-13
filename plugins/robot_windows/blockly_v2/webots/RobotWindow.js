@@ -21,7 +21,7 @@ export default class RobotWindow {
 
   send(message) {
     if (this.preserveDocument && (this.transportClosed || this.socket.readyState >= 2))
-      throw new Error('Robot Window transport closed');
+      throw Object.assign(new Error('Robot Window transport closed'), {code:'TRANSPORT_CLOSED'});
     if (this.socket.readyState !== 1)
       this.pendingMsgs.push(message);
     else

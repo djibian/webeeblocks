@@ -75,6 +75,8 @@
     var self = this;
     if (typeof robotWindow.addCloseListener === 'function')
       robotWindow.addCloseListener(function() {
+        self.capabilities = null;
+        self.readyPromise = null;
         var pending = self.pending;
         self.pending = Object.create(null);
         Object.keys(pending).forEach(function(id) {
@@ -106,7 +108,8 @@
       } catch (error) {
         clearTimeout(timer);
         delete self.pending[id];
-        reject(error);
+        reject(error && error.code === 'TRANSPORT_CLOSED' ?
+          new BrokerError('TRANSPORT_CLOSED') : error);
       }
     });
   };
@@ -117,6 +120,7 @@
     var self = this;
     function discover() {
       return self._request('CAPABILITIES', []).then(function(capabilities) {
+        if (self.robotWindow.transportClosed) throw new BrokerError('TRANSPORT_CLOSED');
         if (!capabilities || capabilities.protocol !== 1 || capabilities.operationsReady !== true ||
             capabilities.sameFileSave !== true || capabilities.canonicalExtension !== '.wbb')
           throw new BrokerError('CAPABILITY_UNAVAILABLE');

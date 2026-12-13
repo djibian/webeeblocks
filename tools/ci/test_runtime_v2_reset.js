@@ -578,7 +578,7 @@ function testNativeResetTimeoutSourceContract() {
 async function testTerminalTransportRevocation() {
   const source = fs.readFileSync(path.join(__dirname, '../../plugins/robot_windows/blockly_v2/webots/RobotWindow.js'), 'utf8');
   for (const code of [1000, 1001, 1006]) {
-    for (const operation of ['OPEN', 'SAVE', 'STOP', 'RESET', 'RESET_ACK']) {
+    for (const operation of ['OPEN', 'SAVE', 'STOP', 'RESET', 'RESET_ACK', 'CAPABILITIES', 'CAPABILITIES_ACK', 'CLOSING_OPEN']) {
       const sent = [];
       let closes = 0;
       class Socket {
@@ -598,20 +598,33 @@ async function testTerminalTransportRevocation() {
       backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
       await ready;
       const capabilities = broker.waitUntilReady();
-      broker.handleMessage('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE 1 CAPABILITIES {"protocol":1,"operationsReady":true,"sameFileSave":true,"canonicalExtension":".wbb"}');
-      await capabilities;
-      const pending = operation === 'OPEN' ? broker.open() : operation === 'SAVE' ?
+      const capabilityReply = 'WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE 1 CAPABILITIES {"protocol":1,"operationsReady":true,"sameFileSave":true,"canonicalExtension":".wbb"}';
+      const discovery = operation === 'CAPABILITIES' || operation === 'CAPABILITIES_ACK';
+      if (!discovery) {
+        broker.handleMessage(capabilityReply);
+        await capabilities;
+        assert.strictEqual(broker.capabilities.sameFileSave, true);
+      }
+      if (operation === 'CLOSING_OPEN') transport.socket.readyState = 2;
+      const pending = discovery ? capabilities :
+        (operation === 'OPEN' || operation === 'CLOSING_OPEN') ? broker.open() : operation === 'SAVE' ?
         broker._request('SAVE', ['a', 'e30=']) :
         operation === 'STOP' ? backend.stopSimulation() : backend.resetSimulation();
       const rejected = assert.rejects(pending, error=>error.code === 'TRANSPORT_CLOSED');
       await Promise.resolve();
       if (operation === 'RESET_ACK') backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK');
+      if (operation === 'CAPABILITIES_ACK') broker.handleMessage(capabilityReply);
+      if (operation === 'CLOSING_OPEN') await rejected; // Refuse even before onclose.
       transport.socket.readyState = 3;
       transport.socket.onclose({code});
       await rejected;
       assert.strictEqual(closes, 0);
       assert.strictEqual(backend.ready, false);
       assert.strictEqual(Object.keys(broker.pending).length, 0);
+      assert.strictEqual(broker.capabilities, null);
+      assert.strictEqual(broker.readyPromise, null);
+      broker.handleMessage(capabilityReply);
+      assert.strictEqual(broker.capabilities, null);
       assert.strictEqual(Object.keys(backend.pending).length, 0);
       backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
       assert.strictEqual(backend.ready, false);
@@ -619,6 +632,7 @@ async function testTerminalTransportRevocation() {
       await assert.rejects(backend.resetSimulation(), error=>error.code === 'TRANSPORT_CLOSED');
       await assert.rejects(backend.waitUntilReady(), error=>error.code === 'TRANSPORT_CLOSED');
       await assert.rejects(broker.open(), error=>error.code === 'TRANSPORT_CLOSED');
+      await assert.rejects(broker.waitUntilReady(), error=>error.code === 'TRANSPORT_CLOSED');
       assert.throws(()=>transport.send('late'));
       assert.strictEqual(transport.pendingMsgs.length, 0);
       assert.strictEqual(sent.length, count);
