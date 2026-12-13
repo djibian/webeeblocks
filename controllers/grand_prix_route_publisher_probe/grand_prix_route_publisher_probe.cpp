@@ -25,7 +25,7 @@ const std::string documentPrefix="WEBEEBLOCKS_DOCUMENT_V1 ";
 const std::string documentId(64,'a');
 enum DocumentPhase { discover, discovering, claim, claiming, bound };
 DocumentPhase documentPhase=discover;
-std::string documentEpoch, documentWire;
+std::string documentEpoch, documentWire, lastDelivered;
 const char *documentRequest(const char *payload) {
   if(documentPhase!=bound)std::abort();
   documentWire=documentPrefix+"DATA "+documentEpoch+" "+documentId+" "+payload;
@@ -163,6 +163,7 @@ extern "C" void __wrap_wb_robot_wwi_send(const char *data, int size) {
     ?std::string(data,size-1):std::string();
   __real_wb_robot_wwi_send(data,size);
   const auto inner=observeDocumentReply(wire);
+  lastDelivered=inner;
   int reply=-1;
   if(documentPhase==bound && (phase==wait_first_ready || phase==wait_second_ready) &&
      admission==-1 && admissionPoll==std::llround(wb_robot_get_time()*1000)) {
@@ -176,6 +177,7 @@ extern "C" void __wrap_wb_robot_wwi_send(const char *data, int size) {
 }
 extern "C" void __wrap_gp_u_send(const char *data,int size) {
   // Broker sees the genuine ACK first; it alone advances RESET attempt state.
+  lastDelivered.clear();
   __real_gp_u_send(data,size);
   // Bounded observation of the REAL outgoing buffer, including startup/error
   // responses. This diagnoses dispatch vs delayed completion without creating
@@ -185,7 +187,8 @@ extern "C" void __wrap_gp_u_send(const char *data,int size) {
                 phase,size,size<128?size:128,data);
     std::fflush(stdout);
   }
-  if(documentPhase!=bound || !data || size<1 || std::memchr(data,'\0',size)!=data+size-1)return;
+  if(documentPhase!=bound || !data || size<1 || std::memchr(data,'\0',size)!=data+size-1 ||
+     lastDelivered!=std::string_view(data,static_cast<std::size_t>(size-1)))return;
   const long long now=std::llround(wb_robot_get_time()*1000);
   if(phase==first_takeoff_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK")) {
     takeoff=now;

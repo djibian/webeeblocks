@@ -593,21 +593,45 @@ extern "C" void wb_robot_wwi_send(const char *data,int size){
 #include <cstring>
 #include <string>
 static double now=0; static int forwarded=0;
+const std::string prefix="WEBEEBLOCKS_DOCUMENT_V1 ", epoch(32,'1'), doc(64,'a');
+const std::string tag=prefix+"DATA "+epoch+" "+doc+" ";
+static std::string tagged(const char *s){return tag+s;}
+static void response(const char *s){const auto data=tagged(s);wb_robot_wwi_send(data.c_str(),data.size()+1);}
+static const char *inner(const char *wire){
+  assert(wire && std::string(wire).rfind(tag,0)==0);
+  return wire+tag.size();
+}
 extern int replies;
 extern std::string last;
 extern "C" double wb_robot_get_time(){return now;}
 extern "C" const char *__real_wb_robot_wwi_receive_text(){return nullptr;}
-extern "C" void __real_gp_u_send(const char*,int){++forwarded;}
+static bool drop=false;
+extern "C" void __real_gp_u_send(const char* data,int){++forwarded;if(!drop)response(data);}
 extern "C" const char *__wrap_wb_robot_wwi_receive_text();
 extern "C" void __wrap_gp_u_send(const char*,int);
 static void ack(const char *s){__wrap_gp_u_send(s,std::strlen(s)+1);}
 static void poll(){
-  const char *query=__wrap_wb_robot_wwi_receive_text();
-  assert(query && !std::strcmp(query,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 2147483000 ADMISSION"));
+  const char *query=inner(__wrap_wb_robot_wwi_receive_text());
+  assert(!std::strcmp(query,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 2147483000 ADMISSION"));
   // Subsequent calls in the same raw receive drain must not inject requests.
   assert(!__wrap_wb_robot_wwi_receive_text());
 }
 int main(){
+  const char *discover=__wrap_wb_robot_wwi_receive_text();
+  assert(discover && discover==prefix+"DISCOVER "+doc);
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 READY");
+  const auto wrongChallenge=prefix+"CHALLENGE "+epoch+" "+std::string(64,'b');
+  wb_robot_wwi_send(wrongChallenge.c_str(),wrongChallenge.size()+1);
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  const auto challenge=prefix+"CHALLENGE "+epoch+" "+doc;
+  wb_robot_wwi_send(challenge.c_str(),challenge.size()+1);
+  const char *claim=__wrap_wb_robot_wwi_receive_text();
+  assert(claim && claim==prefix+"CLAIM "+epoch+" "+doc);
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 READY HELLO");
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  response("WEBEEBLOCKS_RUNTIME_V2 READY HELLO");
   assert(!__wrap_wb_robot_wwi_receive_text());
   const char *path=std::getenv("GP_ROUTE_PILOT_NATIVE_READY_OUT");
   assert(path);
@@ -638,30 +662,40 @@ int main(){
   wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=3.072;poll();
-  const char ready[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1";
-  wb_robot_wwi_send(ready,sizeof(ready)-1);
-  assert(last==std::string(ready,sizeof(ready)-1));
+  const auto ready=tagged("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  wb_robot_wwi_send(ready.data(),ready.size());
+  assert(last==ready);
   assert(!__wrap_wb_robot_wwi_receive_text());
-  const std::string padded=std::string(ready,sizeof(ready))+"extra";
+  const std::string padded=ready+std::string(1,'\\0')+"extra";
   wb_robot_wwi_send(padded.data(),padded.size());
   assert(last==padded);
   assert(!__wrap_wb_robot_wwi_receive_text());
-  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 123 VALUE 1");
+  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   assert(!__wrap_wb_robot_wwi_receive_text());
-  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0");
+  const auto foreign=prefix+"DATA "+std::string(32,'2')+" "+doc+" WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1";
+  wb_robot_wwi_send(foreign.c_str(),foreign.size()+1);
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  response("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 123 VALUE 1");
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  response("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0");
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=3.080;poll();
-  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  response("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
   // Positive evidence from an earlier native tick is not sufficient.
   now=3.088;poll();
-  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
-  const char *takeoff=__wrap_wb_robot_wwi_receive_text();
+  response("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  const char *takeoff=inner(__wrap_wb_robot_wwi_receive_text());
   assert(takeoff && !std::strcmp(takeoff,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 TAKEOFF 0.4"));
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=4.096;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK");
   assert(!__wrap_wb_robot_wwi_receive_text());
+  // A native internal LAND ACK without a correlated outgoing frame must
+  // not grant RESET in this qualification client.
+  now=5.112;drop=true;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK");
+  assert(!__wrap_wb_robot_wwi_receive_text());
+  drop=false;
   now=5.120;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK");
-  const char *reset=__wrap_wb_robot_wwi_receive_text();
+  const char *reset=inner(__wrap_wb_robot_wwi_receive_text());
   assert(reset && !std::strcmp(reset,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 RESET"));
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=5.632;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK");
@@ -678,12 +712,12 @@ int main(){
   assert(!__wrap_wb_robot_wwi_receive_text());
   cue("GP_ROUTE_PROBE_READY_V1 attempt=2 course=gp-route-v2-L2000-2500-3000-TGD-s105-H2 time_ms=6144\\n");
   poll();
-  wb_robot_wwi_send_text("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
-  const char *second=__wrap_wb_robot_wwi_receive_text();
+  response("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1");
+  const char *second=inner(__wrap_wb_robot_wwi_receive_text());
   assert(second && !std::strcmp(second,"WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 TAKEOFF 0.4"));
   assert(!__wrap_wb_robot_wwi_receive_text());
   now=7.168;ack("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK");
-  assert(!__wrap_wb_robot_wwi_receive_text());assert(forwarded==4);assert(replies==8);
+  assert(!__wrap_wb_robot_wwi_receive_text());assert(forwarded==5);assert(replies==19);
 }
 ''')
             binary = folder / 'probe'
