@@ -201,6 +201,8 @@ async function scenario(startProfileId, options={}){
   assert(clearBreakpoints>=2,'scene change failed to clear stale debug positions');
   return {kind:'public-A4',status:'PASS',nativeRequests:backendCalls.length};
 }
+// An unresolved Promise alone does not keep Node alive. Only full completion passes.
+process.exitCode = 1;
 (async()=>{
   // A4's first sensor activity must expose the problem, not an algorithm.
   // The two real worlds swap the order of an open H and a low obstacle.
@@ -233,4 +235,5 @@ async function scenario(startProfileId, options={}){
   assert.equal(foreignNoStarter.status,'PASS');
   assert.equal(foreignPublished.status,'PASS');
   console.log('PASS world-specific activity picker: unknown world disabled; foreign world offers only its own published starter');
+  process.exitCode = 0;
 })().catch(error=>{console.error(error);process.exitCode=1});
