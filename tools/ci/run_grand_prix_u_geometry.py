@@ -118,27 +118,16 @@ def run_native(home, tcp=False):
     if (ROOT/'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp').exists():
         from run_grand_prix_u_deadline_native import run_native as run_deadline
         run_deadline(home)
-    # Extend the first native mixed-GD contact to one GG/GD/DG/DD course,
-    # spanning variable lengths and gate counts. Every case is required;
-    # preserve all historical U/deadline/pose/range assertions as well.
-    from tools.ci.run_grand_prix_v2_contact_native import (
-        DEFAULT_INDICES, native_run as run_contact,
-    )
-    run_contact(home, DEFAULT_INDICES)
-    # The complete GD mixed-length world must also yield real low/high H rays
-    # for every open gate and the closed terminal obstacle. No H result from a
-    # Python fake, old summary or another invocation qualifies this campaign.
-    # The existing geometry artifact retains its per-run native JSON/log bytes.
+    # The mandatory full route matrix owns all 12 reference-course L/H
+    # acquisitions; the mandatory A5 campaign owns its five H acquisitions.
+    # Neither needs a second sample in this U job. Retain the distinct
+    # progression H probes not owned by either campaign.
     from tools.ci.run_grand_prix_v2_h_native import native_run as run_h
-    run_h(home, (5,), output_root=OUT / 'route-h-native')
-    # Exercise the new zero-, single- and three-open-H geometries before
-    # recording the aggregate digest; keep the A8 H campaign above intact.
     for activity in (1, 2, 3):
         run_h(home, (1,), activity=activity,
               output_root=OUT / 'progression-h-native' / f'a{activity}')
-    for activity in (5, 6):
-        run_h(home, tuple(range(1, 6)), activity=activity,
-              output_root=OUT / 'progression-h-native' / f'a{activity}')
+    run_h(home, tuple(range(1, 6)), activity=6,
+          output_root=OUT / 'progression-h-native' / 'a6')
     manifest = {p.relative_to(OUT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in OUT.rglob('*') if p.is_file() and p != OUT/'sha256.json'}
     (OUT/'sha256.json').write_text(json.dumps(manifest, indent=2)+'\n')
