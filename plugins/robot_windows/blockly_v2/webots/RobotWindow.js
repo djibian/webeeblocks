@@ -4,7 +4,7 @@
 import {getGETQueryValue} from './request_methods.js';
 
 export default class RobotWindow {
-  constructor() {
+  constructor(onDisconnect) {
     this.name = decodeURI(getGETQueryValue('name', 'undefined'));
     if (window.location.href.includes('/~WEBOTS_HOME/'))
       this.wsServer = window.location.href.substring(0, window.location.href.indexOf('/~WEBOTS_HOME/') + 1);
@@ -13,7 +13,7 @@ export default class RobotWindow {
     this.wsServer = this.wsServer.replace('https://', 'wss://').replace('http://', 'ws://');
     this.socket = new WebSocket(this.wsServer);
     this.pendingMsgs = [];
-    this.connect();
+    this.connect(onDisconnect);
   };
 
   send(message) {
@@ -31,10 +31,15 @@ export default class RobotWindow {
     document.title = title;
   }
 
-  connect() {
+  connect(onDisconnect) {
     this.socket.onopen = (event) => { this.#onSocketOpen(event); };
     this.socket.onmessage = (event) => { this.#onSocketMessage(event); };
-    this.socket.onclose = (event) => { this.#onSocketClose(event); };
+    // A host with an independent document owns its lifetime after WWI loss.
+    // Other profiles keep the original R2025a close behaviour.
+    this.socket.onclose = onDisconnect ? event => {
+      this.pendingMsgs.length = 0;
+      onDisconnect(event);
+    } : event => this.#onSocketClose(event);
     this.socket.onerror = (event) => { };
     this.send('init robot window');
   }

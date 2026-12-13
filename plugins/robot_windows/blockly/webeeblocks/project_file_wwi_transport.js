@@ -74,7 +74,18 @@
     this.mode = 'wwi-native';
   }
 
+  WwiProjectFileTransport.prototype.disconnect = function() {
+    this.robotWindow = null;
+    var pending = this.pending;
+    this.pending = Object.create(null);
+    Object.keys(pending).forEach(function(id) {
+      clearTimeout(pending[id].timer);
+      pending[id].reject(new BrokerError('SESSION_CLOSED'));
+    });
+  };
+
   WwiProjectFileTransport.prototype._request = function(operation, args) {
+    if (!this.robotWindow) return Promise.reject(new BrokerError('SESSION_CLOSED'));
     var self = this;
     var id = this.nextId++;
     var suffix = args && args.length ? ' ' + args.join(' ') : '';
@@ -101,6 +112,7 @@
   };
 
   WwiProjectFileTransport.prototype.waitUntilReady = function() {
+    if (!this.robotWindow) return Promise.reject(new BrokerError('SESSION_CLOSED'));
     if (this.readyPromise) return this.readyPromise;
     var self = this;
     function discover() {

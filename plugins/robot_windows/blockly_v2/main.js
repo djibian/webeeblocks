@@ -101,6 +101,9 @@ function setRuntimeFailure(error, missionOutcome) {
   var presentation = runtimeSafetyUnknown ? {
     state: 'ERREUR',
     detail: 'L’arrêt du drone n’est pas confirmé. Ne relancez pas le programme. Prévenez votre enseignant : la réinitialisation est bloquée.'
+  } : runtimeBackend && runtimeBackend.robotWindow === null ? {
+    state: 'ERREUR',
+    detail: 'Connexion à Webots perdue. État du drone inconnu. Ne relancez pas le vol dans cette fenêtre.'
   } : (missionOutcome || outcome);
   console.error(error);
   window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-diagnostic', {
@@ -731,6 +734,14 @@ function wireWorkspaceControls() {
   if (legacyStop) legacyStop.addEventListener('click', stopSimulation);
 }
 
+function disconnectSimulation() {
+  if (!runtimeBackend) return;
+  runtimeBackend.disconnect();
+  // Interrupt a paused interpreter without issuing or inferring native STOP.
+  if (runtimeRunning && runtimeDebug) runtimeDebug.cancel();
+  setRuntimeFailure(new Error('Webots connection closed'));
+}
+
 function failRuntimeStartup(error) {
   // The modern Grand Prix document can outlive a failed initial connection.
   // Revoke the active backend reference before publishing the error. A late
@@ -771,7 +782,7 @@ window.onload = async function() {
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
     var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
-    robotWindow = new module.default();
+    robotWindow = new module.default(WebeeBlocksActivities.PROJECT_DOCUMENT ? disconnectSimulation : null);
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});
     robotWindow.receive = receiveMessage;
     setRuntimeStatus('INITIALISATION', 'Connexion à la simulation');

@@ -9,7 +9,7 @@ async def trial(browser,code,mode='idle',lesson=1):
     errors=[];sent=[]; conns=[]
     setup="""window.pick=async()=>await (await navigator.storage.getDirectory()).getFileHandle("document.wbb",{create:true});
     window.showSaveFilePicker=()=>pick();window.showOpenFilePicker=async()=>[await pick()];""" if not mode.startswith("qt") else """window.showOpenFilePicker=window.showSaveFilePicker=undefined;"""
-    await ctx.add_init_script(setup)
+    if not os.environ.get('FIREFOX'):await ctx.add_init_script(setup)
     stack=contextlib.ExitStack()
     port=stack.enter_context(launcher.asset_server(root))
     html=launcher.rewrite_html(root,lesson,"dummy",port)
@@ -23,6 +23,8 @@ async def trial(browser,code,mode='idle',lesson=1):
             if m.endswith(' HELLO') and mode!='start':await answer('WEBEEBLOCKS_RUNTIME_V2 READY HELLO')
             elif m.startswith('GP_ROUTE_FPS_V1 GET '):await answer('GP_ROUTE_FPS_V1 CURRENT '+f[2]+' fps=20')
             elif m.startswith('WEBEEBLOCKS_FILE_BROKER_V1 REQUEST') and f[3]=='CAPABILITIES':await answer('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE '+f[2]+' CAPABILITIES {"protocol":1,"operationsReady":true,"sameFileSave":true,"canonicalExtension":".wbb"}')
+            elif m.startswith('WEBEEBLOCKS_FILE_BROKER_V1 REQUEST') and f[3]=='SAVE_AS' and mode!='qt':
+                await answer('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE '+f[2]+' SAVE_AS OK mytoken ZmlsZS53YmI=')
             elif m.startswith("GP_ROUTE_CLOCK_V1 SUBSCRIBE"):await answer("GP_ROUTE_CLOCK_V1 ACK "+f[2]+" attempt=1")
             elif m.startswith('GP_ROUTE_PAUSE_V1 PAUSE ') and mode!='pausing':await answer(m.replace(' PAUSE ',' PAUSED '))
             elif m.startswith("WEBEEBLOCKS_RUNTIME_V2 REQUEST"):
@@ -45,7 +47,14 @@ async def trial(browser,code,mode='idle',lesson=1):
            h.setFieldValue("0.5","NUM");a.getInput("HEIGHT").connection.connect(h.outputConnection);a.nextConnection.connect(l.previousConnection);
            for(let b of [a,h,l]){b.initSvg();b.render()} window.testHeight=h;window.oldBackend=runtimeBackend;}""")
         await p.wait_for_timeout(90)
-        if mode.startswith('qt'):await p.click('#projectSaveAs')
+        if mode.startswith('qt'):
+            await p.click('#projectSaveAs')
+            if mode=='qt-save':
+                await p.wait_for_function('!runtimeProjectPending && !projectSave.disabled')
+                await p.click('#projectSave')
+            if mode=='qt-open':
+                await p.wait_for_function('!runtimeProjectPending && !projectSave.disabled')
+                await p.click('#projectOpen')
         elif mode=='picker':
             await p.evaluate('window.showSaveFilePicker=()=>new Promise(r=>window.resolvePick=r)')
             await p.click('#projectSaveAs')
@@ -67,6 +76,14 @@ async def trial(browser,code,mode='idle',lesson=1):
                 await p.click('#submit')
         await p.wait_for_timeout(110)
         before=await p.evaluate('({runtimeRunning, runtimeResetPending, runtimeStopPending,runtimeOutcomePending, runtimeProjectPending,state:runtimeState.textContent,readonly:workspace.isReadOnly(),ver:Blockly.VERSION})')
+        assert before['ver']=='13.2.1'
+        if mode in ['flight','pausing','pause','resume','stop']:assert before['runtimeRunning'] and before['readonly']
+        if mode in ['poll','outcome']:assert before['runtimeOutcomePending']
+        if mode.startswith('qt') or mode=='picker':assert before['runtimeProjectPending']
+        if mode=='reset':assert before['runtimeResetPending']
+        if mode=='stop':assert before['runtimeStopPending']
+        if mode in ['healthy','idle']:assert before['state']=='PRÊT'
+        if mode=='healthy':assert any(i.endswith(' RESET') for i in sent)
         ws=conns[-1]
         if code==1006:ws._req.transport.abort()
         else:await ws.close(code=code)
@@ -102,7 +119,7 @@ async def trial(browser,code,mode='idle',lesson=1):
         stack.close();await ctx.close();await runner.cleanup()
 async def main():
     async with async_playwright() as pw:
-        browser=await pw.chromium.launch(executable_path=os.environ["CHROME_BIN"])
+        browser=await pw.firefox.launch() if os.environ.get("FIREFOX") else await pw.chromium.launch(executable_path=os.environ["CHROME_BIN"])
         print(browser.version)
         for pair in sys.argv[2:]:
             code,mode,*lesson=pair.split('/')
@@ -111,4 +128,5 @@ async def main():
                 if "closed" in str(e) and not os.environ.get("CHECK"):print("CLOSED",pair,str(e)[:100]);continue
                 raise
         await browser.close()
+        print("PASS",sys.argv[2:])
 asyncio.run(main())

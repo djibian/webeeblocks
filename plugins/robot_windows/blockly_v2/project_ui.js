@@ -117,7 +117,8 @@
           (name === 'variant' ? 'Impossible de changer de parcours' :
             ((name === 'open' || name === 'activity') ? 'Impossible d’ouvrir ce projet' : 'Impossible d’enregistrer ce projet')) +
             ' — Prévenez votre enseignant si le problème persiste.';
-        fileState(detail, true);
+        fileState(error && error.code === 'SESSION_CLOSED' ?
+          'Connexion perdue. Opération non confirmée. Vérifiez le fichier avec votre enseignant.' : detail, true);
       }
       return null;
     } finally {
@@ -204,11 +205,26 @@
       return browserTransport;
     }
 
-    await import('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy');
+    // A classic script served from the launcher's separate asset origin
+    // cannot rely on its implicit import base (about:blank in Chromium).
+    await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',
+      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
     // The Qt broker also starts only after the Runtime handshake.
     brokerTransport = new window.WebeeBlocksProjectFileWwiTransport(directRobotWindow, {timeoutMs: 5000});
+
+    if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
+      var socket = directRobotWindow.socket;
+      if (socket.readyState !== WebSocket.OPEN) throw new Error('Webots connection closed');
+      socket.addEventListener('close', function() {
+        brokerTransport.disconnect();
+        supported = false;
+        document.body.dataset.projectFileMode = 'unavailable';
+        fileState('Connexion perdue. Accès aux fichiers indisponible.', true);
+        renderButtons();
+      }, {once: true});
+    }
 
     // RobotWindow has one receive callback. Runtime v2 keeps ownership of the
     // existing handler; the broker consumes only its own prefixed responses and
