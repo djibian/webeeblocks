@@ -1,0 +1,40 @@
+name: C4 isolated matrix candidate host checks (non-decision)
+on:
+  push:
+    branches: [experiment/1266-isolated-matrix-host-8e4b46bf]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8e4b46bf5315687342cc2331f9011906e9ce677d
+          persist-credentials: false
+      - name: Bind exact source and exercise real Git projection negatives
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "8e4b46bf5315687342cc2331f9011906e9ce677d"
+          python3 -m unittest -v tools.ci.test_grand_prix_v2_matrix_required
+          python3 - <<'PY'
+          import json, tempfile
+          from pathlib import Path
+          from tools.ci.run_grand_prix_v2_matrix_native import materialize_matrix_project, verify_matrix_project
+          root = Path.cwd()
+          with tempfile.TemporaryDirectory() as temp:
+              project = Path(temp) / 'projection'
+              m = materialize_matrix_project(root, project)
+              verify_matrix_project(project, m)
+              assert len(m['inputs']) == 20
+              assert not (project/'.git').exists()
+              assert not (project/'plugins').exists()
+              print('ACTUAL_PROJECT_20', json.dumps(m, sort_keys=True))
+          PY
+      - name: Exercise all existing U geometry dispatch and contract tests
+        run: |
+          set -euo pipefail
+          python3 tools/ci/test_grand_prix_u_geometry.py
+          python3 tools/ci/test_grand_prix_route_solid_v2.py
+          python3 tools/ci/test_workflow_contract.py
