@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 extern "C" const char *__real_wb_robot_wwi_receive_text(void);
 extern "C" void __real_wb_robot_wwi_send(const char *, int);
@@ -18,6 +19,39 @@ enum Phase {
   negative_move_sent, finished
 };
 Phase phase=wait_first_ready;
+// Test client only: acquire the actual document admission through the raw
+// receive/send seam, never by accessing or initializing the product Session.
+const std::string documentPrefix="WEBEEBLOCKS_DOCUMENT_V1 ";
+const std::string documentId(64,'a');
+enum DocumentPhase { discover, discovering, claim, claiming, bound };
+DocumentPhase documentPhase=discover;
+std::string documentEpoch, documentWire;
+const char *documentRequest(const char *payload) {
+  if(documentPhase!=bound)std::abort();
+  documentWire=documentPrefix+"DATA "+documentEpoch+" "+documentId+" "+payload;
+  return documentWire.c_str();
+}
+std::string_view observeDocumentReply(std::string_view wire) {
+  const auto challenge=documentPrefix+"CHALLENGE ";
+  if(documentPhase==discovering && wire.substr(0,challenge.size())==challenge) {
+    const auto rest=wire.substr(challenge.size());
+    if(rest.size()==97 && rest[32]==' ' && rest.substr(33)==documentId &&
+       rest.substr(0,32).find_first_not_of("0123456789abcdef")==rest.npos) {
+      documentEpoch=rest.substr(0,32);
+      documentPhase=claim;
+    }
+    return {};
+  }
+  if(documentPhase!=claiming && documentPhase!=bound)return {};
+  const auto dataPrefix=documentPrefix+"DATA "+documentEpoch+" "+documentId+" ";
+  if(wire.substr(0,dataPrefix.size())!=dataPrefix)return {};
+  const auto inner=wire.substr(dataPrefix.size());
+  if(documentPhase==claiming) {
+    if(inner=="WEBEEBLOCKS_RUNTIME_V2 READY HELLO")documentPhase=bound;
+    return {};
+  }
+  return inner;
+}
 long long takeoff=-1,land=-1,reset=-1,second_takeoff=-1;
 // The product's existing read-only admission protocol, on the same broker
 // path as WWI TAKEOFF. A file cue is not a native readiness observation.
@@ -37,6 +71,17 @@ void persist() {
 }
 }
 extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
+  if(documentPhase==discover) {
+    documentPhase=discovering;
+    documentWire=documentPrefix+"DISCOVER "+documentId;
+    return documentWire.c_str();
+  }
+  if(documentPhase==claim) {
+    documentPhase=claiming;
+    documentWire=documentPrefix+"CLAIM "+documentEpoch+" "+documentId;
+    return documentWire.c_str();
+  }
+  if(documentPhase!=bound)return __real_wb_robot_wwi_receive_text();
   if(phase==wait_first_ready || phase==wait_second_ready) {
     // The evaluator's cue can precede visibility of its deferred Supervisor
     // write to the pilot. Do not read a Supervisor or send a reply inside the
@@ -68,18 +113,18 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
       if(admission!=1) {
         if(admission==0 && admissionPoll!=now) {
           admissionPoll=now;admission=-1;
-          return "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2147483000 ADMISSION";
+          return documentRequest("WEBEEBLOCKS_RUNTIME_V2 REQUEST 2147483000 ADMISSION");
         }
         return __real_wb_robot_wwi_receive_text();
       }
       if(after_reset) {
         phase=second_takeoff_sent;
         std::puts("GP_ROUTE_PILOT_REQUEST id=3 command=TAKEOFF");std::fflush(stdout);
-        return "WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 TAKEOFF 0.4";
+        return documentRequest("WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 TAKEOFF 0.4");
       }
       phase=first_takeoff_sent;
       std::puts("GP_ROUTE_PILOT_REQUEST id=1 command=TAKEOFF");std::fflush(stdout);
-      return "WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 TAKEOFF 0.4";
+      return documentRequest("WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 TAKEOFF 0.4");
     }
   } else if(phase==send_negative_move) {
     // Test-only Blockly-equivalent motion. The genuine C flight controller,
@@ -101,29 +146,29 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
     if(std::rename(pending.c_str(),path))std::abort();
     std::printf("GP_ROUTE_PILOT_REQUEST id=2 command=%s\n",command);
     std::fflush(stdout);
-    return vertical ? "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 VERTICAL up 0.8"
-                    : "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 MOVE right 1.2";
+    return documentRequest(vertical ? "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 VERTICAL up 0.8"
+                                    : "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 MOVE right 1.2");
   } else if(phase==send_reset) {
     phase=reset_sent;
     std::puts("GP_ROUTE_PILOT_REQUEST id=2 command=RESET");std::fflush(stdout);
-    return "WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 RESET";
+    return documentRequest("WEBEEBLOCKS_RUNTIME_V2 REQUEST 2 RESET");
   }
   return __real_wb_robot_wwi_receive_text();
 }
 // Webots R2025a's send_text is a macro, not a linkable symbol.
 // Observe the exact NUL-terminated response on the genuine binary transport.
 extern "C" void __wrap_wb_robot_wwi_send(const char *data, int size) {
-  static constexpr char notReady[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0";
-  static constexpr char ready[]="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1";
-  int reply=-1;
-  if(data && (phase==wait_first_ready || phase==wait_second_ready) &&
-     admission==-1 && admissionPoll==std::llround(wb_robot_get_time()*1000)) {
-    if(size==static_cast<int>(sizeof(notReady)) &&
-       !std::memcmp(data,notReady,sizeof(notReady)))reply=0;
-    else if(size==static_cast<int>(sizeof(ready)) &&
-       !std::memcmp(data,ready,sizeof(ready)))reply=1;
-  }
+  // Copy before the real send; the borrowed buffer need not survive it.
+  const std::string wire=(data && size>0 && std::memchr(data,'\0',size)==data+size-1)
+    ?std::string(data,size-1):std::string();
   __real_wb_robot_wwi_send(data,size);
+  const auto inner=observeDocumentReply(wire);
+  int reply=-1;
+  if(documentPhase==bound && (phase==wait_first_ready || phase==wait_second_ready) &&
+     admission==-1 && admissionPoll==std::llround(wb_robot_get_time()*1000)) {
+    if(inner=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 0")reply=0;
+    else if(inner=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483000 VALUE 1")reply=1;
+  }
   if(reply<0)return;
   admission=reply;
   std::printf("GP_ROUTE_PILOT_ADMISSION time_ms=%lld value=%d\n",admissionPoll,admission);
@@ -140,7 +185,7 @@ extern "C" void __wrap_gp_u_send(const char *data,int size) {
                 phase,size,size<128?size:128,data);
     std::fflush(stdout);
   }
-  if(!data || size<1 || data[size-1]!='\0')return;
+  if(documentPhase!=bound || !data || size<1 || std::memchr(data,'\0',size)!=data+size-1)return;
   const long long now=std::llround(wb_robot_get_time()*1000);
   if(phase==first_takeoff_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 OK")) {
     takeoff=now;
