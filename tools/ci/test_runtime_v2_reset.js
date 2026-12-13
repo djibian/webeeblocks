@@ -224,6 +224,7 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
   const source = fs.readFileSync(path.join(__dirname, '../../plugins/robot_windows/blockly_v2/project_ui.js'), 'utf8');
   let loadHandler = null;
   let runtimeStatusHandler = null;
+  let outcomeSettledHandler = null;
   let openHandler = null;
   let statusCalls = 0;
   let actionUpdates = 0;
@@ -271,6 +272,7 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
       addEventListener(type, handler) {
         if (type === 'load') loadHandler = handler;
         if (type === 'webeeblocks-runtime-v2') runtimeStatusHandler = handler;
+        if (type === 'webeeblocks-runtime-v2-outcome-settled') outcomeSettledHandler = handler;
       },
       dispatchEvent() {}
     },
@@ -377,6 +379,51 @@ async function testProjectOpenKeepsResetRequirementAndLocksDuringReset() {
   await new Promise(resolve => setTimeout(resolve,0));
   assert.strictEqual(context.runtimeProjectPending,false,'completed project operation kept execution locked');
   assert.strictEqual(elements.blocklyDiv.inert,false);
+
+  // The actual WWI backend accepts STOP OK independently of the earlier
+  // command response. Model its delayed delivery (or loss until timeout):
+  // finishManualStop publishes a terminal status while runProgram awaits.
+  const sent = [], prefix = 'WEBEEBLOCKS_RUNTIME_V2';
+  const backend = new WwiBackend({send: message => sent.push(message)},
+    {timeoutMs:5000, simulationStop:true, simulationReset:true});
+  backend.handleMessage(prefix + ' READY');
+  context.runtimeBackend = backend;
+  context.runtimeRunning = true;
+  context.runtimeOutcomePending = false;
+  manager.openIntoCurrentActivity = async () => { openCalls += 1; return {name:'opened.wbb'}; };
+  runtimeStatusHandler({detail:{state:'EXÉCUTION'}});
+  const move = backend.move('forward', .3);
+  const cancelled = assert.rejects(move, error => error.code === 'USER_STOPPED');
+  const stop = backend.stopSimulation();
+  assert.match(sent[0], / REQUEST 1 MOVE forward /);
+  assert.match(sent[1], / REQUEST 2 STOP$/);
+  backend.handleMessage(prefix + ' RESPONSE 2 OK');
+  await stop;
+  assert.deepStrictEqual(Object.keys(backend.pending), ['1']);
+  runtimeStatusHandler({detail:{state:'ARRÊTÉ'}});
+  assert.strictEqual(elements.blocklyDiv.inert,true,'STOP status unlocked an unsettled execution');
+  for (const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
+    assert.strictEqual(elements[id].disabled,true,id+' unlocked before interpreter settled');
+  openHandler();
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.strictEqual(openCalls,3,'early STOP ACK allowed an Open callback');
+
+  backend.handleMessage(prefix + ' RESPONSE 1 ERR USER_STOPPED');
+  await cancelled;
+  context.runtimeRunning = false;
+  context.runtimeOutcomePending = true;
+  runtimeStatusHandler({detail:{state:'ARRÊTÉ'}});
+  assert.strictEqual(elements.blocklyDiv.inert,true,'pending outcome unlocked Blockly');
+  openHandler();
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.strictEqual(openCalls,3,'pending outcome allowed an Open callback');
+  context.runtimeOutcomePending = false;
+  outcomeSettledHandler();
+  assert.strictEqual(elements.blocklyDiv.inert,false,'settled execution kept Blockly locked');
+  assert.strictEqual(elements.projectOpen.disabled,false,'settled execution kept Open locked');
+  openHandler();
+  await new Promise(resolve => setTimeout(resolve,0));
+  assert.strictEqual(openCalls,4,'document recovery did not resume after settlement');
 }
 
 function testStartupHandshakeSourceContract() {

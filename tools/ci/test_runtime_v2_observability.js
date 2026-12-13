@@ -18,7 +18,7 @@ assert.doesNotMatch(mainSource, /getElementById\('stepContinue'\)\.disabled = !r
 assert.match(classroomFixesSource, /body\[data-runtime-state="À CORRIGER"\] #runtimeState/);
 assert.match(projectUiSource, /setRuntimeLocked\(state === 'EXÉCUTION' \|\| state === 'RÉINITIALISATION'\);/);
 // Native mission outcome may still be pending after an interpreter has finished.
-assert(projectUiSource.includes('var editorReadOnly = runtimeLocked || outcomePending;'));
+assert(projectUiSource.includes('var editorReadOnly = editorLocked();'));
 assert(projectUiSource.includes('workspace.setIsReadOnly(editorReadOnly)'));
 assert(!projectUiSource.includes('workspace.setIsReadOnly(runtimeLocked)'),
   'legacy runtime-only edit lock would permit stale READY to unlock blocks');
@@ -32,7 +32,7 @@ assert.match(projectUiSource, /blocklyDiv\.inert = runtimeProjectPending;/);
 assert.doesNotMatch(projectUiSource, /\bvar busy\b/, 'document transaction must not have a second mutable busy flag');
 assert.doesNotMatch(projectUiSource, /blocklyDiv\.inert = runtimeLocked;/);
 assert.match(projectUiSource, /if \(open\) open\.disabled = locked;/);
-assert.match(projectUiSource, /if \(runtimeProjectPending \|\| !supported \|\| runtimeLocked \|\|\s*\(typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true\)\)\s*return null;/);
+assert.match(projectUiSource, /if \(runtimeProjectPending \|\| !supported \|\| editorLocked\(\)\) return null;/);
 assert.match(mainSource, /getElementById\('stopSimulation'\)/);
 assert.match(mainSource, /await runtimeBackend\.stopSimulation\(\)/);
 assert.match(controllerSource, /request\.kind == REQUEST_STOP/);
@@ -340,6 +340,12 @@ function proveReadonlyStepNavigation() {
   assert.equal(wk.isReadOnly(),true,'execution must lock Blockly edits');
   assert.equal(el('blocklyDiv').inert,false,'execution must leave native scrollbars interactive');
   assert.equal(el('projectSaveAs').disabled,true,'project writes remain locked');
+  for (const state of ['ARRÊTÉ','PRÊT']) {
+    events['webeeblocks-runtime-v2']({detail:{state}});
+    assert.equal(wk.isReadOnly(),true,state+' must not unlock a running interpreter');
+    assert.equal(el('blocklyDiv').inert,false,'native scrollbars must remain interactive');
+  }
+  events['webeeblocks-runtime-v2']({detail:{state:'EXÉCUTION'}});
   const callbacks=context.runtimeDebug.callbacks;
   context.runtimeDebug.begin(true); // Real observer state enables manual-navigation and paused context-menu guards.
   callbacks.onActive({blockId:'main',path:['program',0],node:{kind:'takeoff'}});
@@ -397,8 +403,12 @@ function proveReadonlyStepNavigation() {
   context.onWorkspaceChange({type:'anything',isUiEvent:true});
   assert.equal(boundChecks,0,'view changes must not invoke AST field bounds');
   assert.equal(el('runtimeDetail').textContent,'En pause','view changes must not signal program modification');
+  context.runtimeOutcomePending=true;
   events['webeeblocks-runtime-v2']({detail:{state:'TERMINÉ'}});
-  assert.equal(wk.isReadOnly(),false,'terminal state must restore editability');
+  assert.equal(wk.isReadOnly(),true,'terminal presentation cannot settle a pending outcome');
+  context.runtimeOutcomePending=false;
+  events['webeeblocks-runtime-v2-outcome-settled']();
+  assert.equal(wk.isReadOnly(),false,'settled execution must restore editability');
   assert.equal(el('blocklyDiv').inert,false);
   callbacks.onFinish();
   assert.equal(el('debugShowCurrent').disabled,true);
