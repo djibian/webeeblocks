@@ -311,7 +311,7 @@ jobs:
       target_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'CI Gate (Draft)' || 'CI Gate' }}
+    name: ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false' && 'CI Gate' || github.event_name == 'pull_request' && 'CI Gate (Draft)' || 'CI Gate (Maintenance)' }}
     if: ${{ always() }}
     needs: [select, runtime, webots]
     runs-on: ubuntu-22.04
