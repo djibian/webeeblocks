@@ -212,7 +212,44 @@ static std::string owned(const std::string &payload) { return data(epoch, owner,
 static void native_send(const std::string &payload) {
   webeeblocks_file_broker_send(payload.c_str(), static_cast<int>(payload.size()+1));
 }
+static void test_document_session() {
+  using wbb_document::Session;
+  const auto &a=owner, &b=foreign, &e=epoch, &f=otherEpoch, &p=prefix;
+  auto oldEpoch=[]()->std::string { return epoch; };
+  auto newEpoch=[]()->std::string { return otherEpoch; };
+  auto absent=[]()->std::string { return {}; };
+  Session s; assert(!s.receive("WEBEEBLOCKS_RUNTIME_V2 HELLO",oldEpoch).payload);
+  assert(s.receive(discover(a).c_str(),absent).reply.empty());
+  assert(s.receive(claim(e,a).c_str(),oldEpoch).reply.empty());
+  assert(s.receive(discover(a).c_str(),oldEpoch).reply==p+"CHALLENGE "+e+" "+a);
+  assert(s.receive(discover(b).c_str(),newEpoch).reply==p+"CHALLENGE "+e+" "+b);
+  assert(!s.receive(data(e,a,"STOP").c_str(),oldEpoch).payload);
+  assert(s.frame("OK").empty());
+  assert(std::string(s.receive(claim(e,a).c_str(),oldEpoch).payload)==wbb_document::hello);
+  assert(std::string(s.receive(claim(e,a).c_str(),newEpoch).payload)==wbb_document::hello);
+  assert(s.receive(claim(e,b).c_str(),oldEpoch).reply==p+"REFUSED "+e+" "+b);
+  assert(s.receive(discover(b).c_str(),oldEpoch).reply==p+"REFUSED "+e+" "+b);
+  for(auto msg:{"WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 STOP","WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 RESET","WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 2 SAVE_AS x y","GP_ROUTE_PAUSE_V1 PING nonce=x","GP_ROUTE_CLOCK_V1 SUBSCRIBE nonce=x","GP_ROUTE_FPS_V1 GET nonce=x"}){
+    assert(!s.receive(msg,oldEpoch).payload);
+    assert(!s.receive(data(e,b,msg).c_str(),oldEpoch).payload);
+    assert(!s.receive(data(f,a,msg).c_str(),oldEpoch).payload);
+    const auto wire=data(e,a,msg); assert(std::string(s.receive(wire.c_str(),oldEpoch).payload)==msg);
+    assert(s.frame(msg)==wire);
+  }
+  assert(!s.receive(data(e,a,"").c_str(),oldEpoch).payload);
+  assert(!s.receive(data(e,a,"a\nb").c_str(),oldEpoch).payload);
+  assert(!s.receive((claim(e,b)+" extra").c_str(),oldEpoch).payload);
+  assert(s.frame(wbb_document::startup)==wbb_document::startup);
+  Session next; assert(next.receive(discover(a).c_str(),newEpoch).reply==p+"CHALLENGE "+f+" "+a);
+  assert(!next.receive(claim(e,a).c_str(),newEpoch).payload);
+  assert(!next.receive(data(e,a,"STOP").c_str(),newEpoch).payload);
+  assert(next.receive(discover(b).c_str(),newEpoch).reply==p+"CHALLENGE "+f+" "+b);
+  assert(next.receive(claim(f,b).c_str(),newEpoch).payload);
+  assert(next.frame("OK")==data(f,b,"OK"));assert(s.frame("OK")==data(e,a,"OK"));
+  std::cout<<"PASS exclusive document session with native challenge\n";
+}
 int main() {
+  test_document_session();
   reset_harness();
   const std::string save="WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 2 SAVE_AS bmFtZQ== dGV4dA==";
   const std::string complete="WEBEEBLOCKS_RUNTIME_V2 REQUEST 3 COMPLETE grand-prix-route-v2";
