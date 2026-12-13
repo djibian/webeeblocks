@@ -1,0 +1,46 @@
+name: Archive exact Windows direct C ZIP (archive only)
+on:
+  push:
+    branches: [archive/runtime-c-direct-windows-20261213]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Fetch and verify exact original ZIP and publish on archive ref only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/archive/runtime-c-direct-windows-20261213
+          test "$(git rev-parse HEAD^)" = 99d3e0da5254df1cc9b82ddf0fb176fac4ab80c2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          target=experiments/runtime-c-direct-windows/evidence
+          mkdir -p "$target"
+          zip="$target/runtime-c-direct-windows-16691044983.zip"
+          gh api repos/djibian/webeeblocks/actions/artifacts/16691044983/zip > "$zip"
+          echo "703411d02222d2733e53ed56c45e6a9c3da61ccf0cec41ec2322e8c71406de3d  $zip" | sha256sum -c
+          test "$(wc -c < "$zip")" -eq 5454438
+          test "$(git hash-object "$zip")" = f272fddb07a357de9e340a7dc61a41baa10f6eba
+          python3 -m zipfile -t "$zip"
+          cat > "$target/README.md" <<'EOF'
+          # Exact original Windows direct C contrast (non-decision, run RED preserved)
+          Run 49150619311, job 151196423885, artifact 16691044983, experiment 99d3e0da5254df1cc9b82ddf0fb176fac4ab80c2, subject main b10e24ac07d5db9022994c02542cd1085439ea6c.
+          ZIP 5454438 bytes, 78 entries, SHA256 703411d02222d2733e53ed56c45e6a9c3da61ccf0cec41ec2322e8c71406de3d, Git blob f272fddb07a357de9e340a7dc61a41baa10f6eba.
+          All six Windows executables: 433664 bytes; only offsets 136 and 216 differ. PE TimeDateStamp and CheckSum fields; each checksum independently recomputed correctly. After zeroing only those two 4-byte fields, all six SHA256 3f96b2dc749972af26109ab8e4bd43dc253245a4f49c7509bdbbadf984abda28.
+          COFF prefix through symbol table offset 39554 identical, including all code/data/relocations. All 95 decoded primary symbol records and auxiliaries identical except .file name; string table adds only crazyflie_runtime_v2.c. No-op and both incremental rebuild contrasts succeeded; canonical source and real header dependencies; no generated C in direct builds.
+          The final literal identity assertion FAILED, including baseline repeatability of PE. Do not reclassify the run. No native mission, Windows GUI, package, safety, integration or school acceptance claim. See issue #1176 comment 7679076704.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$zip" "$target/README.md"
+          git commit -m 'Preserve exact Windows direct C contrast ZIP'
+          git push origin HEAD:refs/heads/archive/runtime-c-direct-windows-20261213
+          git rev-parse HEAD
