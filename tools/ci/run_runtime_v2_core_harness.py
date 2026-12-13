@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import html, http.server, json, os, pathlib, re, shutil, socketserver, subprocess, sys, threading, time
+import html, http.server, json, os, pathlib, re, shutil, signal, socketserver, subprocess, sys, threading, time
 HERE=pathlib.Path(__file__).resolve().parent; REPO_ROOT=HERE.parents[1]; HARNESS=pathlib.Path('tools/ci/runtime_v2_core_harness.html')
 def browser_binary():
     for candidate in (os.environ.get('CHROME_BIN'),'google-chrome','google-chrome-stable','chromium','chromium-browser'):
@@ -8,6 +8,21 @@ def browser_binary():
     raise RuntimeError('no Chrome/Chromium binary found; set CHROME_BIN')
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self,fmt,*args): pass
+def collect_browser_dom(process, timeout):
+    # A timeout may mean a descendant still holds a pipe after the browser
+    # itself exited. Only tolerate the host-requested SIGKILL shutdown case.
+    kill_requested = False
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if process.poll() is None:
+            process.kill()
+            kill_requested = True
+        stdout, stderr = process.communicate()
+    forced_shutdown = (kill_requested and os.name == 'posix' and
+                       process.returncode == -signal.SIGKILL)
+    return stdout, stderr, forced_shutdown
+
 def main():
     for stream in (sys.stdout,sys.stderr):
         if hasattr(stream,'reconfigure'): stream.reconfigure(line_buffering=True)
@@ -269,10 +284,7 @@ def main():
     with socketserver.TCPServer(('127.0.0.1',0),QuietHandler) as server:
         port=server.server_address[1]; threading.Thread(target=server.serve_forever,daemon=True).start(); time.sleep(.05); url=f'http://127.0.0.1:{port}/{HARNESS.as_posix()}'
         process=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--virtual-time-budget=5000','--dump-dom',url],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        timed_out=False
-        try: stdout,stderr=process.communicate(timeout=60)
-        except subprocess.TimeoutExpired:
-            timed_out=True; process.kill(); stdout,stderr=process.communicate()
+        stdout,stderr,forced_shutdown=collect_browser_dom(process,60)
         server.shutdown()
     marker='PASS Runtime v2 modern Blockly reactive semantics -> AST -> fail-closed preflight -> shared interpreter'
     rendered=re.search(r'<pre id="result" data-status="PASS">([^<]+)</pre>',stdout)
@@ -285,9 +297,9 @@ def main():
         diagnostic=re.search(r'<pre id="result"[^>]*>(.*?)</pre>',stdout,re.S)
         print('RUNTIME_V2_CORE_RESULT:', html.unescape(diagnostic.group(1)).strip()[:2000] if diagnostic else '<missing result>',file=sys.stderr)
         print(stderr[-4000:],file=sys.stderr); print(stdout[-8000:],file=sys.stderr); return 1
-    if not timed_out and process.returncode:
+    if process.returncode != 0 and not forced_shutdown:
         print(f'FAIL Runtime v2 product core: browser exited {process.returncode}',file=sys.stderr); print(stderr[-4000:],file=sys.stderr); return 1
-    if timed_out: print('WARN: headless browser required forced shutdown after emitting the exact Runtime v2 PASS DOM marker.',file=sys.stderr)
+    if forced_shutdown: print('WARN: headless browser required forced shutdown after emitting the exact Runtime v2 PASS DOM marker.',file=sys.stderr)
     print(marker)
     # Real product HTML entry points, including the three Grand Prix windows.
     # Synthetic READY follows the existing RobotWindow/WWI receipt path; it
@@ -299,10 +311,7 @@ def main():
             '--disable-dev-shm-usage','--disable-background-networking',
             '--virtual-time-budget=22000','--dump-dom',url],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        smoke_timed_out=False
-        try: smoke_stdout,smoke_stderr=proc.communicate(timeout=90)
-        except subprocess.TimeoutExpired:
-            smoke_timed_out=True; proc.kill(); smoke_stdout,smoke_stderr=proc.communicate()
+        smoke_stdout,smoke_stderr,smoke_forced_shutdown=collect_browser_dom(proc,90)
         server.shutdown()
     smoke_marker='PASS step navigation across four real HTML entry points'
     observed=re.search(r'<pre id="result"([^>]*)>([^<]*)</pre>',smoke_stdout)
@@ -312,10 +321,10 @@ def main():
         print('result DOM:',(observed.group(1)+' '+html.unescape(observed.group(2))) if observed else 'MISSING',file=sys.stderr)
         print(smoke_stderr[-2500:],file=sys.stderr);print(smoke_stdout[-4000:],file=sys.stderr)
         return 1
-    if not smoke_timed_out and proc.returncode:
+    if proc.returncode != 0 and not smoke_forced_shutdown:
         print('FAIL product HTML browser exit:',proc.returncode,file=sys.stderr)
         print(smoke_stderr[-2500:],file=sys.stderr);return 1
-    if smoke_timed_out: print('WARN: headless product HTML browser required forced shutdown after PASS marker.',file=sys.stderr)
+    if smoke_forced_shutdown: print('WARN: headless product HTML browser required forced shutdown after PASS marker.',file=sys.stderr)
     # Exercise the actual Blockly UI and CSS in Chromium at desktop and classroom sizes.
     compact_url_path='tools/ci/blockly_compact_ui_harness.html'
     with socketserver.TCPServer(('127.0.0.1',0),QuietHandler) as server:
@@ -323,9 +332,7 @@ def main():
         threading.Thread(target=server.serve_forever,daemon=True).start()
         url=f'http://127.0.0.1:{port}/{compact_url_path}'
         proc=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--virtual-time-budget=45000','--dump-dom',url],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        try: compact_stdout,compact_stderr=proc.communicate(timeout=60)
-        except subprocess.TimeoutExpired:
-            proc.kill(); compact_stdout,compact_stderr=proc.communicate()
+        compact_stdout,compact_stderr,compact_forced_shutdown=collect_browser_dom(proc,60)
         server.shutdown()
     expected_compact='PASS compact instructions and punctual observations on two browser viewport sizes'
     compact_match=re.search(r'<pre id="result" data-status="PASS">([^<]+)</pre>',compact_stdout)
@@ -337,6 +344,10 @@ def main():
         print('result DOM:',(observed.group(1)+' '+html.unescape(observed.group(2))) if observed else 'MISSING',file=sys.stderr)
         print(compact_stderr[-2000:],file=sys.stderr);print(compact_stdout[-6000:],file=sys.stderr)
         return 1
+    if proc.returncode != 0 and not compact_forced_shutdown:
+        print('FAIL compact Blockly UI browser exit:',proc.returncode,file=sys.stderr)
+        print(compact_stderr[-2000:],file=sys.stderr);return 1
+    if compact_forced_shutdown: print('WARN: headless compact UI browser required forced shutdown after PASS marker.',file=sys.stderr)
     print(expected_compact)
     print(smoke_marker); return 0
 if __name__=='__main__': raise SystemExit(main())
