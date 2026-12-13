@@ -131,6 +131,7 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
                 process = subprocess.Popen(command, cwd=folder, env=env, stdout=native,
                                            stderr=subprocess.STDOUT, start_new_session=True)
                 probe_error = None
+                via_launcher = False
                 try:
                     limit = time.monotonic() + 45
                     while 'WEBEEBLOCKS_RUNTIME_V2 READY' not in journal.read_text(errors='replace'):
@@ -145,12 +146,15 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
                     # because the last mission response preceded that exit.
                     if process.poll() is not None:
                         raise RuntimeError(f'Webots {label} exited before owned cleanup: {process.returncode}')
+                    # Only a completed probe with the Webots launcher as
+                    # direct child can delegate normal shutdown to it.
+                    via_launcher = command[0] == str(home / 'webots')
                 except (RuntimeError, subprocess.SubprocessError) as error:
                     if not rebound:
                         raise
                     probe_error = error
                 finally:
-                    stop_groups([process], term_timeout=10)
+                    stop_groups([process], term_timeout=10, via_launcher=via_launcher)
         finally:
             native.finish()
         # Do not publish a result until the owned group has retired and the
@@ -159,6 +163,8 @@ def run_native(home, env, activity, variant=1, pupil_project=None, *, rebound=No
         # markers remain failures even after the last successful WWI response.
         require_no_fatal_exit_statuses([process])
         require_no_terminal_crash(journal)
+        if via_launcher and process.returncode != 0:
+            raise RuntimeError(f'Webots launcher failed to retire {label}: {process.returncode}')
         if rebound:
             for raw in ('contacts.jsonl', 'pilot-latch', 'stop-request', 'stop-sent'):
                 if (folder / raw).is_file():
