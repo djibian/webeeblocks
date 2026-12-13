@@ -1,8 +1,7 @@
 # Same Runtime, broker, Qt support and LAND/RESET composition, isolated output.
 # Only the Windows production route selects the OS-backed epoch producer.
 GP_DEADLINE_SOURCE = ../grand_prix_u_flight/grand_prix_u_deadline.cpp
-GP_PREPARE_SCRIPT = ../../tools/grand_prix/prepare_route_runtime.py
-GP_EXTRA_CFLAGS = -DWEBEEBLOCKS_GP_ROUTE_MODE -I../grand_prix_u_flight
+GP_EXTRA_CFLAGS = -DWEBEEBLOCKS_GP_ROUTE_MODE -DWEBEEBLOCKS_GP_ROUTE_COMPOSITION=1 -I../grand_prix_u_flight
 ifeq ($(OS),Windows_NT)
 GP_EXTRA_CFLAGS += -DWEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
 DYNAMIC_LIBRARIES += -lbcrypt

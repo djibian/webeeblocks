@@ -169,7 +169,9 @@ def build_project(folder, out, home, env):
     for name, path in paths.items():
         shutil.copyfile(path, out / name)
     with (out / 'build.log').open('w') as log:
-        subprocess.run(['make', '-C', str(flight), 'GP_DEADLINE_SOURCE=build/rebound_deadline.cpp'],
+        subprocess.run(['make', '-C', str(flight),
+                        'C_SOURCES=build/runtime_u.c ../crazyflie_square/pid_controller.c',
+                        'GP_DEADLINE_SOURCE=build/rebound_deadline.cpp'],
                        env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     for name, path in paths.items():
         if path.read_bytes() != (out / name).read_bytes():

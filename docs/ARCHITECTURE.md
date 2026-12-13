@@ -139,9 +139,16 @@ spécifiques Classroom pour le pilote scolaire. Les deux anciens générateurs
 de substitutions C++ ont été supprimés. Les objets sont propres à chaque
 contrôleur ; les en-têtes sont suivis par les dépendances natives du SDK.
 Le comparateur physique conserve son identité binaire verrouillée ; cela
-ne qualifie pas un vol matériel. La préparation résiduelle
-`prepare_u_runtime.py` préfixe encore le C partagé avec ses deux sélecteurs
-et prépare, lorsque demandé, les mondes U historiques.
+ne qualifie pas un vol matériel. Le Runtime C partagé est compilé directement dans les trois profils Grand Prix ;
+les Makefiles sélectionnent les deux macros de composition, et le header route
+est référencé par son chemin canonique depuis la source. Aucun C généré ni header
+recopié n'est une entrée de compilation de production. `prepare_u_runtime.py`
+prépare les mondes U historiques ; seule une destination explicite produit le C
+composé pour les bancs d'ingénierie. Le banc A7 transmet sa source instrumentée
+par la variable native `C_SOURCES`, et conserve son archive hashée. Le script de
+préparation route reste une précondition de présence des entrées pour les
+appelants existants, sans générer de copie. Les preuves Windows U et les
+témoins natifs restent distincts des résultats de comparaison binaire.
 
 Depuis [#1261](https://github.com/djibian/webeeblocks/pull/1261), les chaînes
 WWI empruntées à Webots sont copiées avant les effets pouvant invalider le
