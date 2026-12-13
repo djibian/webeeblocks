@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
       - name: Download verified original archives to the evidence-only branch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -20,7 +21,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/experiment/1266-full-matrix-replay-93daab2e
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = be52946532d5070e944b8a702bddbaad672a5ff5
+          test "$(git rev-parse HEAD^)" = 6224905e1ea30115946b58bbf4c3c77bc3854cda
           dest=experiments/1266-full-matrix-replay/evidence
           test ! -e "$dest"
           mkdir "$dest"
