@@ -49,56 +49,7 @@ jobs:
           done
           git archive "$CANDIDATE" -- "${paths[@]}" | tar -xf - -C "$RUNNER_TEMP/closure"
           test "$(find "$RUNNER_TEMP/closure" -type f | wc -l)" = 14
-          while IFS=          (cd "$RUNNER_TEMP/closure"; sha256sum "${paths[@]}") > "$RUNNER_TEMP/evidence/projected-files.sha256"
-          cat "$RUNNER_TEMP/evidence/$OLD.tree"
-      - name: Download original matrix ZIP (no fresh full campaign)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          curl --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/16680299128/zip" -o "$RUNNER_TEMP/evidence/original.zip"
-          echo "5964d5b239e8b173aeb8e01654feb7ae129f5399852ddfa50ead3b87d8a3298a  $RUNNER_TEMP/evidence/original.zip" | sha256sum -c -
-      - uses: actions/checkout@v4
-        with:
-          repository: cyberbotics/webots
-          ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
-          path: .experiment-webots
-          sparse-checkout: |
-            projects/robots/bitcraze/crazyflie
-            projects/objects/backgrounds
-            projects/objects/floors
-            projects/appearances
-            projects/default
-          persist-credentials: false
-      - name: Replay twelve historical H observations, then independently acquire two controls
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git -C .experiment-webots rev-parse HEAD)" = "$PROTO_SHA"
-          docker pull "$IMAGE"
-          docker image inspect --format 'webots_image_id={{.Id}}' "$IMAGE" | tee "$RUNNER_TEMP/evidence/image.txt"
-          # The full product checkout is deliberately not mounted. Network is
-          # disabled; pinned engine and exact local PROTO tree are the only
-          # external native inputs in this experiment.
-          docker run --rm --init --network none --entrypoint /bin/bash \
-            -e WEBOTS_HOME=/usr/local/webots \
-            -v "$RUNNER_TEMP/closure:/workspace" -w /workspace \
-            -v "$RUNNER_TEMP/evidence:/evidence:ro" \
-            -v "$PWD/.experiment-webots/projects:/usr/local/webots/projects:ro" \
-            -v "$PWD/experiments/1266-h-projection:/opt/experiment:ro" \
-            "$IMAGE" -ec 'python3 -I -B /opt/experiment/replay.py && timeout -k 5s 300s xvfb-run -a python3 -B tools/ci/run_grand_prix_v2_h_native.py --native --index 0 --index 11 && python3 -I -B /opt/experiment/compare.py'
-          (cd "$RUNNER_TEMP/closure"; sha256sum -c "$RUNNER_TEMP/evidence/projected-files.sha256")
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: isolated-H-projection-contrast
-          path: |
-            ${{ runner.temp }}/evidence/
-            ${{ runner.temp }}/closure/replay.json
-            ${{ runner.temp }}/closure/contrast.json
-            ${{ runner.temp }}/closure/ci-artifacts/
-          if-no-files-found: error
-\t' read -r meta path; do
+          while IFS=$'\t' read -r meta path; do
             read -r mode kind oid <<< "$meta"
             test "$mode:$kind" = 100644:blob
             test ! -L "$RUNNER_TEMP/closure/$path"
