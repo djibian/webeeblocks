@@ -2,6 +2,8 @@
 // Execute the production probe orchestration across both legal native phases.
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const source=fs.readFileSync(path.join(__dirname,'grand_prix_u_node_probe.js'),'utf8');
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async()=>{
  for(const installed of [false,true]){
  for(const landed of [false,true]){
@@ -44,4 +46,5 @@ const source=fs.readFileSync(path.join(__dirname,'grand_prix_u_node_probe.js'),'
  }
  }
  console.log('PASS timeout probe: expired evidence precedes RESET, both native recovery phases, fresh outcome and no automatic retry');
+ process.exitCode = 0;
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -59,9 +59,14 @@ assert(source.includes('210 secondes'));assert(source.includes('0,60 m'));assert
 const legacy=Activities.DOCUMENT.activities.find(p=>p.brief && p.brief.goal && !p.brief.mission);
 assert(legacy,'existing goal-only activity must remain covered');
 const both=Object.assign({},grandPrix,{brief:Object.assign({},grandPrix.brief,{goal:'Incorrect fallback'})});
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 Promise.all([
  checkStartupBrief(grandPrix,grandPrix.brief.mission),
  checkStartupBrief(both,grandPrix.brief.mission),
  checkStartupBrief(legacy,legacy.brief.goal)
-]).then(()=>console.log('PASS U mission visible at startup; mission priority and existing goal profiles preserved'))
+]).then(()=>{
+  console.log('PASS U mission visible at startup; mission priority and existing goal profiles preserved');
+  process.exitCode = 0;
+})
  .catch(error=>{console.error(error);process.exitCode=1;});
