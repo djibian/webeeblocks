@@ -1,0 +1,100 @@
+name: C4 H projected evidence contrast (non-decision)
+on:
+  push:
+    branches: [experiment/1266-h-projected-evidence]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    env:
+      OLD: ffb775c3770f66b91760bb4faf6a588227bb84b2
+      BASE: 93daab2e3579619d9b1e41624797605b1a9d6e0d
+      CANDIDATE: 28395e2f55e41e52cdc37028e1e0e9f0823da0fd
+      IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
+      PROTO_SHA: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare exact projected Git objects and materialize only that closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=(
+            controllers/grand_prix_v2_h_probe/grand_prix_v2_h_probe.py
+            tools/ci/run_grand_prix_v2_h_native.py
+            tools/grand_prix/corridor_sweep_v2.py
+            tools/grand_prix/course_footprint_v2.py
+            tools/grand_prix/course_static_world_v2.py
+            tools/grand_prix/native_collider_contract_v2.py
+            tools/grand_prix/native_field_lookup_v2.py
+            tools/grand_prix/progression_courses.py
+            tools/grand_prix/route_courses_v2.py
+            tools/grand_prix/route_open_h_v2.py
+            tools/grand_prix/route_solid_v2.py
+            tools/grand_prix/route_terminal_v2.py
+            tools/grand_prix/route_v2.py
+            worlds/crazyflie_runtime_v2.wbt
+          )
+          mkdir -p "$RUNNER_TEMP/closure" "$RUNNER_TEMP/evidence"
+          for ref in "$OLD" "$BASE" "$CANDIDATE" 145baae691361aa53e1353464cb0939ba27e4160 d28ec6c4f97614abb9cdc2541ab32cfac9561fc6 9c5ea48bcc0da82f0cb722ff01227e62a598b585 6df4ba042949b3a8f2e84f2e6d9229bb4d852ad9; do
+            git cat-file -e "$ref^{commit}" 2>/dev/null || git fetch --no-tags origin "$ref"
+            git ls-tree -r "$ref" -- "${paths[@]}" > "$RUNNER_TEMP/evidence/$ref.tree"
+            test "$(wc -l < "$RUNNER_TEMP/evidence/$ref.tree")" = 14
+            cmp "$RUNNER_TEMP/evidence/$OLD.tree" "$RUNNER_TEMP/evidence/$ref.tree"
+          done
+          git archive "$CANDIDATE" -- "${paths[@]}" | tar -xf - -C "$RUNNER_TEMP/closure"
+          test "$(find "$RUNNER_TEMP/closure" -type f | wc -l)" = 14
+          (cd "$RUNNER_TEMP/closure"; sha256sum "${paths[@]}") > "$RUNNER_TEMP/evidence/projected-files.sha256"
+          cat "$RUNNER_TEMP/evidence/$OLD.tree"
+      - name: Download original matrix ZIP (no fresh full campaign)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/16680299128/zip" -o "$RUNNER_TEMP/evidence/original.zip"
+          echo "5964d5b239e8b173aeb8e01654feb7ae129f5399852ddfa50ead3b87d8a3298a  $RUNNER_TEMP/evidence/original.zip" | sha256sum -c -
+      - uses: actions/checkout@v4
+        with:
+          repository: cyberbotics/webots
+          ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+          path: .experiment-webots
+          sparse-checkout: |
+            projects/robots/bitcraze/crazyflie
+            projects/objects/backgrounds
+            projects/objects/floors
+            projects/appearances
+            projects/default
+          persist-credentials: false
+      - name: Replay twelve historical H observations, then independently acquire two controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .experiment-webots rev-parse HEAD)" = "$PROTO_SHA"
+          docker pull "$IMAGE"
+          docker image inspect --format 'webots_image_id={{.Id}}' "$IMAGE" | tee "$RUNNER_TEMP/evidence/image.txt"
+          # The full product checkout is deliberately not mounted. Network is
+          # disabled; pinned engine and exact local PROTO tree are the only
+          # external native inputs in this experiment.
+          docker run --rm --init --network none --entrypoint /bin/bash \
+            -e WEBOTS_HOME=/usr/local/webots \
+            -v "$RUNNER_TEMP/closure:/workspace" -w /workspace \
+            -v "$RUNNER_TEMP/evidence:/evidence:ro" \
+            -v "$PWD/.experiment-webots/projects:/usr/local/webots/projects:ro" \
+            -v "$PWD/experiments/1266-h-projection:/opt/experiment:ro" \
+            "$IMAGE" -ec 'python3 -I -B /opt/experiment/replay.py && timeout -k 5s 300s xvfb-run -a python3 -B tools/ci/run_grand_prix_v2_h_native.py --native --index 0 --index 11 && python3 -I -B /opt/experiment/compare.py'
+          (cd "$RUNNER_TEMP/closure"; sha256sum -c "$RUNNER_TEMP/evidence/projected-files.sha256")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-H-projection-contrast
+          path: |
+            ${{ runner.temp }}/evidence/
+            ${{ runner.temp }}/closure/replay.json
+            ${{ runner.temp }}/closure/contrast.json
+            ${{ runner.temp }}/closure/ci-artifacts/
+          if-no-files-found: error
