@@ -209,9 +209,9 @@ jobs:
           python3 tools/ci/test_historical_boost_support.py
           python3 tools/ci/test_physical_qualification_runtime_lock.py
           python3 tools/ci/test_physical_qualification_package.py ci-artifacts/physical-qualification/WebeeBlocks-Physical-Qualification
-      # Non-decision prototype evidence while the simulation design is mutable.
-      # Ready candidates prove this through the required Runtime suite instead.
-      - name: Falsify simulation-only Grand Prix Draft prototype
+      # Cheap non-decision host oracles. The native U campaign is mandatory in
+      # Ready Runtime; for an early targeted diagnostic run the existing U runner.
+      - name: Check Grand Prix U Draft host oracles
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('tools/ci/run_grand_prix_u_prototype.py') != ''
         shell: bash
         run: |
@@ -221,15 +221,6 @@ jobs:
           python3 tools/ci/test_grand_prix_u_oracle.py
           node tools/ci/test_grand_prix_u_profile.js
           node tools/ci/test_grand_prix_u_witness.js
-          python3 tools/ci/run_grand_prix_u_prototype.py
-
-      - name: Upload Grand Prix Draft observations
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('tools/ci/run_grand_prix_u_prototype.py') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: grand-prix-u-draft-r2025a
-          path: ci-artifacts/grand-prix-u/
-          if-no-files-found: error
 
       - name: Select required suites
         id: scope
@@ -248,6 +239,7 @@ jobs:
           set -euo pipefail
           run=false
           if [ "${{ github.event_name }}" = "pull_request" ]; then
+            changed_paths=$(git diff --name-only --no-renames "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
             while IFS= read -r path; do
               case "$path" in
                 experiments/crazyflie-ukf-surface-range/X3_PRELPF_TIMING_OBSERVER.md|experiments/crazyflie-ukf-surface-range/apply_x3_prelpf_timing_observer.py|experiments/crazyflie-ukf-surface-range/run_x3_prelpf_build_oracle.sh|experiments/crazyflie-ukf-surface-range/test_x3_prelpf_timing_observer.py|experiments/crazyflie-ukf-surface-range/run_s3_build_oracle.sh|experiments/crazyflie-ukf-surface-range/apply_surface_offset_s3.py|experiments/crazyflie-ukf-surface-range/apply_surface_offset_s3_veto_discriminator.py|experiments/crazyflie-ukf-surface-range/apply_surface_offset_s3_timing_observer.py|tools/physical/prepare_x3_independent_capture.py|tools/physical/x3_no_commander_link.py|tools/ci/test_x3_characterization_package.py|tools/ci/test_x3_reset_firmware_semantics.py|.github/workflows/ci.yml)
@@ -255,7 +247,7 @@ jobs:
                   break
                   ;;
               esac
-            done < <(git diff --name-only --no-renames "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+            done <<< "$changed_paths"
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "X3_PRELPF_BUILD=$run"
@@ -304,22 +296,22 @@ jobs:
   runtime:
     name: Runtime suite
     needs: select
-    if: ${{ needs.select.outputs.runtime == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.runtime == 'true' }}
     uses: ./.github/workflows/ci-runtime.yml
     with:
       target_sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      full: ${{ needs.select.outputs.full == 'true' }}
+      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}
 
   webots:
     name: Webots suite
     needs: select
-    if: ${{ needs.select.outputs.webots == 'true' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.webots == 'true' }}
     uses: ./.github/workflows/ci-webots.yml
     with:
       target_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'CI Gate (Draft)' || 'CI Gate' }}
+    name: ${{ github.event_name == 'pull_request' && toJSON(github.event.pull_request.draft) == 'false' && 'CI Gate' || github.event_name == 'pull_request' && 'CI Gate (Draft)' || 'CI Gate (Maintenance)' }}
     if: ${{ always() }}
     needs: [select, runtime, webots]
     runs-on: ubuntu-22.04

@@ -746,7 +746,9 @@ window.onload = async function() {
     toolbox: buildToolbox(runtimeProfile), renderer: 'zelos', theme: WebeeBlocksStudentTheme, scrollbars: true,
     move: {scrollbars: true, drag: true, wheel: true},
     zoom: {controls: false, wheel: true, startScale: WEBEEBLOCKS_WORKSPACE_SCALE, maxScale: 1.40, minScale: 0.55, scaleSpeed: 1.10, pinch: true},
-    trashcan: true, media: 'vendor/media/', sounds: false
+    // Media and RobotWindow belong to the same immutable script origin, not
+    // necessarily to the writable Webots session document.
+    trashcan: true, media: new URL('vendor/media/', WEBEEBLOCKS_MAIN_SCRIPT_URL).href, sounds: false
   });
   if (typeof workspace.registerButtonCallback !== 'function' || !Blockly.Variables || typeof Blockly.Variables.createVariableButtonHandler !== 'function')
     throw new Error('Blockly variable creation callback unavailable');

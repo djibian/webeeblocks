@@ -67,7 +67,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_mini_gp_geometry_probe \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make; test -s progression_mini_gp_geometry_probe'
       - name: Compile isolated A7 native pose and contact evaluator on real R2025a
         run: |
@@ -75,7 +75,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_mini_grand_prix_v1 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make; test -s progression_mini_grand_prix_v1'
       - name: Compile genuine R2025a school C++ scene selector with isolated A7 gate
         run: |
@@ -83,7 +83,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/progression_mini_gp_scene_probe \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make; test -s progression_mini_gp_scene_probe'
       - name: Falsify L and R native colliders, contact and range geometry
         run: |
@@ -93,7 +93,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_geometry.py'
       - name: Refuse one native false-start attempt in each real L and R scene
         run: |
@@ -103,7 +103,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_native_observer.py'
       - name: Reject wrong 64-ms native physics before A7 READY on both L/R
         run: |
@@ -113,7 +113,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_wrong_timestep.py'
       - name: Falsify near-floor A7 corner and closed panel contacts on L/R
         run: |
@@ -123,7 +123,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_low_contact.py'
       - name: Refuse physical foreign A4 colliders before A7 READY on L/A L/B R/A R/B
         run: |
@@ -133,7 +133,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_foreign_scene.py'
       - name: Validate a non-teleported real floor start on both native L and R worlds
         run: |
@@ -143,7 +143,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_ground_start.py'
       - name: Import and re-import native Mini GP L-R-L with real school selector
         run: |
@@ -153,7 +153,7 @@ jobs:
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_scene_selector.py'
       - name: Compile the genuine R2025a school motor/PID runtime
         run: |
@@ -161,7 +161,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/crazyflie_classroom_v2 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'set -e; make clean; make; test -s crazyflie_classroom_v2'
       - name: Fly both Mini GP worlds using ONE real Blockly serialized .wbb
         run: |

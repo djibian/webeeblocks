@@ -196,11 +196,49 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        activity: ['6', '7', '8']
+        activity: ['6', '7']
     uses: ./.github/workflows/grand-prix-native.yml
     with:
       activity: ${{ matrix.activity }}
       target_sha: ${{ inputs.target_sha || github.sha }}
+
+  # A8 is the measured critical path. Use independent native runners with
+  # identical witness generation and a required common-project result.
+  grand-prix-progression-a8-first:
+    name: Grand Prix A8 native variants 1-6
+    uses: ./.github/workflows/grand-prix-native.yml
+    with:
+      activity: '8'
+      a8_partition: first
+      target_sha: ${{ inputs.target_sha || github.sha }}
+
+  grand-prix-progression-a8-second:
+    name: Grand Prix A8 native variants 7-12
+    uses: ./.github/workflows/grand-prix-native.yml
+    with:
+      activity: '8'
+      a8_partition: second
+      target_sha: ${{ inputs.target_sha || github.sha }}
+
+  grand-prix-progression-a8-witness:
+    name: Grand Prix A8 common saved projects
+    needs: [grand-prix-progression-a8-first, grand-prix-progression-a8-second]
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require both native partitions and identical saved projects
+        env:
+          FIRST_RESULT: ${{ needs.grand-prix-progression-a8-first.result }}
+          SECOND_RESULT: ${{ needs.grand-prix-progression-a8-second.result }}
+          FIRST_WITNESS: ${{ needs.grand-prix-progression-a8-first.outputs.a8_witness }}
+          SECOND_WITNESS: ${{ needs.grand-prix-progression-a8-second.outputs.a8_witness }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FIRST_RESULT" == success && "$SECOND_RESULT" == success ]]
+          [[ "$FIRST_WITNESS" =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]
+          [[ "$FIRST_WITNESS" == "$SECOND_WITNESS" ]]
+          [[ "${FIRST_WITNESS%:*}" != "${FIRST_WITNESS#*:}" ]]
 
   # Full 12-route R2025a physical-contact/range geometry proof. This is a
   # separately required witness: existing U/L/H/evaluator safety suites remain.
@@ -371,7 +409,7 @@ jobs:
           python3 tools/ci/prepare_runtime_v2_webots.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build Runtime v2 controller
         shell: bash
@@ -491,12 +529,13 @@ jobs:
           node tools/ci/test_runtime_v2_observability.js
           # Explicit student-chosen breakpoints are covered by the Node observability tests above;
           # retain the bans on automatic assistance, developer consoles and call-stack UI.
-          ! grep -Eq 'call.?stack|developer console|suggested block|automatic diagnosis' \
+          grep -Eq 'call.?stack|developer console|suggested block|automatic diagnosis' \
             plugins/robot_windows/blockly/webeeblocks/execution_observer.js \
-            plugins/robot_windows/blockly_v2/main.js
+            plugins/robot_windows/blockly_v2/main.js && exit 1
+          test "$?" -eq 1
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build unchanged dynamic Runtime v2 controller
         shell: bash
@@ -734,12 +773,13 @@ jobs:
           python3 -m py_compile tools/ci/prepare_runtime_v2_project_files.py
           node tools/ci/test_runtime_v2_project_files.js
           node tools/ci/test_progression_decision_h_variant_ui.js
-          ! grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
+          grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
             plugins/robot_windows/blockly/webeeblocks/project_files.js \
-            plugins/robot_windows/blockly_v2/project_ui.js
+            plugins/robot_windows/blockly_v2/project_ui.js && exit 1
+          test "$?" -eq 1
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build unchanged Runtime v2 controller
         shell: bash
@@ -889,7 +929,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace/controllers/crazyflie_runtime_v2 \
-            cyberbotics/webots:R2025a-ubuntu22.04 \
+            cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/runtime-v2-reset/build.log
 
@@ -901,7 +941,7 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
           browser_source=historical
           if [ -f tools/ci/prepare_webots_browser.py ]; then
             browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
@@ -1014,15 +1054,10 @@ jobs:
           node-version: '22'
 
       - name: Prepare pinned Blockly 13.2.1 browser assets
-        working-directory: plugins/robot_windows/blockly_v2
         run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run prepare:blockly
-          test "$(cat vendor/VERSION)" = "13.2.1"
-          node --check vendor/blockly_compressed.js
-          node --check vendor/blocks_compressed.js
-          test -s vendor/msg/fr.js
-          test -d vendor/media
+          bash tools/prepare_runtime_v2.sh
+          node --check plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js
+          node --check plugins/robot_windows/blockly_v2/vendor/blocks_compressed.js
 
       - name: Validate Runtime v2 product sources
         run: |
@@ -1045,10 +1080,9 @@ jobs:
           python3 tools/ci/runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_supervisor_scope.py
           python3 tools/ci/test_runtime_v2_trace_land.py
-          if grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2; then
-            echo '::error::bridge.py dependency is forbidden in Runtime v2'
-            exit 1
-          fi
+          grep -Rq 'bridge.py' plugins/robot_windows/blockly_v2 controllers/crazyflie_runtime_v2 && \
+            { echo '::error::bridge.py dependency is forbidden in Runtime v2'; exit 1; }
+          test "$?" -eq 1
 
       - name: Re-prove Runtime v2 semantic core
         shell: bash
@@ -1072,7 +1106,7 @@ jobs:
         run: python3 tools/ci/prepare_runtime_v2_webots.py
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       # Native feasibility gate for the classroom-only Webots pause protocol.
       # This does NOT enable any new command in a flight controller.
@@ -1520,7 +1554,8 @@ jobs:
           bash -n experiments/runtime-v2-student-ui/browser.sh experiments/runtime-v2-student-ui/run.sh
           grep -F "renderer: 'zelos'" plugins/robot_windows/blockly_v2/main.js
           grep -F '<script src="vendor/msg/fr.js"></script>' plugins/robot_windows/blockly_v2/blockly_v2.html
-          ! grep -F 'vendor/msg/en.js' plugins/robot_windows/blockly_v2/blockly_v2.html
+          grep -F 'vendor/msg/en.js' plugins/robot_windows/blockly_v2/blockly_v2.html && exit 1
+          test "$?" -eq 1
           test -s plugins/robot_windows/blockly_v2/vendor/msg/fr.js
           # Verify actual product Blockly registration, not literal JS formatting.
           node --check tools/ci/test_blockly_v2_product_definitions.js
@@ -1546,18 +1581,20 @@ jobs:
           grep -F "overrideBuiltinBlockStyle('logic_operation', 'operator_blocks')" plugins/robot_windows/blockly_v2/main.js
           grep -F "overrideBuiltinBlockStyle('math_number', 'operator_blocks')" plugins/robot_windows/blockly_v2/main.js
           grep -F "#zoomFit .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css
-          ! grep -F "#workspaceToolbar .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css
+          grep -F "#workspaceToolbar .toolbarText { display: none; }" plugins/robot_windows/blockly_v2/main.css && exit 1
+          test "$?" -eq 1
           # Reusable CI may check out an older exact target with the original fixture path.
-          mapfile -t reactive_fixtures < <(git ls-files -- tools/ci/fixtures/CrazyflieReactiveV2.xml controllers/Blockly_Programs/CrazyflieReactiveV2.xml)
-          if [ "${#reactive_fixtures[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one tracked Runtime v2 reactive fixture"
-            exit 1
-          fi
-          test "$(sha256sum "${reactive_fixtures[0]}" | awk '{print $1}')" = "248769f463e8379345d522349624712d4f1545c07feb74b9cb6743f88603a1de"
+          reactive_fixture=$(git ls-files -- tools/ci/fixtures/CrazyflieReactiveV2.xml controllers/Blockly_Programs/CrazyflieReactiveV2.xml)
+          case "$reactive_fixture" in
+            tools/ci/fixtures/CrazyflieReactiveV2.xml|controllers/Blockly_Programs/CrazyflieReactiveV2.xml) ;;
+            *) echo "::error::Expected exactly one tracked Runtime v2 reactive fixture"; exit 1 ;;
+          esac
+          fixture_digest=$(sha256sum "$reactive_fixture")
+          test "${fixture_digest%% *}" = "248769f463e8379345d522349624712d4f1545c07feb74b9cb6743f88603a1de"
           python3 -m json.tool experiments/runtime-v2-student-ui/expected_ast.json >/dev/null
 
       - name: Pull official Webots R2025a image
-        run: docker pull cyberbotics/webots:R2025a-ubuntu22.04
+        run: bash tools/ci/pull_pinned_historical_webots.sh
 
       - name: Build unchanged Runtime v2 controller
         shell: bash

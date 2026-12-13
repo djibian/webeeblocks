@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_u import (compose, digest, local_world,
-                                               replace_once, verified_files)
+                                               verified_files)
 
 
 def verify(package):
@@ -32,7 +32,12 @@ def verify(package):
         assert digest(path)[:16] == query
     setup = (window / 'setup.js').read_text(encoding='utf-8')
     expected = (ROOT / 'plugins/robot_windows/grand_prix_u/setup.js').read_text(encoding='utf-8')
-    assert setup == replace_once(expected, "media:'../blockly_v2/vendor/media/'", "media:'vendor/media/'")
+    assert setup == expected
+    # In the flattened package, main.js and vendor/media are siblings;
+    # neither setup.js nor the packager may retarget Blockly's media.
+    assert (window / 'main.js').is_file()
+    assert (window / 'vendor/media/sprites.png').is_file()
+    assert (window / 'vendor/media/sprites.svg').is_file()
     for seed in (0, 1, 4):
         world = package / f'worlds/grand_prix_u_seed{seed}.wbt'
         assert world.read_text(encoding='utf-8') == local_world(seed, window.name)

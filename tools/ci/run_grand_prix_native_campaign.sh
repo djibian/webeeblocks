@@ -2,6 +2,11 @@
 # Runs in the exact candidate checkout. The workflow supplies the harness,
 # activity and pinned external inputs independently of that checkout.
 set -euo pipefail
+export A8_PARTITION="${A8_PARTITION:-all}"
+case "$ACTIVITY:$A8_PARTITION" in
+  8:all|8:first|8:second|[1-7]:all) ;;
+  *) exit 2 ;;
+esac
 
 if [[ "${1:-}" == --container ]]; then
   export PATH="/opt/ci-node/bin:$PATH"
@@ -51,14 +56,25 @@ if [[ "${1:-}" == --container ]]; then
   if [[ "$ACTIVITY" == 8 ]]; then
     # Nominal and explicit wrong-pad project built once on the host.
     evidence=ci-artifacts/grand-prix-u-geometry/route-a8-native
+    case "$A8_PARTITION" in
+      all) first=1; last=12 ;;
+      first) first=1; last=6 ;;
+      second) first=7; last=12 ;;
+      *) exit 2 ;;
+    esac
     failures=0
-    for ((variant=1; variant<=12; variant++)); do
+    for ((variant=first; variant<=last; variant++)); do
       python3 -m tools.ci.run_grand_prix_progression_native --activity 8 --variant "$variant" \
         --pupil-project "$evidence/pupil-project.wbb" || failures=1
       out="ci-artifacts/grand-prix-u-geometry/route-a8-v$variant-native"
       for raw in world.wbt webots.log wwi.log trajectory.csv pupil-project.wbb wrong-landing.wbb; do
         test -s "$out/$raw" || failures=1
       done
+    done
+    # Compare every copy to the final common witness, not a possibly changed
+    # intermediate reference. The canonical caller also compares both shards.
+    for ((variant=first; variant<=last; variant++)); do
+      out="ci-artifacts/grand-prix-u-geometry/route-a8-v$variant-native"
       cmp "$evidence/pupil-project.wbb" "$out/pupil-project.wbb" || failures=1
       cmp "$evidence/wrong-landing.wbb" "$out/wrong-landing.wbb" || failures=1
     done
@@ -161,7 +177,7 @@ docker run --rm --init --network host --shm-size=2g --entrypoint /bin/bash \
   -v "$(realpath "$0"):/opt/ci-campaign.sh:ro" \
   -v "$(realpath ../webots-assets/projects):/opt/ci-webots-projects:ro" \
   -v "$node_root:/opt/ci-node:ro" \
-  -e ACTIVITY -e A7_PHASE_SWEEP -e WEBEEBLOCKS_GP_STEP_WALL_PROBE=1 -e WEBOTS_HOME=/usr/local/webots \
+  -e ACTIVITY -e A8_PARTITION -e A7_PHASE_SWEEP -e WEBEEBLOCKS_GP_STEP_WALL_PROBE=1 -e WEBOTS_HOME=/usr/local/webots \
   -e GITHUB_ACTIONS -e GITHUB_REPOSITORY -e GITHUB_WORKFLOW_SHA -e GITHUB_REF \
   -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e TARGET_SHA \
   -e WEBEEBLOCKS_GP_GIT_HEAD -e WEBEEBLOCKS_GP_GIT_TREE \

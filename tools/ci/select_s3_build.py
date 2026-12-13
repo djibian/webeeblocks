@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
 import subprocess
 from pathlib import Path
 from typing import Iterable
@@ -28,12 +29,11 @@ def git_changed_paths(base: str, head: str) -> list[str]:
     if not base or not head:
         raise SystemExit("exact base and head are required for PR S3 selection")
     result = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
+        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         check=True,
         capture_output=True,
-        text=True,
     )
-    return result.stdout.splitlines()
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
 def main() -> int:

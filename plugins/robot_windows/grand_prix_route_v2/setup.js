@@ -31,13 +31,6 @@ if (lesson !== null) {
 // execution, the toolbox and explicit activity selection keep a singleton.
 window.WebeeBlocksActivities={BLOCK_CATALOG:A.BLOCK_CATALOG,DOCUMENT:{version:1,activities:[selectedProfile]},PROJECT_DOCUMENT:{version:1,activities:[...lessons,profile]},getProfile:id=>{if(id!==selectedProfile.id)throw new Error('unknown variable Grand Prix activity');return JSON.parse(JSON.stringify(selectedProfile));}};
 window.WebeeBlocksInitialActivityId=selectedProfile.id;
-const inject=Blockly.inject;
-// The managed Windows page and its immutable assets use different loopback
-// origins. Blockly resolves media against the document by default; bind it
-// to the actual setup script, not to the writable Webots project.
-const mediaPath = '../blockly_v2/vendor/media/';
-const media = setupScript && setupScript.src ? new URL(mediaPath, setupScript.src).href : mediaPath;
-Blockly.inject=function(element,options){return inject(element,Object.assign({},options,{media:media}));};
 
 // Route-only pedagogical native freeze. This script is loaded solely by the
 // simulated Grand Prix Robot Window; the real-Crazyflie UI never imports it.

@@ -43,6 +43,8 @@ EXPECTED = {
         "grand-prix-progression-a4-native",
         "grand-prix-progression-a5-native",
         "grand-prix-progression-late-native",
+        "grand-prix-progression-a8-first", "grand-prix-progression-a8-second",
+        "grand-prix-progression-a8-witness",
     },
     "ci-webots.yml": {
         "crazyflie-ab-matrix", "crazyflie-b-edges", "crazyflie-blockly-l",
@@ -166,8 +168,8 @@ class WorkflowTests(unittest.TestCase):
         # caller makes the result part of the existing CI Gate needs chain.
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         late = runtime.split("\n  grand-prix-progression-late-native:\n", 1)[1].split(
-            "\n  grand-prix-v2-native-matrix:\n", 1)[0]
-        for required in ("fail-fast: false", "activity: ['6', '7', '8']",
+            "\n  grand-prix-progression-a8-first:\n", 1)[0]
+        for required in ("fail-fast: false", "activity: ['6', '7']",
                          "uses: ./.github/workflows/grand-prix-native.yml",
                          "activity: ${{ matrix.activity }}",
                          "target_sha: ${{ inputs.target_sha || github.sha }}"):
@@ -180,6 +182,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("CI Gate", source)
         self.assertNotIn("continue-on-error", source)
 
+    def test_a8_native_partitions_preserve_common_saved_projects(self):
+        runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        source = (WORKFLOWS / "grand-prix-native.yml").read_text(encoding="utf-8")
+        runner = (ROOT / "tools/ci/run_grand_prix_native_campaign.sh").read_text(encoding="utf-8")
+        for part in ("first", "second"):
+            job = runtime.split(f"\n  grand-prix-progression-a8-{part}:\n", 1)[1]
+            job = re.split(r"\n  [\w-]+:\n", job, 1)[0]
+            self.assertIn("uses: ./.github/workflows/grand-prix-native.yml", job)
+            self.assertIn("activity: '8'", job)
+            self.assertIn(f"a8_partition: {part}", job)
+            self.assertIn("target_sha: ${{ inputs.target_sha || github.sha }}", job)
+            self.assertNotRegex(job, r"(?m)^    (?:if|continue-on-error):")
+        self.assertIn("first) first=1; last=6 ;;", runner)
+        self.assertIn("second) first=7; last=12 ;;", runner)
+        self.assertIn("all) first=1; last=12 ;;", runner)
+        self.assertIn('cmp "$evidence/pupil-project.wbb" "$out/pupil-project.wbb" || failures=1', runner)
+        self.assertIn('cmp "$evidence/wrong-landing.wbb" "$out/wrong-landing.wbb" || failures=1', runner)
+        self.assertIn('default: all', source)
+        self.assertIn('a8_witness: ${{ steps.witness.outputs.digest }}', source)
+        self.assertIn('value: ${{ jobs.native.outputs.a8_witness }}', source)
+        join = runtime.split("\n  grand-prix-progression-a8-witness:\n", 1)[1]
+        join = re.split(r"\n  [\w-]+:\n", join, 1)[0]
+        self.assertIn("needs: [grand-prix-progression-a8-first, grand-prix-progression-a8-second]", join)
+        self.assertIn("if: ${{ always() }}", join)
+        self.assertIn("FIRST_WITNESS: ${{ needs.grand-prix-progression-a8-first.outputs.a8_witness }}", join)
+        self.assertIn("SECOND_WITNESS: ${{ needs.grand-prix-progression-a8-second.outputs.a8_witness }}", join)
+        command = textwrap.dedent(join.split("        run: |\n", 1)[1])
+        valid = "a" * 64 + ":" + "b" * 64
+        different = "a" * 64 + ":" + "c" * 64
+        identical_programs = "a" * 64 + ":" + "a" * 64
+        for first, second, w1, w2, expected in (
+                ("success", "success", valid, valid, True),
+                ("success", "success", valid, different, False),
+                ("success", "success", identical_programs, identical_programs, False),
+                ("success", "success", "", "", False),
+                ("success", "success", "invalid", "invalid", False),
+                ("success", "failure", valid, valid, False),
+                ("cancelled", "success", valid, valid, False),
+                ("skipped", "success", valid, valid, False),
+                ("success", "success", valid, "", False)):
+            with self.subTest(first=first, second=second, w1=w1, w2=w2):
+                result = subprocess.run(["bash", "-c", command], capture_output=True,
+                    env=dict(os.environ, FIRST_RESULT=first, SECOND_RESULT=second,
+                             FIRST_WITNESS=w1, SECOND_WITNESS=w2))
+                self.assertEqual(result.returncode == 0, expected)
+
     def test_activity2_draft_floor_contact_workflow_is_non_decision(self):
         path = WORKFLOWS / "ci-progression-a2-draft.yml"
         source = path.read_text(encoding="utf-8")
@@ -190,7 +238,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", source)
         self.assertIn("tools.ci.test_progression_altitude_native", source)
         self.assertIn("python3 tools/ci/run_classroom_altitude_pupil.py", source)
-        self.assertIn("cyberbotics/webots:R2025a-ubuntu22.04", source)
+        self.assertIn("cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099", source)
         self.assertIn("if-no-files-found: warn", source)
         for forbidden in ("name: CI Gate", "  push:\n", "  schedule:\n",
                           "continue-on-error", "permissions: write",
@@ -245,7 +293,7 @@ class WorkflowTests(unittest.TestCase):
             "ref: ${{ inputs.target_sha }}",
             "tools.ci.test_progression_decision_h_scene",
             "tools.ci.test_progression_decision_h_oracle",
-            "cyberbotics/webots:R2025a-ubuntu22.04",
+            "cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",
             "make clean; make",
             "python3 tools/ci/run_classroom_decision_h_native_start.py",
             "make clean; make",
@@ -464,7 +512,6 @@ class WorkflowTests(unittest.TestCase):
             '[[ "$EVENT_NAME" == "pull_request" && "$PR_DRAFT" == "true" ]]',
             '[[ "$DIAGNOSTIC" == "false" ]]',
             'test "$(git rev-parse HEAD)" = "$TARGET_SHA"',
-            "cyberbotics/webots:R2025a-ubuntu22.04",
             "cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099",
             "if: always()", "uses: actions/upload-artifact@v4",
             "name: ${{ inputs.diagnostic && 'a7-draft-native-geometry-and-observer-negative' || 'progression-mini-gp-native-evidence' }}",
@@ -683,6 +730,129 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs: [select, runtime, webots]", gate)
         self.assertIn("python3 tools/ci/check_ci_gate.py", gate)
 
+    def test_active_negative_shell_oracles_fail_closed(self):
+        # Bash errexit exempts negated commands. Exercise the actual workflow
+        # fragments with all three grep outcomes and a subsequent command.
+        groups = [
+          [
+            "ci-runtime.yml",
+            "Validate observability product sources and semantic invariants",
+            [
+              "call.?stack|developer console|suggested block|automatic diagnosis"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate project file core contract",
+            [
+              "autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate Runtime v2 product sources",
+            [
+              "bridge.py"
+            ]
+          ],
+          [
+            "ci-runtime.yml",
+            "Validate UI experiment sources and canonical fixture",
+            [
+              "vendor/msg/en.js",
+              "#workspaceToolbar .toolbarText { display: none; }"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate semantic equality and STOP reference behavior",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:"
+            ]
+          ],
+          [
+            "ci-webots.yml",
+            "Validate ordered virtual gates and landing",
+            [
+              "WEBEEBLOCKS_CF_L_RESULT status=failure",
+              "ERROR:",
+              "WEBEEBLOCKS_CF_POSITION_FAILED"
+            ]
+          ]
+        ]
+        for filename, step_name, patterns in groups:
+            workflow = (WORKFLOWS / filename).read_text(encoding="utf-8")
+            step = workflow.split("      - name: " + step_name + "\n", 1)[1]
+            lines = step.split("\n      - name:", 1)[0].splitlines()
+            for pattern in patterns:
+                matches = [
+                    i for i, line in enumerate(lines)
+                    if pattern in line and line.lstrip().startswith(("! grep ", "grep "))
+                ]
+                self.assertEqual(len(matches), 1, (step_name, pattern))
+                start = end = matches[0]
+                while lines[end].rstrip().endswith("\\"):
+                    end += 1
+                if end + 1 < len(lines) and lines[end + 1].strip() == 'test "$?" -eq 1':
+                    end += 1
+                fragment = textwrap.dedent("\n".join(lines[start:end + 1]))
+                script = 'grep() { return "$STUB_STATUS"; }\n' + fragment + "\nprintf 'continued\\n'\n"
+                for status in (0, 1, 2):
+                    with self.subTest(step=step_name, pattern=pattern, status=status):
+                        run = subprocess.run(
+                            ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", script],
+                            env={**os.environ, "STUB_STATUS": str(status), "LOG": "unused", "RESULT": "unused"},
+                            capture_output=True, text=True, check=False,
+                        )
+                        if status == 1:
+                            self.assertEqual(run.returncode, 0, run.stderr)
+                            self.assertEqual(run.stdout, "continued\n")
+                        else:
+                            self.assertNotEqual(run.returncode, 0)
+                            self.assertNotIn("continued", run.stdout)
+
+    def test_reactive_fixture_discovery_requires_exact_path_and_git_success(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        fragment = workflow.split(
+            "          # Reusable CI may check out an older exact target with the original fixture path.\n", 1
+        )[1].split("          python3 -m json.tool experiments/runtime-v2-student-ui/expected_ast.json", 1)[0]
+        script = textwrap.dedent(fragment) + "\nprintf 'continued\\n'\n"
+        current = "tools/ci/fixtures/CrazyflieReactiveV2.xml"
+        historic = "controllers/Blockly_Programs/CrazyflieReactiveV2.xml"
+        witness = (ROOT / current).read_bytes()
+        cases = (
+            ("current", (current,), True),
+            ("historic", (historic,), True),
+            ("absent", (), False),
+            ("both", (current, historic), False),
+            ("directory-descendant", (current + "/nested",), False),
+            ("wrong-digest", (current,), False),
+            ("partial-git-failure", (current,), False),
+        )
+        for name, paths, expected in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                for path in paths:
+                    target = root / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"wrong" if name == "wrong-digest" else witness)
+                subprocess.run(["git", "add", "--", "."], cwd=root, check=True)
+                stub = ('git() { printf "%s\\n" "$STUB_FIXTURE"; return 128; }\n'
+                        if name == "partial-git-failure" else "")
+                run = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-u", "-o", "pipefail", "-c", stub + script],
+                    cwd=root, env={**os.environ, "STUB_FIXTURE": current},
+                    capture_output=True, text=True, check=False,
+                )
+                if expected:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(run.stdout, "continued\n")
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertNotIn("continued", run.stdout)
+
     def test_student_ui_real_webots_oracle_retained_with_outer_budget(self):
         # Canonical Ready CI 39777648835 proved all seven progression shards,
         # but student-ui was canceled at its old 15-minute outer budget.
@@ -694,7 +864,7 @@ class WorkflowTests(unittest.TestCase):
         for required in (
             "timeout-minutes: 30",
             "python3 tools/ci/run_runtime_v2_core_harness.py",
-            "docker pull cyberbotics/webots:R2025a-ubuntu22.04",
+            "bash tools/ci/pull_pinned_historical_webots.sh",
             "bash /workspace/experiments/runtime-v2-student-ui/run.sh",
             "Validate visual shell, strict AST and keyboard path",
             "test -s ci-artifacts/runtime-v2-student-ui/metrics.json",
@@ -1221,14 +1391,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("develop", text)
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
 
-    def test_ready_gate_is_exact_head_and_draft_has_distinct_check_name(self):
+    def test_ready_gate_is_exact_head_and_nondecision_checks_have_distinct_names(self):
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         candidate = "${{ github.event.pull_request.head.sha || github.sha }}"
         self.assertEqual(text.count(candidate), 4)
         self.assertNotIn("target_sha: ${{ github.sha }}", text)
-        self.assertIn(
-            "github.event.pull_request.draft && 'CI Gate (Draft)' || 'CI Gate'",
-            text,
+        gate = text.split("\n  gate:\n", 1)[1]
+        self.assertEqual(
+            gate.splitlines()[0],
+            "    name: ${{ github.event_name == 'pull_request' && "
+            "toJSON(github.event.pull_request.draft) == 'false' && 'CI Gate' || "
+            "github.event_name == 'pull_request' && 'CI Gate (Draft)' || "
+            "'CI Gate (Maintenance)' }}",
         )
         self.assertIn('--draft "${{ github.event.pull_request.draft || false }}"', text)
 
@@ -1236,9 +1410,9 @@ class WorkflowTests(unittest.TestCase):
         # The selector's CLI is exercised by test_select_ci.py. This checks
         # the wiring to the real qualification owners, not selector syntax.
         text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("needs.select.outputs.runtime == 'true'", text)
-        self.assertIn("needs.select.outputs.webots == 'true'", text)
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.runtime == 'true' }}", text)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.webots == 'true' }}", text)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", text)
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("needs: runtime-v2-windows-assets", release)
@@ -1509,7 +1683,7 @@ class WorkflowTests(unittest.TestCase):
     def test_windows_release_requires_full_or_non_pr_and_is_pinned(self) -> None:
         orchestrator = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         runtime = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        self.assertIn("full: ${{ needs.select.outputs.full == 'true' }}", orchestrator)
+        self.assertIn("full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false || needs.select.outputs.full == 'true' }}", orchestrator)
         release = runtime.split("\n  runtime-v2-windows-release:\n", 1)[1]
         self.assertIn("github.event_name != 'pull_request' || inputs.full", release)
         self.assertIn("ref: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b", release)
@@ -1825,6 +1999,19 @@ class WorkflowTests(unittest.TestCase):
                     with self.assertRaises(AssertionError):
                         check(damaged, expected_network_uses)
 
+    def test_literal_official_webots_tags_require_prior_pinned_preparation(self):
+        tag = "cyberbotics/webots:R2025a-ubuntu22.04"
+        for path in workflow_files():
+            workflow = path.read_text(encoding="utf-8")
+            for job in re.split(r"(?m)^  [A-Za-z0-9_-]+:\s*$",
+                                workflow.split("\njobs:\n", 1)[1]):
+                if tag not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=job[:100]):
+                    self.assertNotIn("docker pull " + tag, job)
+                    self.assertIn("run: bash tools/ci/pull_pinned_historical_webots.sh",
+                                  job.split(tag, 1)[0])
+
     def test_historical_image_digest_provisioning_is_fail_closed(self) -> None:
         import os
         helper = ROOT / "tools/ci/pull_pinned_historical_webots.sh"
@@ -2123,6 +2310,41 @@ esac
         self.assertNotIn('kill "$webots_pid"', strategy)
         subprocess.run([sys.executable, str(ROOT / "tools/ci/test_webots_group_cleanup.py")],
                        cwd=ROOT, check=True, timeout=20)
+
+    def test_x3_selection_requires_complete_diff(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        step = ci.split("      - name: Select bounded X3 observer diagnostic\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = (script.replace("${{ github.event_name }}", "pull_request")
+                  .replace("${{ github.event.pull_request.base.sha }}", "base")
+                  .replace("${{ github.event.pull_request.head.sha }}", "head"))
+        stub = 'git() { printf "%s" "$STUB_PATHS"; return "$STUB_STATUS"; }\n'
+        cases = (
+            ("", "0", "false"),
+            ("README.md\n", "0", "false"),
+            (".github/workflows/ci.yml\n", "0", "true"),
+            ("experiments/crazyflie-ukf-surface-range/apply_x3_prelpf_timing_observer.py\n", "0", "true"),
+            ("", "128", None),
+            ("README.md\n", "128", None),
+            (".github/workflows/ci.yml\n", "128", None),
+        )
+        for paths, status, expected in cases:
+            with self.subTest(paths=paths, status=status), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output),
+                             STUB_PATHS=paths, STUB_STATUS=status),
+                    capture_output=True, text=True,
+                )
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output.read_text(), "")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"run={expected}\n")
 
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
