@@ -85,7 +85,11 @@ created dependent PR. A GET followed by unconditional REST DELETE is not CAS.
 ## CI topology
 
 .github/workflows/ci.yml is the sole PR CI entry point and targets main. It
-exposes CI Gate and invokes ci-runtime.yml and ci-webots.yml.
+invokes ci-runtime.yml and ci-webots.yml. Its final job exposes `CI Gate` only
+for a Ready pull request, `CI Gate (Draft)` for non-Ready pull requests and
+`CI Gate (Maintenance)` for scheduled/manual runs. The workflow name remains
+`CI Gate` for existing suite wiring. Maintenance evidence remains full but
+cannot impersonate the required decision context.
 
 Every Ready PR selects both complete suites, including the full Windows
 release qualification owner. Scheduled/manual CI is also full. No path-based
