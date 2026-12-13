@@ -634,6 +634,11 @@ async function proveDocumentSessionSeparation() {
   const mainSource = fs.readFileSync('plugins/robot_windows/blockly_v2/main.js', 'utf8');
   const uiSource = fs.readFileSync('plugins/robot_windows/blockly_v2/project_ui.js', 'utf8');
   const backendSource = fs.readFileSync('plugins/robot_windows/blockly/webeeblocks/wwi_backend.js', 'utf8');
+  // Use the real terminal transport and its codec, not a second model of
+  // RobotWindow. Only the WebSocket and module loading seam are doubled.
+  const robotSource = fs.readFileSync('plugins/robot_windows/blockly_v2/webots/RobotWindow.js', 'utf8')
+    .replace(/^import .*;\n/m, '').replace('export default class RobotWindow', 'class RobotWindow') +
+    '\nwindow.TestRobotWindow = RobotWindow;';
   const Outcome = require(dir + 'runtime_outcome');
   const entry = pages[0], witness = portableProgram(entry, 1);
   for (const scenario of ['native-timeout', 'native-healthy', 'broker-timeout']) {
@@ -668,6 +673,16 @@ async function proveDocumentSessionSeparation() {
       clearTimeout(timer){if(timer)timer.active=false;}
     };
     context.window=context;
+    context.location={href:'http://localhost/robot_windows/test/index.html'};
+    context.getGETQueryValue=()=> 'robot';
+    context.crypto={getRandomValues(bytes){bytes.fill(7);return bytes;}};
+    context.WebSocket=class {
+      constructor(){this.readyState=0;}
+      send(message){assert.equal(this.readyState,1);sent.push(message);}
+      open(){this.readyState=1;this.onopen({});}
+      close(){this.readyState=3;this.onclose({code:1000});}
+      feed(message){this.onmessage({data:'robot:'+JSON.stringify({message,name:'robot'})});}
+    };
     context.addEventListener=(name,fn)=>(listeners[name]||(listeners[name]=[])).push(fn);
     context.dispatchEvent=event=>{events.push(event);for(const fn of listeners[event.type]||[])fn(event);};
     if(native){
@@ -694,10 +709,20 @@ async function proveDocumentSessionSeparation() {
           await new Promise(resolve=>setTimeout(resolve,5));
         }
       };
-      const robot={send(message){sent.push(message);},receive:context.receiveMessage};
+      vm.runInContext(robotSource,context);
+      const robot=new context.TestRobotWindow({preserveDocument:true,
+        documentSession:context.WebeeBlocksWwiBackend.createDocumentSession()});
       const backend=new context.WebeeBlocksWwiBackend(robot,
         {simulationAdmission:true,simulationStop:true,simulationReset:true,timeoutMs:35000});
       context.robotWindow=robot;context.runtimeBackend=backend;
+      robot.receive=context.receiveMessage;
+      robot.socket.open();
+      const prefix='WEBEEBLOCKS_DOCUMENT_V1 ', runtime='WEBEEBLOCKS_RUNTIME_V2 ';
+      const epoch='1'.repeat(32), doc='07'.repeat(32);
+      const discovery='robot:robot:'+prefix+'DISCOVER '+doc;
+      const claim='robot:robot:'+prefix+'CLAIM '+epoch+' '+doc;
+      const envelope=prefix+'DATA '+epoch+' '+doc+' ';
+      const stopFrame=new RegExp('^robot:robot:'+envelope+runtime+'REQUEST [1-9][0-9]* STOP$');
       context.setRuntimeStatus('INITIALISATION','Connexion à la simulation');
       const started=backend.waitUntilReady().then(
         ()=>context.setRuntimeStatus('PRÊT','Simulation connectée'),
@@ -723,8 +748,11 @@ async function proveDocumentSessionSeparation() {
         assert.equal(commits,1);
         assert.equal(element('submit').disabled,true);
       }
-      if(healthy)robot.receive('WEBEEBLOCKS_RUNTIME_V2 READY');
-      else for(const timer of timers)if(timer.active){timer.active=false;timer.fn();}
+      if(healthy){
+        robot.socket.feed(prefix+'CHALLENGE '+epoch+' '+doc);
+        assert.equal(sent.at(-1),claim);
+        robot.socket.feed(envelope+runtime+'READY HELLO');
+      }else for(const timer of timers)if(timer.active){timer.active=false;timer.fn();}
       await started;await flush();
       if(!native){
         assert.equal(context.document.body.dataset.projectFileMode,'unavailable');
@@ -736,7 +764,7 @@ async function proveDocumentSessionSeparation() {
         assert.equal(element('submit').disabled,false);
         // Execute the real STOP request and lose its native acknowledgement.
         const stopping=context.finishManualStop();
-        assert.match(sent.at(-1),/^WEBEEBLOCKS_RUNTIME_V2 REQUEST \d+ STOP$/);
+        assert.match(sent.at(-1),stopFrame);
         for(const timer of timers)if(timer.active){timer.active=false;timer.fn();}
         assert.equal(await stopping,false);
         assert.equal(context.runtimeSafetyUnknown,true);
@@ -754,7 +782,7 @@ async function proveDocumentSessionSeparation() {
       }else{
         assert.equal(context.runtimeBackend,null);
         assert.equal(context.document.body.dataset.runtimeState,'ERREUR');
-        robot.receive('WEBEEBLOCKS_RUNTIME_V2 READY');
+        robot.socket.feed(runtime+'READY');
         // Even a directly delivered stale event on the abandoned object
         // cannot restore its authority through document callbacks.
         backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 READY');
@@ -807,9 +835,26 @@ async function proveDocumentSessionSeparation() {
         assert.equal(element('resetSimulation').disabled,true);
       }
       assert.equal(effects,0);
-      assert.equal(sent[0],'WEBEEBLOCKS_RUNTIME_V2 HELLO');
-      assert.equal(sent.length,healthy?2:1);
-      if(healthy)assert.match(sent[1],/^WEBEEBLOCKS_RUNTIME_V2 REQUEST \d+ STOP$/);
+      assert.deepEqual(sent.slice(0,2),['robot:robot:init robot window',discovery]);
+      assert.equal(sent.length,healthy?4:2);
+      if(healthy){
+        assert.equal(sent[2],claim);
+        assert.match(sent[3],stopFrame);
+      }else{
+        assert.equal(robot.transportClosed,true);
+        assert.equal(robot.transportFailureCode,'STARTUP_FAILED');
+        assert.equal(robot.socket.readyState,3);
+        assert.equal(backend.ready,false);
+        assert.equal(backend.readyWaiters.length,0);
+        const beforeLate=sent.length;
+        robot.socket.feed(prefix+'CHALLENGE '+epoch+' '+doc);
+        robot.socket.feed(envelope+runtime+'READY HELLO');
+        backend.handleMessage(runtime+'READY');
+        assert.equal(sent.length,beforeLate);
+        assert.equal(backend.ready,false);
+        assert.equal(context.runtimeBackend,null);
+      }
+      assert.equal(timers.filter(timer=>timer.active).length,0);
     } finally {live.dispose();}
   }
   console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
