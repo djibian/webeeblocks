@@ -1,0 +1,44 @@
+name: Experiment route PAUSE private post-mortem
+on:
+  push:
+    branches: ['experiment/665-pause-postmortem-25392be']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and pinned product preparation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "ff20eab6a40e2281dad72c82925ecdeacbf016f0"
+          test "$(git rev-parse HEAD~2)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          test "$(git diff --name-only HEAD~2 HEAD)" = "$(printf '%s\n' .github/workflows/experiment-route-pause-postmortem.yml experiments/route-pause-retirement/capture.py)"
+          bash tools/prepare_runtime_v2.sh
+          python3 -m py_compile experiments/route-pause-retirement/capture.py tools/ci/run_grand_prix_route_pause_product_native.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Private core capture and offline post-mortem of unchanged ordinary PAUSE arm
+        run: python3 experiments/route-pause-retirement/capture.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-postmortem-text
+          path: |
+            ci-artifacts/route-pause-core/*.json
+            ci-artifacts/route-pause-core/*.txt
+            ci-artifacts/runtime-v2-webots/product-native-pause/*.json
+            ci-artifacts/runtime-v2-webots/product-native-pause/*.jsonl
+            ci-artifacts/runtime-v2-webots/product-native-pause/*.log
+            ci-artifacts/runtime-v2-webots/product-native-pause/*.wbt
+          if-no-files-found: error
