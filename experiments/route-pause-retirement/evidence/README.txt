@@ -1,0 +1,3 @@
+Main 2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb; experiment ebdc05961055cd14cd9c877550b313efc86169ad; run 49414584798 RED; job 152098686334; original artifact 16820155902.
+Ordinary PAUSE browser reaches PASS; native Webots launcher exits 139, explicit webots-bin Segmentation fault after normal controller Terminating, stdout EOF and group absent. Exact private request and ACK match; native quit marker absent. Failure occurs after wait returned 139, before fallback cleanup. No Chrome-loss arm, final report or strict seal. No historical root-cause attribution.
+Original ZIP preserved without native rerun, Gate, GO or PASS transfer; issue #665 comment 7716860022.
