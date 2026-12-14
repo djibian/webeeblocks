@@ -1,0 +1,49 @@
+name: Exact #1304 host preflight discriminant (nondecision)
+on:
+  push:
+    branches: ['experiment/1304-host-preflight-175532a']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '175532ad1d4f3caf564bef85393099b0d3892c20'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the exact subject and execute both affected host modules
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '175532ad1d4f3caf564bef85393099b0d3892c20'
+          python3 tools/ci/test_classroom_altitude_smoke_world.py
+          python3 tools/ci/test_classroom_altitude_scene_ack.py
+      - name: Prepare identical Blockly product assets
+        run: bash ./tools/prepare_runtime_v2.sh
+      - name: Execute the actual nine source-preflight commands (no native acquisition)
+        run: |
+          python3 - <<'PY'
+          import ast
+          import pathlib
+          import subprocess
+          import sys
+          path = pathlib.Path("tools/ci/run_progression_sequence_mission.py")
+          tree = ast.parse(path.read_text(encoding="utf-8"))
+          main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+          assignment, = [node for node in main.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "checks"]
+          class Executable(ast.NodeTransformer):
+              def visit_Attribute(self, node):
+                  if isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr == "executable":
+                      return ast.Constant(sys.executable)
+                  raise ValueError("unexpected command expression")
+          commands = ast.literal_eval(Executable().visit(assignment.value))
+          assert len(commands) == 9
+          for command in commands:
+              print("EXACT PREFLIGHT", command, flush=True)
+              subprocess.run(command, check=True)
+          print("PASS exact nine preflight commands; no native or integration verdict")
+          PY
