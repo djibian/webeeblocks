@@ -422,6 +422,8 @@ function proveRealWebotsOutcomeFreshness() {
     'real R2025a outcome provider did not prove attempt A terminal -> reset -> no stale terminal -> attempt B terminal');
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async function() {
   assert.strictEqual(Outcome.MISSION_EVALUATION_TYPE, 'mission-state-v1');
   assert.strictEqual(Outcome.supportsMissionEvaluation({type:'mission-state-v1'}), true);
@@ -707,6 +709,7 @@ function proveRealWebotsOutcomeFreshness() {
     ? 'native Webots proofs delegated to required progression jobs'
     : 'real-Webots freshness';
   console.log('PASS backend-neutral activity mission outcome contract, exact Reset classification, overlapping Reset freshness, attempt-scoped live-world transport, ' + nativeScope + ', Runtime-v2 completion wiring, and pending-outcome action gating');
+  process.exitCode = 0;
 })().catch(error => {
   console.error(error);
   process.exit(1);

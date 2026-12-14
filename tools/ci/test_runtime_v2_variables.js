@@ -96,6 +96,8 @@ function arithmeticBlock(workspace,op,leftValue,rightValue){
   return arithmetic;
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async function(){
   const productMain=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/main.js'),'utf8');
   assert(productMain.includes("overrideBuiltinBlockStyle('math_change', 'variable_blocks')"),'math_change must use the Variables semantic block style on the product path');
@@ -230,4 +232,5 @@ function arithmeticBlock(workspace,op,leftValue,rightValue){
     {cwd:ROOT, stdio:'inherit'});
   await require('./test_grand_prix_motion_expressions.js')();
   console.log('PASS variables-memory: Blockly set/change -> stable AST -> fail-closed interpreter -> execution observer -> project round-trip -> finite basic arithmetic');
+  process.exitCode = 0;
 })().catch(error=>{console.error(error);process.exit(1);});
