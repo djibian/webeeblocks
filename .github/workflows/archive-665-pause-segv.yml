@@ -1,0 +1,38 @@
+name: Archive actual PAUSE retirement SIGSEGV once
+on:
+  push:
+    branches: ['evidence/665-pause-segv-16818841240']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - name: Preserve original RED experiment ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "evidence/665-pause-segv-16818841240"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/route-pause-retirement/evidence
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/16818841240/zip" -o "$dir/16818841240.zip"
+          printf '%s\n' '4b3b089669b6fb5e0a9642f42291aa9348574a152a13d6cbf4d1fc67a4529f80  16818841240.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && unzip -tqq 16818841240.zip)
+          printf '%s\n' 'Main 2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb; experiment 25392be329f2a9ab6e0103aa430986ad9aa665b9; run 49411321196 RED; job 152087087415; original artifact 16818841240.' 'Ordinary PAUSE browser reaches PASS; native Webots launcher exits 139, explicit webots-bin Segmentation fault after normal controller Terminating, stdout EOF and group absent. Separate Chrome-loss arm not run. No final semantic report or strict seal. No historical root-cause attribution.' 'Original ZIP preserved without native rerun, Gate, GO or PASS transfer; issue #665 comment 7716414692.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$dir"
+          git rm .github/workflows/archive-665-pause-segv.yml
+          git commit -m "Archive original PAUSE direct-retirement RED evidence"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
