@@ -1,0 +1,120 @@
+name: Experiment Legacy native RESET after deep contact
+on:
+  push:
+    branches: ['experiment/637-legacy-contact-40f873e3']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, restore]
+    env:
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare exact matched subjects and diagnostic fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 40f873e36ace88456de86b242ce179afb1162174
+          test "$(git rev-parse HEAD^)" = 40f873e36ace88456de86b242ce179afb1162174
+          test "$(git rev-parse HEAD:controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c)" = 198e7505953551f3186cefb87ef9f91bd4722f5e
+          test "$(git rev-parse HEAD:tools/ci/fixtures/airborne_idle_failsafe_driver.c)" = 04924d896af41684c16b8229fc6befd6d3dd3758
+          test "$(git rev-parse HEAD:tools/ci/run_land_contact_regression.py)" = cdde41c6982f4ce3d0b228d65e33e62eac72566c
+          mkdir -p ci-artifacts/legacy-reset
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re, hashlib, difflib, json
+          out=Path('ci-artifacts/legacy-reset')
+          source=Path('controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c').read_text()
+          original=source
+          def replace(s,a,b):
+              if s.count(a)!=1: raise RuntimeError('anchor changed: '+a[:120])
+              return s.replace(a,b,1)
+          if os.environ['ARM']=='restore':
+              guard='#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n'
+              capture=re.search(re.escape(guard)+r'#else\n  const double \*initial_translation_ref =.*?\n#endif\n',source,re.S)
+              assert capture and 'initial_rotation[4]' in capture[0]
+              source=replace(source,capture[0],'')
+              save='  wb_supervisor_node_save_state(self_node, "webeeblocks-reset-origin");\n'
+              source=replace(source,guard+save+'#endif\n',save)
+              block=re.search(re.escape(guard)+r'        // The local load resets native motor modes\..*?\n#endif\n',source,re.S)
+              assert block and block[0].count('#else\n')==1
+              assert 'wb_supervisor_node_reset_physics(self_node)' in block[0]
+              source=replace(source,block[0],block[0][len(guard):].split('#else\n')[0])
+          (out/'subject.c').write_text(source)
+          (out/'source.diff').write_text(''.join(difflib.unified_diff(original.splitlines(True),source.splitlines(True))))
+          path=Path('tools/ci/fixtures/airborne_idle_failsafe_driver.c')
+          original_driver=path.read_text()
+          driver=replace(original_driver,'static int zero_motors = 0;','static int zero_motors = 0;\nstatic int deep_phase = 0, reset_samples = 0;')
+          driver=replace(driver,'} else if (stage == 4) {','} else if (stage == 4 && deep_phase == 6) {')
+          anchor='  if (stage == 8 || failed || now >= 40.0) {'
+          insert=r'''
+            /* After a real TAKEOFF, unsafe-idle latch and RESET_REQUIRED
+             * reply, both subjects acquire the same synthetic contact
+             * history. No request until the final observed positive tick. */
+            if (stage == 4 || (stage == 5 && reset_samples < 4)) {
+              WbNodeRef self = wb_supervisor_node_get_self();
+              const double *p = wb_supervisor_node_get_position(self);
+              const double *v = wb_supervisor_node_get_velocity(self);
+              double pos[3], vel[6];
+              memcpy(pos, p, sizeof pos);
+              memcpy(vel, v, sizeof vel);
+              int n = 0;
+              const WbContactPoint *contacts = wb_supervisor_node_get_contact_points(self, false, &n);
+              double minz = 1.;
+              for (int i = 0; i < n; ++i)
+                if (contacts[i].point[2] < minz) minz = contacts[i].point[2];
+              printf("R637_LEGACY_NATIVE stage=%d phase=%d t=%.9f p=%.12g,%.12g,%.12g v=%.12g,%.12g,%.12g,%.12g,%.12g,%.12g contacts=%d minz=%.12g\n",
+                stage, deep_phase, now, pos[0], pos[1], pos[2],
+                vel[0], vel[1], vel[2], vel[3], vel[4], vel[5], n, minz);
+              fflush(stdout);
+              if (stage == 5) ++reset_samples;
+              else {
+                ++deep_phase;
+                if (deep_phase == 1 || deep_phase == 4) {
+                  const double free_pose[3] = {0,0,.65}, buried[3] = {0,0,-.036638};
+                  const double upright[4] = {0,0,1,0}, roll[4] = {1,0,0,-.632121};
+                  wb_supervisor_field_set_sf_vec3f(wb_supervisor_node_get_field(self,"translation"), deep_phase == 1 ? free_pose : buried);
+                  wb_supervisor_field_set_sf_rotation(wb_supervisor_node_get_field(self,"rotation"), deep_phase == 1 ? upright : roll);
+                  wb_supervisor_node_reset_physics(self);
+                } else if (deep_phase == 5) {
+                  const double zero[6] = {0};
+                  wb_supervisor_node_set_velocity(self, zero);
+                } else if (deep_phase == 6) {
+                  if (!motors_stopped() || n < 1 || minz >= -.035) {
+                    printf("R637_LEGACY_STIMULUS_NOT_ESTABLISHED\n");
+                    failed = 1;
+                  } else {
+                    printf("R637_LEGACY_STIMULUS_ESTABLISHED t=%.9f\n", now);
+                  }
+                }
+              }
+            }
+          '''
+          driver=replace(driver,anchor,insert+anchor)
+          path.write_text(driver)
+          (out/'driver.diff').write_text(''.join(difflib.unified_diff(original_driver.splitlines(True),driver.splitlines(True))))
+          (out/'inputs.json').write_text(json.dumps({k:hashlib.sha256(v.encode()).hexdigest() for k,v in {'original_c':original,'subject_c':source,'original_driver':original_driver,'driver':driver}.items()},indent=2))
+          PY
+      - name: Run existing native shell with preserved RESET oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$image" \
+            python3 tools/ci/run_land_contact_regression.py --case airborne-idle --step 32 \
+            --home /usr/local/webots --xvfb /usr/bin/Xvfb \
+            --runtime-source /workspace/ci-artifacts/legacy-reset/subject.c \
+            --out /workspace/ci-artifacts/legacy-reset/native \
+            2>&1 | tee ci-artifacts/legacy-reset/docker.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-contact-${{ matrix.arm }}
+          path: ci-artifacts/legacy-reset/
+          if-no-files-found: error
