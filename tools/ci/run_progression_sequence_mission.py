@@ -691,7 +691,7 @@ if [ "WB_CANOPY_NATIVE_FLIGHT_ENABLED" = "1" ]; then
 fi
 # This additional witness is school-only; never a program / flight PASS.
 if [ "WB_ALTITUDE_NATIVE_SMOKE_ENABLED" = "1" ]; then
-  python3 /workspace/tools/ci/run_classroom_altitude_scene_ack.py
+  timeout -k 5s 115s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_classroom_altitude_scene_ack.py
 fi
 python3 /workspace/tools/ci/runtime_wwi_event_server.py \
   --output /workspace/ci-artifacts/progression-sequence-mission/browser-events.jsonl &

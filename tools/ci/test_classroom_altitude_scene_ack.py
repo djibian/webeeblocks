@@ -95,6 +95,10 @@ class NativeSceneAckContract(unittest.TestCase):
         self.assertIn("WEBEEBLOCKS_ORIENTATION_3D_READY scene=orientation-v1", runner)
         self.assertIn("WEBEEBLOCKS_RUNTIME_V2 READY", runner)
         self.assertIn('"WEBEEBLOCKS_RUNTIME_V2 ERROR" in transcript', runner)
+        self.assertIn('"WARNING: crazyflie_runtime_v2: Starts the <generic> controller instead." in transcript', runner)
+        self.assertIn('timeout -k 5s 115s xvfb-run -a -e /dev/stderr ' + witness, canonical_ci)
+        self.assertIn("log.finish()", runner)
+        self.assertIn("require_no_terminal_crash(output)", runner)
         self.assertIn("world_probe.cleanup()", runner)
         self.assertNotIn("assertTrue(True)", runner)
 
