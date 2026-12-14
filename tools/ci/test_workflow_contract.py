@@ -3001,6 +3001,43 @@ esac
                     if arm in ("H", "contact", "L", "geometry", "geometry-tcp"):
                         self.assertEqual(bool(list(out.rglob("summary.json"))), accepted)
 
+    def test_progression_native_retirement_requires_complete_matching_terminal_evidence(self):
+        from tools.ci.run_progression_sequence_mission import (
+            native_completion, require_native_retirement,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events = root / "browser-events.jsonl"
+            seal = root / "native-retirement.json"
+            done = {"event": "PRECISE_MISSION_TEST_COMPLETE", "wall_ms": 42}
+            row = json.dumps(done) + "\n"
+            valid = dict(completion_event=done["event"], completion_wall_ms=42,
+                         launcher_exit=0, owned_group_absent=True, stdout_eof=True,
+                         no_escalation=True, claim="retirement-only-not-mission-pass")
+            self.assertIsNone(native_completion(events))
+            for pending in (row.rstrip(), row + '{"event":'):
+                events.write_text(pending)
+                self.assertIsNone(native_completion(events))
+            for bad in (row + row, row + '{"event":"LATE"}\n',
+                        '{"event":"ERROR"}\n' + row):
+                events.write_text(bad)
+                with self.assertRaises(RuntimeError):
+                    native_completion(events)
+            events.write_text(row)
+            self.assertEqual(native_completion(events), done)
+            with self.assertRaises(FileNotFoundError):
+                require_native_retirement(root)
+            seal.write_text(json.dumps(valid))
+            require_native_retirement(root)
+            for key, bad in (("launcher_exit", 124), ("launcher_exit", False),
+                             ("completion_wall_ms", 43), ("owned_group_absent", False),
+                             ("stdout_eof", False), ("no_escalation", False),
+                             ("claim", "mission-pass")):
+                with self.subTest(key=key, bad=bad):
+                    seal.write_text(json.dumps({**valid, key: bad}))
+                    with self.assertRaises(RuntimeError):
+                        require_native_retirement(root)
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)

@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 NEUTRAL_START = os.environ.get('WEBEEBLOCKS_CI_NEUTRAL_START') == '1'
@@ -312,6 +313,111 @@ python3 /workspace/tools/ci/run_land_contact_regression.py \
 '''.strip()
 
 
+def native_completion(events: Path):
+    """Observe a complete terminal browser row; this is not mission admission."""
+    if not events.exists():
+        return None
+    data = events.read_bytes()
+    rows = [json.loads(row) for row in data.split(b"\n")[:-1] if row]
+    if any(row.get("event") in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION")
+           for row in rows):
+        raise RuntimeError("browser reported a failure")
+    done = [row for row in rows if row.get("event") == "PRECISE_MISSION_TEST_COMPLETE"]
+    if not done:
+        return None
+    if len(done) != 1 or rows[-1] != done[0]:
+        raise RuntimeError("ambiguous completion boundary")
+    # Do not stop on a complete terminal row followed by an in-flight write.
+    return done[0] if data.endswith(b"\n") else None
+
+
+def require_native_retirement(artifact: Path) -> None:
+    """Bind the retirement seal to the actual closed browser transcript."""
+    completion = native_completion(artifact / "browser-events.jsonl")
+    seal = json.loads((artifact / "native-retirement.json").read_text(encoding="utf-8"))
+    if (completion is None or seal.get("completion_event") != completion["event"] or
+            type(completion.get("wall_ms")) is not int or
+            seal.get("completion_wall_ms") != completion["wall_ms"] or
+            type(seal.get("launcher_exit")) is not int or seal["launcher_exit"] != 0 or
+            seal.get("claim") != "retirement-only-not-mission-pass" or
+            any(seal.get(key) is not True for key in
+                ("owned_group_absent", "stdout_eof", "no_escalation"))):
+        raise RuntimeError("normal Webots retirement seal missing or inconsistent")
+
+
+def retire_native_progression() -> int:
+    # Called only by the existing container witness with an outer Xvfb.
+    from grand_prix_u_log_capture import (
+        NativeLogCapture, require_no_fatal_exit_statuses, require_no_terminal_crash,
+        stop_groups,
+    )
+    root = Path(os.environ["WEBEEBLOCKS_CI_ARTIFACT_DIR"])
+    events = root / "browser-events.jsonl"
+    log = root / "native-retirement.log"
+    seal = root / "native-retirement.json"
+    if events.exists() or seal.exists():
+        raise RuntimeError("stale browser/retirement evidence")
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("outer Xvfb display missing")
+    launcher = shutil.which("webots")
+    if not launcher:
+        raise RuntimeError("Webots launcher missing")
+    started = time.monotonic()
+    deadline = started + 260
+    completion = None
+    via_launcher = False
+    capture = NativeLogCapture(log)
+    process = None
+    try:
+        try:
+            with capture:
+                process = subprocess.Popen(
+                    [launcher, "--stdout", "--stderr", "--batch",
+                     "--mode=realtime", "--no-rendering",
+                     "/workspace/worlds/ci_progression_sequence.wbt"],
+                    stdout=capture, stderr=subprocess.STDOUT, start_new_session=True,
+                )
+                try:
+                    while True:
+                        if process.poll() is not None:
+                            raise RuntimeError("Webots exited before owned retirement: " +
+                                               str(process.returncode))
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("browser completion missing at original deadline")
+                        completion = native_completion(events)
+                        if completion is not None:
+                            trigger = time.monotonic()
+                            via_launcher = True
+                            break
+                        time.sleep(.1)
+                finally:
+                    stop_groups([process], term_timeout=5, via_launcher=via_launcher)
+        finally:
+            capture.finish()
+        require_no_fatal_exit_statuses([process])
+        require_no_terminal_crash(log)
+        if not via_launcher or process.returncode != 0:
+            raise RuntimeError("normal Webots retirement not established")
+        result = {
+            "completion_event": completion["event"],
+            "completion_wall_ms": completion.get("wall_ms"),
+            "launch_to_trigger_s": round(trigger - started, 3),
+            "trigger_to_eof_s": round(time.monotonic() - trigger, 3),
+            "launcher_exit": process.returncode,
+            "owned_group_absent": True,
+            "stdout_eof": True,
+            "no_escalation": True,
+            "claim": "retirement-only-not-mission-pass",
+        }
+        seal.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    finally:
+        # Keep the original aggregate Docker transcript and all native markers.
+        sys.stdout.buffer.write(log.read_bytes())
+        sys.stdout.buffer.flush()
+    print("PROGRESSION_NATIVE_RETIREMENT " + json.dumps(result), flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Native sequence and precision missions")
     parser.add_argument("--delegate-shared-regressions", action="store_true",
@@ -540,7 +646,7 @@ trap "kill $server 2>/dev/null || true" EXIT
 sleep 0.5
 # Behavioral native witness, not viewport acceptance (same CI boundary as #1098).
 # Keep the actual Robot Window, real-time physics, complete mission oracles and wall budget.
-timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/ci_progression_sequence.wbt
+timeout -k 5s 260s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_progression_sequence_mission.py --retire-native
 '''.strip()
         inner = inner.replace("WB_SHARED_NATIVE_REGRESSION_COMMANDS",
                               shared_native_regression_commands(delegated_sha))
@@ -570,7 +676,7 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
         webots_log = run_result.stdout or ""
         (ARTIFACT_ROOT / "webots.log").write_text(webots_log, encoding="utf-8")
         (ARTIFACT_ROOT / "exit-code.txt").write_text(str(run_result.returncode) + "\n", encoding="utf-8")
-        if run_result.returncode not in (0, 124):
+        if run_result.returncode != 0:
             return fail(f"Webots progression mission exited with {run_result.returncode}", webots_log[-14000:])
         if delegated_sha is not None:
             marker = ("DELEGATED, NOT_EXECUTED: shared native LAND, airborne-idle, "
@@ -603,6 +709,11 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
             events = [json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         except Exception as exc:
             return fail(f"invalid browser progression evidence: {exc}")
+
+        try:
+            require_native_retirement(ARTIFACT_ROOT)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return fail(f"invalid native retirement evidence: {exc}", webots_log[-14000:])
 
         errors = [event for event in events if event.get("event") in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION")]
         if errors:
@@ -733,4 +844,4 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(retire_native_progression() if sys.argv[1:] == ["--retire-native"] else main())
