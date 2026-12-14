@@ -2846,6 +2846,161 @@ esac
                         self.assertEqual(launch.call_count, 1)
                     self.assertEqual((out / (label + ".log")).read_text(encoding="utf-8"), output)
 
+
+    def test_static_native_probes_refuse_fatal_retirement(self):
+        # Actual runner admissions, not a second implementation of native
+        # geometry/flight. Synthetic acquisition isolates the closed-log veto.
+        import contextlib
+        import io
+        import shutil
+        from types import SimpleNamespace
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), str(ROOT), *sys.path]):
+            import test_grand_prix_u_pose as pose_fixture
+            from tools.ci import run_grand_prix_u_deadline_native as deadline
+            from tools.ci import run_grand_prix_u_geometry as geometry
+            from tools.ci import run_grand_prix_v2_h_native as h
+            from tools.ci import run_grand_prix_v2_contact_native as contact
+            from tools.ci import run_grand_prix_v2_l_native as l
+            from tools.ci import run_grand_prix_v2_matrix_native as matrix
+            from tools.grand_prix.route_courses_v2 import reference_course
+
+        self.assertIn("tools/ci/grand_prix_u_log_capture.py", matrix.MATRIX_INPUTS)
+        layout = SimpleNamespace(identifier="synthetic", gates=[0])
+        course = reference_course(0)
+        route = dict(claim="native-cross-robot-range-transport-no-admission",
+                     webots="R2025a", configuration=reference_course(5).identifier,
+                     cases=[dict(phase=phase) for phase in
+                            ("far", "near", "shifted", "invalid", "stale", "reset", "new-epoch")])
+        geometry_record = dict(configuration=layout.identifier, claim="static-native-perception-only",
+                               gates=[0], terminal=[0, 0, 0], timestep_ms=8)
+        cases = (
+            (0, "", True, True),
+            (0, "WARNING: controller crashed\n", True, True),
+            (0, "Segmentation fault\n", True, False),
+            (0, 'Bus error "$webots_home/bin/webots-bin" "$@"\n', True, False),
+            (0, "malloc(): corrupted top size\n", True, False),
+            (139, "", True, False),
+            (0, "ERROR: synthetic\n", True, False),
+            (0, "", False, False),
+        )
+        for arm in ("deadline", "route", "pose", "geometry", "geometry-tcp", "H", "contact", "L"):
+            for code, tail, fresh, accepted in cases:
+                with self.subTest(arm=arm, code=code, tail=tail, fresh=fresh), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "worlds").mkdir()
+                    shutil.copyfile(ROOT / "worlds/crazyflie_runtime_v2.wbt",
+                                    root / "worlds/crazyflie_runtime_v2.wbt")
+                    (root / "resources").mkdir()
+                    (root / "resources/version.txt").write_text("R2025a\n")
+                    (root / "bin").mkdir()
+                    (root / "bin/webots-bin").write_bytes(b"synthetic executable")
+                    (root / "webots").touch()
+                    (root / "webots").chmod(0o755)
+                    out = root / "out"
+                    out.mkdir()
+
+                    def evidence(env, stream, *, injected=tail):
+                        if "GP_U_DEADLINE_OUT" in env:
+                            path = Path(env["GP_U_DEADLINE_OUT"])
+                            case = int(path.name.split("-")[1])
+                            data = (f"GP_U_NATIVE_DEADLINE case={case} triggers={int(case != 0)} "
+                                    f"trigger_ms={-1 if case == 0 else 210000} claim=time-fields-only")
+                            text = data + "\n"
+                        elif "GP_ROUTE_SAMPLE_OUT" in env:
+                            path = Path(env["GP_ROUTE_SAMPLE_OUT"])
+                            data = json.dumps(route, sort_keys=True)
+                            text = "GP_ROUTE_SAMPLE_NATIVE " + data + "\n"
+                        elif "GP_U_POSE_OUT" in env:
+                            path = Path(env["GP_U_POSE_OUT"])
+                            data = "GP_U_POSE_PASS case=land restores=1 reset_ok=1 claim=controlled-pose-composition"
+                            text = "GP_U_DEADLINE time_ms=212048 command=LAND\n" + data + "\n"
+                        elif "GP_U_GEOMETRY_OUT" in env:
+                            path = Path(env["GP_U_GEOMETRY_OUT"])
+                            data = json.dumps(geometry_record, sort_keys=True)
+                            text = "GP_U_GEOMETRY " + data + "\n"
+                        else:
+                            key, prefix = next((key, prefix) for key, prefix in (
+                                ("GP_V2_H_NATIVE_OUT", "GP_V2_H_NATIVE "),
+                                ("GP_V2_CONTACT_OUT", "GP_V2_CONTACT_NATIVE "),
+                                ("GP_V2_L_NATIVE_OUT", "GP_V2_L_NATIVE ")) if key in env)
+                            path = Path(env[key])
+                            data = json.dumps({"configuration": course.identifier}, sort_keys=True)
+                            text = prefix + data + "\n"
+                        if fresh:
+                            path.write_text(data + "\n")
+                        stream.write(text + injected)
+                        stream.flush()
+
+                    def run(command, **kwargs):
+                        if command[0] == "make":
+                            return SimpleNamespace(returncode=0)
+                        evidence(kwargs["env"], kwargs["stdout"])
+                        if code and kwargs.get("check"):
+                            raise subprocess.CalledProcessError(code, command)
+                        return SimpleNamespace(returncode=code)
+
+                    class Process:
+                        def __init__(self, _command, **kwargs):
+                            self.returncode = None
+                            if arm == "geometry-tcp":
+                                kwargs["stdout"].write("Waiting for local or remote connection\n")
+                                # Preserve the existing narrow --tcp listener exception.
+                                kwargs["stdout"].write("ERROR: Cannot listen to the local server (server name = test QLocalServer::listen: Unknown error 1\n")
+                                kwargs["stdout"].flush()
+                            else:
+                                evidence(kwargs["env"], kwargs["stdout"])
+                        def poll(self):
+                            return self.returncode
+                        def wait(self, timeout=None):
+                            self.returncode = code
+                            return code
+                        def kill(self):
+                            self.returncode = -9
+                        def terminate(self):
+                            self.returncode = -15
+
+                    with contextlib.ExitStack() as stack:
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                        for subject in (deadline, geometry, h, contact, l):
+                            stack.enter_context(patch.object(subject, "ROOT", root))
+                            stack.enter_context(patch.object(subject, "OUT", out))
+                        stack.enter_context(patch.object(subprocess, "run", side_effect=run))
+                        stack.enter_context(patch.object(subprocess, "Popen", side_effect=Process))
+                        stack.enter_context(patch.object(deadline, "route_observation_scene", return_value="synthetic"))
+                        stack.enter_context(patch.object(pose_fixture, "instrument"))
+                        stack.enter_context(patch.object(pose_fixture, "CASES", ("land",)))
+                        stack.enter_context(patch.object(pose_fixture, "FILE_PROBES", ()))
+                        stack.enter_context(patch.object(geometry, "cases", return_value=[0]))
+                        stack.enter_context(patch.object(geometry, "generate", return_value=layout))
+                        stack.enter_context(patch.object(geometry, "world_text", return_value="synthetic"))
+                        for subject in (h, contact, l):
+                            stack.enter_context(patch.object(subject, "probe_scene", return_value="synthetic"))
+                            stack.enter_context(patch.object(subject, "check_native"))
+                        stack.enter_context(patch.object(h, "check_contacts"))
+                        if arm == "deadline":
+                            stack.enter_context(patch.object(deadline, "run_pose_native"))
+                            stack.enter_context(patch.object(deadline, "run_route_observation_native"))
+                            execute = lambda: deadline.run_native(root)
+                        elif arm == "route":
+                            execute = lambda: deadline.run_route_observation_native(root, {})
+                        elif arm == "pose":
+                            execute = lambda: deadline.run_pose_native(root, {})
+                        elif arm.startswith("geometry"):
+                            stack.enter_context(patch.object(h, "native_run"))
+                            execute = lambda: geometry.run_native(root, tcp=arm == "geometry-tcp")
+                        else:
+                            subject = {"H": h, "contact": contact, "L": l}[arm]
+                            execute = lambda: subject.native_run(root, [0])
+                        if accepted:
+                            execute()
+                        else:
+                            with self.assertRaises((RuntimeError, subprocess.CalledProcessError)) as failure:
+                                execute()
+                            if code == 0 and fresh and not tail.startswith("ERROR:"):
+                                self.assertIn("native crash reported", str(failure.exception))
+                    if arm in ("H", "contact", "L", "geometry", "geometry-tcp"):
+                        self.assertEqual(bool(list(out.rglob("summary.json"))), accepted)
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)

@@ -15,6 +15,7 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.layout_u import generate, world_text
+from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
 from tools.ci.run_grand_prix_v2_matrix_native import (
     materialize_matrix_project, verify_matrix_project, run_full_route_matrix_native,
 )
@@ -102,9 +103,12 @@ def run_native(home, tcp=False):
                                        stderr=subprocess.STDOUT, timeout=45, check=True)
                 if proc.wait(timeout=60) != 0:
                     raise RuntimeError('native world failed: '+str(logpath))
+            require_no_terminal_crash(logpath)
             text = logpath.read_text()
             if tcp:
-                text += (OUT/f'{layout.identifier}-controller.log').read_text()
+                controller_logpath = OUT/f'{layout.identifier}-controller.log'
+                require_no_terminal_crash(controller_logpath)
+                text += controller_logpath.read_text()
             # The local sandbox cannot bind AF_UNIX. --tcp uses the official
             # extern-controller transport; record the rejected local listener,
             # and allow only that exact diagnosed error in this explicit mode.

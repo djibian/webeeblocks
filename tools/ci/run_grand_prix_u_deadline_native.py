@@ -8,6 +8,8 @@ import re
 import json
 import tempfile
 
+from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'ci-artifacts/grand-prix-u-geometry'
 
@@ -38,6 +40,7 @@ def run_native(home):
             with logpath.open('w') as log:
                 subprocess.run([str(home/'webots'),'--batch','--mode=fast','--stdout','--stderr',str(target)],
                                cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=45,check=True)
+            require_no_terminal_crash(logpath)
             text=logpath.read_text()
             expected=f'GP_U_NATIVE_DEADLINE case={case} triggers={0 if case==0 else 1} trigger_ms={-1 if case==0 else 210000} claim=time-fields-only'
             observed=record.read_text().strip() if record.exists() else None
@@ -114,6 +117,7 @@ def run_route_observation_native(home,env):
             subprocess.run([str(home/'webots'),'--batch','--mode=fast','--stdout','--stderr',str(target)],
                            cwd=ROOT,env=native_env,stdout=log,stderr=subprocess.STDOUT,
                            timeout=45,check=True)
+        require_no_terminal_crash(logpath)
         text=logpath.read_text()
         data=json.loads(record.read_text()) if record.exists() else None
         markers=[json.loads(line.split(' ',1)[1]) for line in text.splitlines()
@@ -167,6 +171,7 @@ def run_pose_native(home,env):
                 subprocess.run([str(home/'webots'),'--batch','--mode=fast','--stdout','--stderr',
                                 '--no-rendering',str(target)],
                                cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=45,check=True)
+            require_no_terminal_crash(logpath)
             text=logpath.read_text()
             expected=('GP_U_FILE_STARTUP_PASS' if files=='startup-reset' else
                       f'GP_U_POSE_PASS case={case} restores={int(expected_restores(case))} reset_ok={int(expected_reset(case))} claim=controlled-pose-composition')
