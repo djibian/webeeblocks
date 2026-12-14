@@ -949,6 +949,51 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", student)
         self.assertNotIn("if: false", student)
 
+    def test_timeout_wrapped_runtime_logs_reject_terminal_native_crash(self):
+        # GNU timeout returns 124 even when its child reports a fatal exit
+        # after TERM. Exercise the actual shell tails, not a second predicate.
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        logs = (
+            "ci-artifacts/runtime-v2-clean-checkout/webots.log",
+            "ci-artifacts/runtime-v2-observability/step-webots.log",
+            "ci-artifacts/runtime-v2-observability/unsafe-webots.log",
+            "ci-artifacts/runtime-v2-project-files/webots.log",
+            "ci-artifacts/runtime-v2-reset/webots.log",
+            "ci-artifacts/runtime-v2-webots/webots.log",
+        )
+        cases = (
+            (0, "DONE\n", True),
+            (124, "DONE\n", True),
+            (124, "DONE\nWARNING: controller crashed\n", True),
+            (124, "DONE\nFATAL unsafe attitude or action timeout\n", True),
+            (124, "DONE\nSegmentation fault (core dumped)\n", False),
+            (0, "DONE\nfree(): corrupted unsorted chunks\n", False),
+            (139, "DONE\n", False),
+            (124, None, False),
+        )
+        for log in logs:
+            capture = "2>&1 | tee " + log + "\n"
+            self.assertEqual(workflow.count(capture), 1)
+            tail = workflow.split(capture, 1)[1].split("\n      - name:", 1)[0]
+            script = textwrap.dedent(tail)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / log
+                path.parent.mkdir(parents=True)
+                for code, output, accepted in cases:
+                    with self.subTest(log=log, code=code, output=output):
+                        if output is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            path.write_text(output, encoding="utf-8")
+                        run = subprocess.run(
+                            ["bash", "-o", "pipefail", "-c",
+                             f"set +e\n(exit {code}) | cat\n" + script +
+                             "\nprintf 'continued\\n'\n"],
+                            cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
+                            capture_output=True, text=True)
+                        self.assertEqual(run.returncode == 0, accepted, run.stderr)
+                        self.assertEqual("continued" in run.stdout, accepted)
+
     def test_bounded_native_jobs_retain_complete_oracles_after_outer_budget_adjustment(self):
         # CI 39782202176: two jobs reached their original 12/15-min outer
         # budgets. All native constraints, assertions and event chains remain.

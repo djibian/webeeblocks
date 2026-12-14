@@ -479,6 +479,7 @@ jobs:
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
             exit 1
           fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-clean-checkout/webots.log
 
       - name: Prove clean-checkout product path opened Blockly 13.2.1
         run: |
@@ -609,6 +610,7 @@ jobs:
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/step-exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/step-webots.log
 
       - name: Validate causal semantic steps, active block and fresh raw sensor
         shell: bash
@@ -721,6 +723,7 @@ jobs:
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/unsafe-exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/unsafe-webots.log
 
       - name: Validate neutral student stop and preserved fail-closed code
         shell: bash
@@ -850,6 +853,7 @@ jobs:
           set -e
           echo "$code" > ci-artifacts/runtime-v2-project-files/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-project-files/webots.log
 
       - name: Validate causal project-file evidence
         shell: bash
@@ -991,6 +995,7 @@ jobs:
           set -e
           echo "$code" > ci-artifacts/runtime-v2-reset/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-reset/webots.log
 
       - name: Validate workspace preservation, reset pose and replay
         shell: bash
@@ -1250,6 +1255,7 @@ jobs:
             echo "::error::Runtime v2 Webots run exited unexpectedly with $code"
             exit 1
           fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-webots/webots.log
 
       - name: Prove pre-READY gate, pinned Blockly runtime and dynamic STOP actions
         shell: bash
