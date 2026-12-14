@@ -11,6 +11,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"tools/ci"))
 import prepare_classroom_mini_gp_pupil as world  # noqa: E402
+import run_classroom_mini_gp_pupil as runner  # noqa: E402
 JS=ROOT/"plugins/robot_windows/mini_gp_pupil_probe/mini_gp_pupil_probe.js"
 HTML=ROOT/"plugins/robot_windows/mini_gp_pupil_probe/mini_gp_pupil_probe.html"
 PREP=ROOT/"tools/ci/prepare_classroom_mini_gp_pupil.py"
@@ -115,6 +116,22 @@ class PupilA7Tests(unittest.TestCase):
                          "0,75","0.75","répète"):
             with self.subTest(solution=solution):
                 self.assertNotIn(solution,brief)
+
+    def test_motor_retirement_trigger_is_unique_nonerror_completion(self):
+        complete='A7_PUPIL_TEST_COMPLETE'
+        self.assertTrue(runner.pupil_completion_observed(['A7_PUPIL_RUNTIME_READY',complete]))
+        for events in ([],['A7_PUPIL_RUNTIME_READY'],[complete,complete],
+                       [complete,'A7_PUPIL_ERROR'],['A7_PUPIL_ERROR',complete]):
+            with self.subTest(events=events):
+                self.assertFalse(runner.pupil_completion_observed(events))
+        run=RUN.read_text(encoding='utf-8')
+        for token in ('NativeLogCapture(log_path)','stop_groups([process],term_timeout=8,via_launcher=normal)',
+                      'output.finish()','require_no_fatal_exit_statuses([process])',
+                      'require_no_terminal_crash(log_path)',"retirement['group']['status']=='empty'",
+                      'XIO:  fatal IO error'):
+            self.assertIn(token,run)
+        workflow=(ROOT/'.github/workflows/ci-progression-a7-native.yml').read_text(encoding='utf-8')
+        self.assertIn('timeout -k 5s 540s xvfb-run -a python3 tools/ci/run_classroom_mini_gp_pupil.py',workflow)
 
     def test_motor_runner_requires_native_oracle_real_sensors_and_immutable_file(self):
         for path in (PREP,RUN):
