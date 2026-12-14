@@ -7,6 +7,7 @@ No flight controller, motor command, Blockly AST or pupil .wbb is executed.
 from pathlib import Path
 import hashlib
 import json
+import re
 
 import prepare_classroom_altitude_scene_ack as classroom
 import run_classroom_mini_gp_geometry as geometry
@@ -56,11 +57,20 @@ def selector_observed(data):
         "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS"
     ]
     found = [data.find(e) for e in expected]
-    ready_l = "WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1"
-    ready_r = "WB_MINI_NATIVE_READY variant=R oracle=progression-mini-grand-prix-v1"
+    # Each fresh native observer must report the complete READY record.
+    # Do not impose an inter-controller stdout ordering relative to ACKs.
+    records = [
+        re.fullmatch(
+            r"WB_MINI_NATIVE_READY variant=([LR]) "
+            r"oracle=progression-mini-grand-prix-v1 origin_z=-?[0-9]+\.[0-9]{9} step=32",
+            line)
+        for line in data.splitlines() if "WB_MINI_NATIVE_READY" in line
+    ]
+    if any(record is None for record in records) or [
+            record.group(1) for record in records] != ["L", "R", "L"]:
+        return False
     return not (not all(data.count(token) == 1 for token in expected) or
             not all(pos >= 0 for pos in found) or found != sorted(found) or
-            data.count(ready_l) < 2 or data.count(ready_r) < 1 or
             "WEBEEBLOCKS_A7_SCENE_SELECTOR_FATAL" in data or
             "WB_MINI_NATIVE_FATAL" in data or
             "WB_MINI_NATIVE_RESULT " in data or

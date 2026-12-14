@@ -75,7 +75,8 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
 
     def test_selector_uses_its_own_exit_and_preserves_ordered_scene_observations(self):
         import run_classroom_mini_gp_scene_selector as selector
-        ready_l = "WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1\n"
+        ready_l = ("WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1 "
+                   "origin_z=0.015000000 step=32\n")
         ready_r = ready_l.replace("variant=L", "variant=R")
         ack_l = "WEBEEBLOCKS_A7_SCENE_SELECTOR_ACK variant=L generation=1\n"
         ack_r = ack_l.replace("variant=L", "variant=R")
@@ -89,6 +90,18 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
                     valid.replace(ack_r, ack_l2).replace(ack_l2, ack_r, 1)
                          .replace(ack_l2, ack_r)):
             self.assertFalse(selector.selector_observed(bad))
+        # A syntactically valid ACK sequence is not three fresh native READYs.
+        for bad in (valid.replace("step=32", "step=64"),
+                    valid.replace(" step=32", ""),
+                    valid.replace("origin_z=0.015000000", "origin_z=nan"),
+                    valid + ready_l, valid + ready_r,
+                    valid + ready_r.replace("variant=R", "variant=X"),
+                    ready_r + ack_l + ready_l + ack_r + ready_l + ack_l2 +
+                    "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n",
+                    ready_l + ack_l + ready_l + ack_r + ready_r + ack_l2 +
+                    "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n"):
+            with self.subTest(bad=bad):
+                self.assertFalse(selector.selector_observed(bad))
         check = lambda data: witness.probe_exited_successfully(
             data, probe_exit=witness.SELECTOR_PROBE_EXIT,
             exit_prefixes=witness.SELECTOR_EXIT_PREFIXES)
