@@ -1,5 +1,6 @@
 """Pure negative/preparation tests, NOT a substitute for Webots R2025a."""
 import json
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,8 +102,8 @@ class NativeLProbePreparationTests(unittest.TestCase):
             def b_process(*args, **kwargs):
                 target = Path(kwargs['env']['GP_V2_L_NATIVE_OUT'])
                 target.write_text(json.dumps(mock_result))
-                kwargs['stdout'].write(
-                    'GP_V2_L_NATIVE ' + json.dumps(mock_result, sort_keys=True) + '\n')
+                os.write(kwargs['stdout'].fileno(), (
+                    'GP_V2_L_NATIVE ' + json.dumps(mock_result, sort_keys=True) + '\n').encode())
                 process = Mock()
                 process.wait.return_value = 0
                 process.poll.return_value = 0
@@ -329,8 +330,8 @@ class NativeLProbePreparationTests(unittest.TestCase):
                 def spawn(command, **kwargs):
                     proof = Path(kwargs['env']['GP_V2_CONTACT_OUT'])
                     proof.write_text(json.dumps(record))
-                    kwargs['stdout'].write('GP_V2_CONTACT_NATIVE ' +
-                                           json.dumps(record, sort_keys=True) + '\n')
+                    os.write(kwargs['stdout'].fileno(), ('GP_V2_CONTACT_NATIVE ' +
+                                           json.dumps(record, sort_keys=True) + '\n').encode())
                     if sealed:
                         proof.with_suffix('.failure.log').write_text('late probe exception')
                     process = Mock()
