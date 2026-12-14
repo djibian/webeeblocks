@@ -208,6 +208,24 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         self.assertIn("data.count(FATAL) != 1", runner)
         self.assertIn('"WB_MINI_NATIVE_READY" in data', runner)
         self.assertIn('"WB_MINI_NATIVE_RESULT" in data', runner)
+        valid = "\n".join((wrong_step.FATAL, wrong_step.GEOMETRY_FATAL,
+                           *(prefix + "2." for prefix in wrong_step.EXIT_PREFIXES))) + "\n"
+        self.assertTrue(wrong_step.refusal_observed(valid))
+        for prefix in wrong_step.EXIT_PREFIXES:
+            for replacement in ("", prefix + "139.", prefix + "1.",
+                                prefix + "2.\n" + prefix + "2."):
+                with self.subTest(prefix=prefix, replacement=replacement):
+                    self.assertFalse(wrong_step.refusal_observed(valid.replace(prefix + "2.", replacement)))
+        for bad in (valid.replace(wrong_step.GEOMETRY_FATAL, ""),
+                    valid + "WEBEEBLOCKS_A7_NATIVE_FATAL unrelated\n",
+                    valid + "WB_MINI_NATIVE_FATAL unrelated\n",
+                    valid + "WB_MINI_NATIVE_READY\n", valid + "ERROR: native failure\n"):
+            self.assertFalse(wrong_step.refusal_observed(bad))
+        for token in ("NativeLogCapture(log)", "capture.finish()",
+                      "stop_groups([proc], term_timeout=7, via_launcher=normal)",
+                      "require_no_terminal_crash(log)", "require_no_fatal_exit_statuses([proc])",
+                      '"75s", "xvfb-run"', 'deadline = time.monotonic() + 65'):
+            self.assertIn(token, runner)
         workflow = (ROOT / ".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         self.assertIn("python3 tools/ci/run_classroom_mini_gp_wrong_timestep.py", workflow)
