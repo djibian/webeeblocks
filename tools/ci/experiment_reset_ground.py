@@ -91,7 +91,7 @@ def ground_experiment(robot, vehicle, translation, rotation, contacts,
         records.append(sample())
     record = dict(arm=arm, origin=origin, origin_rotation=origin_rotation,
                   prehistory=observed, drain=drain, samples=records)
-    path = directory / 'ground.json'
+    path = directory / 'ground.pending.json'
     dump(path, record)
     print('EXPERIMENT_GROUND_SHA256 ' + sha(path), flush=True)
 
@@ -115,11 +115,13 @@ def controller_main():
                      'ground_experiment': ground_experiment}
         exec(compile(source, str(original), 'exec'), namespace)
         namespace['witness']()
-        if not (directory / 'ground.json').is_file():
+        pending = directory / 'ground.pending.json'
+        if not pending.is_file():
             raise RuntimeError('ground observation missing')
+        print('EXPERIMENT_COMPLETE ' + arm, flush=True)
         if robot.step(8) == -1:
             raise RuntimeError('interrupted final grace')
-        print('EXPERIMENT_COMPLETE ' + arm, flush=True)
+        pending.replace(directory / 'ground.json')
         robot.simulationQuit(0)
     except Exception:
         (directory / 'failure.log').write_text(traceback.format_exc())
@@ -219,6 +221,7 @@ def native_main():
                     raise RuntimeError('native error: ' + str(log))
                 proof = case / 'ground.json'
                 if ((case / 'unexpected-canonical-proof.json').exists() or
+                        (case / 'ground.pending.json').exists() or
                         lines.count('EXPERIMENT_COMPLETE ' + arm) != 1 or
                         lines.count('EXPERIMENT_GROUND_SHA256 ' + sha(proof)) != 1):
                     raise RuntimeError('incomplete or contradictory experiment evidence')
