@@ -1,0 +1,30 @@
+name: Experiment grounded reset contrast
+on:
+  push:
+    branches: ['experiment/637-ground-reset-7b5067c2']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate experiment and exact source seams
+        run: |
+          python3 -m py_compile tools/ci/experiment_reset_ground.py
+          python3 - <<'PY'
+          from pathlib import Path
+          from tools.ci.experiment_reset_ground import instrument_source, ARMS
+          source = Path('controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py').read_text()
+          for arm in ARMS:
+              compile(instrument_source(source, arm), arm, 'exec')
+          PY
+      - name: Run isolated grounded reset contrast
+        run: python3 tools/ci/experiment_reset_ground.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reset-ground-contrast
+          path: ci-artifacts/experiment-reset-ground/
+          if-no-files-found: error
