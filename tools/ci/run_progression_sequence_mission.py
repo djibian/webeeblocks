@@ -452,8 +452,16 @@ def native_completion(events: Path):
     return done[0] if data.endswith(b"\n") else None
 
 
+# The isolated sequence/precision browser witness admits both historical
+# and classroom worlds, not the separate intentional status-2 A2 smoke.
+SEQUENCE_RETIREMENT_CONTROLLERS = (
+    "crazyflie_classroom_v2", "crazyflie_runtime_v2", "progression_sequence_3d",
+)
+
+
 def require_native_retirement(artifact: Path) -> None:
-    """Bind the retirement seal to the actual closed browser transcript."""
+    """Bind the seal to the closed browser transcript and native log."""
+    from grand_prix_u_log_capture import require_no_controller_exit_statuses
     completion = native_completion(artifact / "browser-events.jsonl")
     seal = json.loads((artifact / "native-retirement.json").read_text(encoding="utf-8"))
     if (completion is None or seal.get("completion_event") != completion["event"] or
@@ -464,6 +472,10 @@ def require_native_retirement(artifact: Path) -> None:
             any(seal.get(key) is not True for key in
                 ("owned_group_absent", "stdout_eof", "no_escalation"))):
         raise RuntimeError("normal Webots retirement seal missing or inconsistent")
+    require_no_controller_exit_statuses(
+        (artifact / "native-retirement.log").read_text(encoding="utf-8", errors="replace"),
+        SEQUENCE_RETIREMENT_CONTROLLERS,
+    )
 
 
 def retire_native_progression() -> int:

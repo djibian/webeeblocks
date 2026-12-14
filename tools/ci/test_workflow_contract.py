@@ -3059,9 +3059,9 @@ os._exit(0)
     def test_progression_native_retirement_requires_complete_matching_terminal_evidence(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):
             from tools.ci.run_progression_sequence_mission import (
-                native_completion, require_native_retirement,
+                native_completion, require_native_retirement, SEQUENCE_RETIREMENT_CONTROLLERS,
             )
-        with tempfile.TemporaryDirectory() as tmp:
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             events = root / "browser-events.jsonl"
             seal = root / "native-retirement.json"
@@ -3084,7 +3084,26 @@ os._exit(0)
             with self.assertRaises(FileNotFoundError):
                 require_native_retirement(root)
             seal.write_text(json.dumps(valid))
-            require_native_retirement(root)
+            with self.assertRaises(FileNotFoundError):
+                require_native_retirement(root)
+            log = root / "native-retirement.log"
+            roles = ("crazyflie_classroom_v2", "crazyflie_runtime_v2", "progression_sequence_3d")
+            self.assertEqual(SEQUENCE_RETIREMENT_CONTROLLERS, roles)
+            nominal = "\n".join(f"INFO: {role}: Terminating." for role in roles)
+            for control in (nominal, nominal + "\nWARNING: controller crashed.",
+                            nominal + "\nWARNING: 'unrelated_controller' controller exited with status: 2."):
+                log.write_text(control, encoding="utf-8")
+                require_native_retirement(root)
+            for role in roles:
+                for status in (1, 2, 139):
+                    with self.subTest(role=role, status=status):
+                        log.write_text(nominal.replace(
+                            f"INFO: {role}: Terminating.",
+                            f"WARNING: '{role}' controller exited with status: {status}."
+                        ), encoding="utf-8")
+                        with self.assertRaisesRegex(RuntimeError, "unexpected native controller exit"):
+                            require_native_retirement(root)
+            log.write_text(nominal, encoding="utf-8")
             for key, bad in (("launcher_exit", 124), ("launcher_exit", False),
                              ("completion_wall_ms", 43), ("owned_group_absent", False),
                              ("stdout_eof", False), ("no_escalation", False),
