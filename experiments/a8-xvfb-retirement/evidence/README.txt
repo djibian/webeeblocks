@@ -1,0 +1,3 @@
+Target 40f873e36ace88456de86b242ce179afb1162174, baseline experiment c5e0f6e01492830274d6dc65ba753f150266617f run 49313551395 (V1 16763529880, V7 16767480756), outer Xvfb experiment 20c1ca43a621f84c853c986954b7ab4bd8b3dbc5 run 49330141725 (V1 16774969974, V7 16777137905).
+All four campaign exit 0. Baseline actual engine SIGKILL after group TERM; treatment actual engine exit 0 after one observed launcher TERM. Exact worlds and saved projects matched pairwise; different runners and ptrace perturbation limit generalization. See issue #665 comments 7706006734 and 7706037931.
+Preserve both baselines and treatment. No native run here, no GO/Gate transfer, no historical SIGSEGV attribution.
