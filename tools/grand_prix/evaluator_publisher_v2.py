@@ -325,6 +325,8 @@ class NativeRouteEvaluator:
                 self._challenge_since = now
                 self._ready = False
                 self._wire = EvaluatorHandshake(self.course.identifier)
+                # The previous terminal diagnostic belongs to the closed epoch.
+                self.last_error = None
                 self.phase = 'observing-reset'
             # The pilot publishes its first challenge AFTER that tick's sample
             # hook. An initial empty model may therefore last one pilot period;

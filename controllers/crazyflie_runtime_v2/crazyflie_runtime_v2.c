@@ -519,10 +519,13 @@ int main(void) {
     wb_robot_cleanup();
     return 1;
   }
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+#else
   const double *initial_translation_ref = wb_supervisor_field_get_sf_vec3f(translation_field);
   const double *initial_rotation_ref = wb_supervisor_field_get_sf_rotation(rotation_field);
   double initial_translation[3] = {initial_translation_ref[0], initial_translation_ref[1], initial_translation_ref[2]};
   double initial_rotation[4] = {initial_rotation_ref[0], initial_rotation_ref[1], initial_rotation_ref[2], initial_rotation_ref[3]};
+#endif
 
   wb_motor_set_position(m1, INFINITY);
   wb_motor_set_position(m2, INFINITY);
@@ -547,6 +550,9 @@ int main(void) {
   wb_distance_sensor_enable(range_up, step);
 #endif
   wb_led_set(color_led, 0);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+  wb_supervisor_node_save_state(self_node, "webeeblocks-reset-origin");
+#endif
 
   while (wb_robot_step(step) != -1 && wb_robot_get_time() < 2.0) {
   }
@@ -972,9 +978,19 @@ int main(void) {
       if (request.kind == REQUEST_RESET) {
         simulation_clock_revoke(&program_clock);
         stop_motors(m1, m2, m3, m4);
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+        // The local load resets native motor modes. Restore zero thrust.
+        wb_supervisor_node_load_state(self_node, "webeeblocks-reset-origin");
+        wb_motor_set_position(m1, INFINITY);
+        wb_motor_set_position(m2, INFINITY);
+        wb_motor_set_position(m3, INFINITY);
+        wb_motor_set_position(m4, INFINITY);
+        stop_motors(m1, m2, m3, m4);
+#else
         wb_supervisor_field_set_sf_vec3f(translation_field, initial_translation);
         wb_supervisor_field_set_sf_rotation(rotation_field, initial_rotation);
         wb_supervisor_node_reset_physics(self_node);
+#endif
         wb_led_set(color_led, 0);
         init_pid_attitude_fixed_height_controller();
 #ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
