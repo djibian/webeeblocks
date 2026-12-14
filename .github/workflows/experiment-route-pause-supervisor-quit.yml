@@ -1,0 +1,75 @@
+name: Experiment route PAUSE Supervisor quit instead of TERM
+on:
+  push:
+    branches: ['experiment/665-pause-supervisor-quit-25392be']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and pinned product preparation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD^:tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          test "$(git rev-parse HEAD:controllers/grand_prix_route_evaluator/grand_prix_route_evaluator.py)" = "320ef612d6abe85edab10b440b8a2ee36db9a463"
+          test "$(git rev-parse HEAD:tools/grand_prix/evaluator_publisher_v2.py)" = "aabb59bc2cd5ef89ce2e1340359069d6f63cd059"
+          python3 -m py_compile experiments/route-pause-retirement/supervisor_quit_probe.py
+          python3 experiments/route-pause-retirement/supervisor_quit_probe.py --self-test
+          bash tools/prepare_runtime_v2.sh
+          python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Real ordinary R2025a PAUSE and isolated Supervisor quit
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-webots/product-native-pause
+          docker run --rm \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -v "$PWD:/workspace" -w /workspace "$image" \
+            bash -lc '
+              set -e
+              chmod +x tools/ci/webots_runtime_v2_browser.sh
+              python3 tools/ci/test_pause_wwi_evidence.py
+              xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_route_pause_product_native.py --pause
+            '
+      - name: Bind scoped ordinary result to final archived files
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('ci-artifacts/runtime-v2-webots')
+          for name, status, event_key in (
+              ('product-native-pause', 'NATIVE_E2E_PASS_NOT_PEDAGOGICAL_ACCEPTANCE', 'evidence_sha256'),
+          ):
+              folder = root / name
+              result = json.loads((folder/'result.json').read_text())
+              seal = json.loads((folder/'retirement.json').read_text())
+              assert result['status'] == status
+              assert seal == {'strict_retirement': True, 'stdout_eof': True,
+                              'before_term': None, 'launcher_exit': 0,
+                              'group': {'status': 'empty', 'members': [], 'evidence': 'kernel-pgid-esrch'}}
+              assert (folder/'supervisor-quit-request.txt').read_bytes() == (folder/'supervisor-quit-ack.txt').read_bytes()
+              assert result['world_sha256'] == 'e0de72bcd9d09231f4376148e5fd39c085412d7f504deb89dec5a5952ff8c0b1'
+              assert result['webots_log_sha256'] == hashlib.sha256((folder/'webots.log').read_bytes()).hexdigest()
+              assert result[event_key] == hashlib.sha256((folder/'browser-events.jsonl').read_bytes()).hexdigest()
+              print('PASS final scoped pause seal', name, seal)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-supervisor-quit
+          path: ci-artifacts/runtime-v2-webots/
+          if-no-files-found: error

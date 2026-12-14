@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import secrets
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -153,6 +154,28 @@ def prepare_project(folder, port):
     world.write_text(active_course_world(reference_course(5)).replace(
         'https://raw.githubusercontent.com/cyberbotics/webots/R2025a/', 'webots://'))
     return project, world
+
+
+def install_quit_probe(project):
+    """Replace only the disposable project evaluator entrypoint, not product files."""
+    controllers = project / 'controllers'
+    if not controllers.is_symlink() or controllers.resolve() != ROOT / 'controllers':
+        raise RuntimeError('unexpected temporary controller root')
+    controllers.unlink()
+    controllers.mkdir()
+    for entry in (ROOT / 'controllers').iterdir():
+        target = controllers / entry.name
+        if entry.name != 'grand_prix_route_evaluator':
+            target.symlink_to(entry, target_is_directory=entry.is_dir())
+            continue
+        target.mkdir()
+        for source in entry.iterdir():
+            if source.name != 'grand_prix_route_evaluator.py':
+                (target / source.name).symlink_to(source, target_is_directory=source.is_dir())
+        shutil.copy2(ROOT / 'experiments/route-pause-retirement/supervisor_quit_probe.py',
+                     target / 'grand_prix_route_evaluator.py')
+    if not (controllers / 'grand_prix_route_evaluator/grand_prix_route_evaluator.py').is_file():
+        raise RuntimeError('missing isolated evaluator quit probe')
 
 
 def trace_server():
@@ -381,7 +404,7 @@ def verify_exclusive_document(items):
         raise RuntimeError('refused document recovery changed across owner RESET')
 
 
-def verify(log_path, journal, compiled, world):
+def verify(log_path, journal, compiled, world, *, publish=True):
     items = events(journal)
     stages = [e['stage'] for e in items]
     if 'FAIL' in stages:
@@ -440,8 +463,10 @@ def verify(log_path, journal, compiled, world):
               'grand_prix_mission_success_claimed': False,
               'evidence_sha256': sha(journal), 'webots_log_sha256': sha(log_path),
               'product_safety_relaxation': False, 'physical_flight_authorized': False}
-    (OUT / 'result.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
-    print('GP_ROUTE_NATIVE_PAUSE_PRODUCT_PASS', json.dumps(report), flush=True)
+    if publish:
+        (OUT / 'result.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+        print('GP_ROUTE_NATIVE_PAUSE_PRODUCT_PASS', json.dumps(report), flush=True)
+    return report
 
 
 def terminate_actual_robot_window():
@@ -662,7 +687,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name in ('result.json','browser-launch.log','browser-stdout.log',
                  'webots.log','first-pass-webots.log','qt-preflight.log','robot-window-http-preflight.json',
-                 'browser-main.pid','browser-terminated.json','retirement.json'):
+                 'browser-main.pid','browser-terminated.json','retirement.json',
+                 'supervisor-quit-request.txt','supervisor-quit-ack.txt'):
         (OUT/name).unlink(missing_ok=True)
     compiled = compile_native(home)
     server, journal = trace_server()
@@ -674,6 +700,7 @@ def main():
     terminal_observed = False
     capture = None
     retirement = {'stdout_eof': False, 'strict_retirement': False}
+    quit_token = secrets.token_hex(16)
 
     def finish_capture():
         if capture is not None:
@@ -686,12 +713,39 @@ def main():
         retirement['before_term'] = process.poll()
         normal = terminal_observed and retirement['before_term'] is None
         try:
-            stop_groups([process], via_launcher=normal)
-            require_no_fatal_exit_statuses([process])
-            retirement['strict_retirement'] = normal and process.returncode == 0
+            if not normal:
+                stop_groups([process])
+                return
+            # Keep browser cleanup order and native/semantic budgets.
+            # Only replace host TERM with the isolated Supervisor quit.
+            try:
+                require_no_terminal_crash(OUT / 'webots.log')
+                verify(OUT / 'webots.log', journal, compiled, OUT / 'world.wbt', publish=False)
+                if quit_request.exists() or quit_ack.exists():
+                    raise RuntimeError('stale private quit request/ack')
+                pending = quit_request.with_suffix('.pending')
+                with pending.open('x') as out:
+                    out.write(quit_token + '\n')
+                    out.flush()
+                    os.fsync(out.fileno())
+                pending.replace(quit_request)
+                (OUT / 'supervisor-quit-request.txt').write_text(quit_token + '\n')
+                process.wait(timeout=5)
+                require_no_fatal_exit_statuses([process])
+                if (process.returncode != 0 or not quit_ack.is_file()
+                        or quit_ack.read_text() != quit_token + '\n'
+                        or owned_process_group_state(process.pid)['status'] != 'empty'):
+                    raise RuntimeError('native Supervisor quit unproven')
+                retirement['strict_retirement'] = True
+            except BaseException:
+                # A failed contrast must retain refusal and contain its group.
+                stop_groups([process])
+                raise
         finally:
             retirement['launcher_exit'] = process.returncode
             retirement['group'] = owned_process_group_state(process.pid)
+            if quit_ack.is_file():
+                shutil.copyfile(quit_ack, OUT / 'supervisor-quit-ack.txt')
 
     try:
         # The temporary world, Webots profiles and Chrome caches MUST outlive
@@ -708,6 +762,9 @@ def main():
             cleanup.callback(lambda: stop_group(browser_process))
             localized = install_official_assets_for_native_probe(home, folder)
             project, world = prepare_project(folder, server.server_port)
+            install_quit_probe(project)
+            quit_request = folder / 'supervisor-quit.request'
+            quit_ack = folder / 'supervisor-quit.ack'
             if world.read_bytes() != localized.read_bytes():
                 raise RuntimeError('Grand Prix course differs from pinned official localization')
             (OUT/'world.wbt').write_bytes(world.read_bytes())
@@ -715,7 +772,10 @@ def main():
                 GP_ROUTE_EVALUATOR_SOURCE=str(ROOT), WBB_GP_PRODUCT_TRACE='1',
                 LIBGL_ALWAYS_SOFTWARE='true',
                 WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true',
-                WEBEEBLOCKS_CI_ARTIFACT_DIR=str(OUT))
+                WEBEEBLOCKS_CI_ARTIFACT_DIR=str(OUT),
+                WBB_EXPERIMENT_QUIT_REQUEST=str(quit_request),
+                WBB_EXPERIMENT_QUIT_ACK=str(quit_ack),
+                WBB_EXPERIMENT_QUIT_TOKEN=quit_token)
             for key, part in (('XDG_CONFIG_HOME','config'),
                               ('XDG_CACHE_HOME','cache'),('XDG_RUNTIME_DIR','runtime')):
                 dest = folder / part
@@ -874,10 +934,7 @@ def main():
 
 
 if __name__ == '__main__':
-    # Two distinct external Xvfb lifecycles and independent semantic results.
-    if sys.argv[1:] == ['--window-loss']:
-        WINDOW_LOSS_MODE = True
-        OUT = ROOT / 'ci-artifacts/runtime-v2-webots/product-native-pause-window-loss'
-    elif sys.argv[1:] != ['--pause']:
-        raise SystemExit('experiment requires exactly one native arm')
+    # Only the actual RED ordinary PAUSE arm. No claim about window loss.
+    if sys.argv[1:] != ['--pause']:
+        raise SystemExit('experiment requires the ordinary PAUSE arm')
     raise SystemExit(main())
