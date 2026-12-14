@@ -154,7 +154,7 @@ jobs:
             -v "${{ github.workspace }}:/workspace" \
             -w /workspace \
             cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 \
-            bash -lc 'set -e; python3 tools/ci/run_classroom_mini_gp_scene_selector.py'
+            bash -lc 'set -e; timeout -k 5s 110s xvfb-run -a python3 tools/ci/run_classroom_mini_gp_scene_selector.py'
       - name: Compile the genuine R2025a school motor/PID runtime
         run: |
           set -euo pipefail

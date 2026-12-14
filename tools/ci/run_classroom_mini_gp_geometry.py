@@ -61,7 +61,7 @@ def compose(letter, source=None, scene=None):
     return out.rstrip() + "\n" + MARKER + "\n" + scene.rstrip() + "\n"
 
 
-# Shared by the three A7 worlds using the same geometry probe.
+# Shared A7 retirement for geometry and scene selector probes.
 PROBE_EXIT = "INFO: 'progression_mini_gp_geometry_probe' controller exited successfully."
 CONTROLLER_EXIT_PREFIXES = tuple(
     "WARNING: '" + name + "' controller exited with status: "
@@ -69,13 +69,22 @@ CONTROLLER_EXIT_PREFIXES = tuple(
                  "progression_mini_grand_prix_v1"))
 
 
-def probe_exited_successfully(data):
-    return (data.splitlines().count(PROBE_EXIT) == 1
-            and not any(prefix in data for prefix in CONTROLLER_EXIT_PREFIXES))
+SELECTOR_PROBE_EXIT = "INFO: 'progression_mini_gp_scene_probe' controller exited successfully."
+SELECTOR_EXIT_PREFIXES = (
+    "WARNING: 'progression_mini_gp_scene_probe' controller exited with status: ",
+    "WARNING: 'progression_mini_grand_prix_v1' controller exited with status: ",
+)
+
+
+def probe_exited_successfully(data, *, probe_exit=PROBE_EXIT,
+                              exit_prefixes=CONTROLLER_EXIT_PREFIXES):
+    return (data.splitlines().count(probe_exit) == 1
+            and not any(prefix in data for prefix in exit_prefixes))
 
 
 def run_sealed_probe(world, project, source, project_text, marker, log,
-                     observed, observation_timeout):
+                     observed, observation_timeout, *, probe_exit=PROBE_EXIT,
+                     exit_prefixes=CONTROLLER_EXIT_PREFIXES):
     """Observe the witness, retire the owned launcher and seal the log.
 
     The caller still checks its complete, distinct physical/semantic oracle.
@@ -107,10 +116,11 @@ def run_sealed_probe(world, project, source, project_text, marker, log,
             while time.monotonic() < deadline:
                 data = log.read_text(encoding="utf-8", errors="replace")
                 if ("WB_MINI_NATIVE_FATAL" in data or FATAL in data
-                        or any(prefix in data for prefix in CONTROLLER_EXIT_PREFIXES)
+                        or any(prefix in data for prefix in exit_prefixes)
                         or proc.poll() is not None):
                     break
-                if observed(data) and probe_exited_successfully(data):
+                if observed(data) and probe_exited_successfully(
+                        data, probe_exit=probe_exit, exit_prefixes=exit_prefixes):
                     completed = True
                     break
                 time.sleep(.25)
@@ -153,7 +163,8 @@ def run_sealed_probe(world, project, source, project_text, marker, log,
     require_no_terminal_crash(log)
     data = log.read_text(encoding="utf-8", errors="replace")
     if ("XIO:  fatal IO error" in data or "X11 connection broke" in data
-            or not probe_exited_successfully(data)
+            or not probe_exited_successfully(
+                data, probe_exit=probe_exit, exit_prefixes=exit_prefixes)
             or "WB_MINI_NATIVE_FATAL" in data or FATAL in data):
         raise RuntimeError("contradictory A7 probe retirement: " + str(log))
     return data

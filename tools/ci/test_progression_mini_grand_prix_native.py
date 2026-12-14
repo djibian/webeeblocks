@@ -70,8 +70,35 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         for token in ("NativeLogCapture(log)", "capture.finish()",
                       "stop_groups([proc], term_timeout=7, via_launcher=normal)",
                       "require_no_terminal_crash(log)", "require_no_fatal_exit_statuses([proc])",
-                      "probe_exited_successfully(data)"):
+                      "probe_exited_successfully("):
             self.assertIn(token, source)
+
+    def test_selector_uses_its_own_exit_and_preserves_ordered_scene_observations(self):
+        import run_classroom_mini_gp_scene_selector as selector
+        ready_l = "WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1\n"
+        ready_r = ready_l.replace("variant=L", "variant=R")
+        ack_l = "WEBEEBLOCKS_A7_SCENE_SELECTOR_ACK variant=L generation=1\n"
+        ack_r = ack_l.replace("variant=L", "variant=R")
+        ack_l2 = ack_l.replace("generation=1", "generation=2")
+        valid = ready_l + ack_l + ready_r + ack_r + ready_l + ack_l2 + \
+            "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n"
+        self.assertTrue(selector.selector_observed(valid))
+        for bad in (valid.replace(ack_r, ""), valid.replace(ack_r, ack_r + ack_r),
+                    valid.replace(ready_r, ""), valid + "WB_MINI_NATIVE_RESULT \n",
+                    valid + "WEBEEBLOCKS_A7_SCENE_SELECTOR_FATAL\n",
+                    valid.replace(ack_r, ack_l2).replace(ack_l2, ack_r, 1)
+                         .replace(ack_l2, ack_r)):
+            self.assertFalse(selector.selector_observed(bad))
+        check = lambda data: witness.probe_exited_successfully(
+            data, probe_exit=witness.SELECTOR_PROBE_EXIT,
+            exit_prefixes=witness.SELECTOR_EXIT_PREFIXES)
+        closed = valid + witness.SELECTOR_PROBE_EXIT + "\n"
+        self.assertTrue(check(closed))
+        self.assertFalse(check(valid + witness.PROBE_EXIT + "\n"))
+        self.assertFalse(check(closed + witness.SELECTOR_PROBE_EXIT + "\n"))
+        for prefix in witness.SELECTOR_EXIT_PREFIXES:
+            for status in ("1", "2", "139"):
+                self.assertFalse(check(closed + prefix + status + ".\n"))
 
     def test_low_contact_requires_correlated_native_refusal(self):
         import run_classroom_mini_gp_low_contact as low
