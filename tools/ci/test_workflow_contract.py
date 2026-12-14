@@ -994,12 +994,82 @@ class WorkflowTests(unittest.TestCase):
                             path.write_text(output, encoding="utf-8")
                         run = subprocess.run(
                             ["bash", "-o", "pipefail", "-c",
-                             f"set +e\n(exit {code}) | (cat; exit {capture_code})\n" + script +
+                             f"set +e\nstrict_wwi=0\n(exit {code}) | (cat; exit {capture_code})\n" + script +
                              "\nprintf 'continued\\n'\n"],
                             cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
+
+    def test_current_wwi_shell_tail_refuses_timeout_even_with_nominal_log(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        log = "ci-artifacts/runtime-v2-webots/webots.log"
+        tail = textwrap.dedent(workflow.split("2>&1 | tee " + log + "\n", 1)[1]
+                               .split("\n      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / log
+            path.parent.mkdir(parents=True)
+            path.write_text("DONE\n")
+            for code in (124, 137, 139):
+                result = subprocess.run(
+                    ["bash", "-o", "pipefail", "-c",
+                     f"set +e\nstrict_wwi=1\n(exit {code}) | cat\n" + tail],
+                    cwd=tmp, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("run exited unexpectedly", result.stdout)
+
+    def test_wwi_direct_retirement_refuses_incomplete_or_contradictory_evidence(self):
+        from tools.ci.run_runtime_v2_wwi_native import terminal, verify_retirement, PREFIX, TX, RX
+
+        rows = [{"seq": i, "event": event, "detail": detail, "wall_ms": i}
+                for i, (event, detail) in enumerate((
+                    ("WWI_TX", TX), ("WWI_RX", RX), ("SPEED_RESET_OK", {}),
+                    ("DONE", "terminal")))]
+        def encode(events):
+            return b"".join((json.dumps(row) + "\n").encode() for row in events)
+        events = encode(rows)
+        native = (PREFIX + "TRACE LAND stop=1\n" + RX + "\n").encode()
+        trigger = terminal(events, native)
+        self.assertEqual(trigger, {"seq": 3, "wall_ms": 3})
+        for i in range(len(rows)):
+            self.assertIsNone(terminal(encode(rows[:i]), native))
+        for bad in (events[:-1], encode(rows + [dict(rows[-1], seq=4)]),
+                    encode([dict(rows[0], detail=TX + " extra"), *rows[1:]]),
+                    encode([*rows[:2], dict(rows[2], event="ERROR"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], event="WINDOW_ERROR"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], event="UNHANDLED_REJECTION"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], seq=9), rows[3]])):
+            self.assertIsNone(terminal(bad, native))
+        for bad in (b"", (RX + "\n").encode(), native[:-1], native + (RX + "\n").encode(),
+                    native + (PREFIX + "RESPONSE 42 OK\n").encode(),
+                    native.replace(b"stop=1", b"stop=0")):
+            self.assertIsNone(terminal(events, bad))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "browser-events.jsonl").write_bytes(events)
+            (root / "native-retirement.log").write_bytes(native)
+            seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
+                    "before_term": None, "group": {"status": "empty"},
+                    "trigger": trigger, "post_retirement_terminal": trigger}
+            (root / "exit-code.txt").write_text("0\n")
+            (root / "retirement.json").write_text(json.dumps(seal))
+            verify_retirement(root)
+            for change in ({"strict_retirement": False}, {"stdout_eof": False},
+                           {"launcher_exit": 139}, {"before_term": 0},
+                           {"group": {"status": "nonempty"}},
+                           {"post_retirement_terminal": None},
+                           {"trigger": {"seq": 2, "wall_ms": 2}}):
+                (root / "retirement.json").write_text(json.dumps({**seal, **change}))
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root)
+            (root / "retirement.json").write_text(json.dumps(seal))
+            (root / "exit-code.txt").write_text("124\n")
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root)
+            (root / "exit-code.txt").write_text("0\n")
+            (root / "browser-events.jsonl").write_bytes(events + encode([dict(rows[-1], seq=4)]))
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root)
 
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
         # Exercise only executed capture boundaries; historical skipped jobs
@@ -1351,7 +1421,9 @@ with tempfile.TemporaryDirectory() as tmp:
             "Render fixed Color LED evidence in official Webots R2025a",
             "Prove Color LED is perceptible from fixed normal views",
             "Run real Blockly to dynamic Webots Runtime v2",
-            "timeout -k 5s 300s xvfb-run",
+            "timeout -k 5s 300s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py",
+            "timeout -k 5s 300s xvfb-run -a webots",
+            "python3 tools/ci/run_runtime_v2_wwi_native.py --verify",
             "Prove pre-READY gate, pinned Blockly runtime and dynamic STOP actions",
             "test -s ci-artifacts/runtime-v2-webots/browser-launch.log",
             "grep -Fq 'WEBEEBLOCKS_RUNTIME_V2 READY' \"$LOG\"",
