@@ -3102,7 +3102,7 @@ os._exit(0)
             )
         positive = "\n".join((ALT_SMOKE_READY, ALT_SMOKE_FLIGHT,
                               "WEBEEBLOCKS_ALTITUDE_ATTEMPT attempt=1"))
-        negative = "\n".join((ALT_SMOKE_REFUSAL, ALT_SMOKE_EXIT2, ALT_SMOKE_FLIGHT))
+        negative = "\n".join((ALT_SMOKE_REFUSAL, "WARNING: " + ALT_SMOKE_EXIT2, ALT_SMOKE_FLIGHT))
         self.assertTrue(altitude_smoke_observed(positive, False))
         self.assertTrue(altitude_smoke_observed(negative, True))
         validate_altitude_smoke(positive, False)
@@ -3117,6 +3117,13 @@ os._exit(0)
             (negative + "WEBEEBLOCKS_RUNTIME_V2 ERROR", True),
             (positive + "WEBEEBLOCKS_ALTITUDE_ERROR", False),
             (negative + "XIO:  fatal IO error", True),
+            (negative + "\nWARNING: " + ALT_SMOKE_EXIT2, True),
+            (negative + "\nWARNING: 'progression_altitude_v1' controller exited with status: 139.", True),
+            (positive + "\nWARNING: 'progression_altitude_v1' controller exited with status: 139.", False),
+            (negative + "\nWARNING: 'crazyflie_classroom_v2' controller exited with status: 139.", True),
+            (positive + "\nWARNING: 'crazyflie_classroom_v2' controller exited with status: 139.", False),
+            (negative + "\nWEBEEBLOCKS_ALTITUDE_FATAL other failure", True),
+            (negative + "\nWEBEEBLOCKS_ALTITUDE_ATTEMPT attempt=1", True),
         ):
             with self.subTest(transcript=transcript, negative=is_negative):
                 with self.assertRaises(RuntimeError):

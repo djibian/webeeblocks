@@ -330,7 +330,16 @@ def validate_altitude_smoke(text, negative):
         raise RuntimeError("unexpected runtime failure")
     if not negative and ("WEBEEBLOCKS_ALTITUDE_FATAL" in text or "WEBEEBLOCKS_ALTITUDE_ERROR" in text):
         raise RuntimeError("unexpected altitude failure")
-    if negative and (text.count(ALT_SMOKE_REFUSAL) != 1 or "WEBEEBLOCKS_ALTITUDE_ERROR" in text):
+    altitude_exits = [line for line in text.splitlines()
+                      if "'progression_altitude_v1' controller exited with status:" in line]
+    if altitude_exits != (["WARNING: " + ALT_SMOKE_EXIT2] if negative else []):
+        raise RuntimeError("unexpected altitude evaluator exit status")
+    if "'crazyflie_classroom_v2' controller exited with status:" in text:
+        raise RuntimeError("unexpected classroom flight controller exit status")
+    if negative and (text.splitlines().count(ALT_SMOKE_REFUSAL) != 1 or
+                     text.count("WEBEEBLOCKS_ALTITUDE_FATAL") != 1 or
+                     "WEBEEBLOCKS_ALTITUDE_ATTEMPT" in text or
+                     "WEBEEBLOCKS_ALTITUDE_ERROR" in text):
         raise RuntimeError("ambiguous intended refusal")
     if "XIO:  fatal IO error" in text or "The X11 connection broke" in text:
         raise RuntimeError("X11 retirement failure persists")
