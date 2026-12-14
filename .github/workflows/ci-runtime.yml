@@ -1263,12 +1263,13 @@ jobs:
           fi
           # Exact historical targets retain their original harness. A current
           # PR or target advertising the strict runner must never fall back.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
           strict_wwi=0
           if git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py 2>/dev/null; then
             test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
             strict_wwi=1
           elif [ "$GITHUB_EVENT_NAME" = pull_request ] ||
-               git show HEAD:.github/workflows/ci-runtime.yml | grep -Fq run_runtime_v2_wwi_native.py; then
+               grep -Fq run_runtime_v2_wwi_native.py <<< "$target_workflow"; then
             echo "::error::Exact subject lacks its required WWI retirement runner"
             exit 1
           fi

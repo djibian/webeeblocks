@@ -1001,6 +1001,53 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
 
+    def test_wwi_retirement_selection_uses_exact_tracked_subject(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        step = workflow.split("      - name: Run real Blockly to dynamic Webots Runtime v2\n", 1)[1]
+        selector = textwrap.dedent(step.split("          # Exact historical targets", 1)[1]
+                                   .split("          docker run --rm", 1)[0].split("\n", 1)[1])
+        # Include the real target resolution and fail-closed checks, not a
+        # second implementation of the historical/modern decision.
+        selector = selector[selector.index("target_workflow="):]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+            wf.parent.mkdir(parents=True)
+            runner.parent.mkdir(parents=True)
+            for advertised, tracked, present, event, expected in (
+                (False, False, False, "issues", "0"),
+                (False, False, True, "issues", "0"),
+                (False, False, False, "pull_request", None),
+                (True, False, False, "issues", None),
+                (True, True, True, "pull_request", "1"),
+                (True, True, True, "issues", "1"),
+                (True, True, False, "issues", None),
+            ):
+                with self.subTest(advertised=advertised, tracked=tracked, present=present, event=event):
+                    wf.write_text("run_runtime_v2_wwi_native.py\n" if advertised else "historical\n")
+                    runner.unlink(missing_ok=True)
+                    if tracked:
+                        runner.write_text("# runner\n")
+                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                    if present:
+                        runner.write_text("# runner\n")
+                    else:
+                        runner.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-o", "pipefail", "-c",
+                         selector + '\nprintf "selected=%s\\n" "$strict_wwi"\n'],
+                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                        capture_output=True, text=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("selected=" + expected, result.stdout)
+
     def test_current_wwi_shell_tail_refuses_timeout_even_with_nominal_log(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         log = "ci-artifacts/runtime-v2-webots/webots.log"
@@ -1019,7 +1066,8 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn("run exited unexpectedly", result.stdout)
 
     def test_wwi_direct_retirement_refuses_incomplete_or_contradictory_evidence(self):
-        from tools.ci.run_runtime_v2_wwi_native import terminal, verify_retirement, PREFIX, TX, RX
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import terminal, verify_retirement, PREFIX, TX, RX
 
         rows = [{"seq": i, "event": event, "detail": detail, "wall_ms": i}
                 for i, (event, detail) in enumerate((
