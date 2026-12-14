@@ -1,0 +1,40 @@
+name: Experiment only - mini GP foreign scene direct retirement
+on:
+  push:
+    branches: ['experiment/665-mini-gp-foreign-retirement-7fd1725']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact existing two native controllers
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "7fd1725fe53b98b907127050dfa3cae3eef400b9"
+          mkdir -p ci-artifacts/experiment-665-mini-gp-foreign-retirement
+          git diff HEAD^ HEAD -- tools/ci/experiment_665_foreign_retirement.py > ci-artifacts/experiment-665-mini-gp-foreign-retirement/experiment.patch
+          git rev-parse HEAD HEAD^ > ci-artifacts/experiment-665-mini-gp-foreign-retirement/source.txt
+          for controller in progression_mini_gp_geometry_probe progression_mini_grand_prix_v1; do
+            docker run --rm -v "${{ github.workspace }}:/workspace" -w "/workspace/controllers/$controller" cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 bash -lc "set -e; make clean; make; test -s $controller"
+          done
+      - name: Preserve all four native negative arms and observe strict direct retirement
+        run: |
+          set -euo pipefail
+          failed=0
+          for a in L R; do
+            for f in A B; do
+              docker run --rm -e LIBGL_ALWAYS_SOFTWARE=true -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true -v "${{ github.workspace }}:/workspace" -w /workspace cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 tools/ci/experiment_665_foreign_retirement.py "$a" "$f" 2>&1 | tee "ci-artifacts/experiment-665-mini-gp-foreign-retirement/$a$f.log" || failed=1
+            done
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-665-mini-gp-foreign-direct-retirement
+          path: ci-artifacts/experiment-665-mini-gp-foreign-retirement/
+          if-no-files-found: error
