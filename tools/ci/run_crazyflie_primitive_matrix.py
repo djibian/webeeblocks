@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from grand_prix_u_log_capture import require_no_terminal_crash
+
 from localize_webots_world import localize
 
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
@@ -214,6 +216,7 @@ def run_case(
         log_path.write_text(completed.stdout, encoding="utf-8")
         if completed.returncode != 0:
             raise RuntimeError(f"{backend}/{mission}: Webots exit={completed.returncode}; see {log_path}")
+        require_no_terminal_crash(log_path)
         if "ERROR:" in completed.stdout or "FAILED" in completed.stdout:
             raise RuntimeError(f"{backend}/{mission}: Webots/controller error; see {log_path}")
 

@@ -1,7 +1,7 @@
 {
   "controller": {
     "path": "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2",
-    "sha256": "066860c0a0fcdcbd08480630dea595f36f82c25b15d9dfed60d1afcd6ed1bb34",
+    "sha256": "7ce8bc2ca798365c2cb71b6ed550f58164ad0252b3204da308270a38d49c10af",
     "size": 290224
   },
   "format": "webeeblocks-qualification-generated-lock-v1",

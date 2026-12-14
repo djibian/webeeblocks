@@ -816,22 +816,41 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/runtime-v2-project-files/build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Prepare real Robot Window project-file harness
+        id: project-files-harness
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         run: python3 tools/ci/prepare_runtime_v2_project_files.py
 
       - name: Exercise explicit Save As Open Save and fail-closed behavior
         shell: bash
+        env:
+          PROJECT_FILES_BROWSER_IMAGE: ${{ steps.project-files-harness.outputs.browser_image }}
         run: |
           set -o pipefail
           set +e
           browser_image=cyberbotics/webots:R2025a-ubuntu22.04
           browser_source=historical
-          if [ -f tools/ci/prepare_webots_browser.py ]; then
-            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+          if [ -n "$PROJECT_FILES_BROWSER_IMAGE" ]; then
+            if ! [[ "$PROJECT_FILES_BROWSER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid shared project-file browser image ID"
+              exit 1
+            fi
+            browser_image="$PROJECT_FILES_BROWSER_IMAGE"
             browser_source=locked
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            echo "::error::Exact PR subject is missing its locked Webots browser preparation"
+            echo "::error::Exact PR subject did not supply its shared locked browser image"
             exit 1
+          elif [ -f tools/ci/prepare_webots_browser.py ]; then
+            # Historical exact subjects predate the shared preparation output.
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
           fi
           docker run --rm \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
@@ -932,7 +951,7 @@ jobs:
           grep -q 'id="resetSimulation"' plugins/robot_windows/blockly_v2/blockly_v2.html
           grep -q 'supervisor TRUE' worlds/crazyflie_runtime_v2.wbt
           grep -q 'REQUEST_RESET' controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
-          grep -q 'wb_supervisor_node_reset_physics' controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
+          python3 tools/ci/runtime_v2_supervisor_scope.py
 
   reset-replay-webots:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}

@@ -138,7 +138,13 @@ class PupilA7Tests(unittest.TestCase):
         self.assertNotIn("set_sf_vec3f",run)
         self.assertNotIn("wb_motor_set_",run)
         self.assertNotIn("wb_supervisor_node_reset_physics",run)
-        self.assertIn("wb_supervisor_field_set_sf_vec3f",RUNTIME.read_text(encoding="utf-8"))
+        self.assertNotIn("wb_supervisor_node_save_state",run)
+        self.assertNotIn("wb_supervisor_node_load_state",run)
+        runtime=RUNTIME.read_text(encoding="utf-8")
+        self.assertIn('wb_supervisor_node_save_state(self_node, "webeeblocks-reset-origin")',runtime)
+        self.assertIn('wb_supervisor_node_load_state(self_node, "webeeblocks-reset-origin")',runtime)
+        self.assertNotIn("wb_supervisor_node_reset_physics",runtime)
+        self.assertNotIn("wb_supervisor_field_set_sf_vec3f",runtime)
         # Only production-grade native backend may RESET this craft, not the witness.
         self.assertIn("WEBOTS_WEB_BROWSER",run)
 
