@@ -1,0 +1,38 @@
+name: Archive actual Supervisor-quit PAUSE SIGSEGV once
+on:
+  push:
+    branches: ['evidence/665-pause-supervisor-segv-16820155902']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - name: Preserve original RED experiment ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "evidence/665-pause-supervisor-segv-16820155902"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "ebdc05961055cd14cd9c877550b313efc86169ad"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/route-pause-retirement/evidence
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/16820155902/zip" -o "$dir/16820155902.zip"
+          printf '%s\n' 'c18af70a8c24c30767c6236132b7d379f3713764bd10f290d7ccd105c7d48c08  16820155902.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && unzip -tqq 16820155902.zip)
+          printf '%s\n' 'Main 2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb; experiment ebdc05961055cd14cd9c877550b313efc86169ad; run 49414584798 RED; job 152098686334; original artifact 16820155902.' 'Ordinary PAUSE browser reaches PASS; native Webots launcher exits 139, explicit webots-bin Segmentation fault after normal controller Terminating, stdout EOF and group absent. Exact private request and ACK match; native quit marker absent. Failure occurs after wait returned 139, before fallback cleanup. No Chrome-loss arm, final report or strict seal. No historical root-cause attribution.' 'Original ZIP preserved without native rerun, Gate, GO or PASS transfer; issue #665 comment 7716860022.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$dir"
+          git rm .github/workflows/archive-665-pause-supervisor-segv.yml
+          git commit -m "Archive original PAUSE Supervisor-quit RED evidence"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
