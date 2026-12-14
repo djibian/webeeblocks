@@ -1,30 +1,40 @@
-name: Experiment grounded reset contrast
+name: Archive original reset ground and wrench once
 on:
   push:
     branches: ['experiment/637-ground-reset-7b5067c2']
 permissions:
-  contents: read
+  actions: read
+  contents: write
 jobs:
-  contrast:
+  archive:
     runs-on: ubuntu-22.04
-    timeout-minutes: 18
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Validate experiment and exact source seams
+      - name: Retain original evidence and evaluate offline body-state proxy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          python3 -m py_compile tools/ci/experiment_reset_ground.py
-          python3 - <<'PY'
-          from pathlib import Path
-          from tools.ci.experiment_reset_ground import instrument_source, ARMS
-          source = Path('controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py').read_text()
-          for arm in ARMS:
-              compile(instrument_source(source, arm), arm, 'exec')
-          PY
-      - name: Run isolated grounded reset contrast
-        run: python3 tools/ci/experiment_reset_ground.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: reset-ground-contrast
-          path: ci-artifacts/experiment-reset-ground/
-          if-no-files-found: error
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "experiment/637-ground-reset-7b5067c2"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/637-ground-reset/evidence
+          mkdir -p "$dir"
+          for id in 16730489306 16731205487; do
+            curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$dir/$id.zip"
+          done
+          test "$(wc -c < "$dir/16730489306.zip")" -eq 785680
+          test "$(wc -c < "$dir/16731205487.zip")" -eq 96673
+          printf '%s\n' 'ce8faa4eb93e31040f0c2fdd66b25b1cf37ff52df32598d3aeb52c2511edd5aa  16730489306.zip' 'a823e3d5d1661f393eab941398257caa10180b46fa45ad3d5d15f87e164ddfdd  16731205487.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && unzip -tqq 16730489306.zip && unzip -tqq 16731205487.zip)
+          python3 experiments/637-ground-reset/window_proxy.py "$dir"
+          printf '%s\n' 'Ground original: run 49244418304 success, exact 04da756f81c5ef7184d836c8f1a9cec87c049363.' 'Wrench original: run 49244192253 FAILURE (host cleanup), exact 4597136166c1f25b6718821743a6081500591ba4; raw observations only.' 'Interpretation: #637 comment 7692597045. No product PASS, no historical attribution, no safe drain procedure. Proxy is offline body-state only.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$dir"
+          git rm .github/workflows/experiment-reset-ground.yml
+          git commit -m "Archive original #637 ground and wrench evidence and offline proxy"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
