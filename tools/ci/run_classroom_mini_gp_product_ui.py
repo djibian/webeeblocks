@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -20,6 +19,10 @@ import urllib.request
 
 import prepare_classroom_mini_gp_pupil as school
 from prepare_classroom_altitude_scene_ack import SOURCE
+from grand_prix_u_log_capture import (
+    NativeLogCapture, stop_groups, owned_process_group_state,
+    require_no_terminal_crash, require_no_fatal_exit_statuses,
+)
 
 ROOT=school.ROOT
 OUT=ROOT/"ci-artifacts/progression-mini-gp-product-ui"
@@ -179,6 +182,10 @@ SNAPSHOT=r'''(() => {
 
 def run():
     OUT.mkdir(parents=True,exist_ok=True)
+    if not os.environ.get('DISPLAY'):
+        raise RuntimeError('outer Xvfb display missing')
+    if any((OUT / name).exists() for name in ('webots.log','retirement.json','summary.json')):
+        raise FileExistsError('refuse stale product-UI evidence')
     prepare()
     proc=None
     browser=None
@@ -187,6 +194,7 @@ def run():
     c=None
     summary={}
     success=False
+    retirement={'strict_retirement':False,'stdout_eof':False}
     try:
         for rel in ("controllers/crazyflie_classroom_v2/crazyflie_classroom_v2",
                     "controllers/progression_mini_grand_prix_v1/progression_mini_grand_prix_v1"):
@@ -202,8 +210,9 @@ def run():
         browser_script.chmod(browser_script.stat().st_mode|0o111)
         env=dict(os.environ)
         env["WEBEEBLOCKS_CI_ARTIFACT_DIR"]=str(OUT)
-        log=(OUT/"webots.log").open("w",encoding="utf-8")
-        proc=subprocess.Popen(["timeout","-k","5s","280s","xvfb-run","-a","webots",
+        log=NativeLogCapture(OUT/"webots.log")
+        log.__enter__()
+        proc=subprocess.Popen(["webots",
               "--stdout","--stderr","--batch","--mode=realtime",str(WORLD)],
              cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,
              start_new_session=True)
@@ -291,24 +300,49 @@ def run():
         summary["error"]=str(exc)
         print("A7_PRODUCT_UI_NATIVE_UNPROVEN "+str(exc),file=sys.stderr,flush=True)
     finally:
-        if c:
-            try:c.ws.close()
-            except Exception:pass
-        if browser:
-            try:os.killpg(browser.pid,signal.SIGTERM)
-            except ProcessLookupError:pass
-            try:browser.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(browser.pid,signal.SIGKILL);browser.wait()
-        if proc and proc.poll() is None:
-            try:os.killpg(proc.pid,signal.SIGTERM)
-            except ProcessLookupError:pass
-            try:proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-        if log:log.close()
-        if browserlog:browserlog.close()
-        cleanup()
+        browser_clean=False
+        try:
+            if c:
+                try:c.ws.close()
+                except Exception:pass
+            if browser:
+                stop_groups([browser],term_timeout=5)
+            browser_clean=True
+        finally:
+            try:
+                if browserlog:browserlog.close()
+            finally:
+                try:
+                    if proc is not None:
+                        normal=success and browser_clean and proc.poll() is None
+                        retirement['before_term']=proc.poll()
+                        retirement_started=time.monotonic()
+                        try:
+                            stop_groups([proc],term_timeout=8,via_launcher=normal)
+                            require_no_fatal_exit_statuses([proc])
+                            retirement['strict_retirement']=normal and proc.returncode==0
+                        finally:
+                            retirement.update(launcher_exit=proc.returncode,
+                                group=owned_process_group_state(proc.pid),
+                                retirement_wall_s=time.monotonic()-retirement_started)
+                finally:
+                    try:
+                        if log:
+                            log.__exit__(None,None,None)
+                            log.finish()
+                            retirement['stdout_eof']=True
+                    finally:
+                        try:
+                            (OUT/"retirement.json").write_text(json.dumps(retirement,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+                        finally:
+                            cleanup()
+    if not (retirement['strict_retirement'] and retirement['stdout_eof']
+            and retirement['group']['status']=='empty'):
+        raise RuntimeError('normal product-UI native retirement unproven')
+    require_no_terminal_crash(OUT/"webots.log")
+    closed=(OUT/"webots.log").read_text(encoding="utf-8",errors="replace")
+    if "XIO:  fatal IO error" in closed or "X11 connection broke" in closed:
+        raise RuntimeError("X11 retirement failure")
     raw=(OUT/"webots.log").read_text(encoding="utf-8",errors="replace") if (OUT/"webots.log").exists() else ""
     verdict=re.findall(
         r"WB_MINI_NATIVE_RESULT variant=L attempt=1 status=not-achieved crossed=0 turned=0 reason=([a-z-]+)",raw)
