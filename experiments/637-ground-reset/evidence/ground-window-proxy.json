@@ -1,0 +1,67 @@
+{
+  "claim": "offline body-state proxy; not sensor or runtime acceptance; first sample excluded; integer ms, not exact C floating clock",
+  "source": "04da756f81c5ef7184d836c8f1a9cec87c049363",
+  "runtime": "7b5067c26745c549d84de8318e33a0b75f55a747",
+  "observations": [
+    {
+      "course": "gp-route-v2-L2000-2500-3000-TGD-s105-H2",
+      "arm": "drain",
+      "first_proxy_window_end_ms": 520,
+      "last_proxy_failed_ms": null,
+      "longest_proxy_window_ms": 4992,
+      "failures": {}
+    },
+    {
+      "course": "gp-route-v2-L2000-2500-3000-TGD-s105-H2",
+      "arm": "free",
+      "first_proxy_window_end_ms": 520,
+      "last_proxy_failed_ms": null,
+      "longest_proxy_window_ms": 4992,
+      "failures": {}
+    },
+    {
+      "course": "gp-route-v2-L2000-2500-3000-TGD-s105-H2",
+      "arm": "normal",
+      "first_proxy_window_end_ms": 576,
+      "last_proxy_failed_ms": 64,
+      "longest_proxy_window_ms": 4936,
+      "failures": {
+        "gyro_y": {
+          "count": 7,
+          "first_ms": 16,
+          "last_ms": 64
+        }
+      }
+    },
+    {
+      "course": "gp-route-v2-L3000-2500-2000-TDD-s111-H3",
+      "arm": "drain",
+      "first_proxy_window_end_ms": 520,
+      "last_proxy_failed_ms": null,
+      "longest_proxy_window_ms": 4992,
+      "failures": {}
+    },
+    {
+      "course": "gp-route-v2-L3000-2500-2000-TDD-s111-H3",
+      "arm": "free",
+      "first_proxy_window_end_ms": 520,
+      "last_proxy_failed_ms": null,
+      "longest_proxy_window_ms": 4992,
+      "failures": {}
+    },
+    {
+      "course": "gp-route-v2-L3000-2500-2000-TDD-s111-H3",
+      "arm": "normal",
+      "first_proxy_window_end_ms": 576,
+      "last_proxy_failed_ms": 64,
+      "longest_proxy_window_ms": 4936,
+      "failures": {
+        "gyro_y": {
+          "count": 7,
+          "first_ms": 16,
+          "last_ms": 64
+        }
+      }
+    }
+  ]
+}
