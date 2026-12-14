@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 
 from grand_prix_u_log_capture import require_no_fatal_exit_statuses, require_no_terminal_crash
+from runtime_v2_outcome_assets import prepare as prepare_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 HTML = ROOT / "plugins/robot_windows/blockly_v2/blockly_v2.html"
@@ -23,12 +28,7 @@ def docker_script() -> str:
     return f'''set -euo pipefail
 artifact=/workspace/ci-artifacts/runtime-v2-project-files/firefox
 mkdir -p "$artifact" /root/.config/Cyberbotics
-apt-get update >/dev/null
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-  wget ca-certificates xz-utils libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 >/dev/null
-wget -q -O /tmp/firefox.tar.xz {FIREFOX_URL}
-echo "{FIREFOX_SHA256}  /tmp/firefox.tar.xz" | sha256sum -c -
-tar -xJf /tmp/firefox.tar.xz -C /tmp
+cp -a /wbb-input/firefox /tmp/firefox
 /tmp/firefox/firefox --version | tee "$artifact/firefox-version.txt"
 chmod +x /workspace/tools/ci/webots_runtime_v2_firefox.sh
 printf "%s\\n" \\
@@ -108,29 +108,61 @@ xvfb-run -a bash -lc '\''
 '''
 
 
-def run_scenario() -> None:
+def prepare_firefox(root: Path) -> Path:
+    archive = root / "firefox.tar.xz"
+    subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+                    "--proto", "=https", "--proto-redir", "=https",
+                    "--output", str(archive), FIREFOX_URL], check=True)
+    digest = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != FIREFOX_SHA256:
+        raise ValueError("Unexpected Firefox archive SHA-256")
+    subprocess.run(["tar", "-xJf", str(archive), "-C", str(root)], check=True)
+    firefox = root / "firefox"
+    if not (firefox / "firefox").is_file():
+        raise ValueError("Verified Firefox archive lacks executable")
+    return firefox
+
+
+def run_scenario(browser_image: str) -> None:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", browser_image):
+        raise ValueError("Expected exact prepared browser image ID")
     ARTIFACT.mkdir(parents=True, exist_ok=True)
     for path in ARTIFACT.iterdir():
         if path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink()
+    source_world = ROOT / "worlds/crazyflie_runtime_v2.wbt"
     original = HTML.read_bytes()
-    try:
-        subprocess.run([sys.executable, str(ROOT / "tools/ci/prepare_runtime_v2_firefox_project_files.py")], check=True)
-        subprocess.run([
-            "docker", "run", "--rm",
-            "-e", "LIBGL_ALWAYS_SOFTWARE=true",
-            "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
-            "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-project-files/firefox",
-            "-e", "WEBEEBLOCKS_FIREFOX_BIN=/tmp/firefox/firefox",
-            "-v", f"{ROOT}:/workspace",
-            "-w", "/workspace",
-            "cyberbotics/webots:R2025a-ubuntu22.04",
-            "bash", "-lc", docker_script(),
-        ], check=True)
-    finally:
-        HTML.write_bytes(original)
+    with tempfile.TemporaryDirectory(prefix="wbb-firefox-") as directory:
+        root = Path(directory)
+        firefox = prepare_firefox(root)
+        world, projects = prepare_assets(root / "assets", source_world,
+                                         ARTIFACT / "asset-preparation.json")
+        (ARTIFACT / "browser-inputs.json").write_text(json.dumps({
+            "browser_image": browser_image, "firefox_sha256": FIREFOX_SHA256,
+        }) + "\n", encoding="utf-8")
+        try:
+            subprocess.run([sys.executable, str(ROOT / "tools/ci/prepare_runtime_v2_firefox_project_files.py")], check=True)
+            subprocess.run([
+                "docker", "run", "--rm", "--network", "none",
+                "-e", "LIBGL_ALWAYS_SOFTWARE=true",
+                "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
+                "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-project-files/firefox",
+                "-e", "WEBEEBLOCKS_FIREFOX_BIN=/tmp/firefox/firefox",
+                "-v", f"{ROOT}:/workspace",
+                "-v", f"{firefox}:/wbb-input/firefox:ro",
+                "-v", f"{projects}:/usr/local/webots/projects:ro",
+                "-v", f"{world}:/workspace/worlds/crazyflie_runtime_v2.wbt:ro",
+                "-w", "/workspace",
+                browser_image,
+                "bash", "-lc", docker_script(),
+            ], check=True)
+        finally:
+            HTML.write_bytes(original)
 
 
 def validate() -> None:
@@ -179,18 +211,23 @@ def validate() -> None:
     if 'Could not find the Qt platform plugin "xcb"' in webots_log:
         raise AssertionError("controller did not receive the product Qt plugin runtime environment")
     require_no_terminal_crash(ARTIFACT / "webots.log")
+    if "ERROR:" in webots_log:
+        raise AssertionError("Native world/fixture error")
     code = int((ARTIFACT / "webots-exit-code.txt").read_text(encoding="utf-8"))
     require_no_fatal_exit_statuses([SimpleNamespace(returncode=code)])
     print("PASS: Firefox 155 -> real Webots Robot Window -> Qt/WWI Open/Save As/same-file Save/cancellation/fail-closed invalid Open")
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser-image", required=True)
+    args = parser.parse_args()
     subprocess.run([
         sys.executable,
         str(ROOT / "tools/ci/firefox_project_dialog_driver.py"),
         "--self-test",
     ], check=True)
-    run_scenario()
+    run_scenario(args.browser_image)
     validate()
     return 0
 

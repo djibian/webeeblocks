@@ -1002,26 +1002,51 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual("continued" in run.stdout, accepted)
 
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
-        # Fixed render requires status 0; the two existing timeout envelopes
-        # accept 0/124/137, without claiming that 124/137 is healthy retirement.
+        # Exercise only executed capture boundaries; historical skipped jobs
+        # are not reactivated. Keep each original status envelope.
         captures = (
-            ("ci-runtime.yml", "", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", False),
-            ("ci-webots.yml", "", "ci-artifacts/webots-sensor-probing.log", True),
-            ("ci-webots.yml", "-a ", "ci-artifacts/robot-window.log", True),
+            ("ci-runtime.yml", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log",
+             "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", (0,), "", False),
+            ("ci-webots.yml", "ci-artifacts/webots-sensor-probing.log",
+             "ci-artifacts/webots-sensor-probing.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "-a ci-artifacts/robot-window.log",
+             "ci-artifacts/robot-window.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-blockly-l/webots.log",
+             "ci-artifacts/crazyflie-blockly-l/webots.log", (0,), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-l-course/webots.log",
+             "ci-artifacts/crazyflie-l-course/webots.log", (0,), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-square-position.log",
+             "ci-artifacts/crazyflie-square-position.log", (0,), "", True),
+            ("ci-webots.yml", '"$LOG"', "ci-artifacts/crazyflie-repeatability/run-01.log",
+             (0,), 'run=1; LOG=ci-artifacts/crazyflie-repeatability/run-01.log; '
+             'EXIT_FILE=ci-artifacts/crazyflie-repeatability/run-01-exit-code.txt\n', True),
+            ("ci-webots.yml", '"ci-artifacts/crazyflie-handoff/${policy}.log"',
+             "ci-artifacts/crazyflie-handoff/STOP.log", (0,), "policy=STOP\n", True),
+            ("ci-webots.yml", "ci-artifacts/webots-box-challenge.log",
+             "ci-artifacts/webots-box-challenge.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "ci-artifacts/webots-restart.log",
+             "ci-artifacts/webots-restart.log", (0,), "", True),
         )
-        for workflow_name, tee_option, log, timeout_wrapped in captures:
+        for workflow_name, tee_args, log, statuses, prefix, manual_status in captures:
             workflow = (WORKFLOWS / workflow_name).read_text(encoding="utf-8")
-            capture = "2>&1 | tee " + tee_option + log + "\n"
+            capture = "2>&1 | tee " + tee_args + "\n"
             self.assertEqual(workflow.count(capture), 1)
             tail = textwrap.dedent(workflow.split(capture, 1)[1].split("\n      - name:", 1)[0])
+            if prefix:
+                # The two loop bodies continue with physical/result checks.
+                # Run exactly the post-capture boundary through the new veto.
+                lines = tail.splitlines()
+                boundary = next(i for i, line in enumerate(lines)
+                                if "require_no_terminal_crash(sys.argv[1])" in line)
+                tail = "\n".join(lines[:boundary + 1]) + "\n"
             cases = (
                 (0, 0, "DONE", True),
-                (124, 0, "DONE", timeout_wrapped),
-                (137, 0, "DONE", timeout_wrapped),
+                (124, 0, "DONE", 124 in statuses),
+                (137, 0, "DONE", 137 in statuses),
                 (139, 0, "DONE", False),
                 (0, 0, "DONE\nWARNING: controller crashed\nFATAL unsafe attitude or action timeout", True),
                 (0, 0, "DONE\nSegmentation fault", False),
-                (124 if timeout_wrapped else 0, 0,
+                (124 if 124 in statuses else 0, 0,
                  'DONE\nBus error "$webots_home/bin/webots-bin" "$@"', False),
                 (0, 1, "DONE", False),
                 (124, 1, "DONE", False),
@@ -1034,11 +1059,111 @@ class WorkflowTests(unittest.TestCase):
                         path.write_text(output + "\n", encoding="utf-8")
                         run = subprocess.run(
                             ["bash", "-e", "-o", "pipefail", "-c",
-                             ("set +e\n" if timeout_wrapped else "") +
+                             prefix + ("set +e\n" if manual_status else "") +
                              f"(exit {code}) | (cat; exit {capture_code})\n" + tail],
                             cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
+
+    def test_project_files_share_preparation_and_preserve_private_offline_world(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  runtime-v2-project-files:\n", 1)[1].split(
+            "\n  reset-contract-fast:\n", 1)[0]
+        self.assertIn("steps.project-files-harness.outputs.browser_image", job)
+        self.assertIn("WEBEEBLOCKS_OUTCOME_ASSET_CACHE:", job)
+        self.assertLess(job.index('elif [ "$GITHUB_EVENT_NAME" = pull_request ]'),
+                        job.index('elif [ -f tools/ci/prepare_webots_browser.py ]'))
+        code = r'''
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from unittest.mock import patch
+import prepare_runtime_v2_project_files as wrapper
+import run_runtime_v2_firefox_project_files as firefox
+
+image = "sha256:" + "a" * 64
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    output = root / "output"
+    with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
+         patch.object(wrapper, "prepare", return_value=image) as prepare, \
+         patch.object(wrapper.subprocess, "run") as invoke, \
+         patch.object(wrapper.runpy, "run_path"):
+        wrapper.main()
+        prepare.assert_called_once_with("chrome")
+        assert invoke.call_args.args[0][-2:] == ["--browser-image", image]
+        assert output.read_text() == "browser_image=" + image + "\n"
+        output.unlink()
+        invoke.side_effect = subprocess.CalledProcessError(1, ["firefox"])
+        try:
+            wrapper.main()
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("failed Firefox accepted")
+        assert not output.exists()
+    html = root / "html"
+    html.write_bytes(b"original html")
+    source = root / "worlds/crazyflie_runtime_v2.wbt"
+    source.parent.mkdir()
+    source.write_bytes(b"original world")
+    artifact = root / "artifact"
+    def prepare_browser(directory):
+        target = directory / "firefox"
+        target.mkdir()
+        return target
+    def prepare_assets(directory, world, evidence):
+        assert world == source
+        directory.mkdir()
+        localized = directory / "localized.wbt"
+        localized.write_bytes(b"localized world")
+        projects = directory / "projects"
+        projects.mkdir()
+        return localized, projects
+    def invoke(args, **kwargs):
+        if args[0] != "docker":
+            html.write_bytes(b"fixture html")
+            return
+        assert args[1:5] == ["run", "--rm", "--network", "none"]
+        assert image in args and "apt-get" not in args[-1]
+        assert "wget" not in args[-1] and "cp -a /wbb-input/firefox" in args[-1]
+        mount = next(arg for arg in args if arg.endswith(":/workspace/worlds/crazyflie_runtime_v2.wbt:ro"))
+        assert Path(mount.split(":", 1)[0]).read_bytes() == b"localized world"
+        assert source.read_bytes() == b"original world"
+        raise subprocess.CalledProcessError(1, args)
+    with patch.object(firefox, "ROOT", root), patch.object(firefox, "HTML", html), \
+         patch.object(firefox, "ARTIFACT", artifact), \
+         patch.object(firefox, "prepare_firefox", side_effect=prepare_browser), \
+         patch.object(firefox, "prepare_assets", side_effect=prepare_assets), \
+         patch.object(firefox.subprocess, "run", side_effect=invoke):
+        try:
+            firefox.run_scenario(image)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("failed native run accepted")
+    assert html.read_bytes() == b"original html"
+    assert source.read_bytes() == b"original world"
+    archive_root = root / "bad"
+    archive_root.mkdir()
+    def bad_download(args, **kwargs):
+        assert args[0] == "curl", args
+        Path(args[args.index("--output") + 1]).write_bytes(b"corrupt")
+    with patch.object(firefox.subprocess, "run", side_effect=bad_download) as invoke:
+        try:
+            firefox.prepare_firefox(archive_root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("corrupt publisher archive accepted")
+        assert invoke.call_count == 1
+'''
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
         # Exercise the actual Firefox validator with an otherwise valid
@@ -1080,6 +1205,7 @@ class WorkflowTests(unittest.TestCase):
                 ("Segmentation fault", 0, False),
                 ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
                 ('Could not find the Qt platform plugin "xcb"', 0, False),
+                ("ERROR: Missing declaration for Crazyflie", 0, False),
                 * (("Terminating", status, False) for status in (132, 134, 135, 136, 139)),
                 ("Terminating", None, False),
             )
@@ -2589,6 +2715,64 @@ esac
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(output.read_text(), f"run={expected}\n")
+
+
+    def test_first_collision_refuses_fatal_retirement(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_crazyflie_first_obstacle as subject
+
+        cases = (
+            (0, "Terminating", 0, "Terminating", True, True, 2),
+            (2, "Terminating", 0, "Terminating", True, True, 2),
+            (2, "WARNING: controller crashed", 0, "Terminating", True, True, 2),
+            (139, "Segmentation fault (core dumped)", 0, "Terminating", True, False, 1),
+            (139, "Terminating", 0, "Terminating", True, False, 1),
+            (0, "Segmentation fault", 0, "Terminating", True, False, 1),
+            (2, 'Bus error "$webots_home/bin/webots-bin" "$@"', 0, "Terminating", True, False, 1),
+            (124, "Terminating", 0, "Terminating", True, False, 1),
+            (137, "Terminating", 0, "Terminating", True, False, 1),
+            (2, "Terminating", 0, "Segmentation fault", True, False, 2),
+            (2, "Terminating", 139, "Terminating", True, False, 2),
+            (2, "Terminating", 0, "Terminating", False, False, 1),
+        )
+        for direct_code, direct_log, detour_code, detour_log, contact, accepted, launches in cases:
+            with self.subTest(direct_code=direct_code, direct_log=direct_log,
+                              detour_code=detour_code, detour_log=detour_log,
+                              contact=contact), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                calls = []
+
+                def run(command, **_kwargs):
+                    calls.append(command)
+                    if "obstacle_direct" in command[-1]:
+                        if contact:
+                            (root / subject.CONTACT_RESULT).write_text(
+                                "WEBEEBLOCKS_OBSTACLE_RESULT status=COLLISION time=14.592 "
+                                "x=1.228855 y=0 z=1.032631 node_id=33\n", encoding="utf-8")
+                        return SimpleNamespace(returncode=direct_code, stdout=direct_log)
+                    self.assertIn("obstacle_detour", command[-1])
+                    (root / subject.L_RESULT).write_text(
+                        "WEBEEBLOCKS_CF_L_RESULT status=success gates=2 endpoint_error_xy=0.006519 "
+                        "yaw_error_deg=0.699400 total_s=26.144\n", encoding="utf-8")
+                    return SimpleNamespace(returncode=detour_code, stdout=detour_log)
+
+                with patch.object(subject, "__file__", str(root / "tools/ci/run_crazyflie_first_obstacle.py")), \
+                     patch.object(subject.subprocess, "run", side_effect=run), \
+                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    status = subject.main()
+                artifacts = root / "ci-artifacts/crazyflie-first-obstacle"
+                self.assertEqual(status == 0, accepted)
+                self.assertEqual(len(calls), launches)
+                self.assertEqual((artifacts / "direct.log").read_text(encoding="utf-8"), direct_log)
+                self.assertEqual((artifacts / "summary.json").exists(), accepted)
+                self.assertEqual((artifacts / "failure.txt").exists(), not accepted)
+                if accepted:
+                    summary = json.loads((artifacts / "summary.json").read_text(encoding="utf-8"))
+                    self.assertEqual(summary["direct"]["webots_exit"], direct_code)
+                    self.assertEqual(summary["detour"]["webots_exit"], 0)
 
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
