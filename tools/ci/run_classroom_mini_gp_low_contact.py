@@ -49,14 +49,35 @@ def compose(letter,part):
     return result
 
 
-def run_one(letter,part):
-    source=compose(letter,part)
-    case=f"{letter.lower()}_{part.lower()}"
-    world=ROOT/f"worlds/ci_mini_gp_low_contact_{case}.wbt"
-    project=ROOT/f"worlds/.ci_mini_gp_low_contact_{case}.wbproj"
-    log=ARTIFACT/case/"webots.log"
-    data=geometry.run_sealed_probe(world,project,source,observer.PROJECT,MARKER,log,
-                                   lambda data: END in data,46)
+def contact_rejected(data, letter, part, node):
+    """Correlate the evaluator's near-floor hit with its own attempt verdict."""
+    attempts = re.split(r"(?m)^WB_MINI_NATIVE_ATTEMPT variant=([LR]) attempt=(\d+)\s*$", data)
+    for variant, attempt, body in zip(attempts[1::3], attempts[2::3], attempts[3::3]):
+        if variant != letter:
+            continue
+        contacts = re.findall(
+            rf"(?m)^WB_MINI_NATIVE_COLLIDER_CONTACT type={part} z=(-?[0-9.]+) node_id={node}$",
+            body)
+        first = re.findall(
+            rf"(?m)^WB_MINI_NATIVE_FIRST variant={letter} attempt={attempt} "
+            r"time=[0-9.]+ x=-?[0-9.]+ y=-?[0-9.]+ z=-?[0-9.]+ contact=(\d+)(?: |$)",
+            body)
+        results = re.findall(r"(?m)^WB_MINI_NATIVE_RESULT .*$", body)
+        expected = (f"WB_MINI_NATIVE_RESULT variant={letter} attempt={attempt} "
+                    "status=not-achieved crossed=0 turned=0 reason=obstacle-contact")
+        if (any(abs(float(height)) <= .025 for height in contacts)
+                and first == ["1"] and results == [expected]):
+            return True
+    return False
+
+
+def matching_physical(physical, node):
+    return any(abs(float(height)) <= .025 and int(identifier) == node
+               and int(count) > 0 for height, identifier, count in physical)
+
+
+def contact_evidence(data,letter,part):
+    """Use one predicate both at the retirement trigger and on the sealed log."""
     hits=re.findall(
         r"WB_MINI_NATIVE_COLLIDER_CONTACT type=([A-Z_]+) "
         r"z=(-?[0-9.]+) node_id=(\d+)",data)
@@ -75,13 +96,30 @@ def run_one(letter,part):
             int(summary[0][0])<1 or
             native[0][2]!=int(summary[0][1]) or
             int(physical[0][1])<=0 or
+            not matching_physical(physical,int(summary[0][1])) or
+            not contact_rejected(data,letter,part,int(summary[0][1])) or
             "status=achieved" in data or
             "WB_MINI_NATIVE_FATAL" in data or
             "WEBEEBLOCKS_A7_NATIVE_FATAL" in data or
             any("ERROR:" in line for line in data.splitlines())):
+        return None
+    return native, summary
+
+
+def run_one(letter,part):
+    source=compose(letter,part)
+    case=f"{letter.lower()}_{part.lower()}"
+    world=ROOT/f"worlds/ci_mini_gp_low_contact_{case}.wbt"
+    project=ROOT/f"worlds/.ci_mini_gp_low_contact_{case}.wbproj"
+    log=ARTIFACT/case/"webots.log"
+    data=geometry.run_sealed_probe(world,project,source,observer.PROJECT,MARKER,log,
+                                   lambda data: contact_evidence(data,letter,part) is not None,46)
+    evidence=contact_evidence(data,letter,part)
+    if evidence is None:
         raise AssertionError(
             f"real low-floor {part} not detected by both supervisors: "
             +str(log)+" tail="+data[-2800:])
+    native,summary=evidence
     digest=hashlib.sha256(source.encode("utf-8")).hexdigest()
     print(f"A7_NATIVE_LOW_CONTACT_REJECTED variant={letter} "
           f"obstacle={part} z={native[0][1]:.9f} "

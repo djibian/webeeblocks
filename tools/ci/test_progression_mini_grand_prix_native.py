@@ -73,6 +73,32 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
                       "probe_exited_successfully(data)"):
             self.assertIn(token, source)
 
+    def test_low_contact_requires_correlated_native_refusal(self):
+        import run_classroom_mini_gp_low_contact as low
+        for letter in "LR":
+            for part in ("CORNER_FRONT", "CLOSED_PANEL"):
+                head = f"WB_MINI_NATIVE_ATTEMPT variant={letter} attempt=103\n"
+                hit = f"WB_MINI_NATIVE_COLLIDER_CONTACT type={part} z=0.005 node_id=277\n"
+                first = (f"WB_MINI_NATIVE_FIRST variant={letter} attempt=103 "
+                         "time=0.256 x=0.3 y=0.0 z=0.015 contact=1\n")
+                result = (f"WB_MINI_NATIVE_RESULT variant={letter} attempt=103 "
+                          "status=not-achieved crossed=0 turned=0 reason=obstacle-contact\n")
+                physical = (f"WEBEEBLOCKS_A7_LOW_CONTACT_PHYSICAL variant={letter} "
+                            f"obstacle={part} z=0.005 contact_node_id=277 contact_count=3\n")
+                end = (f"WEBEEBLOCKS_A7_LOW_CONTACT_PROBE_END variant={letter} "
+                       f"obstacle={part} low_contacts=1 obstacle_id=277 motors=OFF\n")
+                valid = head + hit + first + result + physical + end
+                self.assertIsNotNone(low.contact_evidence(valid, letter, part))
+                for bad in (valid.replace(result, ""),
+                            valid.replace("reason=obstacle-contact", "reason=invalid-start"),
+                            valid.replace("contact=1\n", "contact=0\n"),
+                            valid.replace(result, result.replace("attempt=103", "attempt=999")),
+                            valid.replace(result, result + result),
+                            valid.replace("contact_node_id=277", "contact_node_id=999"),
+                            valid.replace("contact_count=3", "contact_count=0"),
+                            valid.replace(physical, physical.replace("z=0.005", "z=0.1"))):
+                    self.assertIsNone(low.contact_evidence(bad, letter, part))
+
     def test_native_observer_has_contact_positive_controls_and_no_student_authority(self):
         native = (ROOT / "controllers/progression_mini_gp_geometry_probe/"
                   "progression_mini_gp_geometry_probe.c").read_text(encoding="utf-8")
@@ -296,7 +322,7 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         wf=(ROOT/".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         runner=Path(low.__file__).read_text(encoding="utf-8")
-        for token in ('geometry.run_sealed_probe(', 'lambda data: END in data,46)',
+        for token in ('geometry.run_sealed_probe(', 'lambda data: contact_evidence(data,letter,part) is not None,46)',
                       '"timeout","-k","5s","55s","xvfb-run","-a"',
                       'row["world_sha256"]!=expected', 'path.open("x",encoding="utf-8")'):
             self.assertIn(token,runner)
