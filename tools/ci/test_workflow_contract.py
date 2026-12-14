@@ -1125,6 +1125,18 @@ class WorkflowTests(unittest.TestCase):
                     log_path.write_bytes(native + warning + b"\n")
                     with self.assertRaises(RuntimeError):
                         verify_retirement(root)
+            for tail in ((PREFIX + "RESPONSE 42 OK").encode(),
+                         (PREFIX + "TRACE LAND stop=1").encode(),
+                         b"WEBEEBLOCKS_RUNTIME_V2", b"WEBEEBLOCKS_RUN"):
+                with self.subTest(tail=tail):
+                    # An incomplete live read is not a new complete record.
+                    self.assertEqual(terminal(events, native + tail), trigger)
+                    log_path.write_bytes(native + tail)
+                    with self.assertRaisesRegex(RuntimeError, "incomplete protocol record"):
+                        verify_retirement(root)
+            # Do not impose a new newline requirement on unrelated diagnostics.
+            log_path.write_bytes(native + b"INFO: native diagnostic")
+            verify_retirement(root)
             log_path.write_bytes(native)
             (root / "exit-code.txt").write_text("124\n")
             with self.assertRaises(RuntimeError):

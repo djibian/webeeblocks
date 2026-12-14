@@ -70,6 +70,12 @@ def timeout(signum, frame):
 def require_clean_native(path):
     require_no_terminal_crash(path)
     native = path.read_bytes()
+    # Live observation uses only complete lines. After EOF a truncated
+    # protocol record must not disappear behind the last complete ACK.
+    tail = native.rsplit(b"\n", 1)[-1]
+    prefix = PREFIX.encode("ascii")
+    if tail and (tail.startswith(prefix) or prefix.startswith(tail)):
+        raise RuntimeError("incomplete protocol record in closed native output")
     decoded = native.decode("utf-8", errors="replace")
     if any(s in decoded for s in ("XIO:  fatal IO error", "X11 connection broke",
                                   "controller crashed", "Starts the <generic> controller instead.",
