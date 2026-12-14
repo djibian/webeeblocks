@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -21,7 +21,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-artifacts/965-firefox-no-apt
-          test "$(git rev-parse HEAD^)" = 40f873e36ace88456de86b242ce179afb1162174
+          test "$(git rev-parse HEAD^)" = 224b6d660665daa17f8d189884d2fbba97d5df7a
+          test "$(git rev-parse HEAD^^)" = 40f873e36ace88456de86b242ce179afb1162174
           python3 -m py_compile experiments/965-firefox-no-apt/probe.py
           git rev-parse HEAD HEAD^ | tee ci-artifacts/965-firefox-no-apt/subjects.txt
           sha256sum tools/ci/run_runtime_v2_firefox_project_files.py tools/ci/prepare_runtime_v2_firefox_project_files.py tools/ci/firefox_project_dialog_driver.py | tee ci-artifacts/965-firefox-no-apt/fixture-sha256.txt
@@ -34,8 +35,19 @@ jobs:
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/firefox-155.0.tar.xz" 'https://ftp.mozilla.org/pub/firefox/releases/155.0/linux-x86_64/en-US/firefox-155.0.tar.xz'
           echo "fd9ec3f5f113d0825ca0bd1ab3c0756fbc40241034eefce6743be953bcca7473  $RUNNER_TEMP/firefox-155.0.tar.xz" | sha256sum -c -
           printf 'FIREFOX_INPUT=%s\n' "$RUNNER_TEMP/firefox-155.0.tar.xz" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/ff-extracted"
+          tar -xJf "$RUNNER_TEMP/firefox-155.0.tar.xz" -C "$RUNNER_TEMP/ff-extracted"
+          printf 'FIREFOX_EXTRACTED=%s\n' "$RUNNER_TEMP/ff-extracted/firefox" >> "$GITHUB_ENV"
           docker image inspect cyberbotics/webots:R2025a-ubuntu22.04 > ci-artifacts/965-firefox-no-apt/image.json
           docker run --rm --network none cyberbotics/webots:R2025a-ubuntu22.04 bash -lc 'printf "interfaces: "; ls /sys/class/net; dpkg-query -W wget ca-certificates xz-utils libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 || true; command -v tar; command -v xz || true' | tee ci-artifacts/965-firefox-no-apt/base-inventory.txt
+      - name: Reuse the exact existing locked Chrome environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          printf 'LOCKED_BROWSER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          docker image inspect "$image" > ci-artifacts/965-firefox-no-apt/locked-image.json
+          docker run --rm --network none -v "$FIREFOX_EXTRACTED:/wbb-input/firefox:ro" "$image" bash -lc 'ls /sys/class/net; dpkg-query -W libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 || true; ldd /wbb-input/firefox/firefox; ldd /wbb-input/firefox/libxul.so; /wbb-input/firefox/firefox --version' 2>&1 | tee ci-artifacts/965-firefox-no-apt/locked-inventory.txt
       - name: Compile actual unchanged Legacy controller
         shell: bash
         run: |

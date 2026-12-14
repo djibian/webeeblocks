@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "tools/ci/run_runtime_v2_firefox_project_files.py"
@@ -20,20 +21,32 @@ with archive.open("rb") as stream:
     for block in iter(lambda: stream.read(1024 * 1024), b""):
         digest.update(block)
 assert digest.hexdigest() == "fd9ec3f5f113d0825ca0bd1ab3c0756fbc40241034eefce6743be953bcca7473"
+image = os.environ["LOCKED_BROWSER_IMAGE"]
+assert re.fullmatch(r"sha256:[0-9a-f]{64}", image)
+firefox = Path(os.environ["FIREFOX_EXTRACTED"]).resolve(strict=True)
+assert (firefox / "firefox").is_file()
 start = "apt-get update >/dev/null\n"
 end = "echo \"{FIREFOX_SHA256}  /tmp/firefox.tar.xz\" | sha256sum -c -\n"
 removed = "apt-get update >/dev/null\nDEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\\\\n  wget ca-certificates xz-utils libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 >/dev/null\nwget -q -O /tmp/firefox.tar.xz {FIREFOX_URL}\n"
 docker = "            \"docker\", \"run\", \"--rm\",\n"
 assert source.count(start) == source.count(end) == source.count(docker) == 1
 assert source[source.index(start):source.index(end)] == removed
-candidate = source.replace(removed, "cp /wbb-input/firefox.tar.xz /tmp/firefox.tar.xz\n", 1)
+# The verified publisher archive is now extracted by the runner, not the SDK.
+unpack = 'tar -xJf /tmp/firefox.tar.xz -C /tmp\n'
+assert source.count(unpack) == 1
+candidate = source.replace(removed + end + unpack,
+    'cp -a /wbb-input/firefox /tmp/firefox\n', 1)
+assert candidate != source and unpack not in candidate
+image_seam = '            "cyberbotics/webots:R2025a-ubuntu22.04",\n'
+assert candidate.count(image_seam) == 1
+candidate = candidate.replace(image_seam, '            ' + repr(image) + ',\n', 1)
 candidate = candidate.replace(docker, '            "docker", "run", "--rm", "--network", "none",\n'
-    '            "-v", ' + repr(str(archive) + ":/wbb-input/firefox.tar.xz:ro") + ',\n', 1)
+    '            "-v", ' + repr(str(firefox) + ":/wbb-input/firefox:ro") + ',\n', 1)
 assert "apt-get " not in candidate and "wget -q " not in candidate
 assert candidate.count('"--network", "none"') == 1
 (OUT / "runner.patch").write_text("".join(difflib.unified_diff(source.splitlines(True),
     candidate.splitlines(True), fromfile="original", tofile="offline-probe")), encoding="utf-8")
-(OUT / "input.txt").write_text(f"base=40f873e36ace88456de86b242ce179afb1162174\nrunner_blob=14ff74b8a7acab03c51eba40d990e270e2c6c447\nfirefox_sha256={digest.hexdigest()}\n", encoding="utf-8")
+(OUT / "input.txt").write_text(f"base=40f873e36ace88456de86b242ce179afb1162174\nrunner_blob=14ff74b8a7acab03c51eba40d990e270e2c6c447\nfirefox_sha256={digest.hexdigest()}\nprepared_image={image}\n", encoding="utf-8")
 namespace = {"__name__": "firefox_offline_probe", "__file__": str(RUNNER)}
 exec(compile(candidate, str(RUNNER), "exec"), namespace)
 assert namespace["main"]() == 0
