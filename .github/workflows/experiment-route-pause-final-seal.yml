@@ -1,0 +1,69 @@
+name: Experiment route pause final native seal
+on:
+  push:
+    branches: ['experiment/665-pause-seal-2976fbe']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and pinned product preparation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          bash tools/prepare_runtime_v2.sh
+          python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Real R2025a PAUSE and independent real Chrome loss
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-webots/{product-native-pause,product-native-pause-window-loss}
+          docker run --rm \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -v "$PWD:/workspace" -w /workspace "$image" \
+            bash -lc '
+              set -e
+              chmod +x tools/ci/webots_runtime_v2_browser.sh
+              python3 tools/ci/test_pause_wwi_evidence.py
+              xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_route_pause_product_native.py --pause
+              xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause-window-loss/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_route_pause_product_native.py --window-loss
+            '
+      - name: Bind both semantic results to the final archived files
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('ci-artifacts/runtime-v2-webots')
+          for name, status, event_key in (
+              ('product-native-pause', 'NATIVE_E2E_PASS_NOT_PEDAGOGICAL_ACCEPTANCE', 'evidence_sha256'),
+              ('product-native-pause-window-loss', 'NATIVE_LOST_REAL_CHROME_FAIL_CLOSED_PASS', 'event_sha256'),
+          ):
+              folder = root / name
+              result = json.loads((folder/'result.json').read_text())
+              seal = json.loads((folder/'retirement.json').read_text())
+              assert result['status'] == status
+              assert seal == {'strict_retirement': True, 'stdout_eof': True,
+                              'before_term': None, 'launcher_exit': 0,
+                              'group': {'status': 'empty', 'members': [], 'evidence': 'kernel-pgid-esrch'}}
+              assert result['webots_log_sha256'] == hashlib.sha256((folder/'webots.log').read_bytes()).hexdigest()
+              assert result[event_key] == hashlib.sha256((folder/'browser-events.jsonl').read_bytes()).hexdigest()
+              print('PASS final scoped pause seal', name, seal)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-final-seal
+          path: ci-artifacts/runtime-v2-webots/
+          if-no-files-found: error

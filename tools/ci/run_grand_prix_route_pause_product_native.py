@@ -32,6 +32,10 @@ from tools.grand_prix.run_product_vertical_native import compile_native
 from tools.grand_prix.launch_linux import ensure_webots_assets, ensure_blockly_assets
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 from runtime_v2_outcome_assets import prepare as prepare_pinned_assets
+from grand_prix_u_log_capture import (
+    NativeLogCapture, stop_groups, owned_process_group_state,
+    require_no_terminal_crash, require_no_fatal_exit_statuses,
+)
 
 OUT = ROOT / 'ci-artifacts/runtime-v2-webots/product-native-pause'
 WINDOW_LOSS_MODE = False  # Test-only second actual R2025a/Chrome run.
@@ -526,7 +530,8 @@ def test_post_abort_evaluator_classifier_adversarial():
         raise RuntimeError('post-abort evaluator classifier accepted an adversarial trace')
 
 
-def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wall_s):
+def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wall_s,
+                              *, observed_land_wall_seconds=None):
     """A real killed Chrome must release native Webots PAUSE and force LAND."""
     items = events(journal)
     stages = [e['stage'] for e in items]
@@ -591,7 +596,9 @@ def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wal
         'native_paused_ack_count': 2, 'native_resumed_ack_count': 1,
         'simulation_landed_independently': True,
         'native_landing_before_low_oracle_sim_ms': failed_at - admitted,
-        'observed_land_wall_seconds': round(time.monotonic()-abort_wall_s, 3),
+        'observed_land_wall_seconds': round(
+            time.monotonic()-abort_wall_s if observed_land_wall_seconds is None
+            else observed_land_wall_seconds, 3),
         'world_sha256': sha(world), 'webots_log_sha256': sha(log_path),
         'event_sha256': sha(journal),
         'flight_binary_sha256': compiled['product_binary_sha256'],
@@ -650,12 +657,12 @@ def main():
     if (home / 'resources/version.txt').read_text().strip() != 'R2025a':
         raise RuntimeError('R2025a native exact version required')
     if not Path('/usr/bin/google-chrome').is_file() or \
-       shutil.which('xvfb-run') is None or not BROWSER.is_file():
+       not os.environ.get('DISPLAY') or not BROWSER.is_file():
         raise RuntimeError('real Chrome / Xvfb Robot Window unavailable')
     OUT.mkdir(parents=True, exist_ok=True)
     for name in ('result.json','browser-launch.log','browser-stdout.log',
                  'webots.log','first-pass-webots.log','qt-preflight.log','robot-window-http-preflight.json',
-                 'browser-main.pid','browser-terminated.json'):
+                 'browser-main.pid','browser-terminated.json','retirement.json'):
         (OUT/name).unlink(missing_ok=True)
     compiled = compile_native(home)
     server, journal = trace_server()
@@ -663,6 +670,29 @@ def main():
     browser_stdout = None
     lost_browser_pid = None
     lost_browser_wall = None
+    observed_land_wall_seconds = None
+    terminal_observed = False
+    capture = None
+    retirement = {'stdout_eof': False, 'strict_retirement': False}
+
+    def finish_capture():
+        if capture is not None:
+            capture.finish()
+            retirement['stdout_eof'] = True
+
+    def retire_webots():
+        if process is None:
+            return
+        retirement['before_term'] = process.poll()
+        normal = terminal_observed and retirement['before_term'] is None
+        try:
+            stop_groups([process], via_launcher=normal)
+            require_no_fatal_exit_statuses([process])
+            retirement['strict_retirement'] = normal and process.returncode == 0
+        finally:
+            retirement['launcher_exit'] = process.returncode
+            retirement['group'] = owned_process_group_state(process.pid)
+
     try:
         # The temporary world, Webots profiles and Chrome caches MUST outlive
         # their writers. Register process teardown *after* entering the temp
@@ -673,7 +703,8 @@ def main():
                 tempfile.TemporaryDirectory(prefix='gp-route-real-pause-')))
             cleanup.callback(lambda: browser_stdout.close()
                              if browser_stdout is not None else None)
-            cleanup.callback(lambda: stop_group(process))
+            cleanup.callback(finish_capture)
+            cleanup.callback(retire_webots)
             cleanup.callback(lambda: stop_group(browser_process))
             localized = install_official_assets_for_native_probe(home, folder)
             project, world = prepare_project(folder, server.server_port)
@@ -708,14 +739,14 @@ def main():
             if proc.returncode != 0:
                 raise RuntimeError('real R2025a GUI Qt settings unavailable')
             webots_port=unused_local_port()
-            command = ['xvfb-run','-a','-e',str(OUT/'xvfb.log'),
-                       '-s','-screen 0 1280x900x24',
-                       str(home/'webots'),'--stdout','--stderr','--minimize',
+            # External Xvfb stays alive until the direct launcher retires.
+            command = [str(home/'webots'),'--stdout','--stderr','--minimize',
                        f'--port={webots_port}','--mode=realtime',str(world)]
             log = OUT/'webots.log'
-            with log.open('w') as output:
+            capture = NativeLogCapture(log)
+            with capture:
                 process = subprocess.Popen(command,cwd=project,env=env,
-                  stdout=output,stderr=subprocess.STDOUT,start_new_session=True)
+                  stdout=capture,stderr=subprocess.STDOUT,start_new_session=True)
                 # The two-robot world need not auto-select the Crazyflie.
                 # Do not wait 550 s for an implicitly unopened window.
                 ready_deadline = time.monotonic() + 90
@@ -816,23 +847,37 @@ def main():
             if WINDOW_LOSS_MODE:
                 if lost_browser_pid is None or lost_browser_wall is None:
                     raise RuntimeError('real browser never terminated in native negative probe')
-                verify_actual_window_loss(OUT/'webots.log',journal,compiled,
-                                          OUT/'world.wbt',lost_browser_pid,lost_browser_wall)
-            else:
-                verify(OUT/'webots.log',journal,compiled,OUT/'world.wbt')
+                observed_land_wall_seconds = time.monotonic() - lost_browser_wall
+            terminal_observed = True
     finally:
-        # By this point ExitStack has retired Chrome and Webots and removed
-        # their private directory. The trace server remains a separate owner.
         server.shutdown()
         server.server_close()
+        (OUT/'retirement.json').write_text(json.dumps(retirement, sort_keys=True, indent=2) + '\n')
+    if not (terminal_observed and retirement['strict_retirement']
+            and retirement['stdout_eof'] and retirement.get('group') ==
+                {'status': 'empty', 'members': [], 'evidence': 'kernel-pgid-esrch'}):
+        raise RuntimeError('native pause retirement unproven')
+    log_path = OUT/'webots.log'
+    require_no_terminal_crash(log_path)
+    native = log_path.read_text(errors='replace')
+    if any(marker in native for marker in ('XIO:  fatal IO error', 'X11 connection broke',
+               'X connection to ', 'controller crashed', 'controller exited with status:',
+               'Starts the <generic> controller instead.', 'WEBEEBLOCKS_RUNTIME_V2 FATAL')):
+        raise RuntimeError('native pause retirement contradicts clean closure')
+    if WINDOW_LOSS_MODE:
+        verify_actual_window_loss(log_path,journal,compiled,OUT/'world.wbt',
+                                  lost_browser_pid,lost_browser_wall,
+                                  observed_land_wall_seconds=observed_land_wall_seconds)
+    else:
+        verify(log_path,journal,compiled,OUT/'world.wbt')
     return 0
 
 
 if __name__ == '__main__':
-    # Two independent live Webots R2025a runs: successful debugger journey,
-    # then browser process termination during a *new* admitted flight. Both
-    # have separate fsynced artifacts; neither can make the other pass.
-    main()
-    WINDOW_LOSS_MODE = True
-    OUT = ROOT / 'ci-artifacts/runtime-v2-webots/product-native-pause-window-loss'
+    # Two distinct external Xvfb lifecycles and independent semantic results.
+    if sys.argv[1:] == ['--window-loss']:
+        WINDOW_LOSS_MODE = True
+        OUT = ROOT / 'ci-artifacts/runtime-v2-webots/product-native-pause-window-loss'
+    elif sys.argv[1:] != ['--pause']:
+        raise SystemExit('experiment requires exactly one native arm')
     raise SystemExit(main())
