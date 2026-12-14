@@ -1002,26 +1002,51 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual("continued" in run.stdout, accepted)
 
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
-        # Fixed render requires status 0; the two existing timeout envelopes
-        # accept 0/124/137, without claiming that 124/137 is healthy retirement.
+        # Exercise only executed capture boundaries; historical skipped jobs
+        # are not reactivated. Keep each original status envelope.
         captures = (
-            ("ci-runtime.yml", "", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", False),
-            ("ci-webots.yml", "", "ci-artifacts/webots-sensor-probing.log", True),
-            ("ci-webots.yml", "-a ", "ci-artifacts/robot-window.log", True),
+            ("ci-runtime.yml", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log",
+             "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", (0,), "", False),
+            ("ci-webots.yml", "ci-artifacts/webots-sensor-probing.log",
+             "ci-artifacts/webots-sensor-probing.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "-a ci-artifacts/robot-window.log",
+             "ci-artifacts/robot-window.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-blockly-l/webots.log",
+             "ci-artifacts/crazyflie-blockly-l/webots.log", (0,), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-l-course/webots.log",
+             "ci-artifacts/crazyflie-l-course/webots.log", (0,), "", True),
+            ("ci-webots.yml", "ci-artifacts/crazyflie-square-position.log",
+             "ci-artifacts/crazyflie-square-position.log", (0,), "", True),
+            ("ci-webots.yml", '"$LOG"', "ci-artifacts/crazyflie-repeatability/run-01.log",
+             (0,), 'run=1; LOG=ci-artifacts/crazyflie-repeatability/run-01.log; '
+             'EXIT_FILE=ci-artifacts/crazyflie-repeatability/run-01-exit-code.txt\n', True),
+            ("ci-webots.yml", '"ci-artifacts/crazyflie-handoff/${policy}.log"',
+             "ci-artifacts/crazyflie-handoff/STOP.log", (0,), "policy=STOP\n", True),
+            ("ci-webots.yml", "ci-artifacts/webots-box-challenge.log",
+             "ci-artifacts/webots-box-challenge.log", (0, 124, 137), "", True),
+            ("ci-webots.yml", "ci-artifacts/webots-restart.log",
+             "ci-artifacts/webots-restart.log", (0,), "", True),
         )
-        for workflow_name, tee_option, log, timeout_wrapped in captures:
+        for workflow_name, tee_args, log, statuses, prefix, manual_status in captures:
             workflow = (WORKFLOWS / workflow_name).read_text(encoding="utf-8")
-            capture = "2>&1 | tee " + tee_option + log + "\n"
+            capture = "2>&1 | tee " + tee_args + "\n"
             self.assertEqual(workflow.count(capture), 1)
             tail = textwrap.dedent(workflow.split(capture, 1)[1].split("\n      - name:", 1)[0])
+            if prefix:
+                # The two loop bodies continue with physical/result checks.
+                # Run exactly the post-capture boundary through the new veto.
+                lines = tail.splitlines()
+                boundary = next(i for i, line in enumerate(lines)
+                                if "require_no_terminal_crash(sys.argv[1])" in line)
+                tail = "\n".join(lines[:boundary + 1]) + "\n"
             cases = (
                 (0, 0, "DONE", True),
-                (124, 0, "DONE", timeout_wrapped),
-                (137, 0, "DONE", timeout_wrapped),
+                (124, 0, "DONE", 124 in statuses),
+                (137, 0, "DONE", 137 in statuses),
                 (139, 0, "DONE", False),
                 (0, 0, "DONE\nWARNING: controller crashed\nFATAL unsafe attitude or action timeout", True),
                 (0, 0, "DONE\nSegmentation fault", False),
-                (124 if timeout_wrapped else 0, 0,
+                (124 if 124 in statuses else 0, 0,
                  'DONE\nBus error "$webots_home/bin/webots-bin" "$@"', False),
                 (0, 1, "DONE", False),
                 (124, 1, "DONE", False),
@@ -1034,7 +1059,7 @@ class WorkflowTests(unittest.TestCase):
                         path.write_text(output + "\n", encoding="utf-8")
                         run = subprocess.run(
                             ["bash", "-e", "-o", "pipefail", "-c",
-                             ("set +e\n" if timeout_wrapped else "") +
+                             prefix + ("set +e\n" if manual_status else "") +
                              f"(exit {code}) | (cat; exit {capture_code})\n" + tail],
                             cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
                             capture_output=True, text=True)
