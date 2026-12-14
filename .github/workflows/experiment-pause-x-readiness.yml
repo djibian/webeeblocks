@@ -1,0 +1,146 @@
+name: Experiment PAUSE X readiness transport (no Webots)
+on:
+  push:
+    branches: ['experiment/665-pause-xvfb-displayfd-1c3275b']
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare identical locked profile and verify source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "1c3275bcac1a02450e1b45210a46320b5d27a163"
+          test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          bash tools/prepare_runtime_v2.sh
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Compare original wrapper, init and explicit authenticated X readiness
+        run: |
+          python3 -u - <<'PY'
+          import json, os, shlex, subprocess, tempfile, time
+          from pathlib import Path
+          from tools.ci.prepare_webots_browser import prepare
+          from tools.ci.run_grand_prix_u_core_capture import retire_container
+          root = Path.cwd()
+          out = root / "ci-artifacts/pause-x-readiness"
+          out.mkdir(parents=True, exist_ok=False)
+          image = prepare("chrome-qt")
+          assert subprocess.check_output(["docker","image","inspect","--format","{{.Id}}",image],text=True).strip() == image
+          child = """import ctypes, os, tempfile
+          from pathlib import Path
+          lib=ctypes.CDLL('libX11.so.6')
+          lib.XOpenDisplay.argtypes=[ctypes.c_char_p]
+          lib.XOpenDisplay.restype=ctypes.c_void_p
+          lib.XCloseDisplay.argtypes=[ctypes.c_void_p]
+          display=os.environ['DISPLAY'].encode()
+          p=lib.XOpenDisplay(display)
+          if not p: raise RuntimeError('authenticated X11 connection failed')
+          lib.XCloseDisplay(p)
+          with tempfile.TemporaryDirectory() as d:
+              a=Path(d)/'empty'; a.touch()
+              os.environ['XAUTHORITY']=str(a)
+              p=lib.XOpenDisplay(display)
+              if p:
+                  lib.XCloseDisplay(p)
+                  raise RuntimeError('unauthenticated X11 unexpectedly admitted')
+          print('WBB_AUTHENTICATED_X11_AND_NEGATIVE_OK',flush=True)
+          """
+          direct = """import os, select, subprocess, tempfile, sys
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as d:
+              auth=Path(d)/'auth'; auth.touch()
+              subprocess.run(['xauth','-f',str(auth),'add',':91','MIT-MAGIC-COOKIE-1',os.urandom(16).hex()],check=True)
+              r,w=os.pipe()
+              server=subprocess.Popen(['Xvfb',':91','-displayfd',str(w),'-screen','0','1280x900x24','-nolisten','tcp','-auth',str(auth)],pass_fds=(w,))
+              os.close(w)
+              try:
+                  if not select.select([r],[],[],5)[0]: raise RuntimeError('displayfd readiness timeout')
+                  data=os.read(r,64)
+                  if data!=b'91\\n' or server.poll() is not None: raise RuntimeError('Xvfb did not establish expected display')
+                  print('WBB_DISPLAYFD_READY',flush=True)
+                  os.environ.update(DISPLAY=':91',XAUTHORITY=str(auth))
+                  subprocess.run(['python3','-u','-c',sys.argv[1]],check=True,timeout=5)
+              finally:
+                  os.close(r)
+                  if server.poll() is None: server.terminate()
+                  try: server.wait(timeout=3)
+                  except subprocess.TimeoutExpired:
+                      server.kill(); server.wait()
+                      raise
+          """
+          # On a timed-out wrapper, inspect the live Xvfb process, its socket and
+          # actual authorized X connection before owned-container disposal.
+          inspect = """import ctypes, glob, os
+          from pathlib import Path
+          for path in glob.glob('/proc/[0-9]*/cmdline'):
+              try: args=Path(path).read_bytes().split(b'\\0')
+              except OSError: continue
+              if not args or os.path.basename(args[0])!=b'Xvfb': continue
+              print('XVFB_PID',Path(path).parent.name,flush=True)
+              displays=[a for a in args[1:] if a.startswith(b':') and a[1:].isdigit()]
+              if len(displays)!=1 or b'-auth' not in args: continue
+              display=displays[0]
+              auth=args[args.index(b'-auth')+1]
+              print('DISPLAY',display.decode(),'SOCKET',Path('/tmp/.X11-unix/X'+display[1:].decode()).is_socket(),flush=True)
+              os.environ['XAUTHORITY']=os.fsdecode(auth)
+              lib=ctypes.CDLL('libX11.so.6')
+              lib.XOpenDisplay.argtypes=[ctypes.c_char_p]
+              lib.XOpenDisplay.restype=ctypes.c_void_p
+              lib.XCloseDisplay.argtypes=[ctypes.c_void_p]
+              p=lib.XOpenDisplay(display)
+              print('AUTHENTICATED_CONNECTION',bool(p),flush=True)
+              if p: lib.XCloseDisplay(p)
+          """
+          records=[]
+          for name,init,explicit in (("wrapper",False,False),("wrapper-init",True,False),("direct",False,True)):
+              log=out/(name+".log")
+              xvfb=out/(name+"-xvfb.log")
+              cmd_child="python3 -u -c "+shlex.quote(child)
+              launch=("python3 -u -c "+shlex.quote(direct)+" "+shlex.quote(child) if explicit else
+                  "xvfb-run -a -e "+shlex.quote(str(xvfb.relative_to(root)))+' -s "-screen 0 1280x900x24" '+cmd_child)
+              script="set -e; python3 tools/ci/test_pause_wwi_evidence.py; echo WBB_COLLECTOR_DONE; "+launch
+              record=dict(arm=name,image=image,init=init,explicit=explicit,timed_out=False,returncode=None)
+              with tempfile.TemporaryDirectory() as d:
+                  cid=Path(d)/"subject.cid"
+                  cmd=["docker","run","--rm","--pull","never","--cidfile",str(cid)]
+                  if init: cmd+=["--init"]
+                  cmd+=["-e","LIBGL_ALWAYS_SOFTWARE=true","-e","WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true","-v",f"{root}:/workspace","-w","/workspace",image,"bash","-lc",script]
+                  start=time.monotonic()
+                  try:
+                      with log.open("wb") as stream:
+                          try:
+                              record["returncode"]=subprocess.run(cmd,stdout=stream,stderr=subprocess.STDOUT,timeout=20,check=False).returncode
+                          except subprocess.TimeoutExpired:
+                              record["timed_out"]=True
+                              if not cid.is_file(): raise RuntimeError("timeout without owned container identity")
+                              ident=cid.read_text().strip()
+                              for label, probe in (("top",["docker","top",ident,"-eo","pid,ppid,stat,comm"]),("x11",["docker","exec",ident,"python3","-u","-c",inspect])):
+                                  with (out/(name+"-"+label+".log")).open("wb") as obs:
+                                      try:
+                                          record[label+"_status"]=subprocess.run(probe,stdout=obs,stderr=subprocess.STDOUT,timeout=5,check=False).returncode
+                                      except subprocess.TimeoutExpired:
+                                          record[label+"_status"]="timeout"
+                  finally:
+                      retire_container(cid)
+                      record["elapsed_s"]=round(time.monotonic()-start,3)
+                      record["marker"]= "WBB_AUTHENTICATED_X11_AND_NEGATIVE_OK" in log.read_text(errors="replace").splitlines()
+                      record["ready"]=record["returncode"]==0 and record["marker"] and not record["timed_out"]
+                      (out/(name+".json")).write_text(json.dumps(record,indent=2)+"\n")
+                      print(record,flush=True)
+              records.append(record)
+          (out/"summary.json").write_text(json.dumps(records,indent=2)+"\n")
+          # A failed contrast remains red, even when the direct arm works.
+          raise SystemExit(0 if all(a["ready"] for a in records) else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-pause-x-readiness
+          path: ci-artifacts/pause-x-readiness/
+          if-no-files-found: error
