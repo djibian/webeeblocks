@@ -1001,6 +1001,45 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
 
+    def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
+        # Fixed render requires status 0; the two existing timeout envelopes
+        # accept 0/124/137, without claiming that 124/137 is healthy retirement.
+        captures = (
+            ("ci-runtime.yml", "", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", False),
+            ("ci-webots.yml", "", "ci-artifacts/webots-sensor-probing.log", True),
+            ("ci-webots.yml", "-a ", "ci-artifacts/robot-window.log", True),
+        )
+        for workflow_name, tee_option, log, timeout_wrapped in captures:
+            workflow = (WORKFLOWS / workflow_name).read_text(encoding="utf-8")
+            capture = "2>&1 | tee " + tee_option + log + "\n"
+            self.assertEqual(workflow.count(capture), 1)
+            tail = textwrap.dedent(workflow.split(capture, 1)[1].split("\n      - name:", 1)[0])
+            cases = (
+                (0, 0, "DONE", True),
+                (124, 0, "DONE", timeout_wrapped),
+                (137, 0, "DONE", timeout_wrapped),
+                (139, 0, "DONE", False),
+                (0, 0, "DONE\nWARNING: controller crashed\nFATAL unsafe attitude or action timeout", True),
+                (0, 0, "DONE\nSegmentation fault", False),
+                (124 if timeout_wrapped else 0, 0,
+                 'DONE\nBus error "$webots_home/bin/webots-bin" "$@"', False),
+                (0, 1, "DONE", False),
+                (124, 1, "DONE", False),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / log
+                path.parent.mkdir(parents=True)
+                for code, capture_code, output, accepted in cases:
+                    with self.subTest(log=log, code=code, capture_code=capture_code, output=output):
+                        path.write_text(output + "\n", encoding="utf-8")
+                        run = subprocess.run(
+                            ["bash", "-e", "-o", "pipefail", "-c",
+                             ("set +e\n" if timeout_wrapped else "") +
+                             f"(exit {code}) | (cat; exit {capture_code})\n" + tail],
+                            cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
+                            capture_output=True, text=True)
+                        self.assertEqual(run.returncode == 0, accepted, run.stderr)
+
     def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
         # Exercise the actual Firefox validator with an otherwise valid
         # synthetic transcript, not the Chrome path or a duplicate predicate.

@@ -1209,6 +1209,7 @@ jobs:
             echo "::error::fixed Color LED render probe exited with $code"
             exit "$code"
           fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log
 
       - name: Prove Color LED is perceptible from fixed normal views
         run: |

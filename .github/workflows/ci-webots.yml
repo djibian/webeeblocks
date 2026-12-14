@@ -2548,9 +2548,15 @@ jobs:
               /workspace/worlds/.ci-empty-sensor-probing-local.wbt' \
             2>&1 | tee ci-artifacts/webots-sensor-probing.log
 
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" | tee ci-artifacts/webots-sensor-probing-exit-code.txt
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/webots-sensor-probing.log
 
           if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
             exit 0
@@ -2708,12 +2714,18 @@ jobs:
               timeout -k 5s 60s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/ci_robot_window_probe.wbt
             ' \
             2>&1 | tee -a ci-artifacts/robot-window.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "Webots exit code: $code" | tee -a ci-artifacts/robot-window.log
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ] && [ "$code" -ne 137 ]; then
             exit "$code"
           fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/robot-window.log
 
       - name: Prove bidirectional Robot Window WWI round trip
         shell: bash
