@@ -49,6 +49,8 @@ const descriptor = {
   }
 };
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async function() {
   let reads = 0;
   const observed = await PhysicalCapabilities.inspect({
@@ -368,6 +370,7 @@ const descriptor = {
   );
 
   console.log('PASS live physical capability preflight binds exact AST and connection epoch, re-reads connected hardware and grants no execution authority');
+  process.exitCode = 0;
 })().catch(error => {
   console.error(error);
   process.exit(1);
