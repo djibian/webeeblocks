@@ -40,6 +40,8 @@ function program(distance) {
   };
 }
 
+// An unresolved Promise alone does not keep Node alive. Require suite completion.
+process.exitCode = 1;
 (async function() {
   let epoch = 'connection-1';
   let currentAst = program(0.2);
@@ -428,6 +430,7 @@ function program(distance) {
   );
 
   console.log('PASS non-authority physical submission bridge provides fresh host-initiated exact-current #249 evidence and qualification helper uses the direct preflight binding');
+  process.exitCode = 0;
 })().catch(error => {
   console.error(error);
   process.exit(1);
