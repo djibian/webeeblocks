@@ -357,13 +357,19 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc 'timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_l_course.wbt' \
             2>&1 | tee ci-artifacts/crazyflie-blockly-l/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/crazyflie-blockly-l/exit-code.txt
           if [ "$code" -ne 0 ]; then
             echo "::error::Blockly-derived L-course Webots run exited with $code"
             exit 1
           fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/crazyflie-blockly-l/webots.log
 
       - name: Validate semantic equality and STOP reference behavior
         shell: bash
@@ -768,13 +774,19 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc 'timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_l_course.wbt' \
             2>&1 | tee ci-artifacts/crazyflie-l-course/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/crazyflie-l-course/exit-code.txt
           if [ "$code" -ne 0 ]; then
             echo "::error::L-course Webots run exited with $code"
             exit 1
           fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/crazyflie-l-course/webots.log
 
       - name: Validate ordered virtual gates and landing
         shell: bash
@@ -1362,9 +1374,15 @@ jobs:
             cyberbotics/webots:R2025a-ubuntu22.04 \
             bash -lc 'timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_square_position.wbt' \
             2>&1 | tee ci-artifacts/crazyflie-square-position.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/crazyflie-square-position-exit-code.txt
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/crazyflie-square-position.log
           exit "$code"
 
       - name: Validate measured position-target result
@@ -1446,7 +1464,8 @@ jobs:
               cyberbotics/webots:R2025a-ubuntu22.04 \
               bash -lc 'timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_square.wbt' \
               2>&1 | tee "$LOG"
-            code=${PIPESTATUS[0]}
+            capture_status=("${PIPESTATUS[@]}")
+            code=${capture_status[0]}
             set -e
             echo "$code" > "$EXIT_FILE"
 
@@ -1454,6 +1473,11 @@ jobs:
               echo "::error::Crazyflie repeatability run $run exited with code $code"
               exit "$code"
             fi
+            if [ "${capture_status[1]}" -ne 0 ]; then
+              echo '::error::native log capture failed'
+              exit 1
+            fi
+            python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' "$LOG"
             if grep -Fq 'WEBEEBLOCKS_CF_SQUARE_FAILED' "$LOG"; then
               grep -F 'WEBEEBLOCKS_CF_SQUARE_FAILED' "$LOG"
               exit 1
@@ -1529,13 +1553,19 @@ jobs:
               cyberbotics/webots:R2025a-ubuntu22.04 \
               bash -lc 'timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_handoff_course.wbt' \
               2>&1 | tee "ci-artifacts/crazyflie-handoff/${policy}.log"
-            code=${PIPESTATUS[0]}
+            capture_status=("${PIPESTATUS[@]}")
+            code=${capture_status[0]}
             set -e
             echo "$code" > "ci-artifacts/crazyflie-handoff/${policy}-exit-code.txt"
             if [ "$code" -ne 0 ]; then
               echo "::error::${policy} Webots run exited with $code"
               exit 1
             fi
+            if [ "${capture_status[1]}" -ne 0 ]; then
+              echo '::error::native log capture failed'
+              exit 1
+            fi
+            python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' "ci-artifacts/crazyflie-handoff/${policy}.log"
           done
 
       - name: Validate same mission and publish comparison
@@ -3020,9 +3050,15 @@ jobs:
               /workspace/worlds/.ci-boxChallenge-local.wbt' \
             2>&1 | tee ci-artifacts/webots-box-challenge.log
 
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" | tee ci-artifacts/webots-box-challenge-exit-code.txt
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/webots-box-challenge.log
 
           if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
             echo 'Generated historical controller remained active for the diagnostic window.'
@@ -3110,7 +3146,8 @@ jobs:
               /workspace/worlds/ci_restart_smoke.wbt' \
             2>&1 | tee ci-artifacts/webots-restart.log
 
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" | tee ci-artifacts/webots-restart-exit-code.txt
 
@@ -3118,6 +3155,11 @@ jobs:
             echo "::error::Restart smoke Webots run exited with code $code."
             exit "$code"
           fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/webots-restart.log
 
       - name: Restore restart smoke fixtures
         if: always()
