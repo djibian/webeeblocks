@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --depth=1 origin 40f873e36ace88456de86b242ce179afb1162174
-          test "$(git rev-parse HEAD^)" = 40f873e36ace88456de86b242ce179afb1162174
+          test "$(git diff --name-only 40f873e36ace88456de86b242ce179afb1162174 HEAD)" = .github/workflows/experiment-637-legacy-contact.yml
           test "$(git rev-parse HEAD:controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c)" = 198e7505953551f3186cefb87ef9f91bd4722f5e
           test "$(git rev-parse HEAD:tools/ci/fixtures/airborne_idle_failsafe_driver.c)" = 04924d896af41684c16b8229fc6befd6d3dd3758
           test "$(git rev-parse HEAD:tools/ci/run_land_contact_regression.py)" = cdde41c6982f4ce3d0b228d65e33e62eac72566c
