@@ -1,0 +1,98 @@
+name: A8 internal child wait-status contrast (non-decision)
+on:
+  push:
+    branches: [experiment/665-a8-child-wait-status-40f873e]
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [first, second]
+    env:
+      ACTIVITY: '8'
+      A8_PARTITION: ${{ matrix.partition }}
+      TARGET_SHA: 40f873e36ace88456de86b242ce179afb1162174
+      PROTO_SHA: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+      WEBOTS_OFFICIAL_IMAGE: cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+      WEBOTS_M2_IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: experiment
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: cyberbotics/webots
+          ref: ${{ env.PROTO_SHA }}
+          path: webots-assets
+          sparse-checkout: |
+            /projects/robots/bitcraze/crazyflie/protos/
+            /projects/default/protos/textures/fast_helix.png
+            /projects/appearances/protos/textures/parquetry/chequered_parquetry_*.jpg
+            /projects/objects/backgrounds/protos/TexturedBackground.proto
+            /projects/objects/backgrounds/protos/TexturedBackgroundLight.proto
+            /projects/objects/floors/protos/Floor.proto
+            /projects/appearances/protos/Parquetry.proto
+            /projects/default/worlds/textures/cubic/mountains_*.jpg
+            /projects/default/worlds/textures/cubic/mountains_*.hdr
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bind exact candidate and prepare observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C experiment rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git -C harness rev-parse HEAD)" = "$TARGET_SHA"
+          mkdir -p observation
+          printf '%s\n' "experiment=$GITHUB_SHA" "target=$TARGET_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "partition=$A8_PARTITION" "image=$WEBOTS_OFFICIAL_IMAGE" "assets=$PROTO_SHA" > observation/identity.txt
+          if ! command -v strace; then sudo apt-get update && sudo apt-get install -y --no-install-recommends strace; fi
+          strace -V >> observation/identity.txt
+          python3 -m py_compile experiment/experiments/a8-child-wait/observe.py
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('harness/tools/ci/run_grand_prix_native_campaign.sh')
+          s=p.read_text()
+          for old,new in (
+              ('first) first=1; last=6 ;;','first) first=1; last=1 ;;'),
+              ('second) first=7; last=12 ;;','second) first=7; last=7 ;;'),
+              ('docker run --rm --init --network host','docker run --cidfile "$WBB_TRACE_CIDFILE" --rm --init --network host')):
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          p.write_text(s)
+          PY
+          bash -n harness/tools/ci/run_grand_prix_native_campaign.sh
+          git -C harness diff -- tools/ci/run_grand_prix_native_campaign.sh > observation/experiment.patch
+          test -z "$(git -C candidate status --porcelain --untracked-files=no)"
+      - name: Trace actual engine child wait status on one existing variant
+        shell: bash
+        working-directory: candidate
+        run: |
+          export WBB_TRACE_OUT="$(realpath ../observation)"
+          python3 ../experiment/experiments/a8-child-wait/observe.py
+      - name: Keep raw observation and candidate mission evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a8-child-wait-${{ matrix.partition }}
+          path: |
+            observation/
+            candidate/ci-artifacts/grand-prix-u-geometry/
+          if-no-files-found: error
