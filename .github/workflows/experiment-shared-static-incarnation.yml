@@ -1,22 +1,38 @@
-name: Experiment L to H native physical history
+name: Archive paired LH native history evidence once
 on:
   push:
     branches: ['experiment/1266-lh-state-82092532']
 permissions:
-  contents: read
+  actions: read
+  contents: write
 jobs:
-  contrast:
+  archive:
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Validate experiment syntax
-        run: python3 -m py_compile tools/ci/experiment_matrix_shared_incarnation.py
-      - name: Run paired fresh H and L-then-H native physical traces
-        run: python3 tools/ci/experiment_matrix_shared_incarnation.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: lh-native-physical-history-contrast
-          path: ci-artifacts/experiment-shared-incarnation/
-          if-no-files-found: error
+      - name: Preserve the original experimental ZIP and retire this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "experiment/1266-lh-state-82092532"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/1266-lh-state/evidence
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/16702199545/zip" -o "$dir/16702199545-lh-state.zip"
+          test "$(wc -c < "$dir/16702199545-lh-state.zip")" -eq 458608
+          printf '%s\n' '3bddd43daf067bba5c5df9c34795a5c7cd24163bf5d974bdd6d9465a4d84cbfc  16702199545-lh-state.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && unzip -tqq 16702199545-lh-state.zip)
+          git hash-object "$dir/16702199545-lh-state.zip"
+          printf '%s\n' 'Original non-Gate paired L/H native physical-history contrast: run 49178396453, artifact 16702199545, exact subject ce5c57c980b57d9ec8337bf6c07deb61b1227405.' 'Interpretation and limits: #1266 comments 7682516564, 7689436042, 7682496155; #637 retains the distinct H-to-contact history refutation. No PASS transfer or product authorization.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dir"
+          git rm ".github/workflows/experiment-shared-static-incarnation.yml"
+          git -c commit.gpgsign=false commit -m "Archive original paired L/H native history contrast; retire one-shot workflow"
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          git push --force-with-lease="refs/heads/$GITHUB_REF_NAME:$GITHUB_SHA" origin "HEAD:refs/heads/$GITHUB_REF_NAME"
