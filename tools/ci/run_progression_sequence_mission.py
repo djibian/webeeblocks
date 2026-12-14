@@ -313,6 +313,115 @@ python3 /workspace/tools/ci/run_land_contact_regression.py \
 '''.strip()
 
 
+ALT_SMOKE_READY = "WEBEEBLOCKS_ALTITUDE_READY scene=altitude-v1 oracle=progression-altitude-3d-v1"
+ALT_SMOKE_FLIGHT = "WEBEEBLOCKS_RUNTIME_V2 READY"
+ALT_SMOKE_REFUSAL = "WEBEEBLOCKS_ALTITUDE_FATAL invalid scene identity or geometry"
+ALT_SMOKE_EXIT2 = "'progression_altitude_v1' controller exited with status: 2."
+
+def altitude_smoke_observed(text, negative):
+    if negative:
+        return ALT_SMOKE_REFUSAL in text and ALT_SMOKE_EXIT2 in text and ALT_SMOKE_FLIGHT in text and "WEBEEBLOCKS_ALTITUDE_READY" not in text
+    return ALT_SMOKE_READY in text and ALT_SMOKE_FLIGHT in text and "WEBEEBLOCKS_ALTITUDE_ATTEMPT attempt=1" in text
+
+def validate_altitude_smoke(text, negative):
+    if not altitude_smoke_observed(text, negative):
+        raise RuntimeError("original observation and stronger matched markers missing")
+    if "WEBEEBLOCKS_RUNTIME_V2 FATAL" in text or "WEBEEBLOCKS_RUNTIME_V2 ERROR" in text:
+        raise RuntimeError("unexpected runtime failure")
+    if not negative and ("WEBEEBLOCKS_ALTITUDE_FATAL" in text or "WEBEEBLOCKS_ALTITUDE_ERROR" in text):
+        raise RuntimeError("unexpected altitude failure")
+    if negative and (text.count(ALT_SMOKE_REFUSAL) != 1 or "WEBEEBLOCKS_ALTITUDE_ERROR" in text):
+        raise RuntimeError("ambiguous intended refusal")
+    if "XIO:  fatal IO error" in text or "The X11 connection broke" in text:
+        raise RuntimeError("X11 retirement failure persists")
+
+def retire_altitude_smoke(negative):
+    import prepare_classroom_altitude_smoke as scene
+    from grand_prix_u_log_capture import (
+        NativeLogCapture, owned_process_group_state, require_no_fatal_exit_statuses,
+        require_no_terminal_crash, stop_groups,
+    )
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("outer display missing")
+    launcher = shutil.which("webots")
+    if not launcher:
+        raise RuntimeError("Webots launcher missing")
+    root = Path(os.environ["WEBEEBLOCKS_CI_ARTIFACT_DIR"])
+    root.mkdir(parents=True, exist_ok=True)
+    stem = "altitude-wrong-timestep" if negative else "altitude-native-smoke"
+    log = root / (stem + ".log")
+    world_archive = root / (stem + ".wbt")
+    seal = root / (stem + "-retirement.json")
+    if any(path.exists() for path in (log, world_archive, seal)):
+        raise RuntimeError("stale altitude smoke evidence")
+    project = scene.OUTPUT.with_name("." + scene.OUTPUT.stem + ".wbproj")
+    if scene.OUTPUT.exists() or project.exists():
+        raise RuntimeError("unknown temporary world/project already exists")
+    original = scene.compose(scene.START.read_text(encoding="utf-8"), scene.SCENE.read_text(encoding="utf-8"))
+    prepared = original
+    if negative:
+        if original.count("basicTimeStep 32") != 1:
+            raise RuntimeError("original 32ms world not established")
+        prepared = original.replace("basicTimeStep 32", "basicTimeStep 64", 1)
+    world_owned = False
+    capture = None
+    proc = None
+    normal = False
+    started = time.monotonic()
+    try:
+        with scene.OUTPUT.open("x", encoding="utf-8") as world:
+            world_owned = True
+            world.write(prepared)
+        world_archive.write_text(prepared, encoding="utf-8")
+        capture = NativeLogCapture(log)
+        try:
+            with capture:
+                proc = subprocess.Popen(
+                    [launcher, "--stdout", "--stderr", "--batch", "--mode=fast", str(scene.OUTPUT)],
+                    cwd=scene.ROOT, stdout=capture, stderr=subprocess.STDOUT, start_new_session=True,
+                )
+                try:
+                    while True:
+                        if proc.poll() is not None:
+                            raise RuntimeError("early native launcher exit: " + str(proc.returncode))
+                        if time.monotonic() - started >= 75:
+                            raise RuntimeError("original observation bound reached")
+                        data = log.read_bytes()
+                        text = data[:data.rfind(b"\n")+1].decode("utf-8", errors="replace")
+                        require_no_terminal_crash(log)
+                        if altitude_smoke_observed(text, negative):
+                            trigger = time.monotonic()
+                            normal = True
+                            break
+                        time.sleep(.1)
+                finally:
+                    stop_groups([proc], via_launcher=normal)
+        finally:
+            capture.finish()
+        require_no_fatal_exit_statuses([proc])
+        require_no_terminal_crash(log)
+        group = owned_process_group_state(proc.pid)
+        if not normal or proc.returncode != 0 or group["status"] != "empty":
+            raise RuntimeError("normal launcher retirement not established")
+        validate_altitude_smoke(log.read_text(encoding="utf-8", errors="replace"), negative)
+        result = dict(negative=negative, launcher_exit=proc.returncode, group=group,
+                      eof=True, strict_retirement=True, display=os.environ["DISPLAY"],
+                      launch_to_trigger_s=round(trigger-started, 3),
+                      trigger_to_eof_s=round(time.monotonic()-trigger, 3),
+                      world_sha256=hashlib.sha256(prepared.encode()).hexdigest(),
+                      claim="native-startup-observation-and-retirement-only")
+        seal.write_text(json.dumps(result, indent=2)+"\n", encoding="utf-8")
+        print(json.dumps(result), flush=True)
+        if negative:
+            print("PASS Activity 2 native 64ms timestep rejected before READY (Webots exit 0)", flush=True)
+        else:
+            print("PASS two independent native R2025a controllers started with exact Activity 2 geometry", flush=True)
+        return 0
+    finally:
+        if world_owned:
+            scene.OUTPUT.unlink(missing_ok=True)
+            project.unlink(missing_ok=True)
+
 def native_completion(events: Path):
     """Observe a complete terminal browser row; this is not mission admission."""
     if not events.exists():
@@ -555,66 +664,11 @@ python3 /workspace/tools/test_prepare_webots_apt.py
 # Independent real-Webots process loading witness, *only* in normal shard 0.
 # It is neither a flight PASS nor an SCENE ACK/RESET/Save/Open assertion.
 if [ "WB_ALTITUDE_NATIVE_SMOKE_ENABLED" = "1" ]; then
-  mkdir -p /workspace/ci-artifacts/progression-sequence-mission
-  python3 /workspace/tools/ci/prepare_classroom_altitude_smoke.py prepare
-  set +e
-  timeout -k 5s 75s xvfb-run -a webots --stdout --stderr --batch --mode=fast \
-    /workspace/worlds/ci_classroom_altitude_smoke.wbt \
-    > /workspace/ci-artifacts/progression-sequence-mission/altitude-native-smoke.log 2>&1
-  smoke_status=$?
-  set -e
-  python3 /workspace/tools/ci/prepare_classroom_altitude_smoke.py clean
-  test "$smoke_status" -eq 0 -o "$smoke_status" -eq 124 || {
-    cat /workspace/ci-artifacts/progression-sequence-mission/altitude-native-smoke.log
-    echo "FAIL native altitude startup Webots exited $smoke_status" >&2
-    exit 1
-  }
-  grep -Fq 'WEBEEBLOCKS_RUNTIME_V2 READY' \
-    /workspace/ci-artifacts/progression-sequence-mission/altitude-native-smoke.log || {
-    echo 'FAIL missing native classroom flight controller READY' >&2
-    exit 1
-  }
-  grep -Fq 'WEBEEBLOCKS_ALTITUDE_READY scene=altitude-v1 oracle=progression-altitude-3d-v1' \
-    /workspace/ci-artifacts/progression-sequence-mission/altitude-native-smoke.log || {
-    echo 'FAIL missing native Webots C altitude evaluator READY' >&2
-    exit 1
-  }
-  ! grep -E 'WEBEEBLOCKS_RUNTIME_V2 (FATAL|ERROR)|WEBEEBLOCKS_ALTITUDE_(FATAL|ERROR)' \
-    /workspace/ci-artifacts/progression-sequence-mission/altitude-native-smoke.log || {
-    echo 'FAIL fatal native controller in altitude startup witness' >&2
-    exit 1
-  }
-  echo 'PASS two independent native R2025a controllers started with exact Activity 2 geometry'
-  # Adversarial native admission: 64-ms WorldInfo cannot satisfy the 48-ms
-  # continuity bound of the real landing oracle. Only the temporary CI world
-  # is mutated; the canonical scene and hardware/physical runtime are untouched.
-  python3 /workspace/tools/ci/prepare_classroom_altitude_smoke.py prepare
-  python3 - <<'WB_A2_WRONG_STEP'
-from pathlib import Path
-p = Path('/workspace/worlds/ci_classroom_altitude_smoke.wbt')
-world = p.read_text(encoding='utf-8')
-assert world.count('basicTimeStep 32') == 1
-p.write_text(world.replace('basicTimeStep 32', 'basicTimeStep 64', 1), encoding='utf-8')
-WB_A2_WRONG_STEP
-  set +e
-  timeout -k 5s 75s xvfb-run -a webots --stdout --stderr --batch --mode=fast \
-    /workspace/worlds/ci_classroom_altitude_smoke.wbt \
-    > /workspace/ci-artifacts/progression-sequence-mission/altitude-wrong-timestep.log 2>&1
-  wrong_step_status=$?
-  set -e
-  python3 /workspace/tools/ci/prepare_classroom_altitude_smoke.py clean
-  grep -Fq 'WEBEEBLOCKS_ALTITUDE_FATAL invalid scene identity or geometry' \
-    /workspace/ci-artifacts/progression-sequence-mission/altitude-wrong-timestep.log || {
-    cat /workspace/ci-artifacts/progression-sequence-mission/altitude-wrong-timestep.log
-    echo "FAIL Activity 2 64ms native evaluator did not refuse before READY (exit $wrong_step_status)" >&2
-    exit 1
-  }
-  ! grep -Fq 'WEBEEBLOCKS_ALTITUDE_READY' \
-    /workspace/ci-artifacts/progression-sequence-mission/altitude-wrong-timestep.log || {
-    echo 'FAIL Activity 2 evaluator announced READY on a 64ms world' >&2
-    exit 1
-  }
-  echo "PASS Activity 2 native 64ms timestep rejected before READY (Webots exit $wrong_step_status)"
+  # The same preassembled 32ms scene and its sole 64ms mutation retain
+  # their independent observations; only their retirement boundary changes.
+  # Each has its original outer deadline and a live X server until EOF.
+  timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_progression_sequence_mission.py --retire-altitude-smoke positive
+  timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_progression_sequence_mission.py --retire-altitude-smoke negative
 fi
 # Historical preassembled orientation startup (#990): actual SCENE import
 # and two native READY witnesses remain below; real pupil flight is shard 1.
@@ -844,4 +898,8 @@ timeout -k 5s 260s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_pr
 
 
 if __name__ == "__main__":
-    raise SystemExit(retire_native_progression() if sys.argv[1:] == ["--retire-native"] else main())
+    if sys.argv[1:] == ["--retire-native"]:
+        raise SystemExit(retire_native_progression())
+    if sys.argv[1:] in (["--retire-altitude-smoke", "positive"], ["--retire-altitude-smoke", "negative"]):
+        raise SystemExit(retire_altitude_smoke(sys.argv[2] == "negative"))
+    raise SystemExit(main())

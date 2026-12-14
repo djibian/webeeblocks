@@ -3094,6 +3094,34 @@ os._exit(0)
                     with self.assertRaises(RuntimeError):
                         require_native_retirement(root)
 
+    def test_altitude_smoke_retirement_preserves_intended_native_refusal(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from tools.ci.run_progression_sequence_mission import (
+                ALT_SMOKE_READY, ALT_SMOKE_FLIGHT, ALT_SMOKE_REFUSAL,
+                ALT_SMOKE_EXIT2, altitude_smoke_observed, validate_altitude_smoke,
+            )
+        positive = "\n".join((ALT_SMOKE_READY, ALT_SMOKE_FLIGHT,
+                              "WEBEEBLOCKS_ALTITUDE_ATTEMPT attempt=1"))
+        negative = "\n".join((ALT_SMOKE_REFUSAL, ALT_SMOKE_EXIT2, ALT_SMOKE_FLIGHT))
+        self.assertTrue(altitude_smoke_observed(positive, False))
+        self.assertTrue(altitude_smoke_observed(negative, True))
+        validate_altitude_smoke(positive, False)
+        validate_altitude_smoke(negative, True)
+        for transcript, is_negative in (
+            (positive.replace(ALT_SMOKE_READY, ""), False),
+            (positive.replace("WEBEEBLOCKS_ALTITUDE_ATTEMPT attempt=1", ""), False),
+            (negative.replace(ALT_SMOKE_EXIT2, ""), True),
+            (negative + ALT_SMOKE_READY, True),
+            (negative + ALT_SMOKE_REFUSAL, True),
+            (positive + "WEBEEBLOCKS_RUNTIME_V2 FATAL", False),
+            (negative + "WEBEEBLOCKS_RUNTIME_V2 ERROR", True),
+            (positive + "WEBEEBLOCKS_ALTITUDE_ERROR", False),
+            (negative + "XIO:  fatal IO error", True),
+        ):
+            with self.subTest(transcript=transcript, negative=is_negative):
+                with self.assertRaises(RuntimeError):
+                    validate_altitude_smoke(transcript, is_negative)
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)
