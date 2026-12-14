@@ -12,13 +12,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Build exact existing two native controllers
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "7fd1725fe53b98b907127050dfa3cae3eef400b9"
+          git merge-base --is-ancestor "7fd1725fe53b98b907127050dfa3cae3eef400b9" HEAD
+          test "$(git rev-parse HEAD:tools/ci/run_classroom_mini_gp_foreign_scene.py)" = "$(git rev-parse 7fd1725fe53b98b907127050dfa3cae3eef400b9:tools/ci/run_classroom_mini_gp_foreign_scene.py)"
           mkdir -p ci-artifacts/experiment-665-mini-gp-foreign-retirement
-          git diff HEAD^ HEAD -- tools/ci/experiment_665_foreign_retirement.py > ci-artifacts/experiment-665-mini-gp-foreign-retirement/experiment.patch
-          git rev-parse HEAD HEAD^ > ci-artifacts/experiment-665-mini-gp-foreign-retirement/source.txt
+          git diff 7fd1725fe53b98b907127050dfa3cae3eef400b9 HEAD -- tools/ci/experiment_665_foreign_retirement.py > ci-artifacts/experiment-665-mini-gp-foreign-retirement/experiment.patch
+          git rev-parse HEAD 7fd1725fe53b98b907127050dfa3cae3eef400b9 > ci-artifacts/experiment-665-mini-gp-foreign-retirement/source.txt
           for controller in progression_mini_gp_geometry_probe progression_mini_grand_prix_v1; do
             docker run --rm -v "${{ github.workspace }}:/workspace" -w "/workspace/controllers/$controller" cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099 bash -lc "set -e; make clean; make; test -s $controller"
           done
