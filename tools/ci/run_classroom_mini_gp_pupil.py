@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -139,13 +138,9 @@ def run()->int:
         manual_clean=False
         try:
             if manual_browser is not None:
-                try: os.killpg(manual_browser.pid,signal.SIGTERM)
-                except ProcessLookupError: pass
-                try: manual_browser.wait(timeout=4)
-                except subprocess.TimeoutExpired:
-                    try: os.killpg(manual_browser.pid,signal.SIGKILL)
-                    except ProcessLookupError: pass
-                    manual_browser.wait(timeout=4)
+                # Waiting for the Xvfb wrapper alone can leave a browser
+                # descendant in its owned group, interfering with the next probe.
+                stop_groups([manual_browser],term_timeout=4)
             manual_clean=True
         finally:
             try:

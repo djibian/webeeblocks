@@ -126,6 +126,7 @@ class PupilA7Tests(unittest.TestCase):
                 self.assertFalse(runner.pupil_completion_observed(events))
         run=RUN.read_text(encoding='utf-8')
         for token in ('NativeLogCapture(log_path)','stop_groups([process],term_timeout=8,via_launcher=normal)',
+                      'stop_groups([manual_browser],term_timeout=4)',
                       'output.finish()','require_no_fatal_exit_statuses([process])',
                       'require_no_terminal_crash(log_path)',"retirement['group']['status']=='empty'",
                       'XIO:  fatal IO error'):
