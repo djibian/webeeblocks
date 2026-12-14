@@ -994,12 +994,157 @@ class WorkflowTests(unittest.TestCase):
                             path.write_text(output, encoding="utf-8")
                         run = subprocess.run(
                             ["bash", "-o", "pipefail", "-c",
-                             f"set +e\n(exit {code}) | (cat; exit {capture_code})\n" + script +
+                             f"set +e\nstrict_wwi=0\n(exit {code}) | (cat; exit {capture_code})\n" + script +
                              "\nprintf 'continued\\n'\n"],
                             cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
+
+    def test_wwi_retirement_selection_uses_exact_tracked_subject(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        step = workflow.split("      - name: Run real Blockly to dynamic Webots Runtime v2\n", 1)[1]
+        selector = textwrap.dedent(step.split("          # Exact historical targets", 1)[1]
+                                   .split("          docker run --rm", 1)[0].split("\n", 1)[1])
+        # Include the real target resolution and fail-closed checks, not a
+        # second implementation of the historical/modern decision.
+        selector = selector[selector.index("target_workflow="):]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+            wf.parent.mkdir(parents=True)
+            runner.parent.mkdir(parents=True)
+            for advertised, tracked, present, event, expected in (
+                (False, False, False, "issues", "0"),
+                (False, False, True, "issues", "0"),
+                (False, False, False, "pull_request", None),
+                (True, False, False, "issues", None),
+                (True, True, True, "pull_request", "1"),
+                (True, True, True, "issues", "1"),
+                (True, True, False, "issues", None),
+            ):
+                with self.subTest(advertised=advertised, tracked=tracked, present=present, event=event):
+                    wf.write_text("run_runtime_v2_wwi_native.py\n" if advertised else "historical\n")
+                    runner.unlink(missing_ok=True)
+                    if tracked:
+                        runner.write_text("# runner\n")
+                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                    if present:
+                        runner.write_text("# runner\n")
+                    else:
+                        runner.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-o", "pipefail", "-c",
+                         selector + '\nprintf "selected=%s\\n" "$strict_wwi"\n'],
+                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                        capture_output=True, text=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("selected=" + expected, result.stdout)
+
+    def test_current_wwi_shell_tail_refuses_timeout_even_with_nominal_log(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        log = "ci-artifacts/runtime-v2-webots/webots.log"
+        tail = textwrap.dedent(workflow.split("2>&1 | tee " + log + "\n", 1)[1]
+                               .split("\n      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / log
+            path.parent.mkdir(parents=True)
+            path.write_text("DONE\n")
+            for code in (124, 137, 139):
+                result = subprocess.run(
+                    ["bash", "-o", "pipefail", "-c",
+                     f"set +e\nstrict_wwi=1\n(exit {code}) | cat\n" + tail],
+                    cwd=tmp, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("run exited unexpectedly", result.stdout)
+
+    def test_wwi_direct_retirement_refuses_incomplete_or_contradictory_evidence(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import terminal, verify_retirement, PREFIX, TX, RX
+
+        rows = [{"seq": i, "event": event, "detail": detail, "wall_ms": i}
+                for i, (event, detail) in enumerate((
+                    ("WWI_TX", TX), ("WWI_RX", RX), ("SPEED_RESET_OK", {}),
+                    ("DONE", "terminal")))]
+        def encode(events):
+            return b"".join((json.dumps(row) + "\n").encode() for row in events)
+        events = encode(rows)
+        native = (PREFIX + "TRACE LAND stop=1\n" + RX + "\n").encode()
+        trigger = terminal(events, native)
+        self.assertEqual(trigger, {"seq": 3, "wall_ms": 3})
+        for i in range(len(rows)):
+            self.assertIsNone(terminal(encode(rows[:i]), native))
+        for bad in (events[:-1], b'not-json\n', b'null\n',
+                    encode([dict(rows[0], seq=False), *rows[1:]]),
+                    encode([*rows[:-1], dict(rows[-1], wall_ms=None)]),
+                    encode([*rows[:-1], {k: value for k, value in rows[-1].items() if k != "wall_ms"}]),
+                    encode(rows + [dict(rows[-1], seq=4)]),
+                    encode([dict(rows[0], detail=TX + " extra"), *rows[1:]]),
+                    encode([*rows[:2], dict(rows[2], event="ERROR"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], event="WINDOW_ERROR"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], event="UNHANDLED_REJECTION"), rows[3]]),
+                    encode([*rows[:2], dict(rows[2], seq=9), rows[3]])):
+            self.assertIsNone(terminal(bad, native))
+        for bad in (b"", (RX + "\n").encode(), native[:-1], native + (RX + "\n").encode(),
+                    native + (PREFIX + "RESPONSE 42 OK\n").encode(),
+                    native.replace(b"stop=1", b"stop=0")):
+            self.assertIsNone(terminal(events, bad))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "browser-events.jsonl").write_bytes(events)
+            (root / "native-retirement.log").write_bytes(native)
+            seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
+                    "before_term": None, "group": {"status": "empty", "members": [],
+                                                    "evidence": "kernel-pgid-esrch"},
+                    "trigger": trigger, "post_retirement_terminal": trigger}
+            (root / "exit-code.txt").write_text("0\n")
+            (root / "retirement.json").write_text(json.dumps(seal))
+            verify_retirement(root)
+            for change in ({"strict_retirement": False}, {"stdout_eof": False},
+                           {"launcher_exit": 139}, {"launcher_exit": False}, {"before_term": 0},
+                           {"group": {"status": "nonempty"}}, {"group": {"status": "empty"}},
+                           {"post_retirement_terminal": None},
+                           {"trigger": {"seq": 2, "wall_ms": 2}}):
+                (root / "retirement.json").write_text(json.dumps({**seal, **change}))
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root)
+            (root / "retirement.json").write_text(json.dumps(seal))
+            log_path = root / "native-retirement.log"
+            for warning in (b"Segmentation fault", b"XIO:  fatal IO error",
+                            b"X11 connection broke", b"controller crashed",
+                            b"Starts the <generic> controller instead.",
+                            b"controller exited with status: 2.", b"ERROR:"):
+                with self.subTest(warning=warning):
+                    log_path.write_bytes(native + warning + b"\n")
+                    with self.assertRaises(RuntimeError):
+                        verify_retirement(root)
+            for tail in ((PREFIX + "RESPONSE 42 OK").encode(),
+                         (PREFIX + "TRACE LAND stop=1").encode(),
+                         b"WEBEEBLOCKS_RUNTIME_V2", b"WEBEEBLOCKS_RUN"):
+                with self.subTest(tail=tail):
+                    # An incomplete live read is not a new complete record.
+                    self.assertEqual(terminal(events, native + tail), trigger)
+                    log_path.write_bytes(native + tail)
+                    with self.assertRaisesRegex(RuntimeError, "incomplete protocol record"):
+                        verify_retirement(root)
+            # Do not impose a new newline requirement on unrelated diagnostics.
+            log_path.write_bytes(native + b"INFO: native diagnostic")
+            verify_retirement(root)
+            log_path.write_bytes(native)
+            (root / "exit-code.txt").write_text("124\n")
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root)
+            (root / "exit-code.txt").write_text("0\n")
+            (root / "browser-events.jsonl").write_bytes(events + encode([dict(rows[-1], seq=4)]))
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root)
 
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
         # Exercise only executed capture boundaries; historical skipped jobs
@@ -1351,7 +1496,9 @@ with tempfile.TemporaryDirectory() as tmp:
             "Render fixed Color LED evidence in official Webots R2025a",
             "Prove Color LED is perceptible from fixed normal views",
             "Run real Blockly to dynamic Webots Runtime v2",
-            "timeout -k 5s 300s xvfb-run",
+            "timeout -k 5s 300s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py",
+            "timeout -k 5s 300s xvfb-run -a webots",
+            "python3 tools/ci/run_runtime_v2_wwi_native.py --verify",
             "Prove pre-READY gate, pinned Blockly runtime and dynamic STOP actions",
             "test -s ci-artifacts/runtime-v2-webots/browser-launch.log",
             "grep -Fq 'WEBEEBLOCKS_RUNTIME_V2 READY' \"$LOG\"",

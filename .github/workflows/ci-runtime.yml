@@ -1261,7 +1261,20 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
+          # Exact historical targets retain their original harness. A current
+          # PR or target advertising the strict runner must never fall back.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_wwi=0
+          if git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py 2>/dev/null; then
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            strict_wwi=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ] ||
+               grep -Fq run_runtime_v2_wwi_native.py <<< "$target_workflow"; then
+            echo "::error::Exact subject lacks its required WWI retirement runner"
+            exit 1
+          fi
           docker run --rm \
+            -e "WEBEEBLOCKS_STRICT_WWI=$strict_wwi" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -1290,14 +1303,18 @@ jobs:
               sleep 0.5
               # The fixed Color LED step covers visible rendering. This witness
               # requires the real Robot Window, sensors, and native motion trace.
-              timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_WWI" = 1 ]; then
+                timeout -k 5s 300s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py
+              else
+                timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-webots/webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" | tee ci-artifacts/runtime-v2-webots/exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
+          if [ "$code" -ne 0 ] && { [ "$strict_wwi" = 1 ] || [ "$code" -ne 124 ]; }; then
             echo "::error::Runtime v2 Webots run exited unexpectedly with $code"
             exit 1
           fi
@@ -1306,6 +1323,9 @@ jobs:
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-webots/webots.log
+          if [ "$strict_wwi" = 1 ]; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --verify
+          fi
 
       - name: Prove pre-READY gate, pinned Blockly runtime and dynamic STOP actions
         shell: bash
