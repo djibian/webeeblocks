@@ -1,0 +1,32 @@
+name: Experiment reset contact public wrench
+on:
+  push:
+    branches: ['experiment/637-contact-wrench-7b5067c2']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate exact experiment seams
+        run: |
+          python3 -m py_compile tools/ci/experiment_reset_contact_wrench.py
+          python3 - <<'PY'
+          from pathlib import Path
+          from tools.ci.experiment_reset_contact_wrench import instrument_source, experiment_scene, ARMS, INDICES
+          source = Path('controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py').read_text()
+          for arm in ARMS:
+              compile(instrument_source(source, arm), arm, 'exec')
+              for index in INDICES:
+                  experiment_scene(index, arm.split('-')[1])
+          PY
+      - name: Run isolated six-arm qualification of public ODE probe
+        run: python3 tools/ci/experiment_reset_contact_wrench.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reset-contact-wrench-contrast
+          path: ci-artifacts/experiment-reset-contact-wrench/
+          if-no-files-found: warn
