@@ -170,7 +170,8 @@ def native_run(home, indexes):
                     cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
                 status = process.wait(timeout=120)
             output = log.read_text(errors="replace")
-            if (status != 0 or "Traceback (most recent call last)" in output or
+            if (status != 0 or evidence.with_suffix(".failure.log").exists() or
+                    "Traceback (most recent call last)" in output or
                     any(line.startswith("ERROR:") for line in output.splitlines())):
                 raise RuntimeError("native contact Webots failure (exit=" +
                                    str(status) + "): " + str(log))
