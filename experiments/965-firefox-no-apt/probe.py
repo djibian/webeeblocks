@@ -25,6 +25,9 @@ image = os.environ["LOCKED_BROWSER_IMAGE"]
 assert re.fullmatch(r"sha256:[0-9a-f]{64}", image)
 firefox = Path(os.environ["FIREFOX_EXTRACTED"]).resolve(strict=True)
 assert (firefox / "firefox").is_file()
+projects = Path(os.environ["OUTCOME_PROJECTS"]).resolve(strict=True)
+assert projects.is_dir()
+assert (projects / "robots/bitcraze/crazyflie/protos/Crazyflie.proto").is_file()
 start = "apt-get update >/dev/null\n"
 end = "echo \"{FIREFOX_SHA256}  /tmp/firefox.tar.xz\" | sha256sum -c -\n"
 removed = "apt-get update >/dev/null\nDEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\\\\n  wget ca-certificates xz-utils libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 >/dev/null\nwget -q -O /tmp/firefox.tar.xz {FIREFOX_URL}\n"
@@ -41,7 +44,8 @@ image_seam = '            "cyberbotics/webots:R2025a-ubuntu22.04",\n'
 assert candidate.count(image_seam) == 1
 candidate = candidate.replace(image_seam, '            ' + repr(image) + ',\n', 1)
 candidate = candidate.replace(docker, '            "docker", "run", "--rm", "--network", "none",\n'
-    '            "-v", ' + repr(str(firefox) + ":/wbb-input/firefox:ro") + ',\n', 1)
+    '            "-v", ' + repr(str(firefox) + ":/wbb-input/firefox:ro") + ',\n'
+    '            "-v", ' + repr(str(projects) + ":/usr/local/webots/projects:ro") + ',\n', 1)
 assert "apt-get " not in candidate and "wget -q " not in candidate
 assert candidate.count('"--network", "none"') == 1
 (OUT / "runner.patch").write_text("".join(difflib.unified_diff(source.splitlines(True),
@@ -53,4 +57,6 @@ assert namespace["main"]() == 0
 from sys import path
 path.insert(0, str(ROOT / "tools/ci"))
 from grand_prix_u_log_capture import require_no_terminal_crash
-require_no_terminal_crash(ROOT / "ci-artifacts/runtime-v2-project-files/firefox/webots.log")
+log = ROOT / "ci-artifacts/runtime-v2-project-files/firefox/webots.log"
+require_no_terminal_crash(log)
+assert "ERROR:" not in log.read_text(errors="replace"), "native world/fixture error"
