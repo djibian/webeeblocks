@@ -126,6 +126,20 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
     phase=finished;
     std::printf("R637_ERROR id=2 time_ms=%lld\n",now);std::fflush(stdout);
   } else if(phase==reset_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK")) {''')
+    s=replace(s,'''      phase=first_takeoff_sent;
+      std::puts("GP_ROUTE_PILOT_REQUEST id=1 command=TAKEOFF");std::fflush(stdout);
+      return documentRequest("WEBEEBLOCKS_RUNTIME_V2 REQUEST 1 TAKEOFF 0.4");''','''      // Before first admission: exercise RESET without overriding the
+      // post-mission fresh-LAND fence.
+      phase=send_reset;persist();
+      return __real_wb_robot_wwi_receive_text();''')
+    s=replace(s,'''  lastDelivered=inner;
+  int reply=-1;''',r'''  lastDelivered=inner;
+  if(inner.rfind("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 ",0)==0) {
+    std::printf("R637_DOCUMENT_RESPONSE t=%lld %.*s\n",
+      std::llround(wb_robot_get_time()*1000),static_cast<int>(inner.size()),inner.data());
+    std::fflush(stdout);
+  }
+  int reply=-1;''')
     (ROOT/PROBE).write_text(s)
     m=(ROOT/MAKE).read_text()
     m=replace(m,'-Wl,--wrap=gp_u_send','-Wl,--wrap=gp_u_send -Wl,--wrap=wb_robot_step')
@@ -134,7 +148,7 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
     s=replace(s,'''            if acks.get('reset_ack_ms', -1) >= 0:
                 if 'failure_observed_ms' not in evidence:''','''            error_path = Path(str(ack_path)+'.reset-error')
             if error_path.is_file():
-                if ('failure_observed_ms' not in evidence or
+                if (False or
                         acks.get('reset_ack_ms', -1) != -1 or
                         acks.get('second_takeoff_ack_ms', -1) != -1 or
                         scene_checks[0] != 1):
@@ -150,6 +164,20 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
                 return
             if acks.get('reset_ack_ms', -1) >= 0:
                 if 'failure_observed_ms' not in evidence:''')
+    s=replace(s,'''                cue_takeoff(1, now)
+                phase = 'flying'
+                continue''','''                cue_takeoff(1, now)
+                phase = 'await-reset'
+                continue''')
+    s=replace(s,'''                if ('failure_observed_ms' not in evidence or
+                        acks.get('reset_ack_ms', -1) != -1 or''','''                if (acks.get('reset_ack_ms', -1) != -1 or''')
+    s=replace(s,'''                if 'failure_observed_ms' not in evidence:
+                    raise RuntimeError('native failed outcome not observed before RESET')''','''                if acks.get('takeoff_ack_ms', -1) != -1 or acks.get('land_ack_ms', -1) != -1:
+                    raise RuntimeError('pre-mission RESET unexpectedly followed an admitted flight')''')
+    s=replace(s,'''                    evidence['acks'] = acks
+                    evidence['second_takeoff']''','''                    evidence['claim'] = 'native-route-premission-deep-contact-reset-takeoff-not-mission'
+                    evidence['acks'] = acks
+                    evidence['second_takeoff']''')
     (ROOT/FIXTURE).write_text(s)
     s=(ROOT/HOST).read_text()
     s=replace(s,'''        classroom = mode.startswith('classroom-')''',r'''        # Only the quarantined expected-negative experiment can retire after
@@ -162,15 +190,189 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
             req=re.findall(r'^R637_REQUEST t=(\d+)$',text,re.M)
             if (len(req)!=1 or not 5000 < err-int(req[0]) <= 5016 or
                     acks['reset_ack_ms']!=-1 or acks['second_takeoff_ack_ms']!=-1 or
-                    not 0<=acks['takeoff_ack_ms']<=data['failure_observed_ms']<=acks['land_ack_ms']<int(req[0]) or
+                    acks['takeoff_ack_ms']!=-1 or acks['land_ack_ms']!=-1 or
                     data['configuration']!=course.identifier or data['scene_checks']!=1 or
                     text.splitlines().count(f'R637_ERROR id=2 time_ms={err}')!=1 or
+                    text.splitlines().count(f'R637_DOCUMENT_RESPONSE t={err} WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 ERR RESET_TIMEOUT')!=1 or
                     text.count('WEBEEBLOCKS_RUNTIME_V2 RESET_TIMEOUT_DIAGNOSTIC id=2 ')!=1 or
                     'GP_ROUTE_PILOT_ACK id=2 ' in text or 'GP_ROUTE_PILOT_REQUEST id=3 ' in text or
                     text.splitlines().count('GP_ROUTE_EVALUATOR_NATIVE '+json.dumps(data,allow_nan=False,sort_keys=True))!=1 or
                     'Traceback (most recent call last)' in text or
                     any(l.startswith('ERROR:') for l in text.splitlines())):
                 raise RuntimeError('native RESET refusal witness incomplete')
+            return data,case
+        if (mode=='flight-reset' and type(data) is dict and
+                data.get('claim')=='native-route-premission-deep-contact-reset-takeoff-not-mission'):
+            _check_ready(data['ready'])
+            _check_ready(data['reset_ready'])
+            acks=data['acks']; reset=acks['reset_ack_ms']; second=data['second_takeoff']
+            req=re.findall(r'^R637_REQUEST t=(\d+)
+    (ROOT/HOST).write_text(s)
+    return {p:sha((ROOT/p).read_bytes()) for p in (C_PATH,PROBE,MAKE,FIXTURE,HOST)}
+
+def native(arm):
+    from tools.ci.run_grand_prix_route_evaluator_native import run_case
+    from tools.ci import run_grand_prix_route_evaluator_native as harness
+    from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+    home=Path(os.environ['WEBOTS_HOME'])
+    if (home/'resources/version.txt').read_text().strip()!='R2025a':
+        raise RuntimeError('wrong Webots version')
+    harness.OUT=OUT/'cases'
+    env=dict(os.environ, LIBGL_ALWAYS_SOFTWARE='true',
+             WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
+    with (OUT/'build.log').open('w') as log:
+        subprocess.run(['make','-C',str(ROOT/'controllers/grand_prix_route_publisher_probe')],
+                       env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=90)
+    data,case=run_case(home,env,'flight-reset')
+    log=case/'native.log'
+    require_no_terminal_crash(log)
+    lines=log.read_text(errors='replace').splitlines()
+    markers=[l for l in lines if l.startswith('R637_NATIVE ')]
+    incoming=[l for l in markers if l.startswith('R637_NATIVE incoming ')]
+    req=[l for l in lines if l.startswith('R637_REQUEST ')]
+    if len(incoming)!=1 or len(req)!=1 or not any(l.startswith('R637_NATIVE post ') for l in markers):
+        raise RuntimeError('missing actual excitation/RESET observations')
+    t=int(req[0].split('=')[1])
+    if not incoming[0].startswith(f'R637_NATIVE incoming t={t} '):
+        raise RuntimeError('RESET not immediately after observed contact')
+    terminal='RESET_TIMEOUT' if 'reset_error_ms' in data else 'OK'
+    record=dict(arm=arm,terminal=terminal,request_ms=t,markers=markers,
+                engine_sha256=sha((home/'bin/webots-bin').read_bytes()),evidence=data,
+                case=case.name)
+    (OUT/'result.json').write_text(json.dumps(record,indent=2,allow_nan=False)+'\n')
+    print(json.dumps(record,allow_nan=False),flush=True)
+    if terminal!=('RESET_TIMEOUT' if arm=='baseline' else 'OK'):
+        raise RuntimeError('hypothesis not supported; retain result')
+
+def host(arm):
+    from tools.ci.run_grand_prix_u_geometry import IMAGE,SOURCE,retire_container
+    OUT.mkdir(parents=True,exist_ok=False)
+    identities=patch_sources(arm)
+    (OUT/'source.json').write_text(json.dumps(dict(arm=arm,base=BASE,candidate=CAND,
+        actual=identities,image=IMAGE,assets=SOURCE),indent=2)+'\n')
+    with tempfile.TemporaryDirectory(prefix='r637-route-assets-') as tmp:
+        tmp=Path(tmp); assets=tmp/'assets'
+        subprocess.run(['git','clone','--depth=1','--filter=blob:none','--sparse',
+                        '--branch','R2025a','https://github.com/cyberbotics/webots.git',str(assets)],check=True)
+        subprocess.run(['git','-C',str(assets),'sparse-checkout','set',
+                        'projects/robots/bitcraze/crazyflie','projects/objects/backgrounds',
+                        'projects/objects/floors','projects/appearances','projects/default'],check=True)
+        if subprocess.check_output(['git','-C',str(assets),'rev-parse','HEAD'],text=True).strip()!=SOURCE:
+            raise RuntimeError('wrong assets')
+        subprocess.run(['docker','pull',IMAGE],check=True)
+        cid=tmp/'cid'
+        args=['docker','run','--rm','--init','--network','none','--cidfile',str(cid),
+              '--entrypoint','/bin/bash','-e','WEBOTS_HOME=/usr/local/webots',
+              '-v',f'{ROOT}:/workspace','-v',f'{assets/"projects"}:/usr/local/webots/projects:ro',
+              '-w','/workspace',IMAGE,'-lc',
+              f'timeout -k 5s 600s xvfb-run -a python3 -u experiments/637-real-protocol/run.py --native {arm}']
+        try:
+            with (OUT/'docker.log').open('w') as log:
+                subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=650)
+        finally:
+            retire_container(cid)
+    if any(sha((ROOT/p).read_bytes())!=digest for p,digest in identities.items()):
+        raise RuntimeError('source changed during experiment')
+
+if __name__=='__main__':
+    args=sys.argv[1:]
+    if len(args)==2 and args[0]=='--native' and args[1] in ('baseline','restore'):
+        native(args[1])
+    elif len(args)==1 and args[0] in ('baseline','restore'):
+        host(args[0])
+    else:
+        raise RuntimeError('wrong experiment arguments')
+,text,re.M)
+            if (len(req)!=1 or not 500<=reset-int(req[0])<=5000 or
+                    acks['takeoff_ack_ms']!=-1 or acks['land_ack_ms']!=-1 or
+                    not reset+500<data['reset_ready']['time_ms']<=second['start_ms']<acks['second_takeoff_ack_ms']<=second['observed_ms'] or
+                    not .20<=second['airborne_z']<=1.165 or data['fresh_epoch'] is not True or
+                    data['configuration']!=course.identifier or data['scene_checks']!=1 or
+                    text.splitlines().count(f'GP_ROUTE_PILOT_ACK id=2 time_ms={reset}')!=1 or
+                    text.splitlines().count(f'GP_ROUTE_PILOT_ACK id=3 time_ms={acks["second_takeoff_ack_ms"]}')!=1 or
+                    text.splitlines().count(f'R637_DOCUMENT_RESPONSE t={reset} WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK')!=1 or
+                    'WEBEEBLOCKS_RUNTIME_V2 TRACE RESET ' not in text or
+                    re.findall(r'^GP_U_ADMISSION attempt=(\d+) start_ms=(\d+)
+    (ROOT/HOST).write_text(s)
+    return {p:sha((ROOT/p).read_bytes()) for p in (C_PATH,PROBE,MAKE,FIXTURE,HOST)}
+
+def native(arm):
+    from tools.ci.run_grand_prix_route_evaluator_native import run_case
+    from tools.ci import run_grand_prix_route_evaluator_native as harness
+    from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+    home=Path(os.environ['WEBOTS_HOME'])
+    if (home/'resources/version.txt').read_text().strip()!='R2025a':
+        raise RuntimeError('wrong Webots version')
+    harness.OUT=OUT/'cases'
+    env=dict(os.environ, LIBGL_ALWAYS_SOFTWARE='true',
+             WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
+    with (OUT/'build.log').open('w') as log:
+        subprocess.run(['make','-C',str(ROOT/'controllers/grand_prix_route_publisher_probe')],
+                       env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=90)
+    data,case=run_case(home,env,'flight-reset')
+    log=case/'native.log'
+    require_no_terminal_crash(log)
+    lines=log.read_text(errors='replace').splitlines()
+    markers=[l for l in lines if l.startswith('R637_NATIVE ')]
+    incoming=[l for l in markers if l.startswith('R637_NATIVE incoming ')]
+    req=[l for l in lines if l.startswith('R637_REQUEST ')]
+    if len(incoming)!=1 or len(req)!=1 or not any(l.startswith('R637_NATIVE post ') for l in markers):
+        raise RuntimeError('missing actual excitation/RESET observations')
+    t=int(req[0].split('=')[1])
+    if not incoming[0].startswith(f'R637_NATIVE incoming t={t} '):
+        raise RuntimeError('RESET not immediately after observed contact')
+    terminal='RESET_TIMEOUT' if 'reset_error_ms' in data else 'OK'
+    record=dict(arm=arm,terminal=terminal,request_ms=t,markers=markers,
+                engine_sha256=sha((home/'bin/webots-bin').read_bytes()),evidence=data,
+                case=case.name)
+    (OUT/'result.json').write_text(json.dumps(record,indent=2,allow_nan=False)+'\n')
+    print(json.dumps(record,allow_nan=False),flush=True)
+    if terminal!=('RESET_TIMEOUT' if arm=='baseline' else 'OK'):
+        raise RuntimeError('hypothesis not supported; retain result')
+
+def host(arm):
+    from tools.ci.run_grand_prix_u_geometry import IMAGE,SOURCE,retire_container
+    OUT.mkdir(parents=True,exist_ok=False)
+    identities=patch_sources(arm)
+    (OUT/'source.json').write_text(json.dumps(dict(arm=arm,base=BASE,candidate=CAND,
+        actual=identities,image=IMAGE,assets=SOURCE),indent=2)+'\n')
+    with tempfile.TemporaryDirectory(prefix='r637-route-assets-') as tmp:
+        tmp=Path(tmp); assets=tmp/'assets'
+        subprocess.run(['git','clone','--depth=1','--filter=blob:none','--sparse',
+                        '--branch','R2025a','https://github.com/cyberbotics/webots.git',str(assets)],check=True)
+        subprocess.run(['git','-C',str(assets),'sparse-checkout','set',
+                        'projects/robots/bitcraze/crazyflie','projects/objects/backgrounds',
+                        'projects/objects/floors','projects/appearances','projects/default'],check=True)
+        if subprocess.check_output(['git','-C',str(assets),'rev-parse','HEAD'],text=True).strip()!=SOURCE:
+            raise RuntimeError('wrong assets')
+        subprocess.run(['docker','pull',IMAGE],check=True)
+        cid=tmp/'cid'
+        args=['docker','run','--rm','--init','--network','none','--cidfile',str(cid),
+              '--entrypoint','/bin/bash','-e','WEBOTS_HOME=/usr/local/webots',
+              '-v',f'{ROOT}:/workspace','-v',f'{assets/"projects"}:/usr/local/webots/projects:ro',
+              '-w','/workspace',IMAGE,'-lc',
+              f'timeout -k 5s 600s xvfb-run -a python3 -u experiments/637-real-protocol/run.py --native {arm}']
+        try:
+            with (OUT/'docker.log').open('w') as log:
+                subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=650)
+        finally:
+            retire_container(cid)
+    if any(sha((ROOT/p).read_bytes())!=digest for p,digest in identities.items()):
+        raise RuntimeError('source changed during experiment')
+
+if __name__=='__main__':
+    args=sys.argv[1:]
+    if len(args)==2 and args[0]=='--native' and args[1] in ('baseline','restore'):
+        native(args[1])
+    elif len(args)==1 and args[0] in ('baseline','restore'):
+        host(args[0])
+    else:
+        raise RuntimeError('wrong experiment arguments')
+,text,re.M)!=[('2',str(second['start_ms']))] or
+                    text.splitlines().count('GP_ROUTE_EVALUATOR_NATIVE '+json.dumps(data,allow_nan=False,sort_keys=True))!=1 or
+                    'Traceback (most recent call last)' in text or
+                    any(l.startswith('ERROR:') for l in text.splitlines())):
+                raise RuntimeError('native pre-mission RESET/TAKEOFF witness incomplete')
             return data,case
         classroom = mode.startswith('classroom-')''')
     (ROOT/HOST).write_text(s)
