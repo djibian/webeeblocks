@@ -540,7 +540,7 @@ trap "kill $server 2>/dev/null || true" EXIT
 sleep 0.5
 # Behavioral native witness, not viewport acceptance (same CI boundary as #1098).
 # Keep the actual Robot Window, real-time physics, complete mission oracles and wall budget.
-timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/ci_progression_sequence.wbt
+timeout -k 5s 260s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/experiment_sequence_retirement.py
 '''.strip()
         inner = inner.replace("WB_SHARED_NATIVE_REGRESSION_COMMANDS",
                               shared_native_regression_commands(delegated_sha))
@@ -570,7 +570,7 @@ timeout -k 5s 260s xvfb-run -a webots --stdout --stderr --batch --mode=realtime 
         webots_log = run_result.stdout or ""
         (ARTIFACT_ROOT / "webots.log").write_text(webots_log, encoding="utf-8")
         (ARTIFACT_ROOT / "exit-code.txt").write_text(str(run_result.returncode) + "\n", encoding="utf-8")
-        if run_result.returncode not in (0, 124):
+        if run_result.returncode != 0:
             return fail(f"Webots progression mission exited with {run_result.returncode}", webots_log[-14000:])
         if delegated_sha is not None:
             marker = ("DELEGATED, NOT_EXECUTED: shared native LAND, airborne-idle, "

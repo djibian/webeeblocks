@@ -1,0 +1,53 @@
+name: Experiment sequence retirement (not CI Gate)
+on:
+  push:
+    branches:
+      - experiment/665-sequence-retirement-7fd1725
+permissions:
+  contents: read
+jobs:
+  contrast:
+    name: Native progression retirement shard ${{ matrix.shard }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+      - run: python3 -m py_compile tools/ci/experiment_sequence_retirement.py tools/ci/run_progression_sequence_mission.py
+      - run: bash ./tools/prepare_runtime_v2.sh
+      - name: Execute original full semantic oracle with direct launcher retirement
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
+          WEBEEBLOCKS_RESET_PHASE_TRACE: '1'
+          WEBEEBLOCKS_RESET_PHASE_DEFER_STEPS: '0'
+          WEBEEBLOCKS_CI_TARGET_SHA: ${{ github.sha }}
+        run: python3 tools/ci/run_runtime_v2_outcome_probe.py --shard "${{ matrix.shard }}"
+      - name: Require actual retirement and complete native shard evidence
+        run: |
+          test -s ci-artifacts/runtime-v2-progression-shard-${{ matrix.shard }}/manifest.json
+          if [ "${{ matrix.shard }}" = 0 ]; then
+            test -s ci-artifacts/progression-sequence-mission/native-retirement.json
+          else
+            test -s ci-artifacts/progression-neutral-start/native-retirement.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sequence-retirement-shard-${{ matrix.shard }}
+          path: |
+            ci-artifacts/runtime-v2-progression-shard-${{ matrix.shard }}/
+            ci-artifacts/runtime-v2-outcome-provider/
+            ci-artifacts/progression-*/
+          if-no-files-found: error
