@@ -174,10 +174,10 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
     s=replace(s,'''                if 'failure_observed_ms' not in evidence:
                     raise RuntimeError('native failed outcome not observed before RESET')''','''                if acks.get('takeoff_ack_ms', -1) != -1 or acks.get('land_ack_ms', -1) != -1:
                     raise RuntimeError('pre-mission RESET unexpectedly followed an admitted flight')''')
-    s=replace(s,'''                    evidence['acks'] = acks
-                    evidence['second_takeoff']''','''                    evidence['claim'] = 'native-route-premission-deep-contact-reset-takeoff-not-mission'
-                    evidence['acks'] = acks
-                    evidence['second_takeoff']''')
+    s=replace(s,'''                evidence['acks'] = acks
+                evidence['second_takeoff']''','''                evidence['claim'] = 'native-route-premission-deep-contact-reset-takeoff-not-mission'
+                evidence['acks'] = acks
+                evidence['second_takeoff']''')
     (ROOT/FIXTURE).write_text(s)
     s=(ROOT/HOST).read_text()
     s=replace(s,'''        classroom = mode.startswith('classroom-')''',r'''        # Only the quarantined expected-negative experiment can retire after
