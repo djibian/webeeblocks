@@ -15,7 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          git fetch --depth=1 origin 2dd1925a92b47cbc58319dd6f05d7ca0d2941351
+          git fetch --depth=1 origin 5efb12a382bd9675361205742328e634c6b78aa4 2dd1925a92b47cbc58319dd6f05d7ca0d2941351
+          git cat-file -e 5efb12a382bd9675361205742328e634c6b78aa4:controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
+          git cat-file -e 2dd1925a92b47cbc58319dd6f05d7ca0d2941351:controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
           python3 -m py_compile experiments/637-real-protocol/run.py
           python3 experiments/637-real-protocol/run.py ${{ matrix.arm }}
       - uses: actions/upload-artifact@v4
