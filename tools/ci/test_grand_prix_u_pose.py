@@ -29,7 +29,7 @@ CASES=('no-fault','deadline-error','early-error','timeout','land-timeout',
 def expected_reset(case):
     return case in ('land','error-ground','loss-recover','reset-queue') or case.endswith('-recover')
 
-def expected_teleports(case):
+def expected_restores(case):
     return expected_reset(case) or case.startswith('reset-')
 FIXTURES=ROOT/'tools/ci/fixtures'
 FILE_PROBES=(('land','cold'),('land','warm'),('early-error','cold'),
@@ -43,13 +43,15 @@ int gp_test_step(int);
 const double* gp_test_gps(int);
 const double* gp_test_gyro(int);
 const double* gp_test_imu(int);
-void gp_test_teleport(WbFieldRef,const double*);
+void gp_test_save_state(WbNodeRef,const char*);
+void gp_test_load_state(WbNodeRef,const char*);
 #define main gp_runtime_main
 #define wb_robot_step gp_test_step
 #define wb_gps_get_values gp_test_gps
 #define wb_gyro_get_values gp_test_gyro
 #define wb_inertial_unit_get_roll_pitch_yaw gp_test_imu
-#define wb_supervisor_field_set_sf_vec3f gp_test_teleport
+#define wb_supervisor_node_save_state gp_test_save_state
+#define wb_supervisor_node_load_state gp_test_load_state
 '''
 
 def instrument(base):

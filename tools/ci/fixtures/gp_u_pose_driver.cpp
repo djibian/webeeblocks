@@ -28,7 +28,9 @@ static std::string mode, vehicle, evaluator;
 static long long tick=0;
 static double pos[3]={0,0,.023},rot[4]={1,0,0,0},imu[3]={0,0,0},gyro[3]={0,0,0};
 static bool takeoff=false,reset_ok=false;
-static int teleports=0,requests_at_tick=0;
+static int restores=0,requests_at_tick=0;
+static bool snapshot_saved=false;
+static double saved_pos[3],saved_rot[4];
 static long long receive_tick=-1;
 static std::vector<std::string> replies;
 static bool contact_seen=false;
@@ -43,7 +45,7 @@ static bool fault(){return !reset_case() && !flight_case() && mode!="land" && mo
 static bool reset_loss(){
  const long long loss=mode.find("-final-")!=std::string::npos?213264:
   mode.find("-first-")!=std::string::npos?212752:212944;
- return reset_case() && teleports && tick>=loss &&
+ return reset_case() && restores && tick>=loss &&
   (mode.find("-recover")==std::string::npos || tick==loss);
 }
 static long long fault_tick(){return mode=="early-error"?4096:212048;}
@@ -62,7 +64,7 @@ static bool grounds(){
 }
 #include "gp_u_file_provider.hpp"
 static void set_scene(long long next){
- if(teleports){
+ if(restores){
   // Continue the same controlled-pose policy through RESET, holding the
   // actual pose requested by the runtime rather than introducing a drift test.
 #ifdef GP_NATIVE
@@ -113,7 +115,7 @@ extern "C" const double* gp_test_gps(int tag){
  const double* sample=pos;
 #endif
  std::memcpy(data,sample,sizeof(data));
- if(teleports && !reset_ok)std::printf("GP_U_POSE_RESET_GPS t=%lld x=%.6f y=%.6f z=%.6f\n",tick,data[0],data[1],data[2]);
+ if(restores && !reset_ok)std::printf("GP_U_POSE_RESET_GPS t=%lld x=%.6f y=%.6f z=%.6f\n",tick,data[0],data[1],data[2]);
  if(tick==212048 || tick==212080)std::printf("GP_U_POSE_GPS t=%lld z=%.6f\n",tick,data[2]);
  if(tick>=212112 && (mode=="gps-nan" || (mode=="loss-recover" && tick==212688)))data[2]=NAN;
  if(reset_loss() && mode=="reset-gps-null")return nullptr;
@@ -129,7 +131,7 @@ extern "C" const double* gp_test_imu(int tag){
  const double* sample=imu;
 #endif
  std::memcpy(data,sample,sizeof(data));
- if(teleports && !reset_ok)std::printf("GP_U_POSE_RESET_IMU t=%lld roll=%.6f pitch=%.6f yaw=%.6f\n",tick,data[0],data[1],data[2]);
+ if(restores && !reset_ok)std::printf("GP_U_POSE_RESET_IMU t=%lld roll=%.6f pitch=%.6f yaw=%.6f\n",tick,data[0],data[1],data[2]);
  if(tick==fault_tick())std::printf("GP_U_POSE_IMU t=%lld roll=%.6f pitch=%.6f\n",tick,data[0],data[1]);
  if(mode=="imu-nan" && tick>=212112)data[0]=NAN;
  if(reset_loss() && mode=="reset-imu-null")return nullptr;
@@ -175,12 +177,44 @@ extern "C" const double* gp_test_gyro(int tag){
  }
  return data;
 }
-extern "C" void gp_test_teleport(WbFieldRef field,const double* value){
- ++teleports;
- std::printf("GP_U_POSE_TELEPORT t=%lld before_z=%.3f after_z=%.3f\n",tick,pos[2],value[2]);
+extern "C" void gp_test_save_state(WbNodeRef node,const char* name){
+ assert(!snapshot_saved && tick==0 && node==wb_supervisor_node_get_self());
+ assert(name && !std::strcmp(name,"webeeblocks-reset-origin"));
+ const auto translation=wb_supervisor_node_get_field(node,"translation");
+ const auto rotation=wb_supervisor_node_get_field(node,"rotation");
+ const double* initial_pos=wb_supervisor_field_get_sf_vec3f(translation);
+ assert(initial_pos);
+ std::memcpy(saved_pos,initial_pos,sizeof(saved_pos));
+ const double* initial_rot=wb_supervisor_field_get_sf_rotation(rotation);
+ assert(initial_rot);
+ std::memcpy(saved_rot,initial_rot,sizeof(saved_rot));
+#ifdef GP_NATIVE
+ wb_supervisor_node_save_state(node,name);
+#endif
+ snapshot_saved=true;
+}
+extern "C" void gp_test_load_state(WbNodeRef node,const char* name){
+ assert(snapshot_saved && restores==0 && node==wb_supervisor_node_get_self());
+ assert(name && !std::strcmp(name,"webeeblocks-reset-origin"));
  assert(file_startup() || (positive() && tick>212688)); // Never before actual stable observations.
- wb_supervisor_field_set_sf_vec3f(field,value);
- std::memcpy(pos,value,sizeof(pos));
+ ++restores;
+ std::printf("GP_U_POSE_RESTORE t=%lld before_z=%.3f after_z=%.3f\n",tick,pos[2],saved_pos[2]);
+#ifdef GP_NATIVE
+ // Check the actual state load before the controlled fixture holds its pose.
+ wb_supervisor_node_load_state(node,name);
+ const double* loaded_pos=wb_supervisor_field_get_sf_vec3f(wb_supervisor_node_get_field(node,"translation"));
+ assert(loaded_pos);
+ for(int i=0;i<3;++i)assert(std::fabs(loaded_pos[i]-saved_pos[i])<1e-8);
+ const double* loaded_rot=wb_supervisor_field_get_sf_rotation(wb_supervisor_node_get_field(node,"rotation"));
+ assert(loaded_rot);
+ for(int i=0;i<4;++i)assert(std::fabs(loaded_rot[i]-saved_rot[i])<1e-8);
+#else
+ // Host-only controlled model: identity startup attitude, not native evidence.
+ assert(saved_rot[3]==0.0);
+ imu[0]=imu[1]=imu[2]=0.0;
+#endif
+ std::memcpy(pos,saved_pos,sizeof(pos));
+ std::memcpy(rot,saved_rot,sizeof(rot));
 }
 extern "C" const char* gp_test_receive(){
  if(receive_tick!=tick){receive_tick=tick;requests_at_tick=0;}
@@ -253,6 +287,7 @@ static bool saw(const std::string& text){
  return false;
 }
 extern "C" void gp_test_cleanup(){
+ assert(snapshot_saved);
 #ifndef GP_NATIVE
  const char* contact_probe=std::getenv("GP_U_CONTACT_PROBE");
  if(contact_probe){
@@ -265,7 +300,7 @@ extern "C" void gp_test_cleanup(){
  const char* authority=wb_supervisor_field_get_sf_string(wb_supervisor_node_get_field(wb_supervisor_node_get_from_def("GP_U_EVALUATOR"),"customData"));
  if(file_startup()){
   assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 51 ERR BUSY"));
-  assert(teleports==1 && reset_ok && !takeoff && tick>=2560);
+  assert(restores==1 && reset_ok && !takeoff && tick>=2560);
   assert(!std::strcmp(result,"WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2") && !*authority);
   file_verify();
   const char* path=std::getenv("GP_U_POSE_OUT");
@@ -278,7 +313,7 @@ extern "C" void gp_test_cleanup(){
  assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 24 STATE not-achieved"));
  assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 51 ERR BUSY"));
  assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 52 ERR TIME_LIMIT"));
- assert(teleports==(positive()?1:0) && reset_ok==reset_success());
+ assert(restores==(positive()?1:0) && reset_ok==reset_success());
  if(reset_case()){
   assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 53 ERR TIME_LIMIT"));
   for(int id=31;id<=34;++id)assert(saw("WEBEEBLOCKS_RUNTIME_V2 RESPONSE "+std::to_string(id)+" ERR TIME_LIMIT"));
@@ -324,7 +359,7 @@ extern "C" void gp_test_cleanup(){
  }
  file_verify();
  char evidence[256];
- std::snprintf(evidence,sizeof(evidence),"GP_U_POSE_PASS case=%s teleports=%d reset_ok=%d claim=controlled-pose-composition",mode.c_str(),teleports,reset_ok);
+ std::snprintf(evidence,sizeof(evidence),"GP_U_POSE_PASS case=%s restores=%d reset_ok=%d claim=controlled-pose-composition",mode.c_str(),restores,reset_ok);
  const char* path=std::getenv("GP_U_POSE_OUT");
  if(path){FILE* f=std::fopen(path,"w");assert(f);assert(std::fprintf(f,"%s\n",evidence)>0);assert(std::fclose(f)==0);}
  std::puts(evidence);std::fflush(stdout);
