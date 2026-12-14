@@ -176,14 +176,20 @@ class NativePublisherTests(unittest.TestCase):
         self.admitted()
         self.assertEqual(self.tick(advance=16), '')
         self.assertEqual(self.native.vehicle.fields['customData'], 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 1')
-        for _ in range(4): self.assertEqual(self.tick(), '')
+        self.assertEqual(self.evaluator.last_error, 'native-observation-gap')
+        for _ in range(4):
+            self.assertEqual(self.tick(), '')
+            self.assertEqual(self.evaluator.last_error, 'native-observation-gap')
         self.attempt = 2
         self.epoch = 'cd' * 16
         self.start = None
         self.native.vehicle.fields['customData'] = 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2'
         self.native.evaluator.fields['model'] = ''
         self.assertEqual(self.tick(sample=False), '')
+        self.assertEqual(self.evaluator.phase, 'observing-reset')
+        self.assertIsNone(self.evaluator.last_error)
         self.ready()
+        self.assertIsNone(self.evaluator.last_error)
         self.assertIn('attempt=2 ', self.native.evaluator.fields['description'])
         self.assertIsNone(self.evaluator._active)
         self.assertEqual(self.native.vehicle.fields['customData'], 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2')
@@ -289,17 +295,20 @@ class NativePublisherTests(unittest.TestCase):
             f'epoch={self.epoch} time_ms={self.ms + 8} reason=altitude')
         self.assertEqual(self.tick(), witness,
             'repeated terminal ticks must not erase the cause before pilot consumption')
+        self.assertEqual(self.evaluator.last_error, 'altitude')
         # Order A: the pilot receives the terminal witness before it publishes.
         self.native.vehicle.fields['customData'] = generic + ' reason=altitude'
         self.assertEqual(self.native.vehicle.fields['customData'], generic + ' reason=altitude')
         # A newer native RESET marker must not be overwritten by this evaluator.
         self.native.vehicle.fields['customData'] = 'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2'
         self.assertEqual(self.tick(sample=False, raw=''), witness)
+        self.assertEqual(self.evaluator.last_error, 'altitude')
         self.assertEqual(self.native.vehicle.fields['customData'],
                          'WEBEEBLOCKS_ACTIVITY_ATTEMPT_V1 2')
         # Order B: the pilot publishes its generic failure at ALIVE revocation.
         self.attempt, self.epoch, self.start = 2, 'cd' * 16, None
         self.admitted()
+        self.assertIsNone(self.evaluator.last_error)
         generic2 = generic.replace('attempt=1 ', 'attempt=2 ')
         original_set = self.evaluator._reply.setSFString
         def pilot_on_revoke(value):
@@ -312,6 +321,7 @@ class NativePublisherTests(unittest.TestCase):
         self.assertTrue(self.native.evaluator.fields['description'].endswith(
             ' reason=low-outside-zone'))
         self.assertEqual(self.evaluator._closed_attempt, 2)
+        self.assertEqual(self.evaluator.last_error, 'low-outside-zone')
         # The flight-side native probe independently verifies later enrichment.
 
 
