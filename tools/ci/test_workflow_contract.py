@@ -2774,6 +2774,78 @@ esac
                     self.assertEqual(summary["direct"]["webots_exit"], direct_code)
                     self.assertEqual(summary["detour"]["webots_exit"], 0)
 
+    def test_native_matrix_refuses_fatal_retirement(self):
+        import shutil
+        from types import SimpleNamespace
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_crazyflie_ab_matrix as ab
+            import run_crazyflie_b_edge_matrix as edge
+            import run_crazyflie_primitive_matrix as primitive
+
+        square = ("WEBEEBLOCKS_CF_SQUARE_RESULT status=success legs=4 "
+                  "error_xy=0.274758 yaw_error_deg=29.097133 altitude_min=-0.021244 "
+                  "altitude_max=1.740371 total_s=34.816\n")
+        forward = ("WEBEEBLOCKS_CF_PRIMITIVE_B status=success kind=forward command=0.50 "
+                   "yaw_error_deg=0 primitive_s=4.352 residual_speed=0.025897 "
+                   "residual_yaw_rate=0 residual_vz=-0.005049 residual_altitude_error=0.000275 "
+                   "final_x=0.466593 final_y=0 final_z=1.014705 final_yaw=0 "
+                   "longitudinal_error=-0.033407 lateral_error=0\n")
+        arms = (
+            (ab, "A-nominal", ab.BACKENDS["A"]["result"], square,
+             lambda root, out: ab.run_case(root, out, "A", "nominal", 0.0, 0.0)),
+            (edge, "F-0.50", edge.RESULT, forward,
+             lambda root, out: edge.run_case(root, out, "F-0.50", "forward", "0.50")),
+            (primitive, "A-S-ref", primitive.BACKENDS["A"]["square_result"], square,
+             lambda root, out: primitive.run_case(root, out, root / "projects", "A", "S-ref", None, None)),
+            (primitive, "B-T-short", primitive.BACKENDS["B"]["primitive_result"], forward,
+             lambda root, out: primitive.run_case(root, out, root / "projects", "B", "T-short", "forward", "0.50")),
+        )
+        cases = (
+            (0, "Terminating", True, True),
+            (0, "WARNING: controller crashed", True, True),
+            (0, "Segmentation fault", True, False),
+            (0, 'Bus error "$webots_home/bin/webots-bin" "$@"', True, False),
+            (139, "Terminating", True, False),
+            (124, "Terminating", True, False),
+            (0, "Terminating", False, False),
+        )
+        for subject, label, relative_result, line, execute in arms:
+            for code, output, fresh, accepted in cases:
+                with self.subTest(subject=subject.__name__, label=label, code=code,
+                                  output=output, fresh=fresh), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "worlds").mkdir()
+                    for world in ("crazyflie_square.wbt", "crazyflie_square_position.wbt"):
+                        shutil.copyfile(ROOT / "worlds" / world, root / "worlds" / world)
+                    out = root / "logs"
+                    out.mkdir()
+                    result = root / relative_result
+                    result.parent.mkdir()
+                    result.write_text(line, encoding="utf-8")  # Must not reuse stale success.
+
+                    def run(command, **_kwargs):
+                        self.assertEqual(command[0], "docker")
+                        self.assertFalse(result.exists())
+                        if fresh:
+                            result.write_text(line, encoding="utf-8")
+                        return SimpleNamespace(returncode=code, stdout=output)
+
+                    with patch.object(subject.subprocess, "run", side_effect=run) as launch:
+                        if subject is edge:
+                            row = execute(root, out)
+                            self.assertEqual(row["termination"] == "SUCCESS", accepted)
+                            if code == 0 and fresh and not accepted:
+                                self.assertIn("native crash reported", row["detail"])
+                        elif accepted:
+                            self.assertIsInstance(execute(root, out), dict)
+                        else:
+                            with self.assertRaises(RuntimeError) as failure:
+                                execute(root, out)
+                            if code == 0 and fresh:
+                                self.assertIn("native crash reported", str(failure.exception))
+                        self.assertEqual(launch.call_count, 1)
+                    self.assertEqual((out / (label + ".log")).read_text(encoding="utf-8"), output)
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)

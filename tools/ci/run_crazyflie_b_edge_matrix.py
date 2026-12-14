@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from grand_prix_u_log_capture import require_no_terminal_crash
+
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 WORLD = "worlds/crazyflie_square_position.wbt"
 CONTROLLER = "crazyflie_square_position"
@@ -141,6 +143,7 @@ def run_case(root: Path, artifacts: Path, label: str, kind: str, value: str) -> 
         if completed.returncode != 0:
             return {"case": label, "kind": kind, "command": float(value),
                     "termination": f"PATHOLOGICAL_WEBOTS_EXIT_{completed.returncode}"}
+        require_no_terminal_crash(log_path)
         if "ERROR:" in completed.stdout or "WEBEEBLOCKS_CF_POSITION_FAILED" in completed.stdout:
             return {"case": label, "kind": kind, "command": float(value),
                     "termination": "PATHOLOGICAL_CONTROLLER_FAILURE"}

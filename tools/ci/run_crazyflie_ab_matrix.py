@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from grand_prix_u_log_capture import require_no_terminal_crash
+
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 SCENARIOS = [
     ("nominal", 0.0, 0.0),
@@ -85,6 +87,7 @@ def run_case(root: Path, artifacts: Path, backend: str, scenario: str, y_offset:
     log_path.write_text(completed.stdout, encoding="utf-8")
     if completed.returncode != 0:
         raise RuntimeError(f"{backend}/{scenario}: Webots exit={completed.returncode}; see {log_path}")
+    require_no_terminal_crash(log_path)
     if "ERROR:" in completed.stdout:
         raise RuntimeError(f"{backend}/{scenario}: Webots ERROR present; see {log_path}")
     if "FAILED" in completed.stdout:
