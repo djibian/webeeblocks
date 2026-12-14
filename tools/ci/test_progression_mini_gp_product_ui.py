@@ -67,6 +67,12 @@ class MiniGpRealStudentStatus(unittest.TestCase):
         self.assertIn("log.finish()",run)
         self.assertIn('require_no_terminal_crash(OUT/"webots.log")',run)
         self.assertIn("normal product-UI native retirement unproven",run)
+        guard = ('require_no_controller_exit_statuses(\n'
+                 '        closed, ("crazyflie_classroom_v2", '
+                 '"progression_mini_grand_prix_v1"))')
+        self.assertIn(guard, run)
+        self.assertLess(run.index("log.finish()"), run.index(guard))
+        self.assertLess(run.index(guard), run.index('summary["pass"]=bool(success and physical)'))
         self.assertLess(run.index("log.finish()"),run.index('summary["pass"]=bool(success and physical)'))
 
 if __name__=="__main__":

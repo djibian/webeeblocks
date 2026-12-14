@@ -121,6 +121,18 @@ def sealed_native_log(path):
     require_no_terminal_crash(path)
 
 
+def require_no_controller_exit_statuses(text, controller_names):
+    """Refuse explicit unexpected internal controller exits in a sealed log.
+
+    Webots launcher status does not establish internal controller status.
+    Callers that intentionally require a nonzero controller exit must use
+    their own exact expected-status predicate instead.
+    """
+    for name in controller_names:
+        if "WARNING: '" + name + "' controller exited with status: " in text:
+            raise RuntimeError("unexpected native controller exit: " + name)
+
+
 def require_no_fatal_exit_statuses(children):
     """Refuse fatal direct-child exits, including 128+signal from shell wrappers.
 

@@ -25,6 +25,7 @@ import run_classroom_altitude_scene_ack as ack
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, owned_process_group_state,
     require_no_fatal_exit_statuses, require_no_terminal_crash,
+    require_no_controller_exit_statuses,
 )
 
 ARTIFACT=world.ROOT/'ci-artifacts/progression-mini-gp-blockly'
@@ -189,6 +190,8 @@ def run()->int:
     closed_text=log_path.read_text(encoding='utf-8',errors='replace')
     if 'XIO:  fatal IO error' in closed_text or 'X11 connection broke' in closed_text:
         raise RuntimeError('X11 retirement failure')
+    require_no_controller_exit_statuses(
+        closed_text, ('crazyflie_classroom_v2', 'progression_mini_grand_prix_v1'))
 
     if manual_browser is not None:
         print('A7_PUPIL_MANUAL_BROWSER_EXIT status='+str(manual_browser.returncode),

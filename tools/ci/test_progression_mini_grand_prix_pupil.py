@@ -134,6 +134,32 @@ class PupilA7Tests(unittest.TestCase):
         workflow=(ROOT/'.github/workflows/ci-progression-a7-native.yml').read_text(encoding='utf-8')
         self.assertIn('timeout -k 5s 540s xvfb-run -a python3 tools/ci/run_classroom_mini_gp_pupil.py',workflow)
 
+    def test_explicit_internal_controller_status_refused_after_native_result(self):
+        roles = ('crazyflie_classroom_v2', 'progression_mini_grand_prix_v1')
+        nominal = (
+            'WB_MINI_NATIVE_RESULT variant=L attempt=3 status=not-achieved '
+            'crossed=0 turned=0 reason=early-finish\n'
+            + ''.join('INFO: ' + role + ': Terminating.\n' for role in roles))
+        runner.require_no_controller_exit_statuses(nominal, roles)
+        runner.require_no_controller_exit_statuses(
+            nominal + 'WARNING: controller crashed.\n', roles)
+        for role in roles:
+            for status in (1, 2, 139):
+                with self.subTest(role=role, status=status):
+                    mutant = nominal.replace(
+                        'INFO: ' + role + ': Terminating.',
+                        "WARNING: '" + role + "' controller exited with status: "
+                        + str(status) + ".")
+                    with self.assertRaises(RuntimeError):
+                        runner.require_no_controller_exit_statuses(mutant, roles)
+        run = RUN.read_text(encoding='utf-8')
+        guard = ("require_no_controller_exit_statuses(\n"
+                 "        closed_text, ('crazyflie_classroom_v2', "
+                 "'progression_mini_grand_prix_v1'))")
+        self.assertIn(guard, run)
+        self.assertLess(run.index('output.finish()'), run.index(guard))
+        self.assertLess(run.index(guard), run.index('valid=(not missing'))
+
     def test_motor_runner_requires_native_oracle_real_sensors_and_immutable_file(self):
         for path in (PREP,RUN):
             src=path.read_text(encoding="utf-8")

@@ -22,6 +22,7 @@ from prepare_classroom_altitude_scene_ack import SOURCE
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, owned_process_group_state,
     require_no_terminal_crash, require_no_fatal_exit_statuses,
+    require_no_controller_exit_statuses,
 )
 
 ROOT=school.ROOT
@@ -343,6 +344,8 @@ def run():
     closed=(OUT/"webots.log").read_text(encoding="utf-8",errors="replace")
     if "XIO:  fatal IO error" in closed or "X11 connection broke" in closed:
         raise RuntimeError("X11 retirement failure")
+    require_no_controller_exit_statuses(
+        closed, ("crazyflie_classroom_v2", "progression_mini_grand_prix_v1"))
     raw=(OUT/"webots.log").read_text(encoding="utf-8",errors="replace") if (OUT/"webots.log").exists() else ""
     verdict=re.findall(
         r"WB_MINI_NATIVE_RESULT variant=L attempt=1 status=not-achieved crossed=0 turned=0 reason=([a-z-]+)",raw)
