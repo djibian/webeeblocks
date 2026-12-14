@@ -1,0 +1,57 @@
+name: Experiment Firefox native file broker without apt
+on:
+  push:
+    branches:
+      - experiment/965-firefox-no-apt-40f873e3
+permissions:
+  contents: read
+jobs:
+  no-apt:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check experimental seam and exact input
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/965-firefox-no-apt
+          test "$(git rev-parse HEAD^)" = 40f873e36ace88456de86b242ce179afb1162174
+          python3 -m py_compile experiments/965-firefox-no-apt/probe.py
+          git rev-parse HEAD HEAD^ | tee ci-artifacts/965-firefox-no-apt/subjects.txt
+          sha256sum tools/ci/run_runtime_v2_firefox_project_files.py tools/ci/prepare_runtime_v2_firefox_project_files.py tools/ci/firefox_project_dialog_driver.py | tee ci-artifacts/965-firefox-no-apt/fixture-sha256.txt
+          ./tools/prepare_runtime_v2.sh
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Acquire exact publisher archive once outside simulation
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$RUNNER_TEMP/firefox-155.0.tar.xz" 'https://ftp.mozilla.org/pub/firefox/releases/155.0/linux-x86_64/en-US/firefox-155.0.tar.xz'
+          echo "fd9ec3f5f113d0825ca0bd1ab3c0756fbc40241034eefce6743be953bcca7473  $RUNNER_TEMP/firefox-155.0.tar.xz" | sha256sum -c -
+          printf 'FIREFOX_INPUT=%s\n' "$RUNNER_TEMP/firefox-155.0.tar.xz" >> "$GITHUB_ENV"
+          docker image inspect cyberbotics/webots:R2025a-ubuntu22.04 > ci-artifacts/965-firefox-no-apt/image.json
+          docker run --rm --network none cyberbotics/webots:R2025a-ubuntu22.04 bash -lc 'printf "interfaces: "; ls /sys/class/net; dpkg-query -W wget ca-certificates xz-utils libgtk-3-0 libdbus-glib-1-2 libasound2 libxtst6 || true; command -v tar; command -v xz || true' | tee ci-artifacts/965-firefox-no-apt/base-inventory.txt
+      - name: Compile actual unchanged Legacy controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/controllers/crazyflie_runtime_v2 cyberbotics/webots:R2025a-ubuntu22.04 bash -lc 'make clean && make' 2>&1 | tee ci-artifacts/965-firefox-no-apt/build.log
+      - name: Execute original Firefox native oracle without apt and with network none
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/965-firefox-no-apt/probe.py 2>&1 | tee ci-artifacts/965-firefox-no-apt/probe.log
+      - name: Preserve original experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-no-apt-native-965
+          path: |
+            ci-artifacts/965-firefox-no-apt/
+            ci-artifacts/runtime-v2-project-files/firefox/
+          if-no-files-found: error
