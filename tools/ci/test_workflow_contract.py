@@ -949,6 +949,155 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", student)
         self.assertNotIn("if: false", student)
 
+    def test_timeout_wrapped_runtime_logs_reject_terminal_native_crash_or_capture_failure(self):
+        # GNU timeout returns 124 even when its child reports a fatal exit
+        # after TERM. Exercise the actual shell tails, not a second predicate.
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        logs = (
+            "ci-artifacts/runtime-v2-clean-checkout/webots.log",
+            "ci-artifacts/runtime-v2-observability/step-webots.log",
+            "ci-artifacts/runtime-v2-observability/unsafe-webots.log",
+            "ci-artifacts/runtime-v2-project-files/webots.log",
+            "ci-artifacts/runtime-v2-reset/webots.log",
+            "ci-artifacts/runtime-v2-webots/webots.log",
+        )
+        cases = (
+            (0, 0, "DONE\n", True),
+            (124, 0, "DONE\n", True),
+            (124, 0, "DONE\nWARNING: controller crashed\n", True),
+            (124, 0, "DONE\nFATAL unsafe attitude or action timeout\n", True),
+            (124, 0, "DONE\nSegmentation fault (core dumped)\n", False),
+            (0, 0, "DONE\nfree(): corrupted unsorted chunks\n", False),
+            (124, 0, 'DONE\nAborted                 "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nBus error               "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nFloating point exception"$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nIllegal instruction     "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, "DONE\nAborted student program\n", True),
+            (139, 0, "DONE\n", False),
+            (124, 0, None, False),
+            (0, 1, "DONE\n", False),
+            (124, 1, "DONE\n", False),
+        )
+        for log in logs:
+            capture = "2>&1 | tee " + log + "\n"
+            self.assertEqual(workflow.count(capture), 1)
+            tail = workflow.split(capture, 1)[1].split("\n      - name:", 1)[0]
+            script = textwrap.dedent(tail)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / log
+                path.parent.mkdir(parents=True)
+                for code, capture_code, output, accepted in cases:
+                    with self.subTest(log=log, code=code, capture_code=capture_code, output=output):
+                        if output is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            path.write_text(output, encoding="utf-8")
+                        run = subprocess.run(
+                            ["bash", "-o", "pipefail", "-c",
+                             f"set +e\n(exit {code}) | (cat; exit {capture_code})\n" + script +
+                             "\nprintf 'continued\\n'\n"],
+                            cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
+                            capture_output=True, text=True)
+                        self.assertEqual(run.returncode == 0, accepted, run.stderr)
+                        self.assertEqual("continued" in run.stdout, accepted)
+
+    def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
+        # Fixed render requires status 0; the two existing timeout envelopes
+        # accept 0/124/137, without claiming that 124/137 is healthy retirement.
+        captures = (
+            ("ci-runtime.yml", "", "ci-artifacts/runtime-v2-webots/color-led-render/webots-render.log", False),
+            ("ci-webots.yml", "", "ci-artifacts/webots-sensor-probing.log", True),
+            ("ci-webots.yml", "-a ", "ci-artifacts/robot-window.log", True),
+        )
+        for workflow_name, tee_option, log, timeout_wrapped in captures:
+            workflow = (WORKFLOWS / workflow_name).read_text(encoding="utf-8")
+            capture = "2>&1 | tee " + tee_option + log + "\n"
+            self.assertEqual(workflow.count(capture), 1)
+            tail = textwrap.dedent(workflow.split(capture, 1)[1].split("\n      - name:", 1)[0])
+            cases = (
+                (0, 0, "DONE", True),
+                (124, 0, "DONE", timeout_wrapped),
+                (137, 0, "DONE", timeout_wrapped),
+                (139, 0, "DONE", False),
+                (0, 0, "DONE\nWARNING: controller crashed\nFATAL unsafe attitude or action timeout", True),
+                (0, 0, "DONE\nSegmentation fault", False),
+                (124 if timeout_wrapped else 0, 0,
+                 'DONE\nBus error "$webots_home/bin/webots-bin" "$@"', False),
+                (0, 1, "DONE", False),
+                (124, 1, "DONE", False),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / log
+                path.parent.mkdir(parents=True)
+                for code, capture_code, output, accepted in cases:
+                    with self.subTest(log=log, code=code, capture_code=capture_code, output=output):
+                        path.write_text(output + "\n", encoding="utf-8")
+                        run = subprocess.run(
+                            ["bash", "-e", "-o", "pipefail", "-c",
+                             ("set +e\n" if timeout_wrapped else "") +
+                             f"(exit {code}) | (cat; exit {capture_code})\n" + tail],
+                            cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
+                            capture_output=True, text=True)
+                        self.assertEqual(run.returncode == 0, accepted, run.stderr)
+
+    def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
+        # Exercise the actual Firefox validator with an otherwise valid
+        # synthetic transcript, not the Chrome path or a duplicate predicate.
+        events = [
+            {"event": "FIREFOX_BROKER_READY", "detail": {
+                "mode": "wwi-native", "userAgent": "Firefox/155.0"}},
+            *({"event": name} for name in (
+                "FIREFOX_SAVE_AS_OK", "FIREFOX_SAVE_AS_CANCEL_OK",
+                "FIREFOX_OPEN_CANCEL_OK", "FIREFOX_OPEN_OK",
+                "FIREFOX_SAME_FILE_SAVE_OK")),
+            *({"event": "INVALID_OPEN_REJECTED", "detail": {"label": label}}
+              for label in ("malformed", "unsupported-version", "unknown-activity")),
+            {"event": "FIREFOX_TARGET_PRESERVED_OK", "detail": {"name": "roundtrip.wbb"}},
+            {"event": "FIREFOX_PROJECT_FILES_TEST_COMPLETE"},
+        ]
+        runner = (
+            "import sys; from pathlib import Path; "
+            "import run_runtime_v2_firefox_project_files as runner; "
+            "runner.ARTIFACT = Path(sys.argv[1]); runner.validate()"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "firefox-version.txt": "Mozilla Firefox 155.0",
+                "browser-events.jsonl": "\n".join(map(json.dumps, events)),
+                "x11-stale-regression.log":
+                    "PASS: real X11 stale-window probe consumes only the exact vanished XID",
+                "dialog-driver.log": "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE",
+                "roundtrip.wbb": json.dumps({"format": "webeeblocks-project", "version": 1}),
+            }
+            for name, value in files.items():
+                (root / name).write_text(value, encoding="utf-8")
+            cases = (
+                ("Terminating", 0, True),
+                ("WARNING: controller crashed", 143, True),
+                ("FATAL unsafe attitude or action timeout", 137, True),
+                ("Aborted student program", 0, True),
+                ("Segmentation fault", 0, False),
+                ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
+                ('Could not find the Qt platform plugin "xcb"', 0, False),
+                * (("Terminating", status, False) for status in (132, 134, 135, 136, 139)),
+                ("Terminating", None, False),
+            )
+            for output, status, accepted in cases:
+                with self.subTest(output=output, status=status):
+                    (root / "webots.log").write_text(output, encoding="utf-8")
+                    code = root / "webots-exit-code.txt"
+                    if status is None:
+                        code.unlink(missing_ok=True)
+                    else:
+                        code.write_text(str(status), encoding="utf-8")
+                    run = subprocess.run(
+                        [sys.executable, "-c", runner, tmp],
+                        cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+                        capture_output=True, text=True)
+                    self.assertEqual(run.returncode == 0, accepted, run.stderr)
+                    self.assertEqual("PASS: Firefox 155" in run.stdout, accepted)
+
     def test_bounded_native_jobs_retain_complete_oracles_after_outer_budget_adjustment(self):
         # CI 39782202176: two jobs reached their original 12/15-min outer
         # budgets. All native constraints, assertions and event chains remain.
