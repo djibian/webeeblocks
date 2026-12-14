@@ -1,0 +1,26 @@
+name: Experiment real Runtime deep contact RESET
+on:
+  push:
+    branches: ['experiment/637-real-protocol-contact-5efb12a3']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, restore]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --depth=1 origin 2dd1925a92b47cbc58319dd6f05d7ca0d2941351
+          python3 -m py_compile experiments/637-real-protocol/run.py
+          python3 experiments/637-real-protocol/run.py ${{ matrix.arm }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r637-real-protocol-${{ matrix.arm }}
+          path: ci-artifacts/experiment-637-real-protocol/
+          if-no-files-found: error
