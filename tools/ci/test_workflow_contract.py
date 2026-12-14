@@ -2928,8 +2928,7 @@ esac
                             text = prefix + data + "\n"
                         if fresh:
                             path.write_text(data + "\n")
-                        stream.write(text + injected)
-                        stream.flush()
+                        os.write(stream.fileno(), (text + injected).encode())
 
                     def run(command, **kwargs):
                         if command[0] == "make":
@@ -2943,10 +2942,9 @@ esac
                         def __init__(self, _command, **kwargs):
                             self.returncode = None
                             if arm == "geometry-tcp":
-                                kwargs["stdout"].write("Waiting for local or remote connection\n")
+                                os.write(kwargs["stdout"].fileno(), b"Waiting for local or remote connection\n")
                                 # Preserve the existing narrow --tcp listener exception.
-                                kwargs["stdout"].write("ERROR: Cannot listen to the local server (server name = test QLocalServer::listen: Unknown error 1\n")
-                                kwargs["stdout"].flush()
+                                os.write(kwargs["stdout"].fileno(), b"ERROR: Cannot listen to the local server (server name = test QLocalServer::listen: Unknown error 1\n")
                             else:
                                 evidence(kwargs["env"], kwargs["stdout"])
                         def poll(self):
@@ -3000,6 +2998,63 @@ esac
                                 self.assertIn("native crash reported", str(failure.exception))
                     if arm in ("H", "contact", "L", "geometry", "geometry-tcp"):
                         self.assertEqual(bool(list(out.rglob("summary.json"))), accepted)
+
+
+    def test_static_native_log_requires_inherited_writer_eof(self):
+        # The direct launcher can exit 0 while a descendant retains stdout.
+        # Release only after observing that exit; no timing race is required.
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from tools.ci.grand_prix_u_log_capture import NativeLogCapture, sealed_native_log
+        import time
+        launcher = """
+import os, sys, time
+from pathlib import Path
+release = Path(sys.argv[1])
+if os.fork() != 0:
+    print("valid native record", flush=True)
+    sys.exit(0)
+deadline = time.monotonic() + 5
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(.01)
+if release.exists():
+    print(sys.argv[2], flush=True)
+os._exit(0)
+"""
+        for tail in ("ordinary warning", "Segmentation fault", None):
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                log = root / "native.log"
+                release = root / "release"
+                capture = None
+                original_finish = NativeLogCapture.finish
+
+                def acquire():
+                    nonlocal capture
+                    with sealed_native_log(log) as capture:
+                        subprocess.run([sys.executable, "-c", launcher, str(release),
+                                        tail or "ordinary warning"], stdout=capture,
+                                       stderr=subprocess.STDOUT, check=True, timeout=3)
+                        self.assertFalse(release.exists())
+                        if tail is not None:
+                            release.touch()
+
+                try:
+                    if tail is None:
+                        # Keep the actual EOF predicate; shorten only its test wait.
+                        with patch.object(NativeLogCapture, "finish",
+                                          lambda subject: original_finish(subject, timeout=.1)):
+                            with self.assertRaisesRegex(RuntimeError, "descendants still hold pipe"):
+                                acquire()
+                    elif tail == "Segmentation fault":
+                        with self.assertRaisesRegex(RuntimeError, "native crash reported"):
+                            acquire()
+                    else:
+                        acquire()
+                        self.assertIn(tail, log.read_text())
+                finally:
+                    release.touch()
+                    if capture is not None:
+                        original_finish(capture, timeout=5)
 
     def test_progression_native_retirement_requires_complete_matching_terminal_evidence(self):
         with patch.object(sys, "path", [str(ROOT), *sys.path]):

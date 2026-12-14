@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+from tools.ci.grand_prix_u_log_capture import sealed_native_log
 from tools.grand_prix.route_courses_v2 import reference_course
 from tools.grand_prix.course_static_world_v2 import static_course_world
 
@@ -110,13 +110,12 @@ def native_run(home, indexes, *, output_root=None):
                    WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
         proc = None
         try:
-            with log_file.open('w') as log:
+            with sealed_native_log(log_file) as log:
                 proc = subprocess.Popen(
                     [str(executable), '--stdout', '--stderr', '--batch',
                      '--mode=fast', '--minimize', str(world)],
                     cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
                 status = proc.wait(timeout=120)
-            require_no_terminal_crash(log_file)
             content = log_file.read_text(errors='replace')
             if status != 0 or 'Traceback (most recent call last)' in content or any(
                     line.startswith('ERROR:') for line in content.splitlines()):

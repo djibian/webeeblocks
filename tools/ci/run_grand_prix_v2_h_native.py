@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+from tools.ci.grand_prix_u_log_capture import sealed_native_log
 from tools.grand_prix.course_static_world_v2 import static_course_world
 from tools.grand_prix.progression_courses import progression_course
 from tools.grand_prix.route_courses_v2 import reference_course
@@ -328,7 +328,7 @@ def native_run(home, indexes, *, output_root=None, activity=None):
             env["GP_V2_H_NATIVE_ACTIVITY"] = str(activity)
         process = None
         try:
-            with log.open("w") as stream:
+            with sealed_native_log(log) as stream:
                 process = subprocess.Popen(
                     [str(executable), "--stdout", "--stderr", "--batch",
                      "--mode=fast", "--minimize", str(world)],
@@ -337,7 +337,6 @@ def native_run(home, indexes, *, output_root=None, activity=None):
                     status = process.wait(timeout=120)
                 except subprocess.TimeoutExpired as error:
                     raise RuntimeError("native Webots H probe timeout") from error
-            require_no_terminal_crash(log)
             logs = log.read_text(errors="replace")
             if (status != 0 or "Traceback (most recent call last)" in logs or
                     any(line.startswith("ERROR:") for line in logs.splitlines())):
