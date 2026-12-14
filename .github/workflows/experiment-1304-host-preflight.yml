@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '7d5853f46d68152d25fc1bff531b3d1519a3388b'
+          ref: 'db2cf2004bd70a804c3b0e1ae4d3ff401170094e'
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -19,7 +19,7 @@ jobs:
       - name: Verify the exact subject and execute both affected host modules
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '7d5853f46d68152d25fc1bff531b3d1519a3388b'
+          test "$(git rev-parse HEAD)" = 'db2cf2004bd70a804c3b0e1ae4d3ff401170094e'
           python3 tools/ci/test_classroom_altitude_smoke_world.py
           python3 tools/ci/test_classroom_altitude_scene_ack.py
       - name: Prepare identical Blockly product assets
