@@ -1,0 +1,99 @@
+name: Experiment Legacy RESET broker scene and generated binary
+on:
+  push:
+    branches: ['experiment/637-legacy-broker-lock-40f873e3']
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        witness: [browser, binary]
+    env:
+      WITNESS: ${{ matrix.witness }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare identical experimentally supported source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 40f873e36ace88456de86b242ce179afb1162174
+          test "$(git diff --name-only 40f873e36ace88456de86b242ce179afb1162174 HEAD)" = .github/workflows/experiment-637-legacy-broker-lock.yml
+          mkdir -p ci-artifacts/legacy-broker-lock
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re, hashlib, difflib, json
+          out=Path('ci-artifacts/legacy-broker-lock')
+          source=Path('controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c').read_text()
+          original=source
+          def replace(s,a,b):
+              if s.count(a)!=1: raise RuntimeError('anchor changed: '+a[:120])
+              return s.replace(a,b,1)
+          if True:
+              guard='#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n'
+              capture=re.search(re.escape(guard)+r'#else\n  const double \*initial_translation_ref =.*?\n#endif\n',source,re.S)
+              assert capture and 'initial_rotation[4]' in capture[0]
+              source=replace(source,capture[0],'')
+              save='  wb_supervisor_node_save_state(self_node, "webeeblocks-reset-origin");\n'
+              source=replace(source,guard+save+'#endif\n',save)
+              block=re.search(re.escape(guard)+r'        // The local load resets native motor modes\..*?\n#endif\n',source,re.S)
+              assert block and block[0].count('#else\n')==1
+              assert 'wb_supervisor_node_reset_physics(self_node)' in block[0]
+              source=replace(source,block[0],block[0][len(guard):].split('#else\n')[0])
+          (out/'subject.c').write_text(source)
+          assert hashlib.sha256(original.encode()).hexdigest()=='8faf4dd38e4eb72b86265015494a46f6d0b99bf57b1661d0d9d65b596d1157de'
+          assert hashlib.sha256(source.encode()).hexdigest()=='ecddbf0f7fe78b0a374e112c4fa8c9798cd3800bfa2bcb079799e19e2e74b2c9'
+          (out/'source.diff').write_text(''.join(difflib.unified_diff(original.splitlines(True),source.splitlines(True))))
+          PY
+      - name: Measure exact native binary from ordinary pinned builds
+        if: matrix.witness == 'binary'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=ci-artifacts/legacy-broker-lock
+          src=controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
+          bin=controllers/crazyflie_runtime_v2/crazyflie_runtime_v2
+          image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+          docker pull "$image"
+          for arm in baseline restore1 restore2; do
+            if [ "$arm" != baseline ]; then cp "$out/subject.c" "$src"; fi
+            docker run --rm -v "$PWD:/workspace" -w /workspace/controllers/crazyflie_runtime_v2 "$image" bash -lc 'make clean && make' 2>&1 | tee "$out/$arm-build.log"
+            cp "$bin" "$out/$arm.bin"
+          done
+          git restore -- "$src"
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          out=Path('ci-artifacts/legacy-broker-lock')
+          lock=json.loads(Path('tools/physical/qualification_generated_lock.json').read_text())['controller']
+          result={a:{'size':(out/(a+'.bin')).stat().st_size,'sha256':hashlib.sha256((out/(a+'.bin')).read_bytes()).hexdigest()} for a in ('baseline','restore1','restore2')}
+          (out/'binary-result.json').write_text(json.dumps(result,indent=2))
+          print(result)
+          assert result['baseline']=={k:lock[k] for k in ('size','sha256')}
+          assert result['restore1']==result['restore2']
+          assert result['restore1']!=result['baseline']
+          PY
+      - name: Exercise existing real browser scene and attempt freshness oracle
+        if: matrix.witness == 'browser'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=ci-artifacts/legacy-broker-lock
+          src=controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
+          cp "$out/subject.c" "$src"
+          trap 'git restore -- "$src"' EXIT
+          python3 tools/ci/run_classroom_neutral_start.py 2>&1 | tee "$out/browser.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-broker-lock-${{ matrix.witness }}
+          path: |
+            ci-artifacts/legacy-broker-lock/
+            ci-artifacts/progression-neutral-start/
+          if-no-files-found: error
