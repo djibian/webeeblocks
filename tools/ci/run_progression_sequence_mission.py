@@ -428,6 +428,9 @@ def retire_altitude_smoke(negative):
         return 0
     finally:
         if world_owned:
+            if (scene.OUTPUT.exists() and
+                    scene.OUTPUT.read_text(encoding="utf-8").count("# WEBEEBLOCKS_ALTITUDE_NATIVE_SMOKE_V1") != 1):
+                raise ValueError("refusing to delete an unrecognized test world")
             scene.OUTPUT.unlink(missing_ok=True)
             project.unlink(missing_ok=True)
 

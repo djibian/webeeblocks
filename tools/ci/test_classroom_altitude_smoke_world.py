@@ -74,10 +74,19 @@ class NativeAltitudeSmokeWorld(unittest.TestCase):
         self.assertEqual(school.count("basicTimeStep 32"), 1)
         self.assertIn("if (step != 32 || !verify_scene())", oracle)
         self.assertIn("basicTimeStep 64", runner)
-        self.assertIn("altitude-wrong-timestep.log", runner)
-        self.assertIn("WEBEEBLOCKS_ALTITUDE_FATAL invalid scene identity or geometry", runner)
-        self.assertIn("FAIL Activity 2 evaluator announced READY on a 64ms world", runner)
-        self.assertIn("prepare_classroom_altitude_smoke.py clean", runner)
+        # The direct-launcher runner constructs the original archive name and
+        # validates the intended native refusal on the sealed stream.
+        for token in ('stem = "altitude-wrong-timestep" if negative else "altitude-native-smoke"',
+                      'log = root / (stem + ".log")',
+                      'WEBEEBLOCKS_ALTITUDE_FATAL invalid scene identity or geometry',
+                      'ALT_SMOKE_EXIT2 in text',
+                      '"WEBEEBLOCKS_ALTITUDE_READY" not in text',
+                      'validate_altitude_smoke(log.read_text(',
+                      'timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_progression_sequence_mission.py --retire-altitude-smoke negative',
+                      'if world_owned:',
+                      'refusing to delete an unrecognized test world',
+                      'scene.OUTPUT.unlink(missing_ok=True)'):
+            self.assertIn(token, runner)
 
     def test_no_unauthorized_smoke_world_cleanup(self):
         source = MODULE.read_text(encoding="utf-8")
