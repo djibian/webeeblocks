@@ -1040,6 +1040,106 @@ class WorkflowTests(unittest.TestCase):
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
 
+    def test_project_files_share_preparation_and_preserve_private_offline_world(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  runtime-v2-project-files:\n", 1)[1].split(
+            "\n  reset-contract-fast:\n", 1)[0]
+        self.assertIn("steps.project-files-harness.outputs.browser_image", job)
+        self.assertIn("WEBEEBLOCKS_OUTCOME_ASSET_CACHE:", job)
+        self.assertLess(job.index('elif [ "$GITHUB_EVENT_NAME" = pull_request ]'),
+                        job.index('elif [ -f tools/ci/prepare_webots_browser.py ]'))
+        code = r'''
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from unittest.mock import patch
+import prepare_runtime_v2_project_files as wrapper
+import run_runtime_v2_firefox_project_files as firefox
+
+image = "sha256:" + "a" * 64
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    output = root / "output"
+    with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
+         patch.object(wrapper, "prepare", return_value=image) as prepare, \
+         patch.object(wrapper.subprocess, "run") as invoke, \
+         patch.object(wrapper.runpy, "run_path"):
+        wrapper.main()
+        prepare.assert_called_once_with("chrome")
+        assert invoke.call_args.args[0][-2:] == ["--browser-image", image]
+        assert output.read_text() == "browser_image=" + image + "\n"
+        output.unlink()
+        invoke.side_effect = subprocess.CalledProcessError(1, ["firefox"])
+        try:
+            wrapper.main()
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("failed Firefox accepted")
+        assert not output.exists()
+    html = root / "html"
+    html.write_bytes(b"original html")
+    source = root / "worlds/crazyflie_runtime_v2.wbt"
+    source.parent.mkdir()
+    source.write_bytes(b"original world")
+    artifact = root / "artifact"
+    def prepare_browser(directory):
+        target = directory / "firefox"
+        target.mkdir()
+        return target
+    def prepare_assets(directory, world, evidence):
+        assert world == source
+        directory.mkdir()
+        localized = directory / "localized.wbt"
+        localized.write_bytes(b"localized world")
+        projects = directory / "projects"
+        projects.mkdir()
+        return localized, projects
+    def invoke(args, **kwargs):
+        if args[0] != "docker":
+            html.write_bytes(b"fixture html")
+            return
+        assert args[1:5] == ["run", "--rm", "--network", "none"]
+        assert image in args and "apt-get" not in args[-1]
+        assert "wget" not in args[-1] and "cp -a /wbb-input/firefox" in args[-1]
+        mount = next(arg for arg in args if arg.endswith(":/workspace/worlds/crazyflie_runtime_v2.wbt:ro"))
+        assert Path(mount.split(":", 1)[0]).read_bytes() == b"localized world"
+        assert source.read_bytes() == b"original world"
+        raise subprocess.CalledProcessError(1, args)
+    with patch.object(firefox, "ROOT", root), patch.object(firefox, "HTML", html), \
+         patch.object(firefox, "ARTIFACT", artifact), \
+         patch.object(firefox, "prepare_firefox", side_effect=prepare_browser), \
+         patch.object(firefox, "prepare_assets", side_effect=prepare_assets), \
+         patch.object(firefox.subprocess, "run", side_effect=invoke):
+        try:
+            firefox.run_scenario(image)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("failed native run accepted")
+    assert html.read_bytes() == b"original html"
+    assert source.read_bytes() == b"original world"
+    archive_root = root / "bad"
+    archive_root.mkdir()
+    def bad_download(args, **kwargs):
+        assert args[0] == "curl", args
+        Path(args[args.index("--output") + 1]).write_bytes(b"corrupt")
+    with patch.object(firefox.subprocess, "run", side_effect=bad_download) as invoke:
+        try:
+            firefox.prepare_firefox(archive_root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("corrupt publisher archive accepted")
+        assert invoke.call_count == 1
+'''
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
         # Exercise the actual Firefox validator with an otherwise valid
         # synthetic transcript, not the Chrome path or a duplicate predicate.
@@ -1080,6 +1180,7 @@ class WorkflowTests(unittest.TestCase):
                 ("Segmentation fault", 0, False),
                 ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
                 ('Could not find the Qt platform plugin "xcb"', 0, False),
+                ("ERROR: Missing declaration for Crazyflie", 0, False),
                 * (("Terminating", status, False) for status in (132, 134, 135, 136, 139)),
                 ("Terminating", None, False),
             )
