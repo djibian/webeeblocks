@@ -62,9 +62,10 @@ if [[ "${1:-}" == --container ]]; then
       second) first=7; last=12 ;;
       *) exit 2 ;;
     esac
+    # Keep Xvfb outside the native runner so it owns the direct Webots launcher.
     failures=0
     for ((variant=first; variant<=last; variant++)); do
-      python3 -m tools.ci.run_grand_prix_progression_native --activity 8 --variant "$variant" \
+      xvfb-run -a -e /dev/stderr python3 -m tools.ci.run_grand_prix_progression_native --activity 8 --variant "$variant" \
         --pupil-project "$evidence/pupil-project.wbb" || failures=1
       out="ci-artifacts/grand-prix-u-geometry/route-a8-v$variant-native"
       for raw in world.wbt webots.log wwi.log trajectory.csv pupil-project.wbb wrong-landing.wbb; do
@@ -98,14 +99,14 @@ if [[ "${1:-}" == --container ]]; then
     python3 -m tools.ci.run_a7_rebound_phase || failures=1
   elif [[ "$ACTIVITY" == 7 ]]; then
     for rebound in stop liveness; do
-      python3 -m tools.ci.run_grand_prix_progression_native \
+      xvfb-run -a -e /dev/stderr python3 -m tools.ci.run_grand_prix_progression_native \
         --activity 7 --variant 5 --rebound "$rebound" || failures=1
     done
   fi
   xvfb-run -a python3 tools/ci/run_grand_prix_v2_h_native.py --native \
     --activity "$ACTIVITY" "${indexes[@]}" || failures=1
   for ((variant=1; variant<=count; variant++)); do
-    python3 -m tools.ci.run_grand_prix_progression_native \
+    xvfb-run -a -e /dev/stderr python3 -m tools.ci.run_grand_prix_progression_native \
       --activity "$ACTIVITY" --variant "$variant" || failures=1
     for raw in world.wbt webots.log wwi.log; do
       test -s "ci-artifacts/grand-prix-u-geometry/route-a$ACTIVITY-v$variant-native/$raw" || failures=1
@@ -117,7 +118,7 @@ if [[ "${1:-}" == --container ]]; then
   done
   if [[ "$ACTIVITY" == 6 ]]; then
     for variant in 4 5; do
-      WEBEEBLOCKS_A6_SHALLOW_CONTACT_DIAGNOSTIC=1 python3 -m tools.ci.run_grand_prix_progression_native \
+      WEBEEBLOCKS_A6_SHALLOW_CONTACT_DIAGNOSTIC=1 xvfb-run -a -e /dev/stderr python3 -m tools.ci.run_grand_prix_progression_native \
         --activity 6 --variant "$variant" || failures=1
     done
     python3 tools/ci/check_a6_native_evidence.py || failures=1
