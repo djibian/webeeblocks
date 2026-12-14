@@ -395,7 +395,8 @@ def witness():
                 sample.time_ms != now or not sample.flight.ground_confirmed or
                 sample.flight.sensor_period_ms != 32 or
                 not 0 <= now - sample.flight.time_ms <= 32 or
-                now - evaluator._ground_since < 500 or evaluator._active is not None):
+                now - evaluator._ground_since < 500 or evaluator._active is not None or
+                evaluator.last_error is not None):
             raise RuntimeError('missing real native ground/range/READY evidence')
         return dict(time_ms=now, stable_since_ms=evaluator._ground_since,
                     sample_time_ms=sample.flight.time_ms, ranges_m=sample.flight.ranges_m,
@@ -818,6 +819,7 @@ def witness():
             acks = json.loads(ack_path.read_text())
             if acks.get('second_takeoff_ack_ms', -1) >= 0:
                 if (evaluator.phase != 'active' or evaluator._context != reset_context or
+                        evaluator.last_error is not None or
                         not description.startswith('GP_ROUTE_ALIVE_V1 attempt=2 ') or
                         evaluator.observation.kinematics.position[2] < .20):
                     raise RuntimeError('native second TAKEOFF/ALIVE/airborne evidence absent')
