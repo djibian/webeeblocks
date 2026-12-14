@@ -1,0 +1,124 @@
+name: Experiment PAUSE startup boundary (no Webots execution)
+on:
+  push:
+    branches: ['experiment/665-pause-startup-boundary-d44faf3']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the exact timed-out subject and prepare its locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "d44faf3535db0579a746efbf2fea3592e5c28804"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-route-pause-startup-boundary.yml"
+          test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          test "$(git hash-object experiments/route-pause-retirement/capture.py)" = "4d525555ad3bdee62879f522f2dc79e2bbf25916"
+          bash tools/prepare_runtime_v2.sh
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Bounded startup contrast with and without private core routing
+        run: |
+          python3 -u - <<'PY'
+          import contextlib
+          import os
+          from pathlib import Path
+          import shlex
+          import subprocess
+          import tempfile
+          import time
+          from tools.ci import run_grand_prix_u_core_capture as capture
+          from tools.ci.prepare_webots_browser import prepare
+          root = Path.cwd()
+          out = root / "ci-artifacts/route-pause-startup-boundary"
+          out.mkdir(parents=True, exist_ok=False)
+          image = prepare("chrome-qt")
+          assert subprocess.check_output(
+              ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+              text=True).strip() == image
+          markers = ("WBB_STARTUP_SHELL", "WBB_COLLECTOR_DONE", "WBB_XVFB_CHILD",
+                     "WBB_IMPORT_ENTER", "WBB_IMPORT_DONE", "WBB_COMPILE_ENTER",
+                     "WBB_COMPILE_DONE")
+          python_code = (
+              "import runpy; from pathlib import Path; "
+              "print('WBB_IMPORT_ENTER',flush=True); "
+              "ns=runpy.run_path('tools/ci/run_grand_prix_route_pause_product_native.py'); "
+              "print('WBB_IMPORT_DONE',flush=True); "
+              "print('WBB_COMPILE_ENTER',flush=True); "
+              "ns['compile_native'](Path('/usr/local/webots')); "
+              "print('WBB_COMPILE_DONE',flush=True)")
+          child = "set -eu; echo WBB_XVFB_CHILD; exec python3 -u -c " + shlex.quote(python_code)
+          # Same collector, outer Xvfb arguments, product source and image as the
+          # timed-out run. Stop after compile; do not enter main() or launch Webots.
+          records = []
+          for name, mount, routing in (("control-before",False,False),
+                                       ("mount-only",True,False),
+                                       ("private-routing",True,True),
+                                       ("control-after",False,False)):
+              record = dict(arm=name, image=image, core_mount=mount, private_routing=routing,
+                            timeout_seconds=60, returncode=None, timed_out=False)
+              log = out / (name + ".log")
+              xvfb = out / (name + "-xvfb.log")
+              script = ("set -e; echo WBB_STARTUP_SHELL; "
+                        "chmod +x tools/ci/webots_runtime_v2_browser.sh; "
+                        "python3 tools/ci/test_pause_wwi_evidence.py; "
+                        "echo WBB_COLLECTOR_DONE; "
+                        "xvfb-run -a -e " + shlex.quote(str(xvfb.relative_to(root))) +
+                        ' -s "-screen 0 1280x900x24" bash -c ' + shlex.quote(child))
+              with tempfile.TemporaryDirectory(prefix="gp-u-core-", dir="/tmp") as tmp:
+                  directory = Path(tmp)
+                  cid = directory / "subject.cid"
+                  cmd = ["docker","run","--rm","--pull","never","--cidfile",str(cid)]
+                  if mount:
+                      cmd += capture.core_mount(str(directory))
+                  cmd += ["-e","LIBGL_ALWAYS_SOFTWARE=true",
+                          "-e","WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
+                          "-v",f"{root}:/workspace","-w","/workspace",image,"bash","-lc",script]
+                  start = time.monotonic()
+                  try:
+                      with (capture.kernel_capture(directory,record) if routing
+                            else contextlib.nullcontext()):
+                          try:
+                              with log.open("wb") as stream:
+                                  record["returncode"] = subprocess.run(
+                                      cmd, stdout=stream, stderr=subprocess.STDOUT,
+                                      timeout=60, check=False).returncode
+                          except subprocess.TimeoutExpired:
+                              record["timed_out"] = True
+                          finally:
+                              capture.retire_container(cid)
+                              if record["timed_out"] and not cid.is_file():
+                                  raise RuntimeError("timeout without owned container identity")
+                      record["native_core_inventory"] = capture.inventory_native_cores(directory,"webots-bin")
+                  finally:
+                      record["elapsed_s"] = round(time.monotonic()-start,3)
+                      lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+                      record["observed_markers"] = [line for line in lines if line in markers]
+                      record["bounded_startup_completed"] = (
+                          not record["timed_out"] and record["returncode"] == 0 and
+                          record["observed_markers"] == list(markers) and
+                          (not routing or record.get("restored") is True))
+                      capture.write_json(out / (name + ".json"),record)
+                      print(name,record,flush=True)
+              records.append(record)
+          capture.write_json(out / "summary.json",dict(
+              schema=1, claim="bounded host startup only; no native mission or crash qualification",
+              subject="d44faf3535db0579a746efbf2fea3592e5c28804", arms=records))
+          raise SystemExit(0 if all(a["bounded_startup_completed"] for a in records) else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-startup-boundary
+          path: |
+            ci-artifacts/route-pause-startup-boundary/*.json
+            ci-artifacts/route-pause-startup-boundary/*.log
+          if-no-files-found: error
