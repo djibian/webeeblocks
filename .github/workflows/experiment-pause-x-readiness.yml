@@ -10,13 +10,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Prepare identical locked profile and verify source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "1c3275bcac1a02450e1b45210a46320b5d27a163"
+          test "$(git rev-parse HEAD~2)" = "1c3275bcac1a02450e1b45210a46320b5d27a163"
+          test "$(git diff --name-only HEAD~2 HEAD)" = ".github/workflows/experiment-pause-x-readiness.yml"
           test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
           bash tools/prepare_runtime_v2.sh
           bash tools/ci/pull_pinned_historical_webots.sh
