@@ -1,0 +1,42 @@
+name: Experiment A2 smoke retirement (not CI Gate)
+on:
+  push:
+    branches:
+      - experiment/665-a2-smoke-retirement-7fd1725
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Build original classroom and altitude native controllers
+        run: |
+          set -eux
+          image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+          docker pull "$image"
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$image" bash -lc 'make -C controllers/progression_altitude_v1 clean && make -C controllers/progression_altitude_v1 && make -C controllers/crazyflie_classroom_v2 clean && make -C controllers/crazyflie_classroom_v2'
+      - name: Observe actual positive and 64ms refusal, retire normally
+        run: |
+          set -eu
+          python3 -m py_compile tools/ci/experiment_a2_smoke_retirement.py
+          image=$(python3 tools/ci/prepare_webots_browser.py chrome)
+          mkdir -p ci-artifacts/experiment-a2-smoke-retirement
+          printf '%s\n' "$image" > ci-artifacts/experiment-a2-smoke-retirement/browser-image.txt
+          sha256sum controllers/progression_altitude_v1/progression_altitude_v1 controllers/crazyflie_classroom_v2/crazyflie_classroom_v2 > ci-artifacts/experiment-a2-smoke-retirement/controller-sha256.txt
+          status=0
+          for arm in positive negative; do
+            docker run --rm -e LIBGL_ALWAYS_SOFTWARE=true -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true -v "$PWD:/workspace" -w /workspace "$image" timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/experiment_a2_smoke_retirement.py "$arm" || status=1
+          done
+          test "$status" = 0
+          test -s ci-artifacts/experiment-a2-smoke-retirement/positive/retirement.json
+          test -s ci-artifacts/experiment-a2-smoke-retirement/negative/retirement.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-a2-smoke-retirement
+          path: ci-artifacts/experiment-a2-smoke-retirement/
+          if-no-files-found: error
