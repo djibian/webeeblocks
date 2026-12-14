@@ -1,0 +1,35 @@
+name: Archive A8 matched Xvfb retirement contrast once
+on:
+  push:
+    branches: ['evidence/665-a8-xvfb-contrast-49330141725']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  archive:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve original four experiment ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "evidence/665-a8-xvfb-contrast-49330141725"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/a8-xvfb-retirement/evidence
+          mkdir -p "$dir"
+          for id in 16763529880 16767480756 16774969974 16777137905; do
+            curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$dir/$id.zip"
+          done
+          printf '%s\n' '9632856fc703c573b9fbb4df1ea6dcbe565d02830c7be4a3ac97b89e516654b6  16763529880.zip' '4d7c54a115ed6d9b2c20f29ebb11c0113a0453484743874f7083c4adf204706c  16767480756.zip' '91ccb32193dec45d15c3cbc4543fe8d34c54401f96b3758d5098ef70dc0b71b4  16774969974.zip' '98c07ac53a9306bbde48b00bf06aefdebc1902422a2b4d408a545df77a4004b2  16777137905.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && for z in *.zip; do unzip -tqq "$z"; done)
+          printf '%s\n' 'Target 40f873e36ace88456de86b242ce179afb1162174, baseline experiment c5e0f6e01492830274d6dc65ba753f150266617f run 49313551395 (V1 16763529880, V7 16767480756), outer Xvfb experiment 20c1ca43a621f84c853c986954b7ab4bd8b3dbc5 run 49330141725 (V1 16774969974, V7 16777137905).' 'All four campaign exit 0. Baseline actual engine SIGKILL after group TERM; treatment actual engine exit 0 after one observed launcher TERM. Exact worlds and saved projects matched pairwise; different runners and ptrace perturbation limit generalization. See issue #665 comments 7706006734 and 7706037931.' 'Preserve both baselines and treatment. No native run here, no GO/Gate transfer, no historical SIGSEGV attribution.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$dir"
+          git rm .github/workflows/archive-665-a8-xvfb.yml
+          git commit -m "Archive four original A8 Xvfb retirement contrast ZIPs"
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
