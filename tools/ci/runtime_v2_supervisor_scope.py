@@ -26,6 +26,19 @@ ALLOWED = {
 }
 
 
+# The two new APIs are private to the Route RESET lifecycle. The legacy and
+# U inventories retain the original exact set; raw source retains their union.
+_ROUTE_RESTORE_APIS = {
+    "wb_supervisor_node_save_state", "wb_supervisor_node_load_state",
+}
+_ROUTE_REMOVED_APIS = {
+    "wb_supervisor_field_get_sf_vec3f", "wb_supervisor_field_get_sf_rotation",
+    "wb_supervisor_field_set_sf_vec3f", "wb_supervisor_field_set_sf_rotation",
+    "wb_supervisor_node_reset_physics",
+}
+_ROUTE_ALLOWED = (ALLOWED - _ROUTE_REMOVED_APIS) | _ROUTE_RESTORE_APIS
+_RAW_ALLOWED = ALLOWED | _ROUTE_RESTORE_APIS
+
 # Historical observational witness, used only as a read-only regression oracle.
 # The production C is never generated from this reference.
 _ROUTE_TRACE = r"""    if (getenv("WBB_GP_PRODUCT_TRACE") &&
@@ -165,10 +178,11 @@ def project_generated(source: str, *, route: bool) -> str:
     return _project(source[len(prefix):], True, route)
 
 
-def _validate_private_land(source: str, expected_contacts: int, helper_sites: int = 2) -> None:
+def _validate_private_land(source: str, expected_contacts: int, helper_sites: int = 2,
+                           *, allowed=ALLOWED) -> None:
     used = set(API.findall(source))
-    if used != ALLOWED:
-        raise ValueError(f"unexpected Runtime v2 Supervisor API set: used={sorted(used)} allowed={sorted(ALLOWED)}")
+    if used != allowed:
+        raise ValueError(f"unexpected Runtime v2 Supervisor API set: used={sorted(used)} allowed={sorted(allowed)}")
     contact = "wb_supervisor_node_get_contact_points"
     if API.findall(source).count(contact) != expected_contacts:
         raise ValueError(f"expected exactly {expected_contacts} body-local contact observation sites")
@@ -195,7 +209,7 @@ def _validate_private_land(source: str, expected_contacts: int, helper_sites: in
 def validate(source: str) -> None:
     # Raw inventory is checked too: an inactive branch cannot conceal an API
     # or an extra contact site from the scope contract.
-    _validate_private_land(source, 3, 4)
+    _validate_private_land(source, 3, 4, allowed=_RAW_ALLOWED)
     legacy = _project(source, False)
     u = _project(source, True)
     route = _project(source, True, True)
@@ -203,11 +217,63 @@ def validate(source: str) -> None:
     _validate_gp(u)
     _validate_gp(route, route=True)
     _validate_route_trace(source, legacy, u, route)
+    _validate_route_reset(source, legacy, u, route)
     for name in ("gp_land_contact_sampled", "gp_land_contact_before_requests", "gp_contact_now"):
         if (len(re.findall(r"\b" + name + r"\b", source)) != 3 or
                 re.search(r"\b" + name + r"\b", legacy) or
                 re.search(r"\b" + name + r"\b", u)):
             raise ValueError("LAND contact cache must be exclusive to Route")
+
+
+def _validate_route_reset(source: str, legacy: str, u: str, route: str) -> None:
+    # Preserve the cached self body and a fixed, private snapshot name. Raw
+    # token counts reject concealed calls and aliases even in inactive branches.
+    key = '"webeeblocks-reset-origin"'
+    for name in (*_ROUTE_RESTORE_APIS, "webeeblocks-reset-origin"):
+        pattern = r"\b" + re.escape(name) + r"\b"
+        expected = 2 if name == "webeeblocks-reset-origin" else 1
+        if (len(re.findall(pattern, source)) != expected or
+                len(re.findall(pattern, route)) != expected or
+                re.search(pattern, legacy) or re.search(pattern, u)):
+            raise ValueError("Route RESET restore escaped its private lifecycle")
+    save = f"  wb_supervisor_node_save_state(self_node, {key});\n"
+    before = "  wb_led_set(color_led, 0);\n"
+    after = "\n  while (wb_robot_step(step) != -1 && wb_robot_get_time() < 2.0) {"
+    raw_save = before + "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" + save + "#endif\n" + after
+    if (source.count(raw_save) != 1 or route.count(before + save + after) != 1 or
+            route.index(save) >= route.index("wb_robot_step(")):
+        raise ValueError("Route RESET snapshot must precede the first positive physics step")
+    # Exact admitted request boundary; restore motor velocity mode after native
+    # load, then zero thrust and LED, without additional physics or authority.
+    admitted = (
+        "      if (command != CMD_IDLE) {\n"
+        '        response_error(request.id, "BUSY");\n'
+        "        continue;\n"
+        "      }\n"
+        "      if (request.kind == REQUEST_RESET) {\n"
+        "        simulation_clock_revoke(&program_clock);\n"
+        "        stop_motors(m1, m2, m3, m4);\n"
+    )
+    load = (
+        "        // The local load resets native motor modes. Restore zero thrust.\n"
+        f"        wb_supervisor_node_load_state(self_node, {key});\n"
+        "        wb_motor_set_position(m1, INFINITY);\n"
+        "        wb_motor_set_position(m2, INFINITY);\n"
+        "        wb_motor_set_position(m3, INFINITY);\n"
+        "        wb_motor_set_position(m4, INFINITY);\n"
+        "        stop_motors(m1, m2, m3, m4);\n"
+    )
+    historical = (
+        "        wb_supervisor_field_set_sf_vec3f(translation_field, initial_translation);\n"
+        "        wb_supervisor_field_set_sf_rotation(rotation_field, initial_rotation);\n"
+        "        wb_supervisor_node_reset_physics(self_node);\n"
+    )
+    tail = "        wb_led_set(color_led, 0);\n        init_pid_attitude_fixed_height_controller();\n"
+    raw = admitted + "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n" + load + \
+        "#else\n" + historical + "#endif\n" + tail
+    if (source.count(raw) != 1 or route.count(admitted + load + tail) != 1 or
+            any(profile.count(admitted + historical + tail) != 1 for profile in (legacy, u))):
+        raise ValueError("Route local restore must remain in admitted RESET and re-arm motors before continuing")
 
 
 def _validate_route_trace(source: str, legacy: str, u: str, route: str) -> None:
@@ -265,7 +331,8 @@ def _validate_route_land(gp: str) -> None:
 
 
 def _validate_gp(gp: str, *, route: bool = False) -> None:
-    _validate_private_land(gp, 3 if route else 2, 3 if route else 2)
+    _validate_private_land(gp, 3 if route else 2, 3 if route else 2,
+                           allowed=_ROUTE_ALLOWED if route else ALLOWED)
     if route:
         _validate_route_land(gp)
     contact = "wb_supervisor_node_get_contact_points"

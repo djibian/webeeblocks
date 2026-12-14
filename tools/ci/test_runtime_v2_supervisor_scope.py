@@ -1,12 +1,60 @@
 #!/usr/bin/env python3
 """Reject extra world queries and relocation of the private contact input."""
 import unittest
-from runtime_v2_supervisor_scope import SOURCE, _project, project_generated, validate
+from runtime_v2_supervisor_scope import (SOURCE, API, ALLOWED, _RAW_ALLOWED,
+                                         _ROUTE_ALLOWED, _project, project_generated, validate)
 
 
 class SupervisorScopeTests(unittest.TestCase):
     def test_current_shared_source(self):
         validate(SOURCE.read_text())
+
+    def test_route_restore_exact_profile_and_lifecycle(self):
+        source = SOURCE.read_text()
+        self.assertEqual(set(API.findall(source)), _RAW_ALLOWED)
+        for profile in ((False, False), (True, False)):
+            self.assertEqual(set(API.findall(_project(source, *profile))), ALLOWED)
+        self.assertEqual(set(API.findall(_project(source, True, True))), _ROUTE_ALLOWED)
+        save = '  wb_supervisor_node_save_state(self_node, "webeeblocks-reset-origin");\n'
+        load = '        wb_supervisor_node_load_state(self_node, "webeeblocks-reset-origin");\n'
+        guard = "#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION\n"
+        self.assertEqual(source.count(save), 1)
+        self.assertEqual(source.count(load), 1)
+        motor = "        wb_motor_set_position(m4, INFINITY);\n"
+        self.assertEqual(source.count(motor), 1)
+        save_block = guard + save + "#endif\n"
+        self.assertEqual(source.count(save_block), 1)
+        stop = motor + "        stop_motors(m1, m2, m3, m4);\n"
+        self.assertEqual(source.count(stop), 1)
+        mutations = (
+            source.replace(save, save.replace("self_node", "another_body"), 1),
+            source.replace(load, load.replace("self_node", "another_body"), 1),
+            source.replace(load, load.replace("webeeblocks-reset-origin", "other-state"), 1),
+            source.replace(save, save + save, 1),
+            source.replace(load, load + load, 1),
+            source.replace(save_block, "", 1).replace("  const double *position = wb_gps_get_values(gps);",
+                                                        save_block + "  const double *position = wb_gps_get_values(gps);", 1),
+            source.replace(save_block, save, 1),
+            source.replace(load, "", 1).replace("    const char *message;", guard + load + "#endif\n    const char *message;", 1),
+            source.replace(motor, "", 1),
+            source.replace(stop, motor, 1),
+            source.replace(load, load + "        wb_robot_step(step);\n", 1),
+            source.replace(load, load + "        wb_supervisor_node_reset_physics(self_node);\n", 1),
+            source.replace(load, load.replace("self_node", "wb_supervisor_node_get_self()"), 1),
+            source.replace("WbNodeRef self_node = wb_supervisor_node_get_self();",
+                           "WbNodeRef self_node = wb_supervisor_node_get_self();\n  escape(&self_node);", 1),
+            source + "\n" + guard + "#else\nvoid extra(void) {" + load + "}\n#endif\n",
+            source + "\n" + guard + "void extra(void) { escape(wb_supervisor_node_load_state); }\n#endif\n",
+            source.replace("if (command != CMD_IDLE) {\n        response_error(request.id, \"BUSY\");",
+                           "if (0) {\n        response_error(request.id, \"BUSY\");", 1),
+            source.replace("        simulation_clock_revoke(&program_clock);\n        stop_motors(m1, m2, m3, m4);\n" + guard,
+                           "        stop_motors(m1, m2, m3, m4);\n" + guard, 1),
+        )
+        self.assertEqual(len(set(mutations)), len(mutations))
+        for index, mutation in enumerate(mutations):
+            self.assertNotEqual(source, mutation, f"restore mutation {index} did not apply")
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                validate(mutation)
 
     def test_generated_profile_prefix_is_exact(self):
         source = SOURCE.read_text()
