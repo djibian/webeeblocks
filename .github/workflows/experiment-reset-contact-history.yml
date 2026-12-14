@@ -1,22 +1,38 @@
-name: Experiment reset contact history
+name: Archive original reset contact history once
 on:
   push:
     branches: ['experiment/637-contact-history-7b5067c2']
 permissions:
-  contents: read
+  actions: read
+  contents: write
 jobs:
-  contrast:
+  archive:
     runs-on: ubuntu-22.04
-    timeout-minutes: 18
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Validate experiment syntax
-        run: python3 -m py_compile tools/ci/experiment_reset_contact_history.py
-      - name: Run isolated contact history contrast
-        run: python3 tools/ci/experiment_reset_contact_history.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: reset-contact-history-contrast
-          path: ci-artifacts/experiment-reset-contact-history/
-          if-no-files-found: error
+      - name: Validate original ZIP and retain exact bytes off main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "djibian/webeeblocks"
+          test "$GITHUB_REF_NAME" = "experiment/637-contact-history-7b5067c2"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)" = "$GITHUB_SHA"
+          dir=experiments/637-contact-history/evidence
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 0 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/16726351101/zip" -o "$dir/16726351101.zip"
+          test "$(wc -c < "$dir/16726351101.zip")" -eq 155848
+          printf '%s\n' '1ad549bdf8f0af8c53da4d3bd9e110dd1afce8bd4066a65dd6a59d4bd70ddf59  16726351101.zip' > "$dir/SHA256SUMS"
+          (cd "$dir" && sha256sum -c SHA256SUMS && unzip -tqq 16726351101.zip)
+          git hash-object "$dir/16726351101.zip"
+          printf '%s\n' 'Original non-Gate experiment #637, run 49232635456, artifact 16726351101, exact subject 946a6151293da6cc7892bb1e43294b635071f376.' 'Interpretation: #637 comments 7690595457 and 7691710080. One contact episode is sufficient on two courses; extra reset delays one tick. No product PASS or root cause of historical RESET_TIMEOUT.' > "$dir/README.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dir"
+          git rm ".github/workflows/experiment-reset-contact-history.yml"
+          git -c commit.gpgsign=false commit -m "Archive original reset contact history contrast; retire one-shot workflow"
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          git push --force-with-lease="refs/heads/$GITHUB_REF_NAME:$GITHUB_SHA" origin "HEAD:refs/heads/$GITHUB_REF_NAME"
