@@ -295,6 +295,11 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
                 low.compose(*args)
         wf=(ROOT/".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
+        runner=Path(low.__file__).read_text(encoding="utf-8")
+        for token in ('geometry.run_sealed_probe(', 'lambda data: END in data,46)',
+                      '"timeout","-k","5s","55s","xvfb-run","-a"',
+                      'row["world_sha256"]!=expected', 'path.open("x",encoding="utf-8")'):
+            self.assertIn(token,runner)
         self.assertIn("run_classroom_mini_gp_low_contact.py",wf)
         self.assertIn("ci-artifacts/progression-mini-gp-low-contact/",wf)
 
