@@ -308,6 +308,52 @@ class NativeLProbePreparationTests(unittest.TestCase):
             self.assertEqual(len(list(out.glob('invocation-*'))), 1)
             self.assertFalse(list(out.glob('invocation-*/summary.json')))
 
+    def test_contact_runner_refuses_sealed_failure_even_after_witness(self):
+        # Host-side fault injection, not native contact physics: the producer
+        # can seal a late failure after native.json and its stdout witness.
+        from tools.ci import run_grand_prix_v2_contact_native as contact
+        for sealed in (False, True):
+            with self.subTest(sealed=sealed), TemporaryDirectory() as temp:
+                base = Path(temp)
+                home = base / 'webots'
+                (home / 'resources').mkdir(parents=True)
+                (home / 'resources/version.txt').write_text('R2025a\n')
+                (home / 'webots').touch()
+                (home / 'webots').chmod(0o755)
+                (base / 'worlds').mkdir()
+                out = base / 'evidence'
+                # The scientific validator is separately tested; isolate
+                # only the runner's publication decision here.
+                record = {'mock': 'already checked scientific witness'}
+
+                def spawn(command, **kwargs):
+                    proof = Path(kwargs['env']['GP_V2_CONTACT_OUT'])
+                    proof.write_text(json.dumps(record))
+                    kwargs['stdout'].write('GP_V2_CONTACT_NATIVE ' +
+                                           json.dumps(record, sort_keys=True) + '\n')
+                    if sealed:
+                        proof.with_suffix('.failure.log').write_text('late probe exception')
+                    process = Mock()
+                    process.wait.return_value = 0
+                    process.poll.return_value = 0
+                    return process
+
+                with patch.object(contact, 'ROOT', base), \
+                     patch.object(contact, 'OUT', out), \
+                     patch.object(contact, 'check_native') as validator, \
+                     patch.object(contact.subprocess, 'Popen', side_effect=spawn):
+                    if sealed:
+                        with self.assertRaisesRegex(RuntimeError, 'native contact Webots failure'):
+                            contact.native_run(home, (5,))
+                        validator.assert_not_called()
+                    else:
+                        contact.native_run(home, (5,))
+                        validator.assert_called_once_with(record, reference_course(5))
+                self.assertEqual(len(list(out.glob('invocation-*/summary.json'))),
+                                 0 if sealed else 1)
+                self.assertEqual(len(list(out.rglob('native.failure.log'))), int(sealed))
+                self.assertEqual(len(list(out.rglob('native.json'))), 1)
+
     def test_contact_producer_reads_both_arms_with_native_own_ids(self):
         # API-shaped mocks test Python composition, not R2025a contact physics.
         import contextlib
