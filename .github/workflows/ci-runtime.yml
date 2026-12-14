@@ -473,10 +473,15 @@ jobs:
               timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-clean-checkout/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-clean-checkout/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
+            exit 1
+          fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-clean-checkout/webots.log
@@ -606,10 +611,15 @@ jobs:
               timeout -k 5s 125s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-observability/step-webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/step-exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/step-webots.log
 
       - name: Validate causal semantic steps, active block and fresh raw sensor
@@ -719,10 +729,15 @@ jobs:
               timeout -k 5s 190s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-observability/unsafe-webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/unsafe-exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/unsafe-webots.log
 
       - name: Validate neutral student stop and preserved fail-closed code
@@ -849,10 +864,15 @@ jobs:
               timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-project-files/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-project-files/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-project-files/webots.log
 
       - name: Validate causal project-file evidence
@@ -991,10 +1011,15 @@ jobs:
               timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-reset/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-reset/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-reset/webots.log
 
       - name: Validate workspace preservation, reset pose and replay
@@ -1248,11 +1273,16 @@ jobs:
               timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/crazyflie_runtime_v2.wbt
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-webots/webots.log
-          code=${PIPESTATUS[0]}
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
           set -e
           echo "$code" | tee ci-artifacts/runtime-v2-webots/exit-code.txt
           if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
             echo "::error::Runtime v2 Webots run exited unexpectedly with $code"
+            exit 1
+          fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-webots/webots.log
