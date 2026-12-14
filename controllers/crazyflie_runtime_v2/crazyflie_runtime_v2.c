@@ -519,7 +519,8 @@ int main(void) {
     wb_robot_cleanup();
     return 1;
   }
-#ifndef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+#ifdef WEBEEBLOCKS_GP_ROUTE_COMPOSITION
+#else
   const double *initial_translation_ref = wb_supervisor_field_get_sf_vec3f(translation_field);
   const double *initial_rotation_ref = wb_supervisor_field_get_sf_rotation(rotation_field);
   double initial_translation[3] = {initial_translation_ref[0], initial_translation_ref[1], initial_translation_ref[2]};
