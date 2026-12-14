@@ -1,0 +1,20 @@
+name: Experiment deep ground reset history
+on:
+  push:
+    branches: ['experiment/637-deep-ground-history-7b5067c2']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile tools/ci/experiment_reset_deep_ground.py
+      - run: python3 tools/ci/experiment_reset_deep_ground.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reset-deep-ground-history
+          path: ci-artifacts/experiment-reset-deep-ground/
+          if-no-files-found: error
