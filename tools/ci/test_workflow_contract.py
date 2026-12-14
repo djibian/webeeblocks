@@ -3002,9 +3002,10 @@ esac
                         self.assertEqual(bool(list(out.rglob("summary.json"))), accepted)
 
     def test_progression_native_retirement_requires_complete_matching_terminal_evidence(self):
-        from tools.ci.run_progression_sequence_mission import (
-            native_completion, require_native_retirement,
-        )
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from tools.ci.run_progression_sequence_mission import (
+                native_completion, require_native_retirement,
+            )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             events = root / "browser-events.jsonl"
