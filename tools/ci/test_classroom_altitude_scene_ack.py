@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reject preloaded scenes and prove native SCENE probe stays test-only."""
 import importlib.util
+import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PREP = ROOT / "tools/ci/prepare_classroom_altitude_scene_ack.py"
@@ -49,6 +51,18 @@ class NativeSceneAckContract(unittest.TestCase):
             with self.subTest(corruption=damaged[:80]):
                 with self.assertRaises(ValueError):
                     producer.compose(damaged)
+
+    def test_legacy_restoration_requires_two_native_ready_observations_per_role(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_classroom_altitude_scene_ack as runner
+        markers = runner.LEGACY_READY
+        self.assertEqual(len(markers), 7)
+        complete = "\n".join(markers * 2)
+        self.assertTrue(runner.legacy_restoration_observed(complete))
+        for marker in markers:
+            with self.subTest(marker=marker):
+                self.assertFalse(runner.legacy_restoration_observed(complete.replace(marker, "", 1)))
+        self.assertFalse(runner.legacy_restoration_observed(""))
 
     def test_browser_cannot_claim_a_mocked_ack_or_skip_native_start(self):
         js = PAGE.read_text(encoding="utf-8")

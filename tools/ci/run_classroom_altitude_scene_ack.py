@@ -42,6 +42,18 @@ REQUIRED = (
 )
 
 
+# Verify the existing native workload of both legacy scene restorations.
+# The separate direct-retirement experiment passed with missing executables
+# replaced by generic controllers; silence alone does not establish identity.
+LEGACY_READY = tuple("WEBEEBLOCKS_" + role + "_EVALUATOR_READY"
+                     for role in ("PRECISE", "REPEAT", "DECISION", "REACTIVE",
+                                  "COMBINED", "MEMORY", "AUTONOMOUS"))
+
+
+def legacy_restoration_observed(transcript: str) -> bool:
+    return all(transcript.count(marker) >= 2 for marker in LEGACY_READY)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -89,6 +101,9 @@ def run() -> int:
     started = time.monotonic()
     if not os.environ.get("DISPLAY"):
         raise RuntimeError("outer Xvfb display required")
+    legacy = world_probe.ROOT / "controllers/crazyflie_runtime_v2/crazyflie_runtime_v2"
+    if not legacy.is_file() or not legacy.stat().st_size or not os.access(legacy, os.X_OK):
+        raise RuntimeError("actual Legacy evaluator binary required for SCENE restoration")
     try:
         # No cleanup of an unknown preexisting world is authorized.
         world_probe.prepare()
@@ -123,6 +138,7 @@ def run() -> int:
             ready_twice = complete and output.exists() and (
                 output.read_text(encoding="utf-8", errors="replace").count(ready_marker) >= 2
                 and output.read_text(encoding="utf-8", errors="replace").count(orientation_ready_marker) >= 2
+                and legacy_restoration_observed(output.read_text(encoding="utf-8", errors="replace"))
             )
             if ready_twice:
                 retirement["trigger"] = True
@@ -199,13 +215,15 @@ def run() -> int:
         "WEBEEBLOCKS_ORIENTATION_3D_READY scene=orientation-v1 oracle=progression-orientation-3d-v1") >= 2
     flight_ready = "WEBEEBLOCKS_RUNTIME_V2 READY" in transcript
     if (missing or "WINDOW_ERROR" in found or fatal or not two_evaluators
-            or not two_orientations or not flight_ready or not browser_launched):
+            or not two_orientations or not flight_ready or not browser_launched
+            or not legacy_restoration_observed(transcript)):
         print("FAIL native altitude SCENE/ACK witness: " +
               json.dumps({"missing":missing, "events":EVENTS,
                           "browser_launched":browser_launched,
                           "fatal":fatal, "altitude_ready_twice":two_evaluators,
                           "orientation_ready_twice":two_orientations,
-                          "flight_ready":flight_ready}), file=sys.stderr)
+                          "flight_ready":flight_ready,
+                          "actual_legacy_restorations":legacy_restoration_observed(transcript)}), file=sys.stderr)
         print(transcript[-8000:], file=sys.stderr)
         return 1
     print("PASS real R2025a SCENE altitude-v1/orientation-v1 ACK, legacy restoration and two native starts per evaluator")
