@@ -157,6 +157,22 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("A7_FOREIGN_A4_NATIVE_ALL_REJECTED",run)
         self.assertIn("data.count(FATAL) != 1",run)
+        fatal = foreign_scene.FATAL + "\n"
+        exit2 = foreign_scene.EXIT_2 + "\n"
+        self.assertTrue(foreign_scene.refusal_observed(fatal + exit2))
+        for bad in (fatal, exit2, fatal + exit2 + exit2,
+                    fatal + foreign_scene.EXIT_PREFIX + "139.\n",
+                    fatal + foreign_scene.EXIT_PREFIX + "1.\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_READY\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_ATTEMPT\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_RESULT\n",
+                    fatal + exit2 + "ERROR: native failure\n"):
+            with self.subTest(bad=bad):
+                self.assertFalse(foreign_scene.refusal_observed(bad))
+        for token in ('capture.finish()', 'via_launcher=normal',
+                      'require_no_terminal_crash(log)', 'require_no_fatal_exit_statuses([proc])',
+                      '"75s", "xvfb-run"', '"status"] == "empty"'):
+            self.assertIn(token,run)
         self.assertIn('"WB_MINI_NATIVE_READY" in data',run)
         self.assertIn('"WB_MINI_NATIVE_RESULT" in data',run)
 
