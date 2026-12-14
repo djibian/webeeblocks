@@ -21,6 +21,7 @@ import prepare_classroom_altitude_scene_ack as world_probe
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, require_no_fatal_exit_statuses,
     require_no_terminal_crash, owned_process_group_state,
+    require_no_controller_exit_statuses,
 )
 
 ARTIFACT = world_probe.ROOT / "ci-artifacts/progression-sequence-mission/altitude-scene-ack"
@@ -48,6 +49,14 @@ REQUIRED = (
 LEGACY_READY = tuple("WEBEEBLOCKS_" + role + "_EVALUATOR_READY"
                      for role in ("PRECISE", "REPEAT", "DECISION", "REACTIVE",
                                   "COMBINED", "MEMORY", "AUTONOMOUS"))
+
+
+# All four actual executables must retire without explicit nonzero status.
+# This witness has no intentional controller-exit negative (unlike 64 ms smoke).
+SCENE_ACK_CONTROLLERS = (
+    "crazyflie_classroom_v2", "progression_altitude_v1",
+    "progression_orientation_3d", "crazyflie_runtime_v2",
+)
 
 
 def legacy_restoration_observed(transcript: str) -> bool:
@@ -188,6 +197,7 @@ def run() -> int:
         raise RuntimeError("X11 retirement failure")
 
     transcript = output.read_text(encoding="utf-8", errors="replace")
+    require_no_controller_exit_statuses(transcript, SCENE_ACK_CONTROLLERS)
     found = [e["event"] for e in EVENTS]
     # Preserve enough evidence to distinguish a browser launch failure
     # from HTML loading, script evaluation, bridge initialization and native
