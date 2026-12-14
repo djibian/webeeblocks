@@ -2590,6 +2590,64 @@ esac
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(output.read_text(), f"run={expected}\n")
 
+
+    def test_first_collision_refuses_fatal_retirement(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_crazyflie_first_obstacle as subject
+
+        cases = (
+            (0, "Terminating", 0, "Terminating", True, True, 2),
+            (2, "Terminating", 0, "Terminating", True, True, 2),
+            (2, "WARNING: controller crashed", 0, "Terminating", True, True, 2),
+            (139, "Segmentation fault (core dumped)", 0, "Terminating", True, False, 1),
+            (139, "Terminating", 0, "Terminating", True, False, 1),
+            (0, "Segmentation fault", 0, "Terminating", True, False, 1),
+            (2, 'Bus error "$webots_home/bin/webots-bin" "$@"', 0, "Terminating", True, False, 1),
+            (124, "Terminating", 0, "Terminating", True, False, 1),
+            (137, "Terminating", 0, "Terminating", True, False, 1),
+            (2, "Terminating", 0, "Segmentation fault", True, False, 2),
+            (2, "Terminating", 139, "Terminating", True, False, 2),
+            (2, "Terminating", 0, "Terminating", False, False, 1),
+        )
+        for direct_code, direct_log, detour_code, detour_log, contact, accepted, launches in cases:
+            with self.subTest(direct_code=direct_code, direct_log=direct_log,
+                              detour_code=detour_code, detour_log=detour_log,
+                              contact=contact), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                calls = []
+
+                def run(command, **_kwargs):
+                    calls.append(command)
+                    if "obstacle_direct" in command[-1]:
+                        if contact:
+                            (root / subject.CONTACT_RESULT).write_text(
+                                "WEBEEBLOCKS_OBSTACLE_RESULT status=COLLISION time=14.592 "
+                                "x=1.228855 y=0 z=1.032631 node_id=33\n", encoding="utf-8")
+                        return SimpleNamespace(returncode=direct_code, stdout=direct_log)
+                    self.assertIn("obstacle_detour", command[-1])
+                    (root / subject.L_RESULT).write_text(
+                        "WEBEEBLOCKS_CF_L_RESULT status=success gates=2 endpoint_error_xy=0.006519 "
+                        "yaw_error_deg=0.699400 total_s=26.144\n", encoding="utf-8")
+                    return SimpleNamespace(returncode=detour_code, stdout=detour_log)
+
+                with patch.object(subject, "__file__", str(root / "tools/ci/run_crazyflie_first_obstacle.py")), \
+                     patch.object(subject.subprocess, "run", side_effect=run), \
+                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    status = subject.main()
+                artifacts = root / "ci-artifacts/crazyflie-first-obstacle"
+                self.assertEqual(status == 0, accepted)
+                self.assertEqual(len(calls), launches)
+                self.assertEqual((artifacts / "direct.log").read_text(encoding="utf-8"), direct_log)
+                self.assertEqual((artifacts / "summary.json").exists(), accepted)
+                self.assertEqual((artifacts / "failure.txt").exists(), not accepted)
+                if accepted:
+                    summary = json.loads((artifacts / "summary.json").read_text(encoding="utf-8"))
+                    self.assertEqual(summary["direct"]["webots_exit"], direct_code)
+                    self.assertEqual(summary["detour"]["webots_exit"], 0)
+
     def test_no_post_merge_push_trigger(self):
         for path in workflow_files():
             self.assertNotIn("  push:\n", path.read_text(encoding="utf-8"), path.name)

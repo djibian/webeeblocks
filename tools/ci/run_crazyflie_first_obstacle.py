@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from grand_prix_u_log_capture import require_no_terminal_crash
+
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 CONTACT_RESULT = "ci-artifacts/crazyflie-obstacle-contact.txt"
 L_RESULT = "ci-artifacts/crazyflie-l-course-result.txt"
@@ -33,6 +35,7 @@ def run_world(root: Path, artifacts: Path, label: str, world: str) -> tuple[int,
         timeout=105,
     )
     log_path.write_text(completed.stdout, encoding="utf-8")
+    require_no_terminal_crash(log_path)
     return completed.returncode, completed.stdout
 
 
@@ -77,6 +80,10 @@ def main() -> int:
         )
         if direct_code == 124:
             raise RuntimeError("direct witness timed out before collision")
+        # The position controller deliberately quits with 2 on unsafe attitude.
+        # A fresh physical contact is still mandatory; other exits are not evidence.
+        if direct_code not in (0, 2):
+            raise RuntimeError(f"direct witness Webots exit={direct_code}; see direct.log")
         if "ERROR:" in direct_log:
             raise RuntimeError("direct witness contains a Webots ERROR; see direct.log")
         direct = parse_last_result(contact, "WEBEEBLOCKS_OBSTACLE_RESULT")
