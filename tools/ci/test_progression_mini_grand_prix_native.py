@@ -51,6 +51,28 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             witness.compose("L", source="#VRML_SIM R2025a utf8\n")
 
+    def test_shared_geometry_probe_retirement_requires_actual_clean_probe_exit(self):
+        valid = witness.PROBE_EXIT + "\n"
+        self.assertTrue(witness.probe_exited_successfully(valid))
+        for bad in ("", valid + valid,
+                    *(valid + prefix + status + ".\n"
+                      for prefix in witness.CONTROLLER_EXIT_PREFIXES
+                      for status in ("1", "2", "139"))):
+            self.assertFalse(witness.probe_exited_successfully(bad))
+        for module, limit, inner in ((witness, "125s", "115"),
+                                    (observer, "130s", "120"),
+                                    (ground_start, "95s", "85")):
+            source = Path(module.__file__).read_text(encoding="utf-8")
+            self.assertIn('run_lr_arms(__file__, ARTIFACT, "' + limit + '")', source)
+            self.assertIn("run_sealed_probe(", source)
+            self.assertIn(", " + inner + ")", source)
+        source = Path(witness.__file__).read_text(encoding="utf-8")
+        for token in ("NativeLogCapture(log)", "capture.finish()",
+                      "stop_groups([proc], term_timeout=7, via_launcher=normal)",
+                      "require_no_terminal_crash(log)", "require_no_fatal_exit_statuses([proc])",
+                      "probe_exited_successfully(data)"):
+            self.assertIn(token, source)
+
     def test_native_observer_has_contact_positive_controls_and_no_student_authority(self):
         native = (ROOT / "controllers/progression_mini_gp_geometry_probe/"
                   "progression_mini_gp_geometry_probe.c").read_text(encoding="utf-8")
