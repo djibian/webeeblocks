@@ -968,6 +968,11 @@ class WorkflowTests(unittest.TestCase):
             (124, 0, "DONE\nFATAL unsafe attitude or action timeout\n", True),
             (124, 0, "DONE\nSegmentation fault (core dumped)\n", False),
             (0, 0, "DONE\nfree(): corrupted unsorted chunks\n", False),
+            (124, 0, 'DONE\nAborted                 "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nBus error               "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nFloating point exception"$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, 'DONE\nIllegal instruction     "$webots_home/bin/webots-bin" "$@"\n', False),
+            (124, 0, "DONE\nAborted student program\n", True),
             (139, 0, "DONE\n", False),
             (124, 0, None, False),
             (0, 1, "DONE\n", False),
@@ -995,6 +1000,64 @@ class WorkflowTests(unittest.TestCase):
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
+
+    def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
+        # Exercise the actual Firefox validator with an otherwise valid
+        # synthetic transcript, not the Chrome path or a duplicate predicate.
+        events = [
+            {"event": "FIREFOX_BROKER_READY", "detail": {
+                "mode": "wwi-native", "userAgent": "Firefox/155.0"}},
+            *({"event": name} for name in (
+                "FIREFOX_SAVE_AS_OK", "FIREFOX_SAVE_AS_CANCEL_OK",
+                "FIREFOX_OPEN_CANCEL_OK", "FIREFOX_OPEN_OK",
+                "FIREFOX_SAME_FILE_SAVE_OK")),
+            *({"event": "INVALID_OPEN_REJECTED", "detail": {"label": label}}
+              for label in ("malformed", "unsupported-version", "unknown-activity")),
+            {"event": "FIREFOX_TARGET_PRESERVED_OK", "detail": {"name": "roundtrip.wbb"}},
+            {"event": "FIREFOX_PROJECT_FILES_TEST_COMPLETE"},
+        ]
+        runner = (
+            "import sys; from pathlib import Path; "
+            "import run_runtime_v2_firefox_project_files as runner; "
+            "runner.ARTIFACT = Path(sys.argv[1]); runner.validate()"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "firefox-version.txt": "Mozilla Firefox 155.0",
+                "browser-events.jsonl": "\n".join(map(json.dumps, events)),
+                "x11-stale-regression.log":
+                    "PASS: real X11 stale-window probe consumes only the exact vanished XID",
+                "dialog-driver.log": "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE",
+                "roundtrip.wbb": json.dumps({"format": "webeeblocks-project", "version": 1}),
+            }
+            for name, value in files.items():
+                (root / name).write_text(value, encoding="utf-8")
+            cases = (
+                ("Terminating", 0, True),
+                ("WARNING: controller crashed", 143, True),
+                ("FATAL unsafe attitude or action timeout", 137, True),
+                ("Aborted student program", 0, True),
+                ("Segmentation fault", 0, False),
+                ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
+                ('Could not find the Qt platform plugin "xcb"', 0, False),
+                * (("Terminating", status, False) for status in (132, 134, 135, 136, 139)),
+                ("Terminating", None, False),
+            )
+            for output, status, accepted in cases:
+                with self.subTest(output=output, status=status):
+                    (root / "webots.log").write_text(output, encoding="utf-8")
+                    code = root / "webots-exit-code.txt"
+                    if status is None:
+                        code.unlink(missing_ok=True)
+                    else:
+                        code.write_text(str(status), encoding="utf-8")
+                    run = subprocess.run(
+                        [sys.executable, "-c", runner, tmp],
+                        cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+                        capture_output=True, text=True)
+                    self.assertEqual(run.returncode == 0, accepted, run.stderr)
+                    self.assertEqual("PASS: Firefox 155" in run.stdout, accepted)
 
     def test_bounded_native_jobs_retain_complete_oracles_after_outer_budget_adjustment(self):
         # CI 39782202176: two jobs reached their original 12/15-min outer

@@ -6,6 +6,7 @@ This is not a generic descendant-lifetime or other-file guarantee (#656).
 """
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import threading
@@ -83,6 +84,13 @@ _FATAL_OUTPUT = (
     'free():',
     'munmap_chunk():',
 )
+# R2025a's Bash launcher can emit a signal diagnostic without "(core dumped)".
+# Anchor the additional diagnostics to its native executable, not arbitrary
+# product text or the deliberately ambiguous "controller crashed" warning.
+_LAUNCHER_FATAL_SIGNAL = re.compile(
+    r'(?:Aborted|Bus error|Floating point exception|Illegal instruction)'
+    r'(?: \(core dumped\))?[ \t]*"\$webots_home/bin/webots-bin"'
+)
 _FATAL_SIGNAL_NUMBERS = frozenset(
     int(getattr(signal, name)) for name in
     ('SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGSEGV')
@@ -93,7 +101,7 @@ _FATAL_SIGNAL_NUMBERS = frozenset(
 def require_no_terminal_crash(path):
     """Refuse a native fatal marker even after the mission result was recorded."""
     text = Path(path).read_text(errors='replace')
-    if any(marker in text for marker in _FATAL_OUTPUT):
+    if any(marker in text for marker in _FATAL_OUTPUT) or _LAUNCHER_FATAL_SIGNAL.search(text):
         raise RuntimeError('native crash reported at stdout retirement; refuse seal')
 
 

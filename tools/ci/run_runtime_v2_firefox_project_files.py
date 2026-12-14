@@ -8,6 +8,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
+
+from grand_prix_u_log_capture import require_no_fatal_exit_statuses, require_no_terminal_crash
 
 ROOT = Path(__file__).resolve().parents[2]
 HTML = ROOT / "plugins/robot_windows/blockly_v2/blockly_v2.html"
@@ -98,7 +101,9 @@ xvfb-run -a bash -lc '\''
     wait "$driver"
   fi
   kill "$webots_pid" 2>/dev/null || true
-  wait "$webots_pid" 2>/dev/null || true
+  code=0
+  wait "$webots_pid" 2>/dev/null || code=$?
+  printf "%s\\n" "$code" > "$artifact/webots-exit-code.txt"
 '\''
 '''
 
@@ -173,6 +178,9 @@ def validate() -> None:
     webots_log = (ARTIFACT / "webots.log").read_text(encoding="utf-8", errors="replace")
     if 'Could not find the Qt platform plugin "xcb"' in webots_log:
         raise AssertionError("controller did not receive the product Qt plugin runtime environment")
+    require_no_terminal_crash(ARTIFACT / "webots.log")
+    code = int((ARTIFACT / "webots-exit-code.txt").read_text(encoding="utf-8"))
+    require_no_fatal_exit_statuses([SimpleNamespace(returncode=code)])
     print("PASS: Firefox 155 -> real Webots Robot Window -> Qt/WWI Open/Save As/same-file Save/cancellation/fail-closed invalid Open")
 
 
