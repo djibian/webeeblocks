@@ -148,7 +148,7 @@ extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {''')
     s=replace(s,'''            if acks.get('reset_ack_ms', -1) >= 0:
                 if 'failure_observed_ms' not in evidence:''','''            error_path = Path(str(ack_path)+'.reset-error')
             if error_path.is_file():
-                if (False or
+                if ('failure_observed_ms' not in evidence or
                         acks.get('reset_ack_ms', -1) != -1 or
                         acks.get('second_takeoff_ack_ms', -1) != -1 or
                         scene_checks[0] != 1):
