@@ -1,0 +1,55 @@
+name: Experimental 665 mini GP outer Xvfb contrast
+on:
+  push:
+    branches: ['experiment/665-mini-gp-outer-xvfb-7fd1725f']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify experimental source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "7fd1725fe53b98b907127050dfa3cae3eef400b9"
+          test -z "$(git status --porcelain)"
+          python3 -m py_compile experiments/665-mini-gp-outer-xvfb/contrast.py
+      - name: Compile unchanged native observers
+        run: |
+          set -euo pipefail
+          image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace "$image" bash -lc '
+            set -e
+            make -C controllers/progression_mini_gp_geometry_probe clean
+            make -C controllers/progression_mini_gp_geometry_probe
+            make -C controllers/progression_mini_grand_prix_v1 clean
+            make -C controllers/progression_mini_grand_prix_v1
+          '
+      - name: Contrast each original foreign scene on its own outer X display
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/665-mini-gp-outer-xvfb
+          image=cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+          docker run --rm --init -v "$GITHUB_WORKSPACE:/workspace" -w /workspace "$image" bash -lc '
+            set -euo pipefail
+            failures=0
+            for letter in L R; do
+              for foreign in A B; do
+                timeout -k 5s 75s xvfb-run -a -e /dev/stderr python3 experiments/665-mini-gp-outer-xvfb/contrast.py "$letter" "$foreign" || failures=1
+              done
+            done
+            exit "$failures"
+          ' 2>&1 | tee ci-artifacts/665-mini-gp-outer-xvfb/campaign.log
+      - name: Retain every original positive or negative contrast
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-gp-outer-xvfb-contrast
+          path: ci-artifacts/665-mini-gp-outer-xvfb/
+          if-no-files-found: error
