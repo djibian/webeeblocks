@@ -908,7 +908,7 @@ jobs:
           grep -q 'id="resetSimulation"' plugins/robot_windows/blockly_v2/blockly_v2.html
           grep -q 'supervisor TRUE' worlds/crazyflie_runtime_v2.wbt
           grep -q 'REQUEST_RESET' controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
-          grep -q 'wb_supervisor_node_reset_physics' controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c
+          python3 tools/ci/runtime_v2_supervisor_scope.py
 
   reset-replay-webots:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}

@@ -1,0 +1,19 @@
+name: Experiment common RESET static scope
+on:
+  push:
+    branches: ['experiment/637-common-reset-scope-40f873e3']
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact common source and static invariants
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c)" = 23e0b57ede6980649fbf757aa794dde73875ab01
+          python3 tools/ci/runtime_v2_supervisor_scope.py
+          python3 tools/ci/test_runtime_v2_supervisor_scope.py -v
+          python3 tools/ci/test_progression_mini_grand_prix_pupil.py -v
