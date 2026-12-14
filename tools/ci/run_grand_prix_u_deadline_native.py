@@ -8,6 +8,8 @@ import re
 import json
 import tempfile
 
+from tools.ci.grand_prix_u_log_capture import sealed_native_log
+
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'ci-artifacts/grand-prix-u-geometry'
 
@@ -35,7 +37,8 @@ def run_native(home):
             record=OUT/f'deadline-{case}-native.txt'
             record.unlink(missing_ok=True)
             env['GP_U_DEADLINE_OUT']=str(record)
-            with logpath.open('w') as log:
+            logpath.unlink(missing_ok=True)
+            with sealed_native_log(logpath) as log:
                 subprocess.run([str(home/'webots'),'--batch','--mode=fast','--stdout','--stderr',str(target)],
                                cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=45,check=True)
             text=logpath.read_text()
@@ -110,7 +113,7 @@ def run_route_observation_native(home,env):
                     GP_ROUTE_SAMPLE_PROBE_TRACE=str(producer_trace),
                     GP_ROUTE_SAMPLE_READER_TRACE=str(reader_trace))
     try:
-        with logpath.open('w') as log:
+        with sealed_native_log(logpath) as log:
             subprocess.run([str(home/'webots'),'--batch','--mode=fast','--stdout','--stderr',str(target)],
                            cwd=ROOT,env=native_env,stdout=log,stderr=subprocess.STDOUT,
                            timeout=45,check=True)
@@ -160,7 +163,8 @@ def run_pose_native(home,env):
             env.update(GP_U_POSE_CASE=case,GP_U_POSE_OUT=str(record),GP_U_FILE_PROBE=files,
                        GP_U_FILE_OUT=str(file_record) if files else '')
             logpath=OUT/f'{identifier}.log'
-            with logpath.open('w') as log:
+            logpath.unlink(missing_ok=True)
+            with sealed_native_log(logpath) as log:
                 # Pose/RESET/LAND and provider evidence use native state, not
                 # viewport images. Avoid continuous software 3D rendering here
                 # without changing the worlds, steps, cases or time budgets.

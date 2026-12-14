@@ -11,11 +11,15 @@ import json
 import math
 import os
 import re
-import signal
+import sys
 import subprocess
 import time
 
 import prepare_classroom_altitude_scene_ack as classroom
+from grand_prix_u_log_capture import (
+    NativeLogCapture, stop_groups, owned_process_group_state,
+    require_no_terminal_crash, require_no_fatal_exit_statuses,
+)
 
 ROOT = classroom.ROOT
 ARTIFACT = ROOT / "ci-artifacts/progression-mini-gp-geometry"
@@ -57,64 +61,147 @@ def compose(letter, source=None, scene=None):
     return out.rstrip() + "\n" + MARKER + "\n" + scene.rstrip() + "\n"
 
 
+# Shared A7 retirement for geometry and scene selector probes.
+PROBE_EXIT = "INFO: 'progression_mini_gp_geometry_probe' controller exited successfully."
+CONTROLLER_EXIT_PREFIXES = tuple(
+    "WARNING: '" + name + "' controller exited with status: "
+    for name in ("progression_mini_gp_geometry_probe",
+                 "progression_mini_grand_prix_v1"))
+
+
+SELECTOR_PROBE_EXIT = "INFO: 'progression_mini_gp_scene_probe' controller exited successfully."
+SELECTOR_EXIT_PREFIXES = (
+    "WARNING: 'progression_mini_gp_scene_probe' controller exited with status: ",
+    "WARNING: 'progression_mini_grand_prix_v1' controller exited with status: ",
+)
+
+
+def probe_exited_successfully(data, *, probe_exit=PROBE_EXIT,
+                              exit_prefixes=CONTROLLER_EXIT_PREFIXES):
+    return (data.splitlines().count(probe_exit) == 1
+            and not any(prefix in data for prefix in exit_prefixes))
+
+
+def run_sealed_probe(world, project, source, project_text, marker, log,
+                     observed, observation_timeout, *, probe_exit=PROBE_EXIT,
+                     exit_prefixes=CONTROLLER_EXIT_PREFIXES):
+    """Observe the witness, retire the owned launcher and seal the log.
+
+    The caller still checks its complete, distinct physical/semantic oracle.
+    """
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if world.exists() or project.exists() or not os.environ.get("DISPLAY"):
+        raise RuntimeError("unavailable isolated A7 world or outer Xvfb")
+    proc = capture = None
+    world_owned = project_owned = completed = False
+    evidence = {"strict_retirement": False, "stdout_eof": False}
+    started = time.monotonic()
+    try:
+        with world.open("x", encoding="utf-8") as handle:
+            world_owned = True
+            handle.write(source)
+        with project.open("x", encoding="utf-8") as handle:
+            project_owned = True
+            handle.write(project_text)
+        env = dict(os.environ)
+        env["LIBGL_ALWAYS_SOFTWARE"] = "true"
+        env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"] = "true"
+        capture = NativeLogCapture(log)
+        with capture as output:
+            proc = subprocess.Popen(
+                ["webots", "--stdout", "--stderr", "--batch", "--mode=fast", str(world)],
+                cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
+                start_new_session=True)
+            deadline = time.monotonic() + observation_timeout
+            while time.monotonic() < deadline:
+                data = log.read_text(encoding="utf-8", errors="replace")
+                if ("WB_MINI_NATIVE_FATAL" in data or FATAL in data
+                        or any(prefix in data for prefix in exit_prefixes)
+                        or proc.poll() is not None):
+                    break
+                if observed(data) and probe_exited_successfully(
+                        data, probe_exit=probe_exit, exit_prefixes=exit_prefixes):
+                    completed = True
+                    break
+                time.sleep(.25)
+    finally:
+        try:
+            if proc is not None:
+                evidence["before_term"] = proc.poll()
+                normal = completed and proc.poll() is None
+                try:
+                    stop_groups([proc], term_timeout=7, via_launcher=normal)
+                    require_no_fatal_exit_statuses([proc])
+                    evidence["strict_retirement"] = normal and proc.returncode == 0
+                finally:
+                    evidence.update(launcher_exit=proc.returncode,
+                                    group=owned_process_group_state(proc.pid))
+        finally:
+            try:
+                if capture is not None:
+                    capture.finish()
+                    evidence["stdout_eof"] = True
+            finally:
+                try:
+                    evidence["total_wall_s"] = time.monotonic() - started
+                    (log.parent / "retirement.json").write_text(
+                        json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+                finally:
+                    try:
+                        if world_owned:
+                            if world.read_text(encoding="utf-8") != source or source.count(marker) != 1:
+                                raise RuntimeError("refuse cleanup of altered A7 world")
+                            world.unlink()
+                    finally:
+                        if project_owned:
+                            if project.read_text(encoding="utf-8") != project_text:
+                                raise RuntimeError("refuse cleanup of altered Webots project")
+                            project.unlink()
+    if not (evidence["strict_retirement"] and evidence["stdout_eof"]
+            and evidence["group"]["status"] == "empty"):
+        raise RuntimeError("normal A7 geometry-probe retirement unproven")
+    require_no_terminal_crash(log)
+    data = log.read_text(encoding="utf-8", errors="replace")
+    if ("XIO:  fatal IO error" in data or "X11 connection broke" in data
+            or not probe_exited_successfully(
+                data, probe_exit=probe_exit, exit_prefixes=exit_prefixes)
+            or "WB_MINI_NATIVE_FATAL" in data or FATAL in data):
+        raise RuntimeError("contradictory A7 probe retirement: " + str(log))
+    return data
+
+
+def run_lr_arms(script, artifact, outer_timeout):
+    rows = []
+    for letter in "LR":
+        path = artifact / letter / "result.json"
+        if path.exists():
+            raise FileExistsError("refuse stale A7 probe evidence")
+        subprocess.run(["timeout", "-k", "5s", outer_timeout, "xvfb-run", "-a",
+                        sys.executable, script, letter], check=True)
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if row["variant"] != letter:
+            raise RuntimeError("A7 probe result identity mismatch")
+        rows.append(row)
+    return rows
+
+
+def publish_arm(artifact, letter, run_one):
+    if letter not in "LR" or len(letter) != 1:
+        raise ValueError("invalid A7 probe arm")
+    result = run_one(letter)
+    with (artifact / letter / "result.json").open("x", encoding="utf-8") as handle:
+        json.dump(result, handle, sort_keys=True)
+
+
 def run_one(letter):
     source = compose(letter)
     world = ROOT / f"worlds/ci_mini_gp_geometry_{letter.lower()}.wbt"
     project = ROOT / f"worlds/.ci_mini_gp_geometry_{letter.lower()}.wbproj"
     log = ARTIFACT / letter / "webots.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    if world.exists() or project.exists():
-        raise FileExistsError("refusing to overwrite native experiment")
-    proc = None
-    try:
-        world.write_text(source, encoding="utf-8")
-        project.write_text(PROJECT_TEXT, encoding="utf-8")
-        print(f"A7_GEOMETRY_WORLD_SHA256 {letter} {hashlib.sha256(source.encode()).hexdigest()}",
-              flush=True)
-        env = dict(os.environ)
-        env["LIBGL_ALWAYS_SOFTWARE"] = "true"
-        env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"] = "true"
-        with log.open("w", encoding="utf-8") as output:
-            proc = subprocess.Popen(
-                ["timeout", "-k", "5s", "125s", "xvfb-run", "-a", "webots",
-                 "--stdout", "--stderr", "--batch", "--mode=fast", str(world)],
-                cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
-                start_new_session=True)
-            deadline = time.monotonic() + 115
-            while time.monotonic() < deadline:
-                output.flush()
-                t = log.read_text(encoding="utf-8", errors="replace")
-                if TOKEN in t or FATAL in t or proc.poll() is not None:
-                    break
-                time.sleep(.25)
-    finally:
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.wait(timeout=7)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=7)
-            # The xvfb-run wrapper may exit while native descendants survive.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        if world.exists():
-            if world.read_text(encoding="utf-8") != source or source.count(MARKER) != 1:
-                raise RuntimeError("refusing to delete altered native scene")
-            world.unlink()
-        if project.exists():
-            if project.read_text(encoding="utf-8") != PROJECT_TEXT:
-                raise RuntimeError("refusing to delete altered Webots project")
-            project.unlink()
-    data = log.read_text(encoding="utf-8", errors="replace")
+    print(f"A7_GEOMETRY_WORLD_SHA256 {letter} {hashlib.sha256(source.encode()).hexdigest()}",
+          flush=True)
+    data = run_sealed_probe(world, project, source, PROJECT_TEXT, MARKER, log,
+                            lambda data: TOKEN in data, 115)
     m = re.findall(
         r"WEBEEBLOCKS_A7_NATIVE_PASS variant=([LR]) safe=(\d+) "
         r"bar_contact=(\d+) closed_contact=(\d+) "
@@ -142,7 +229,7 @@ def run_one(letter):
 
 
 def main():
-    observations = [run_one(letter) for letter in "LR"]
+    observations = run_lr_arms(__file__, ARTIFACT, "125s")
     ARTIFACT.mkdir(parents=True, exist_ok=True)
     result = {"schema": "webeeblocks-a7-draft-native-geometry-v1",
               "webots": "R2025a", "physical_colliders_attested": True,
@@ -157,4 +244,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 1:
+        main()
+    elif len(sys.argv) == 2:
+        publish_arm(ARTIFACT, sys.argv[1], run_one)
+    else:
+        raise SystemExit("invalid A7 probe invocation")

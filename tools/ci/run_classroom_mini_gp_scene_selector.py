@@ -7,12 +7,10 @@ No flight controller, motor command, Blockly AST or pupil .wbb is executed.
 from pathlib import Path
 import hashlib
 import json
-import os
-import signal
-import subprocess
-import time
+import re
 
 import prepare_classroom_altitude_scene_ack as classroom
+import run_classroom_mini_gp_geometry as geometry
 
 ROOT = classroom.ROOT
 ARTIFACTS = ROOT / "ci-artifacts/progression-mini-gp-scene-selector"
@@ -51,63 +49,7 @@ Robot {
     return out
 
 
-def main():
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    log_path = ARTIFACTS / "webots.log"
-    if WORLD.exists() or PROJECT.exists():
-        raise FileExistsError("refusing overwrite of native A7 selector world")
-    body = compose()
-    print("A7_SELECTOR_WORLD_SHA256 " +
-          hashlib.sha256(body.encode("utf-8")).hexdigest(), flush=True)
-    process = None
-    try:
-        WORLD.write_text(body, encoding="utf-8")
-        PROJECT.write_text(PROJECT_TEXT, encoding="utf-8")
-        env = dict(os.environ)
-        env["LIBGL_ALWAYS_SOFTWARE"] = "true"
-        env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"] = "true"
-        with log_path.open("w", encoding="utf-8") as output:
-            process = subprocess.Popen(
-                ["timeout", "-k", "5s", "110s", "xvfb-run", "-a", "webots",
-                 "--stdout", "--stderr", "--batch", "--mode=fast", str(WORLD)],
-                cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
-                env=env, start_new_session=True)
-            deadline = time.monotonic() + 100
-            while time.monotonic() < deadline:
-                output.flush()
-                log = log_path.read_text(encoding="utf-8", errors="replace")
-                if ("WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS" in log or
-                        "WEBEEBLOCKS_A7_SCENE_SELECTOR_FATAL" in log or
-                        process.poll() is not None):
-                    break
-                time.sleep(.25)
-    finally:
-        if process is not None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=7)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait(timeout=7)
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        if WORLD.exists():
-            if WORLD.read_text(encoding="utf-8") != body or body.count(MARKER) != 1:
-                raise RuntimeError("refusing cleanup of mutated selector world")
-            WORLD.unlink()
-        if PROJECT.exists():
-            if PROJECT.read_text(encoding="utf-8") != PROJECT_TEXT:
-                raise RuntimeError("refusing cleanup of mutated Webots project")
-            PROJECT.unlink()
-    data = log_path.read_text(encoding="utf-8", errors="replace")
+def selector_observed(data):
     expected = [
         "WEBEEBLOCKS_A7_SCENE_SELECTOR_ACK variant=L generation=1",
         "WEBEEBLOCKS_A7_SCENE_SELECTOR_ACK variant=R generation=1",
@@ -115,15 +57,37 @@ def main():
         "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS"
     ]
     found = [data.find(e) for e in expected]
-    ready_l = "WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1"
-    ready_r = "WB_MINI_NATIVE_READY variant=R oracle=progression-mini-grand-prix-v1"
-    if (not all(data.count(token) == 1 for token in expected) or
+    # Each fresh native observer must report the complete READY record.
+    # Do not impose an inter-controller stdout ordering relative to ACKs.
+    records = [
+        re.fullmatch(
+            r"WB_MINI_NATIVE_READY variant=([LR]) "
+            r"oracle=progression-mini-grand-prix-v1 origin_z=-?[0-9]+\.[0-9]{9} step=32",
+            line)
+        for line in data.splitlines() if "WB_MINI_NATIVE_READY" in line
+    ]
+    if any(record is None for record in records) or [
+            record.group(1) for record in records] != ["L", "R", "L"]:
+        return False
+    return not (not all(data.count(token) == 1 for token in expected) or
             not all(pos >= 0 for pos in found) or found != sorted(found) or
-            data.count(ready_l) < 2 or data.count(ready_r) < 1 or
             "WEBEEBLOCKS_A7_SCENE_SELECTOR_FATAL" in data or
             "WB_MINI_NATIVE_FATAL" in data or
             "WB_MINI_NATIVE_RESULT " in data or
-            any("ERROR:" in line for line in data.splitlines())):
+            any("ERROR:" in line for line in data.splitlines()))
+
+
+def main():
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    log_path = ARTIFACTS / "webots.log"
+    body = compose()
+    print("A7_SELECTOR_WORLD_SHA256 " +
+          hashlib.sha256(body.encode("utf-8")).hexdigest(), flush=True)
+    data = geometry.run_sealed_probe(
+        WORLD, PROJECT, body, PROJECT_TEXT, MARKER, log_path,
+        selector_observed, 100, probe_exit=geometry.SELECTOR_PROBE_EXIT,
+        exit_prefixes=geometry.SELECTOR_EXIT_PREFIXES)
+    if not selector_observed(data):
         raise AssertionError("native Mini GP selector or observer startup unproven: " +
                              str(log_path))
     summary = {"schema": "webeeblocks-a7-native-selector-v1",

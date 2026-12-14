@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reject preloaded scenes and prove native SCENE probe stays test-only."""
 import importlib.util
+import sys
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PREP = ROOT / "tools/ci/prepare_classroom_altitude_scene_ack.py"
@@ -50,6 +52,36 @@ class NativeSceneAckContract(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     producer.compose(damaged)
 
+    def test_legacy_restoration_requires_two_native_ready_observations_per_role(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_classroom_altitude_scene_ack as runner
+        markers = runner.LEGACY_READY
+        self.assertEqual(len(markers), 7)
+        complete = "\n".join(markers * 2)
+        self.assertTrue(runner.legacy_restoration_observed(complete))
+        for marker in markers:
+            with self.subTest(marker=marker):
+                self.assertFalse(runner.legacy_restoration_observed(complete.replace(marker, "", 1)))
+        self.assertFalse(runner.legacy_restoration_observed(""))
+
+    def test_explicit_internal_exit_refutes_scene_ack_even_after_ready(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_classroom_altitude_scene_ack as runner
+        controllers = ("crazyflie_classroom_v2", "progression_altitude_v1",
+                       "progression_orientation_3d", "crazyflie_runtime_v2")
+        self.assertEqual(runner.SCENE_ACK_CONTROLLERS, controllers)
+        ready = "\n".join(runner.LEGACY_READY * 2)
+        runner.require_no_controller_exit_statuses(ready, controllers)
+        runner.require_no_controller_exit_statuses(
+            ready + "\nWARNING: controller crashed", controllers)
+        for controller in controllers:
+            for status in (1, 2, 139):
+                with self.subTest(controller=controller, status=status):
+                    damaged = (ready + f"\nWARNING: '{controller}' controller exited with status: {status}.")
+                    self.assertTrue(runner.legacy_restoration_observed(damaged))
+                    with self.assertRaisesRegex(RuntimeError, "unexpected native controller exit"):
+                        runner.require_no_controller_exit_statuses(damaged, controllers)
+
     def test_browser_cannot_claim_a_mocked_ack_or_skip_native_start(self):
         js = PAGE.read_text(encoding="utf-8")
         html = PAGE_HTML.read_text(encoding="utf-8")
@@ -95,6 +127,14 @@ class NativeSceneAckContract(unittest.TestCase):
         self.assertIn("WEBEEBLOCKS_ORIENTATION_3D_READY scene=orientation-v1", runner)
         self.assertIn("WEBEEBLOCKS_RUNTIME_V2 READY", runner)
         self.assertIn('"WEBEEBLOCKS_RUNTIME_V2 ERROR" in transcript', runner)
+        self.assertIn('"WARNING: crazyflie_runtime_v2: Starts the <generic> controller instead." in transcript', runner)
+        self.assertIn('timeout -k 5s 115s xvfb-run -a -e /dev/stderr ' + witness, canonical_ci)
+        self.assertIn("log.finish()", runner)
+        self.assertIn("require_no_terminal_crash(output)", runner)
+        status_guard = "require_no_controller_exit_statuses(transcript, SCENE_ACK_CONTROLLERS)"
+        self.assertEqual(runner.count(status_guard), 1)
+        self.assertLess(runner.index("log.finish()"), runner.index(status_guard))
+        self.assertLess(runner.index(status_guard), runner.index("if (missing or"))
         self.assertIn("world_probe.cleanup()", runner)
         self.assertNotIn("assertTrue(True)", runner)
 

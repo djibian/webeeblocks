@@ -4,6 +4,7 @@ Webots and its descendants inherit only a pipe, not the durable log file.
 After cleanup, pipe EOF proves those process handles are closed before seal.
 This is not a generic descendant-lifetime or other-file guarantee (#656).
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -103,6 +104,33 @@ def require_no_terminal_crash(path):
     text = Path(path).read_text(errors='replace')
     if any(marker in text for marker in _FATAL_OUTPUT) or _LAUNCHER_FATAL_SIGNAL.search(text):
         raise RuntimeError('native crash reported at stdout retirement; refuse seal')
+
+
+@contextmanager
+def sealed_native_log(path):
+    """For finite native commands, admit only after inherited stdout reaches EOF.
+
+    This does not establish process-group retirement or close unrelated files.
+    The caller retains its existing process status, timeout and cleanup rules.
+    On an unsuccessful command no admission is attempted.
+    """
+    capture = NativeLogCapture(path)
+    with capture:
+        yield capture
+    capture.finish()
+    require_no_terminal_crash(path)
+
+
+def require_no_controller_exit_statuses(text, controller_names):
+    """Refuse explicit unexpected internal controller exits in a sealed log.
+
+    Webots launcher status does not establish internal controller status.
+    Callers that intentionally require a nonzero controller exit must use
+    their own exact expected-status predicate instead.
+    """
+    for name in controller_names:
+        if "WARNING: '" + name + "' controller exited with status: " in text:
+            raise RuntimeError("unexpected native controller exit: " + name)
 
 
 def require_no_fatal_exit_statuses(children):

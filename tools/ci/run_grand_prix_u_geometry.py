@@ -15,6 +15,7 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.layout_u import generate, world_text
+from tools.ci.grand_prix_u_log_capture import sealed_native_log
 from tools.ci.run_grand_prix_v2_matrix_native import (
     materialize_matrix_project, verify_matrix_project, run_full_route_matrix_native,
 )
@@ -79,7 +80,8 @@ def run_native(home, tcp=False):
         env['GP_U_GEOMETRY_OUT']=str(native_data)
         proc = None
         try:
-            with logpath.open('w') as log:
+            logpath.unlink(missing_ok=True)
+            with sealed_native_log(logpath) as log:
                 # R2025a omits the modal world-loading progress dialog while
                 # minimized. Keep rendering enabled for native perception.
                 proc = subprocess.Popen([str(home/'webots'), '--stdout', '--stderr', '--batch',
@@ -93,7 +95,9 @@ def run_native(home, tcp=False):
                         time.sleep(.1)
                     else:
                         raise RuntimeError('extern controller readiness not established')
-                    with (OUT/f'{layout.identifier}-controller.log').open('w') as controller_log:
+                    controller_logpath = OUT/f'{layout.identifier}-controller.log'
+                    controller_logpath.unlink(missing_ok=True)
+                    with sealed_native_log(controller_logpath) as controller_log:
                         subprocess.run([str(home/'webots-controller'), '--protocol=tcp',
                                         '--ip-address=127.0.0.1', '--port=1257',
                                         '--robot-name=Crazyflie WebeeBlocks',
@@ -104,7 +108,8 @@ def run_native(home, tcp=False):
                     raise RuntimeError('native world failed: '+str(logpath))
             text = logpath.read_text()
             if tcp:
-                text += (OUT/f'{layout.identifier}-controller.log').read_text()
+                controller_logpath = OUT/f'{layout.identifier}-controller.log'
+                text += controller_logpath.read_text()
             # The local sandbox cannot bind AF_UNIX. --tcp uses the official
             # extern-controller transport; record the rejected local listener,
             # and allow only that exact diagnosed error in this explicit mode.

@@ -5,6 +5,7 @@ can read an invocation made by the root-owned Webots container, without
 reusing another invocation's summary or leaving hidden Webots project files.
 """
 import json
+import os
 from pathlib import Path
 from stat import S_IMODE
 from tempfile import TemporaryDirectory
@@ -79,8 +80,8 @@ class NativeLArtifactFileTests(unittest.TestCase):
             def spawn(command, **kwargs):
                 output = Path(kwargs["env"]["GP_V2_L_NATIVE_OUT"])
                 output.write_text(json.dumps(record))
-                kwargs["stdout"].write("GP_V2_L_NATIVE " +
-                                       json.dumps(record, sort_keys=True) + "\n")
+                os.write(kwargs["stdout"].fileno(), ("GP_V2_L_NATIVE " +
+                                       json.dumps(record, sort_keys=True) + "\n").encode())
                 process = Mock()
                 process.wait.return_value = 0
                 process.poll.return_value = 0

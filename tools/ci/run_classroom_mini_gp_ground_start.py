@@ -13,9 +13,7 @@ import json
 import math
 import os
 import re
-import signal
-import subprocess
-import time
+import sys
 
 import run_classroom_mini_gp_native_observer as observer
 
@@ -59,65 +57,13 @@ def run_one(letter):
     world = ROOT / f"worlds/ci_mini_gp_ground_{suffix}.wbt"
     project = ROOT / f"worlds/.ci_mini_gp_ground_{suffix}.wbproj"
     log = ARTIFACT / letter / "webots.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    if world.exists() or project.exists():
-        raise FileExistsError("refuse overwrite of an existing Webots experiment")
-    proc = None
-    try:
-        world.write_text(source, encoding="utf-8")
-        project.write_text(PROJECT, encoding="utf-8")
-        print("A7_GROUND_WORLD_SHA256", letter,
-              hashlib.sha256(source.encode()).hexdigest(), flush=True)
-        env = dict(os.environ)
-        env["LIBGL_ALWAYS_SOFTWARE"] = "true"
-        env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"] = "true"
-        with log.open("w", encoding="utf-8") as output:
-            proc = subprocess.Popen(
-                ["timeout", "-k", "5s", "95s", "xvfb-run", "-a", "webots",
-                 "--stdout", "--stderr", "--batch", "--mode=fast", str(world)],
-                cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
-                start_new_session=True)
-            deadline = time.monotonic() + 85
-            while time.monotonic() < deadline:
-                output.flush()
-                text = log.read_text(encoding="utf-8", errors="replace")
-                if ("WB_MINI_NATIVE_FATAL" in text or
-                        "WEBEEBLOCKS_A7_NATIVE_FATAL" in text or
-                        "WB_MINI_NATIVE_RESULT " in text or
-                        "A7_NATIVE_GROUND_VALID variant=" + letter in text and
-                        "WB_MINI_NATIVE_FIRST variant=" + letter in text):
-                    break
-                if proc.poll() is not None:
-                    break
-                time.sleep(.25)
-    finally:
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.wait(timeout=7)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=7)
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        if world.exists():
-            if world.read_text(encoding="utf-8") != source or source.count(MARKER) != 1:
-                raise RuntimeError("refuse cleanup of altered positive world")
-            world.unlink()
-        if project.exists():
-            if project.read_text(encoding="utf-8") != PROJECT:
-                raise RuntimeError("refuse cleanup of altered Webots project")
-            project.unlink()
-
-    text = log.read_text(encoding="utf-8", errors="replace")
+    print("A7_GROUND_WORLD_SHA256", letter,
+          hashlib.sha256(source.encode()).hexdigest(), flush=True)
+    text = observer.geometry.run_sealed_probe(
+        world, project, source, PROJECT, MARKER, log,
+        lambda data: ("A7_NATIVE_GROUND_VALID variant=" + letter in data and
+                      "WB_MINI_NATIVE_FIRST variant=" + letter in data and
+                      "WB_MINI_NATIVE_RESULT " not in data), 85)
     ready = re.findall(
         rf"WB_MINI_NATIVE_READY variant={letter} "
         r"oracle=progression-mini-grand-prix-v1 origin_z=([0-9.]+) step=(\d+)",
@@ -175,7 +121,7 @@ def run_one(letter):
 
 
 def main():
-    variants = [run_one(letter) for letter in "LR"]
+    variants = observer.geometry.run_lr_arms(__file__, ARTIFACT, "95s")
     ARTIFACT.mkdir(parents=True, exist_ok=True)
     result = {"schema": "webeeblocks-a7-native-ground-positive-v1",
               "webots": "R2025a", "real_floor_contacts": True,
@@ -189,4 +135,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 1:
+        main()
+    elif len(sys.argv) == 2:
+        observer.geometry.publish_arm(ARTIFACT, sys.argv[1], run_one)
+    else:
+        raise SystemExit("invalid A7 probe invocation")

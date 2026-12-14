@@ -12,13 +12,12 @@ from pathlib import Path
 import hashlib
 import json
 import math
-import os
 import re
-import signal
 import subprocess
-import time
+import sys
 
 import run_classroom_mini_gp_native_observer as observer
+import run_classroom_mini_gp_geometry as geometry
 
 ROOT=observer.ROOT
 ARTIFACT=ROOT/"ci-artifacts/progression-mini-gp-low-contact"
@@ -50,57 +49,35 @@ def compose(letter,part):
     return result
 
 
-def run_one(letter,part):
-    source=compose(letter,part)
-    case=f"{letter.lower()}_{part.lower()}"
-    world=ROOT/f"worlds/ci_mini_gp_low_contact_{case}.wbt"
-    project=ROOT/f"worlds/.ci_mini_gp_low_contact_{case}.wbproj"
-    log=ARTIFACT/case/"webots.log"
-    log.parent.mkdir(parents=True,exist_ok=True)
-    if world.exists() or project.exists():
-        raise FileExistsError("refusing overwrite of another Webots world")
-    proc=None
-    try:
-        world.write_text(source,encoding="utf-8")
-        project.write_text(observer.PROJECT,encoding="utf-8")
-        env=dict(os.environ)
-        env["LIBGL_ALWAYS_SOFTWARE"]="true"
-        env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"]="true"
-        with log.open("w",encoding="utf-8") as output:
-            proc=subprocess.Popen(
-                ["timeout","-k","5s","55s","xvfb-run","-a","webots",
-                 "--stdout","--stderr","--batch","--mode=fast",str(world)],
-                cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,
-                start_new_session=True)
-            deadline=time.monotonic()+46
-            while time.monotonic()<deadline:
-                output.flush()
-                data=log.read_text(encoding="utf-8",errors="replace")
-                if (END in data or "WB_MINI_NATIVE_FATAL" in data or
-                        "WEBEEBLOCKS_A7_NATIVE_FATAL" in data or
-                        proc.poll() is not None):
-                    break
-                time.sleep(.20)
-    finally:
-        if proc is not None:
-            try: os.killpg(proc.pid,signal.SIGTERM)
-            except ProcessLookupError: pass
-            try: proc.wait(timeout=6)
-            except subprocess.TimeoutExpired:
-                try: os.killpg(proc.pid,signal.SIGKILL)
-                except ProcessLookupError: pass
-                proc.wait(timeout=6)
-            try: os.killpg(proc.pid,signal.SIGKILL)
-            except ProcessLookupError: pass
-        if world.exists():
-            if world.read_text(encoding="utf-8")!=source:
-                raise RuntimeError("refuse cleanup of altered near-floor world")
-            world.unlink()
-        if project.exists():
-            if project.read_text(encoding="utf-8")!=observer.PROJECT:
-                raise RuntimeError("refuse cleanup of altered Webots project")
-            project.unlink()
-    data=log.read_text(encoding="utf-8",errors="replace")
+def contact_rejected(data, letter, part, node):
+    """Correlate the evaluator's near-floor hit with its own attempt verdict."""
+    attempts = re.split(r"(?m)^WB_MINI_NATIVE_ATTEMPT variant=([LR]) attempt=(\d+)\s*$", data)
+    for variant, attempt, body in zip(attempts[1::3], attempts[2::3], attempts[3::3]):
+        if variant != letter:
+            continue
+        contacts = re.findall(
+            rf"(?m)^WB_MINI_NATIVE_COLLIDER_CONTACT type={part} z=(-?[0-9.]+) node_id={node}$",
+            body)
+        first = re.findall(
+            rf"(?m)^WB_MINI_NATIVE_FIRST variant={letter} attempt={attempt} "
+            r"time=[0-9.]+ x=-?[0-9.]+ y=-?[0-9.]+ z=-?[0-9.]+ contact=(\d+)(?: |$)",
+            body)
+        results = re.findall(r"(?m)^WB_MINI_NATIVE_RESULT .*$", body)
+        expected = (f"WB_MINI_NATIVE_RESULT variant={letter} attempt={attempt} "
+                    "status=not-achieved crossed=0 turned=0 reason=obstacle-contact")
+        if (any(abs(float(height)) <= .025 for height in contacts)
+                and first == ["1"] and results == [expected]):
+            return True
+    return False
+
+
+def matching_physical(physical, node):
+    return any(abs(float(height)) <= .025 and int(identifier) == node
+               and int(count) > 0 for height, identifier, count in physical)
+
+
+def contact_evidence(data,letter,part):
+    """Use one predicate both at the retirement trigger and on the sealed log."""
     hits=re.findall(
         r"WB_MINI_NATIVE_COLLIDER_CONTACT type=([A-Z_]+) "
         r"z=(-?[0-9.]+) node_id=(\d+)",data)
@@ -119,13 +96,30 @@ def run_one(letter,part):
             int(summary[0][0])<1 or
             native[0][2]!=int(summary[0][1]) or
             int(physical[0][1])<=0 or
+            not matching_physical(physical,int(summary[0][1])) or
+            not contact_rejected(data,letter,part,int(summary[0][1])) or
             "status=achieved" in data or
             "WB_MINI_NATIVE_FATAL" in data or
             "WEBEEBLOCKS_A7_NATIVE_FATAL" in data or
             any("ERROR:" in line for line in data.splitlines())):
+        return None
+    return native, summary
+
+
+def run_one(letter,part):
+    source=compose(letter,part)
+    case=f"{letter.lower()}_{part.lower()}"
+    world=ROOT/f"worlds/ci_mini_gp_low_contact_{case}.wbt"
+    project=ROOT/f"worlds/.ci_mini_gp_low_contact_{case}.wbproj"
+    log=ARTIFACT/case/"webots.log"
+    data=geometry.run_sealed_probe(world,project,source,observer.PROJECT,MARKER,log,
+                                   lambda data: contact_evidence(data,letter,part) is not None,46)
+    evidence=contact_evidence(data,letter,part)
+    if evidence is None:
         raise AssertionError(
             f"real low-floor {part} not detected by both supervisors: "
             +str(log)+" tail="+data[-2800:])
+    native,summary=evidence
     digest=hashlib.sha256(source.encode("utf-8")).hexdigest()
     print(f"A7_NATIVE_LOW_CONTACT_REJECTED variant={letter} "
           f"obstacle={part} z={native[0][1]:.9f} "
@@ -139,8 +133,20 @@ def run_one(letter,part):
 
 
 def main():
-    cases=[run_one(v,p) for v in "LR"
-           for p in ("CORNER_FRONT","CLOSED_PANEL")]
+    cases=[]
+    for v in "LR":
+        for p in ("CORNER_FRONT","CLOSED_PANEL"):
+            path=ARTIFACT/f"{v.lower()}_{p.lower()}"/"result.json"
+            if path.exists():
+                raise FileExistsError("refuse stale A7 low-contact evidence")
+            subprocess.run(["timeout","-k","5s","55s","xvfb-run","-a",
+                            sys.executable,__file__,v,p],check=True)
+            row=json.loads(path.read_text(encoding="utf-8"))
+            expected=hashlib.sha256(compose(v,p).encode("utf-8")).hexdigest()
+            if (row["variant"]!=v or row["obstacle"]!=p or
+                    row["world_sha256"]!=expected):
+                raise RuntimeError("A7 low-contact result identity mismatch")
+            cases.append(row)
     ARTIFACT.mkdir(parents=True,exist_ok=True)
     (ARTIFACT/"summary.json").write_text(json.dumps({
         "schema":"webeeblocks-a7-low-obstacle-contact-v2",
@@ -151,4 +157,13 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    if len(sys.argv)==1:
+        main()
+    elif len(sys.argv)==3:
+        v,p=sys.argv[1:]
+        result=run_one(v,p)
+        path=ARTIFACT/f"{v.lower()}_{p.lower()}"/"result.json"
+        with path.open("x",encoding="utf-8") as handle:
+            json.dump(result,handle,sort_keys=True)
+    else:
+        raise SystemExit("invalid A7 low-contact invocation")

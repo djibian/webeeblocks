@@ -18,6 +18,7 @@ MATRIX_INPUTS = (
     'controllers/grand_prix_v2_contact_probe/grand_prix_v2_contact_probe.py',
     'controllers/grand_prix_v2_h_probe/grand_prix_v2_h_probe.py',
     'controllers/grand_prix_v2_l_probe/grand_prix_v2_l_probe.py',
+    'tools/ci/grand_prix_u_log_capture.py',
     'tools/ci/run_grand_prix_v2_contact_native.py',
     'tools/ci/run_grand_prix_v2_h_native.py',
     'tools/ci/run_grand_prix_v2_l_native.py',

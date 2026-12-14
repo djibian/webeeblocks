@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -23,6 +22,11 @@ import urllib.error
 
 import prepare_classroom_mini_gp_pupil as world
 import run_classroom_altitude_scene_ack as ack
+from grand_prix_u_log_capture import (
+    NativeLogCapture, stop_groups, owned_process_group_state,
+    require_no_fatal_exit_statuses, require_no_terminal_crash,
+    require_no_controller_exit_statuses,
+)
 
 ARTIFACT=world.ROOT/'ci-artifacts/progression-mini-gp-blockly'
 REQUIRED=(
@@ -33,6 +37,10 @@ REQUIRED=(
     'A7_PUPIL_RUNTIME_READY',
     'A7_PUPIL_TEST_COMPLETE',
 )
+
+def pupil_completion_observed(events):
+    return events.count('A7_PUPIL_TEST_COMPLETE') == 1 and 'A7_PUPIL_ERROR' not in events
+
 
 def run()->int:
     ARTIFACT.mkdir(parents=True,exist_ok=True)
@@ -45,6 +53,11 @@ def run()->int:
     manual_log=None
     browser_origin="webots-auto"
     browser_probe={}
+    prepared=False
+    probe_complete=False
+    retirement={'strict_retirement':False,'stdout_eof':False}
+    if not os.environ.get('DISPLAY'):
+        raise RuntimeError('outer Xvfb display required')
     try:
         for rel in ('controllers/crazyflie_classroom_v2/crazyflie_classroom_v2',
                     'controllers/progression_mini_grand_prix_v1/progression_mini_grand_prix_v1'):
@@ -52,13 +65,15 @@ def run()->int:
             if not exe.is_file() or not exe.stat().st_size:
                 raise FileNotFoundError('missing native product controller '+rel)
         world.prepare()
+        prepared=True
         server=ack.http.server.ThreadingHTTPServer(('127.0.0.1',8765),ack.Handler)
         threading.Thread(target=server.serve_forever,daemon=True).start()
         env=dict(os.environ)
         env['WEBOTS_WEB_BROWSER']='/workspace/tools/ci/webots_runtime_v2_browser.sh'
-        output=log_path.open('w',encoding='utf-8')
+        output=NativeLogCapture(log_path)
+        output.__enter__()
         process=subprocess.Popen(
-            ['timeout','-k','5s','540s','xvfb-run','-a','webots',
+            ['webots',
              '--stdout','--stderr','--batch','--mode=realtime',str(world.WORLD)],
             cwd=str(world.ROOT),stdout=output,stderr=subprocess.STDOUT,
             env=env,start_new_session=True)
@@ -69,6 +84,7 @@ def run()->int:
             events=[e.get('event') for e in ack.EVENTS]
             if ('A7_PUPIL_TEST_COMPLETE' in events or
                 'A7_PUPIL_ERROR' in events or process.poll() is not None):
+                probe_complete=pupil_completion_observed(events) and process.poll() is None
                 break
             # A4's identical runner automatically opens its known robot
             # window. Probe both URLs if the newly named A7 window remains
@@ -120,29 +136,62 @@ def run()->int:
                 break
             time.sleep(.25)
     finally:
-        if manual_browser is not None:
-            try: os.killpg(manual_browser.pid,signal.SIGTERM)
-            except ProcessLookupError: pass
-            try: manual_browser.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                try: os.killpg(manual_browser.pid,signal.SIGKILL)
-                except ProcessLookupError: pass
-                manual_browser.wait(timeout=4)
-        if manual_log is not None:
-            manual_log.close()
-        if process is not None and process.poll() is None:
-            os.killpg(process.pid,signal.SIGTERM)
-            try:process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid,signal.SIGKILL)
-                process.wait(timeout=8)
-        if output is not None: output.close()
-        if server is not None:
-            server.shutdown()
-            server.server_close()
-        (ARTIFACT/'events.json').write_text(
-            json.dumps(ack.EVENTS,indent=2,sort_keys=True)+'\n',encoding='utf-8')
-        world.cleanup()
+        manual_clean=False
+        try:
+            if manual_browser is not None:
+                # Waiting for the Xvfb wrapper alone can leave a browser
+                # descendant in its owned group, interfering with the next probe.
+                stop_groups([manual_browser],term_timeout=4)
+            manual_clean=True
+        finally:
+            try:
+                if manual_log is not None:
+                    manual_log.close()
+            finally:
+                try:
+                    if process is not None:
+                        normal=(manual_clean and probe_complete and process.poll() is None
+                                and pupil_completion_observed([e.get('event') for e in ack.EVENTS]))
+                        retirement['before_term']=process.poll()
+                        retirement_started=time.monotonic()
+                        try:
+                            stop_groups([process],term_timeout=8,via_launcher=normal)
+                            require_no_fatal_exit_statuses([process])
+                            retirement['strict_retirement']=normal and process.returncode==0
+                        finally:
+                            retirement.update(launcher_exit=process.returncode,
+                                group=owned_process_group_state(process.pid),
+                                retirement_wall_s=time.monotonic()-retirement_started)
+                finally:
+                    try:
+                        if output is not None:
+                            output.__exit__(None,None,None)
+                            output.finish()
+                            retirement['stdout_eof']=True
+                    finally:
+                        try:
+                            if server is not None:
+                                server.shutdown()
+                                server.server_close()
+                            (ARTIFACT/'events.json').write_text(
+                                json.dumps(ack.EVENTS,indent=2,sort_keys=True)+'\n',encoding='utf-8')
+                        finally:
+                            try:
+                                (ARTIFACT/'retirement.json').write_text(
+                                    json.dumps(retirement,indent=2,sort_keys=True)+'\n',encoding='utf-8')
+                            finally:
+                                if prepared:
+                                    world.cleanup()
+
+    if not (retirement['strict_retirement'] and retirement['stdout_eof']
+            and retirement['group']['status']=='empty'):
+        raise RuntimeError('normal native retirement unproven')
+    require_no_terminal_crash(log_path)
+    closed_text=log_path.read_text(encoding='utf-8',errors='replace')
+    if 'XIO:  fatal IO error' in closed_text or 'X11 connection broke' in closed_text:
+        raise RuntimeError('X11 retirement failure')
+    require_no_controller_exit_statuses(
+        closed_text, ('crazyflie_classroom_v2', 'progression_mini_grand_prix_v1'))
 
     if manual_browser is not None:
         print('A7_PUPIL_MANUAL_BROWSER_EXIT status='+str(manual_browser.returncode),

@@ -11,6 +11,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"tools/ci"))
 import prepare_classroom_mini_gp_pupil as world  # noqa: E402
+import run_classroom_mini_gp_pupil as runner  # noqa: E402
 JS=ROOT/"plugins/robot_windows/mini_gp_pupil_probe/mini_gp_pupil_probe.js"
 HTML=ROOT/"plugins/robot_windows/mini_gp_pupil_probe/mini_gp_pupil_probe.html"
 PREP=ROOT/"tools/ci/prepare_classroom_mini_gp_pupil.py"
@@ -115,6 +116,49 @@ class PupilA7Tests(unittest.TestCase):
                          "0,75","0.75","répète"):
             with self.subTest(solution=solution):
                 self.assertNotIn(solution,brief)
+
+    def test_motor_retirement_trigger_is_unique_nonerror_completion(self):
+        complete='A7_PUPIL_TEST_COMPLETE'
+        self.assertTrue(runner.pupil_completion_observed(['A7_PUPIL_RUNTIME_READY',complete]))
+        for events in ([],['A7_PUPIL_RUNTIME_READY'],[complete,complete],
+                       [complete,'A7_PUPIL_ERROR'],['A7_PUPIL_ERROR',complete]):
+            with self.subTest(events=events):
+                self.assertFalse(runner.pupil_completion_observed(events))
+        run=RUN.read_text(encoding='utf-8')
+        for token in ('NativeLogCapture(log_path)','stop_groups([process],term_timeout=8,via_launcher=normal)',
+                      'stop_groups([manual_browser],term_timeout=4)',
+                      'output.finish()','require_no_fatal_exit_statuses([process])',
+                      'require_no_terminal_crash(log_path)',"retirement['group']['status']=='empty'",
+                      'XIO:  fatal IO error'):
+            self.assertIn(token,run)
+        workflow=(ROOT/'.github/workflows/ci-progression-a7-native.yml').read_text(encoding='utf-8')
+        self.assertIn('timeout -k 5s 540s xvfb-run -a python3 tools/ci/run_classroom_mini_gp_pupil.py',workflow)
+
+    def test_explicit_internal_controller_status_refused_after_native_result(self):
+        roles = ('crazyflie_classroom_v2', 'progression_mini_grand_prix_v1')
+        nominal = (
+            'WB_MINI_NATIVE_RESULT variant=L attempt=3 status=not-achieved '
+            'crossed=0 turned=0 reason=early-finish\n'
+            + ''.join('INFO: ' + role + ': Terminating.\n' for role in roles))
+        runner.require_no_controller_exit_statuses(nominal, roles)
+        runner.require_no_controller_exit_statuses(
+            nominal + 'WARNING: controller crashed.\n', roles)
+        for role in roles:
+            for status in (1, 2, 139):
+                with self.subTest(role=role, status=status):
+                    mutant = nominal.replace(
+                        'INFO: ' + role + ': Terminating.',
+                        "WARNING: '" + role + "' controller exited with status: "
+                        + str(status) + ".")
+                    with self.assertRaises(RuntimeError):
+                        runner.require_no_controller_exit_statuses(mutant, roles)
+        run = RUN.read_text(encoding='utf-8')
+        guard = ("require_no_controller_exit_statuses(\n"
+                 "        closed_text, ('crazyflie_classroom_v2', "
+                 "'progression_mini_grand_prix_v1'))")
+        self.assertIn(guard, run)
+        self.assertLess(run.index('output.finish()'), run.index(guard))
+        self.assertLess(run.index(guard), run.index('valid=(not missing'))
 
     def test_motor_runner_requires_native_oracle_real_sensors_and_immutable_file(self):
         for path in (PREP,RUN):

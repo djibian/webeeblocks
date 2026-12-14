@@ -16,6 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from tools.ci.grand_prix_u_log_capture import sealed_native_log
 from tools.grand_prix.course_static_world_v2 import static_course_world
 from tools.grand_prix.route_courses_v2 import reference_course
 from tools.grand_prix.route_solid_v2 import corner_boxes, HEIGHT
@@ -163,7 +164,7 @@ def native_run(home, indexes):
                    WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE="true")
         process = None
         try:
-            with log.open("w") as stream:
+            with sealed_native_log(log) as stream:
                 process = subprocess.Popen(
                     [str(executable), "--stdout", "--stderr", "--batch",
                      "--mode=fast", "--minimize", str(world)],

@@ -10,16 +10,32 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import signal
+import sys
 import subprocess
 import time
 
 import run_classroom_mini_gp_native_observer as observer
+from grand_prix_u_log_capture import (
+    NativeLogCapture, stop_groups, owned_process_group_state,
+    require_no_terminal_crash, require_no_fatal_exit_statuses,
+)
 
 ROOT = observer.ROOT
 ARTIFACT = ROOT / "ci-artifacts/progression-mini-gp-foreign-scene"
 MARKER = "# WEBEEBLOCKS_A7_FOREIGN_A4_SCENE_REFUSAL_CI_ONLY"
 FATAL = "WB_MINI_NATIVE_FATAL invalid native scene, colliders or observer"
+EXIT_PREFIX = "WARNING: 'progression_mini_grand_prix_v1' controller exited with status: "
+EXIT_2 = EXIT_PREFIX + "2."
+
+
+def refusal_observed(data):
+    return not (data.count(FATAL) != 1 or
+                data.count(EXIT_PREFIX) != 1 or
+                data.splitlines().count(EXIT_2) != 1 or
+                "WB_MINI_NATIVE_READY" in data or
+                "WB_MINI_NATIVE_ATTEMPT" in data or
+                "WB_MINI_NATIVE_RESULT" in data or
+                any("ERROR:" in line for line in data.splitlines()))
 
 
 def compose(letter, foreign):
@@ -69,56 +85,81 @@ def run_one(letter, foreign):
     log.parent.mkdir(parents=True, exist_ok=True)
     if world.exists() or project.exists():
         raise FileExistsError("refuse to overwrite prior native A7 world")
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("outer Xvfb display missing")
     proc = None
+    capture = None
+    world_owned = project_owned = False
+    observed = False
+    evidence = {"strict_retirement": False, "stdout_eof": False}
+    started = time.monotonic()
     try:
-        world.write_text(source, encoding="utf-8")
-        project.write_text(observer.PROJECT, encoding="utf-8")
+        with world.open("x", encoding="utf-8") as handle:
+            world_owned = True
+            handle.write(source)
+        with project.open("x", encoding="utf-8") as handle:
+            project_owned = True
+            handle.write(observer.PROJECT)
         env = dict(os.environ)
         env["LIBGL_ALWAYS_SOFTWARE"] = "true"
         env["WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE"] = "true"
-        with log.open("w", encoding="utf-8") as output:
+        capture = NativeLogCapture(log)
+        with capture as output:
             proc = subprocess.Popen(
-                ["timeout", "-k", "5s", "75s", "xvfb-run", "-a", "webots",
-                 "--stdout", "--stderr", "--batch", "--mode=fast", str(world)],
+                ["webots", "--stdout", "--stderr", "--batch", "--mode=fast", str(world)],
                 cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
                 start_new_session=True)
             deadline = time.monotonic() + 65
             while time.monotonic() < deadline:
-                output.flush()
                 data = log.read_text(encoding="utf-8", errors="replace")
-                if (FATAL in data or "WB_MINI_NATIVE_READY" in data or
-                        proc.poll() is not None):
+                if refusal_observed(data) and proc.poll() is None:
+                    observed = True
+                    break
+                if ("WB_MINI_NATIVE_READY" in data or proc.poll() is not None):
                     break
                 time.sleep(.25)
     finally:
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.wait(timeout=7)
-            except subprocess.TimeoutExpired:
+        try:
+            if proc is not None:
+                evidence["before_term"] = proc.poll()
+                normal = observed and proc.poll() is None
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=7)
-        if world.exists():
-            if world.read_text(encoding="utf-8") != source:
-                raise RuntimeError("refuse cleanup of mutated A7 foreign world")
-            world.unlink()
-        if project.exists():
-            if project.read_text(encoding="utf-8") != observer.PROJECT:
-                raise RuntimeError("refuse cleanup of mutated A7 Webots project")
-            project.unlink()
+                    stop_groups([proc], term_timeout=7, via_launcher=normal)
+                    require_no_fatal_exit_statuses([proc])
+                    evidence["strict_retirement"] = normal and proc.returncode == 0
+                finally:
+                    evidence.update(launcher_exit=proc.returncode,
+                                    group=owned_process_group_state(proc.pid))
+        finally:
+            try:
+                if capture is not None:
+                    capture.finish()
+                    evidence["stdout_eof"] = True
+            finally:
+                try:
+                    evidence["total_wall_s"] = time.monotonic() - started
+                    (log.parent / "retirement.json").write_text(
+                        json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+                finally:
+                    try:
+                        if world_owned:
+                            if world.read_text(encoding="utf-8") != source:
+                                raise RuntimeError("refuse cleanup of mutated A7 foreign world")
+                            world.unlink()
+                    finally:
+                        if project_owned:
+                            if project.read_text(encoding="utf-8") != observer.PROJECT:
+                                raise RuntimeError("refuse cleanup of mutated A7 Webots project")
+                            project.unlink()
 
+    if not (evidence["strict_retirement"] and evidence["stdout_eof"]
+            and evidence["group"]["status"] == "empty"):
+        raise RuntimeError("normal foreign-scene native retirement unproven")
+    require_no_terminal_crash(log)
     data = log.read_text(encoding="utf-8", errors="replace")
-    if (data.count(FATAL) != 1 or
-            "WB_MINI_NATIVE_READY" in data or
-            "WB_MINI_NATIVE_ATTEMPT" in data or
-            "WB_MINI_NATIVE_RESULT" in data or
-            any("ERROR:" in line for line in data.splitlines())):
+    if "XIO:  fatal IO error" in data or "X11 connection broke" in data:
+        raise RuntimeError("X11 retirement failure")
+    if not refusal_observed(data):
         raise AssertionError(f"foreign A4 was not rejected before A7 READY: {log}")
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     print(f"A7_FOREIGN_A4_REJECTED a7={letter} a4={foreign} "
@@ -129,7 +170,21 @@ def run_one(letter, foreign):
 
 
 def main():
-    results = [run_one(letter, foreign) for letter in "LR" for foreign in "AB"]
+    # Each arm keeps the original independent 75s containment, now outside
+    # Xvfb/Python. The child publishes its actual result only after retirement.
+    results = []
+    for letter in "LR":
+        for foreign in "AB":
+            path = ARTIFACT / (letter.lower() + foreign.lower()) / "result.json"
+            if path.exists():
+                raise FileExistsError("refuse stale foreign-scene evidence")
+            subprocess.run(["timeout", "-k", "5s", "75s", "xvfb-run", "-a",
+                            sys.executable, __file__, letter, foreign], check=True)
+            row = json.loads(path.read_text(encoding="utf-8"))
+            if (row["a7"], row["a4"], row["world_sha256"]) != (
+                    letter, foreign, hashlib.sha256(compose(letter, foreign).encode("utf-8")).hexdigest()):
+                raise RuntimeError("foreign-scene result identity mismatch")
+            results.append(row)
     if len(results) != 4 or not all(row["pass"] for row in results):
         raise AssertionError("all four native combinations must fail closed")
     ARTIFACT.mkdir(parents=True, exist_ok=True)
@@ -142,4 +197,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 1:
+        main()
+    elif len(sys.argv) == 3:
+        letter, foreign = sys.argv[1:]
+        result = run_one(letter, foreign)
+        with (ARTIFACT / (letter.lower() + foreign.lower()) / "result.json").open(
+                "x", encoding="utf-8") as handle:
+            json.dump(result, handle, sort_keys=True)
+    else:
+        raise SystemExit("invalid foreign-scene invocation")

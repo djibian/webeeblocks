@@ -51,6 +51,94 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             witness.compose("L", source="#VRML_SIM R2025a utf8\n")
 
+    def test_shared_geometry_probe_retirement_requires_actual_clean_probe_exit(self):
+        valid = witness.PROBE_EXIT + "\n"
+        self.assertTrue(witness.probe_exited_successfully(valid))
+        for bad in ("", valid + valid,
+                    *(valid + prefix + status + ".\n"
+                      for prefix in witness.CONTROLLER_EXIT_PREFIXES
+                      for status in ("1", "2", "139"))):
+            self.assertFalse(witness.probe_exited_successfully(bad))
+        for module, limit, inner in ((witness, "125s", "115"),
+                                    (observer, "130s", "120"),
+                                    (ground_start, "95s", "85")):
+            source = Path(module.__file__).read_text(encoding="utf-8")
+            self.assertIn('run_lr_arms(__file__, ARTIFACT, "' + limit + '")', source)
+            self.assertIn("run_sealed_probe(", source)
+            self.assertIn(", " + inner + ")", source)
+        source = Path(witness.__file__).read_text(encoding="utf-8")
+        for token in ("NativeLogCapture(log)", "capture.finish()",
+                      "stop_groups([proc], term_timeout=7, via_launcher=normal)",
+                      "require_no_terminal_crash(log)", "require_no_fatal_exit_statuses([proc])",
+                      "probe_exited_successfully("):
+            self.assertIn(token, source)
+
+    def test_selector_uses_its_own_exit_and_preserves_ordered_scene_observations(self):
+        import run_classroom_mini_gp_scene_selector as selector
+        ready_l = ("WB_MINI_NATIVE_READY variant=L oracle=progression-mini-grand-prix-v1 "
+                   "origin_z=0.015000000 step=32\n")
+        ready_r = ready_l.replace("variant=L", "variant=R")
+        ack_l = "WEBEEBLOCKS_A7_SCENE_SELECTOR_ACK variant=L generation=1\n"
+        ack_r = ack_l.replace("variant=L", "variant=R")
+        ack_l2 = ack_l.replace("generation=1", "generation=2")
+        valid = ready_l + ack_l + ready_r + ack_r + ready_l + ack_l2 + \
+            "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n"
+        self.assertTrue(selector.selector_observed(valid))
+        for bad in (valid.replace(ack_r, ""), valid.replace(ack_r, ack_r + ack_r),
+                    valid.replace(ready_r, ""), valid + "WB_MINI_NATIVE_RESULT \n",
+                    valid + "WEBEEBLOCKS_A7_SCENE_SELECTOR_FATAL\n",
+                    valid.replace(ack_r, ack_l2).replace(ack_l2, ack_r, 1)
+                         .replace(ack_l2, ack_r)):
+            self.assertFalse(selector.selector_observed(bad))
+        # A syntactically valid ACK sequence is not three fresh native READYs.
+        for bad in (valid.replace("step=32", "step=64"),
+                    valid.replace(" step=32", ""),
+                    valid.replace("origin_z=0.015000000", "origin_z=nan"),
+                    valid + ready_l, valid + ready_r,
+                    valid + ready_r.replace("variant=R", "variant=X"),
+                    ready_r + ack_l + ready_l + ack_r + ready_l + ack_l2 +
+                    "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n",
+                    ready_l + ack_l + ready_l + ack_r + ready_r + ack_l2 +
+                    "WEBEEBLOCKS_A7_SCENE_SELECTOR_NATIVE_PASS\n"):
+            with self.subTest(bad=bad):
+                self.assertFalse(selector.selector_observed(bad))
+        check = lambda data: witness.probe_exited_successfully(
+            data, probe_exit=witness.SELECTOR_PROBE_EXIT,
+            exit_prefixes=witness.SELECTOR_EXIT_PREFIXES)
+        closed = valid + witness.SELECTOR_PROBE_EXIT + "\n"
+        self.assertTrue(check(closed))
+        self.assertFalse(check(valid + witness.PROBE_EXIT + "\n"))
+        self.assertFalse(check(closed + witness.SELECTOR_PROBE_EXIT + "\n"))
+        for prefix in witness.SELECTOR_EXIT_PREFIXES:
+            for status in ("1", "2", "139"):
+                self.assertFalse(check(closed + prefix + status + ".\n"))
+
+    def test_low_contact_requires_correlated_native_refusal(self):
+        import run_classroom_mini_gp_low_contact as low
+        for letter in "LR":
+            for part in ("CORNER_FRONT", "CLOSED_PANEL"):
+                head = f"WB_MINI_NATIVE_ATTEMPT variant={letter} attempt=103\n"
+                hit = f"WB_MINI_NATIVE_COLLIDER_CONTACT type={part} z=0.005 node_id=277\n"
+                first = (f"WB_MINI_NATIVE_FIRST variant={letter} attempt=103 "
+                         "time=0.256 x=0.3 y=0.0 z=0.015 contact=1\n")
+                result = (f"WB_MINI_NATIVE_RESULT variant={letter} attempt=103 "
+                          "status=not-achieved crossed=0 turned=0 reason=obstacle-contact\n")
+                physical = (f"WEBEEBLOCKS_A7_LOW_CONTACT_PHYSICAL variant={letter} "
+                            f"obstacle={part} z=0.005 contact_node_id=277 contact_count=3\n")
+                end = (f"WEBEEBLOCKS_A7_LOW_CONTACT_PROBE_END variant={letter} "
+                       f"obstacle={part} low_contacts=1 obstacle_id=277 motors=OFF\n")
+                valid = head + hit + first + result + physical + end
+                self.assertIsNotNone(low.contact_evidence(valid, letter, part))
+                for bad in (valid.replace(result, ""),
+                            valid.replace("reason=obstacle-contact", "reason=invalid-start"),
+                            valid.replace("contact=1\n", "contact=0\n"),
+                            valid.replace(result, result.replace("attempt=103", "attempt=999")),
+                            valid.replace(result, result + result),
+                            valid.replace("contact_node_id=277", "contact_node_id=999"),
+                            valid.replace("contact_count=3", "contact_count=0"),
+                            valid.replace(physical, physical.replace("z=0.005", "z=0.1"))):
+                    self.assertIsNone(low.contact_evidence(bad, letter, part))
+
     def test_native_observer_has_contact_positive_controls_and_no_student_authority(self):
         native = (ROOT / "controllers/progression_mini_gp_geometry_probe/"
                   "progression_mini_gp_geometry_probe.c").read_text(encoding="utf-8")
@@ -157,6 +245,22 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("A7_FOREIGN_A4_NATIVE_ALL_REJECTED",run)
         self.assertIn("data.count(FATAL) != 1",run)
+        fatal = foreign_scene.FATAL + "\n"
+        exit2 = foreign_scene.EXIT_2 + "\n"
+        self.assertTrue(foreign_scene.refusal_observed(fatal + exit2))
+        for bad in (fatal, exit2, fatal + exit2 + exit2,
+                    fatal + foreign_scene.EXIT_PREFIX + "139.\n",
+                    fatal + foreign_scene.EXIT_PREFIX + "1.\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_READY\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_ATTEMPT\n",
+                    fatal + exit2 + "WB_MINI_NATIVE_RESULT\n",
+                    fatal + exit2 + "ERROR: native failure\n"):
+            with self.subTest(bad=bad):
+                self.assertFalse(foreign_scene.refusal_observed(bad))
+        for token in ('capture.finish()', 'via_launcher=normal',
+                      'require_no_terminal_crash(log)', 'require_no_fatal_exit_statuses([proc])',
+                      '"75s", "xvfb-run"', '"status"] == "empty"'):
+            self.assertIn(token,run)
         self.assertIn('"WB_MINI_NATIVE_READY" in data',run)
         self.assertIn('"WB_MINI_NATIVE_RESULT" in data',run)
 
@@ -192,6 +296,24 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
         self.assertIn("data.count(FATAL) != 1", runner)
         self.assertIn('"WB_MINI_NATIVE_READY" in data', runner)
         self.assertIn('"WB_MINI_NATIVE_RESULT" in data', runner)
+        valid = "\n".join((wrong_step.FATAL, wrong_step.GEOMETRY_FATAL,
+                           *(prefix + "2." for prefix in wrong_step.EXIT_PREFIXES))) + "\n"
+        self.assertTrue(wrong_step.refusal_observed(valid))
+        for prefix in wrong_step.EXIT_PREFIXES:
+            for replacement in ("", prefix + "139.", prefix + "1.",
+                                prefix + "2.\n" + prefix + "2."):
+                with self.subTest(prefix=prefix, replacement=replacement):
+                    self.assertFalse(wrong_step.refusal_observed(valid.replace(prefix + "2.", replacement)))
+        for bad in (valid.replace(wrong_step.GEOMETRY_FATAL, ""),
+                    valid + "WEBEEBLOCKS_A7_NATIVE_FATAL unrelated\n",
+                    valid + "WB_MINI_NATIVE_FATAL unrelated\n",
+                    valid + "WB_MINI_NATIVE_READY\n", valid + "ERROR: native failure\n"):
+            self.assertFalse(wrong_step.refusal_observed(bad))
+        for token in ("NativeLogCapture(log)", "capture.finish()",
+                      "stop_groups([proc], term_timeout=7, via_launcher=normal)",
+                      "require_no_terminal_crash(log)", "require_no_fatal_exit_statuses([proc])",
+                      '"75s", "xvfb-run"', 'deadline = time.monotonic() + 65'):
+            self.assertIn(token, runner)
         workflow = (ROOT / ".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
         self.assertIn("python3 tools/ci/run_classroom_mini_gp_wrong_timestep.py", workflow)
@@ -239,6 +361,11 @@ class MiniGrandPrixNativeContract(unittest.TestCase):
                 low.compose(*args)
         wf=(ROOT/".github/workflows/ci-progression-a7-native.yml").read_text(
             encoding="utf-8")
+        runner=Path(low.__file__).read_text(encoding="utf-8")
+        for token in ('geometry.run_sealed_probe(', 'lambda data: contact_evidence(data,letter,part) is not None,46)',
+                      '"timeout","-k","5s","55s","xvfb-run","-a"',
+                      'row["world_sha256"]!=expected', 'path.open("x",encoding="utf-8")'):
+            self.assertIn(token,runner)
         self.assertIn("run_classroom_mini_gp_low_contact.py",wf)
         self.assertIn("ci-artifacts/progression-mini-gp-low-contact/",wf)
 
