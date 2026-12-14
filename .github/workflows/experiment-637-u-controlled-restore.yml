@@ -1,0 +1,26 @@
+name: Experiment common RESET controlled U fixture
+on:
+  push:
+    branches:
+      - experiment/637-u-controlled-restore-40f873e3
+permissions:
+  contents: read
+jobs:
+  controlled:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm exact native subject and exercise unchanged controlled cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/common-reset-controlled-u
+          printf '%s  %s\n' ecddbf0f7fe78b0a374e112c4fa8c9798cd3800bfa2bcb079799e19e2e74b2c9 controllers/crazyflie_runtime_v2/crazyflie_runtime_v2.c | sha256sum -c -
+          python3 tools/ci/test_grand_prix_u_pose.py -v 2>&1 | tee ci-artifacts/common-reset-controlled-u/host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: common-reset-controlled-u
+          path: ci-artifacts/common-reset-controlled-u/
+          if-no-files-found: error

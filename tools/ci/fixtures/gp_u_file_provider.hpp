@@ -13,7 +13,7 @@ static std::string file_probe;
 static int file_creations=0,file_calls=0,file_denied=0;
 static std::map<int,bool> file_expected;
 static bool file_startup(){return file_probe=="startup-reset";}
-static bool file_safe(){return (!takeoff && !teleports) || reset_ok;}
+static bool file_safe(){return (!takeoff && !restores) || reset_ok;}
 static void file_wait(const char* operation){
  assert(file_safe());
  const long long before=tick;

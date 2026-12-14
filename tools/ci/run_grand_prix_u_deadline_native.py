@@ -131,7 +131,7 @@ def run_route_observation_native(home,env):
         target.with_name('.'+target.stem+'.wbproj').unlink(missing_ok=True)
 
 def run_pose_native(home,env):
-    from test_grand_prix_u_pose import instrument, CASES, FILE_PROBES, expected_reset, expected_teleports
+    from test_grand_prix_u_pose import instrument, CASES, FILE_PROBES, expected_reset, expected_restores
     build=ROOT/'controllers/grand_prix_u_pose_probe/build'
     build.mkdir(parents=True,exist_ok=True)
     instrument(build)
@@ -169,7 +169,7 @@ def run_pose_native(home,env):
                                cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=45,check=True)
             text=logpath.read_text()
             expected=('GP_U_FILE_STARTUP_PASS' if files=='startup-reset' else
-                      f'GP_U_POSE_PASS case={case} teleports={int(expected_teleports(case))} reset_ok={int(expected_reset(case))} claim=controlled-pose-composition')
+                      f'GP_U_POSE_PASS case={case} restores={int(expected_restores(case))} reset_ok={int(expected_reset(case))} claim=controlled-pose-composition')
             if not record.exists() or record.read_text().strip()!=expected:
                 raise RuntimeError('missing exact composed native pose evidence: '+str(logpath))
             # Webots may drop the final stdout, but the exact persisted record
