@@ -27,8 +27,14 @@ def terminal(events, native):
     # does not claim the browser received that response. No new WWI request.
     if not events or not events.endswith(b"\n"):
         return None
-    rows = [json.loads(line) for line in events.splitlines()]
-    if [r.get("seq") for r in rows] != list(range(len(rows))):
+    try:
+        rows = [json.loads(line) for line in events.splitlines()]
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+    if any(not isinstance(row, dict) for row in rows):
+        return None
+    if any(type(row.get("seq")) is not int or row["seq"] != index
+           for index, row in enumerate(rows)):
         return None
     if any(r.get("event") in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION")
            for r in rows):
@@ -51,6 +57,8 @@ def terminal(events, native):
         return None
     if lines.index(RX) <= max(i for i,line in enumerate(lines) if line == traces[-1]):
         return None
+    if type(rows[-1].get("wall_ms")) is not int:
+        return None
     return {"seq": rows[-1]["seq"], "wall_ms": rows[-1]["wall_ms"]}
 
 def read_events():
@@ -58,6 +66,17 @@ def read_events():
 
 def timeout(signum, frame):
     raise TimeoutError("original outer 300s containment expired")
+
+def require_clean_native(path):
+    require_no_terminal_crash(path)
+    native = path.read_bytes()
+    decoded = native.decode("utf-8", errors="replace")
+    if any(s in decoded for s in ("XIO:  fatal IO error", "X11 connection broke",
+                                  "controller crashed", "Starts the <generic> controller instead.",
+                                  "controller exited with status:", PREFIX + "FATAL", "ERROR:")):
+        raise RuntimeError("contradictory retirement output (not a SIGSEGV attribution)")
+    return native
+
 
 def main():
     ART.mkdir(parents=True, exist_ok=True)
@@ -105,13 +124,7 @@ def main():
         finally:
             capture.finish()
             evidence["stdout_eof"] = True
-        require_no_terminal_crash(LOG)
-        native = LOG.read_bytes()
-        decoded = native.decode("utf-8", errors="replace")
-        if any(s in decoded for s in ("XIO:  fatal IO error", "X11 connection broke",
-                                      "controller crashed", "Starts the <generic> controller instead.",
-                                      "controller exited with status:", PREFIX + "FATAL", "ERROR:")):
-            raise RuntimeError("contradictory retirement output (not a SIGSEGV attribution)")
+        native = require_clean_native(LOG)
         if not (evidence["strict_retirement"] and evidence["stdout_eof"]
                 and evidence["group"]["status"] == "empty"
                 and terminal(read_events(), native) == trigger):
@@ -128,11 +141,12 @@ def verify_retirement(root):
     """Bind the final archive after the container/event server has stopped."""
     seal = json.loads((root / "retirement.json").read_text())
     final = terminal((root / "browser-events.jsonl").read_bytes(),
-                     (root / "native-retirement.log").read_bytes())
+                     require_clean_native(root / "native-retirement.log"))
     if not ((root / "exit-code.txt").read_text().strip() == "0"
             and seal["strict_retirement"] is True and seal["stdout_eof"] is True
-            and seal["launcher_exit"] == 0 and seal["before_term"] is None
-            and seal["group"]["status"] == "empty"
+            and type(seal["launcher_exit"]) is int and seal["launcher_exit"] == 0
+            and seal["before_term"] is None
+            and seal["group"] == {"status": "empty", "members": [], "evidence": "kernel-pgid-esrch"}
             and final is not None
             and final == seal["trigger"] == seal["post_retirement_terminal"]):
         raise RuntimeError("final WWI retirement evidence unproven")

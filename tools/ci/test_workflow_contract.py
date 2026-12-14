@@ -1081,7 +1081,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(trigger, {"seq": 3, "wall_ms": 3})
         for i in range(len(rows)):
             self.assertIsNone(terminal(encode(rows[:i]), native))
-        for bad in (events[:-1], encode(rows + [dict(rows[-1], seq=4)]),
+        for bad in (events[:-1], b'not-json\n', b'null\n',
+                    encode([dict(rows[0], seq=False), *rows[1:]]),
+                    encode([*rows[:-1], dict(rows[-1], wall_ms=None)]),
+                    encode([*rows[:-1], {k: value for k, value in rows[-1].items() if k != "wall_ms"}]),
+                    encode(rows + [dict(rows[-1], seq=4)]),
                     encode([dict(rows[0], detail=TX + " extra"), *rows[1:]]),
                     encode([*rows[:2], dict(rows[2], event="ERROR"), rows[3]]),
                     encode([*rows[:2], dict(rows[2], event="WINDOW_ERROR"), rows[3]]),
@@ -1097,20 +1101,31 @@ class WorkflowTests(unittest.TestCase):
             (root / "browser-events.jsonl").write_bytes(events)
             (root / "native-retirement.log").write_bytes(native)
             seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
-                    "before_term": None, "group": {"status": "empty"},
+                    "before_term": None, "group": {"status": "empty", "members": [],
+                                                    "evidence": "kernel-pgid-esrch"},
                     "trigger": trigger, "post_retirement_terminal": trigger}
             (root / "exit-code.txt").write_text("0\n")
             (root / "retirement.json").write_text(json.dumps(seal))
             verify_retirement(root)
             for change in ({"strict_retirement": False}, {"stdout_eof": False},
-                           {"launcher_exit": 139}, {"before_term": 0},
-                           {"group": {"status": "nonempty"}},
+                           {"launcher_exit": 139}, {"launcher_exit": False}, {"before_term": 0},
+                           {"group": {"status": "nonempty"}}, {"group": {"status": "empty"}},
                            {"post_retirement_terminal": None},
                            {"trigger": {"seq": 2, "wall_ms": 2}}):
                 (root / "retirement.json").write_text(json.dumps({**seal, **change}))
                 with self.assertRaises(RuntimeError):
                     verify_retirement(root)
             (root / "retirement.json").write_text(json.dumps(seal))
+            log_path = root / "native-retirement.log"
+            for warning in (b"Segmentation fault", b"XIO:  fatal IO error",
+                            b"X11 connection broke", b"controller crashed",
+                            b"Starts the <generic> controller instead.",
+                            b"controller exited with status: 2.", b"ERROR:"):
+                with self.subTest(warning=warning):
+                    log_path.write_bytes(native + warning + b"\n")
+                    with self.assertRaises(RuntimeError):
+                        verify_retirement(root)
+            log_path.write_bytes(native)
             (root / "exit-code.txt").write_text("124\n")
             with self.assertRaises(RuntimeError):
                 verify_retirement(root)
