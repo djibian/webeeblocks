@@ -1202,16 +1202,27 @@ class WorkflowTests(unittest.TestCase):
         fatal = b"WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout\n"
         err1 = b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 13 ERR UNSAFE_OR_TIMEOUT\n"
         err2 = b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 17 ERR UNSAFE_OR_TIMEOUT\n"
-        replay_native = reset + reset + fatal + err1 + reset + fatal + err2
+        land1 = b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\nWEBEEBLOCKS_RUNTIME_V2 RESPONSE 4 OK\n"
+        reset1 = reset.replace(b"RESPONSE 4 OK", b"RESPONSE 5 OK")
+        land2 = land1.replace(b"RESPONSE 4 OK", b"RESPONSE 9 OK")
+        reset2 = reset.replace(b"RESPONSE 4 OK", b"RESPONSE 10 OK")
+        reset3 = reset.replace(b"RESPONSE 4 OK", b"RESPONSE 14 OK")
+        replay_prefix = land1 + reset1 + land2 + reset2
+        replay_native = replay_prefix + fatal + err1 + reset3 + fatal + err2
         self.assertIsNotNone(observe("reset-replay", replay, replay_native))
-        self.assertIsNotNone(observe("reset-replay", replay, reset + reset + err1 + fatal + reset + err2 + fatal))
+        self.assertIsNotNone(observe("reset-replay", replay, replay_prefix + err1 + fatal + reset3 + err2 + fatal))
         for bad in (encode(replay_rows[:-1]), encode(replay_rows + [dict(replay_rows[-1], seq=10)]),
                     encode([dict(row, seq=i) for i, row in enumerate(
                         replay_rows[:1] + replay_rows[2:4] + replay_rows[1:2] + replay_rows[4:])])):
             self.assertIsNone(observe("reset-replay", bad, replay_native))
         for bad in (replay_native.replace(err2, b""), replay_native + fatal,
                     replay_native.replace(fatal, b"WEBEEBLOCKS_RUNTIME_V2 FATAL other\n"),
-                    reset + fatal + err1 + reset + reset + fatal + err2):
+                    replay_native.replace(b"RESPONSE 14 OK\n", b"RESPONSE 14 ERR RESET_TIMEOUT\n"),
+                    replay_native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 5 OK\n", b""),
+                    replay_native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 10 OK\n", b""),
+                    replay_native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 14 OK\n", b""),
+                    replay_native.replace(b"RESPONSE 14 OK", b"RESPONSE 10 OK"),
+                    replay_native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\n", b"", 1)):
             self.assertIsNone(observe("reset-replay", replay, bad))
         for profile, journal, log in (("outcome-freshness", outcome, native),
                                        ("reset-replay", replay, replay_native)):

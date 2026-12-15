@@ -62,7 +62,7 @@ def terminal(events, native):
     return {"seq": rows[-1]["seq"], "wall_ms": rows[-1]["wall_ms"]}
 
 def reset_replay_terminal(events, native):
-    if not events or not events.endswith(b"\n"):
+    if not events or not events.endswith(b'\n'):
         return None
     try:
         rows = [json.loads(line) for line in events.splitlines()]
@@ -74,29 +74,42 @@ def reset_replay_terminal(events, native):
     names = [r.get('event') for r in rows]
     if any(n in ('ERROR', 'WINDOW_ERROR', 'UNHANDLED_REJECTION') for n in names):
         return None
-    expected = ('NORMAL_FIRST_DONE', 'RESET_EVENT', 'RESET_OK',
-                'NORMAL_REPLAY_DONE', 'RESET_EVENT', 'RESET_OK',
-                'UNSAFE_FIRST_DONE', 'RESET_EVENT', 'RESET_OK', 'UNSAFE_REPLAY_DONE')
-    if (names[-1:] != ['UNSAFE_REPLAY_DONE']
-            or tuple(n for n in names if n in expected) != expected
-            or type(rows[-1].get('wall_ms')) is not int):
+    expected = ['NORMAL_FIRST_DONE','RESET_EVENT','RESET_OK','NORMAL_REPLAY_DONE','RESET_EVENT','RESET_OK','UNSAFE_FIRST_DONE','RESET_EVENT','RESET_OK','UNSAFE_REPLAY_DONE']
+    if names[-1:] != ['UNSAFE_REPLAY_DONE'] or [n for n in names if n in expected] != expected:
+        return None
+    if type(rows[-1].get('wall_ms')) is not int:
         return None
     lines = native[:native.rfind(b'\n')+1].decode('utf-8', errors='replace').splitlines()
-    fatals = [(i, s) for i, s in enumerate(lines) if s.startswith(PREFIX + 'FATAL')]
-    responses = [(i, s) for i, s in enumerate(lines) if s.startswith(PREFIX + 'RESPONSE ')]
-    errs = [(i, s) for i, s in responses if re.fullmatch(
-        re.escape(PREFIX) + r'RESPONSE [1-9][0-9]* ERR UNSAFE_OR_TIMEOUT', s)]
-    resets = [i for i, s in enumerate(lines) if s.startswith(PREFIX + 'TRACE RESET ')]
-    # Webots merges native stdout/stderr. Do not prescribe their relative
-    # order within each expected unsafe refusal; both must bracket RESET.
-    if (len(fatals) != 2 or any(s != EXPECTED_RESET_FATAL for _, s in fatals)
-            or len(errs) != 2 or len(resets) != 3 or not responses or responses[-1] != errs[-1]
-            or not (resets[1] < min(fatals[0][0], errs[0][0])
-                    <= max(fatals[0][0], errs[0][0]) < resets[2]
-                    < min(fatals[1][0], errs[1][0]))):
+    reset_trace = PREFIX + 'TRACE RESET '
+    error_response = re.compile(re.escape(PREFIX) + r'RESPONSE [1-9][0-9]* ERR UNSAFE_OR_TIMEOUT')
+    fatals = [s for s in lines if s.startswith(PREFIX + 'FATAL')]
+    if fatals != [EXPECTED_RESET_FATAL] * 2:
+        return None
+    # Runtime controller writes both TRACE and RESPONSE to stdout, flushed.
+    # The expected FATAL is separately written to stderr; it must exist,
+    # but its placement relative to stdout is not used as causal evidence.
+    protocol = [s for s in lines if s.startswith((PREFIX+'TRACE ', PREFIX+'RESPONSE '))]
+    responses = [s for s in protocol if s.startswith(PREFIX+'RESPONSE ')]
+    ids = [re.fullmatch(re.escape(PREFIX)+r'RESPONSE ([1-9][0-9]*) .+', s) for s in responses]
+    if not ids or any(x is None for x in ids):
+        return None
+    numbers = [int(x[1]) for x in ids]
+    if numbers != sorted(set(numbers)):
+        return None
+    marks=[]
+    for i, line in enumerate(protocol):
+        if line.startswith(reset_trace) or line == PREFIX+'TRACE LAND stop=1':
+            if i+1 == len(protocol) or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* OK',protocol[i+1]):
+                return None
+            marks.append('RESET' if line.startswith(reset_trace) else 'LAND')
+        elif error_response.fullmatch(line):
+            marks.append('ERR')
+        elif line.startswith(PREFIX+'RESPONSE ') and ' ERR ' in line:
+            return None
+    if marks != ['LAND','RESET','LAND','RESET','ERR','RESET','ERR'] or not error_response.fullmatch(responses[-1]):
         return None
     return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'],
-            'last_response': errs[-1][1]}
+            'last_response': responses[-1]}
 
 
 def outcome_terminal(events, native):
