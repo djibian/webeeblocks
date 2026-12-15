@@ -3111,6 +3111,16 @@ esac
             cwd=ROOT, check=True, timeout=120,
         )
 
+    def test_runtime_v2_outcome_assets_preflight(self) -> None:
+        # Run the existing deterministic preparation/launcher contract before
+        # expensive native fan-out. Keep its original native-runner invocation.
+        # Like the C feasibility host oracle above, use this existing mandatory
+        # repository-contract owner; no unrelated X3 firmware build is needed.
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools/ci/test_runtime_v2_outcome_assets.py")],
+            cwd=ROOT, check=True, timeout=30,
+        )
+
     def test_strategy_timing_retires_the_owned_webots_group(self):
         webots = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
         strategy = webots.split("  strategy-timing:", 1)[1].split("\n  historical-blockly-ui:", 1)[0]
