@@ -476,7 +476,11 @@ def host_main():
                     found[0], Path('/usr/local/webots/bin/webots-bin'),
                     'startup-host-backtrace')
             record.update(status='COMPLETE', native_core_count=len(found))
-            # The unchanged campaign's failure is preserved even if GDB succeeds.
+            # The native subject and its private core inventory are independent
+            # observations. A successful subject cannot clear a native core.
+            if record['native_core_inventory'] and run.returncode == 0:
+                record['reason'] = 'native Webots core inventory nonempty despite successful subject exit'
+                return 1
             return run.returncode
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         record['reason'] = type(error).__name__ + ': ' + str(error)[:500]
