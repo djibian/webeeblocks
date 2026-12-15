@@ -1,0 +1,78 @@
+name: Experiment first obstacle owned X authority
+on:
+  push:
+    branches: ['experiment/665-obstacle-owned-xauth-2976fbe']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Bind exact experiment and original source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "9596fc2a87fe4f06babd3e41c0dea28827f71078"
+          test "$(git rev-parse HEAD~2)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git diff --name-only HEAD~2 HEAD)" = "$(printf '%s\n' .github/workflows/experiment-obstacle-owned-xauth.yml tools/ci/run_crazyflie_first_obstacle.py)"
+          test "$(git hash-object tools/ci/run_crazyflie_first_obstacle.py)" = "3b612fd567bc2377711b8344beee3a0315556cba"
+          python3 -m py_compile tools/ci/run_crazyflie_first_obstacle.py
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Record actual pinned wrapper and check explicit auth with independent statuses
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/crazyflie-first-obstacle
+          docker run --rm cyberbotics/webots:R2025a-ubuntu22.04 bash -lc 'set -e; dpkg-query -W xvfb xauth; sha256sum "$(command -v xvfb-run)"; cat "$(command -v xvfb-run)"' > ci-artifacts/crazyflie-first-obstacle/xvfb-wrapper.txt
+          python3 - <<'PY'
+          import sys, subprocess
+          from pathlib import Path
+          from unittest.mock import patch
+          sys.path.insert(0,"tools/ci")
+          import run_crazyflie_first_obstacle as subject
+          real = subprocess.run
+          root = Path.cwd()
+          artifacts = root / "ci-artifacts/crazyflie-first-obstacle"
+          # Exercise the actual experimental run_world wrapper with a trivial
+          # authenticated X client, not the Webots or flight oracle.
+          for expected in (0, 2, 17, 139):
+              def control(command, **kw):
+                  assert command[-1].count("bash webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_obstacle_direct.wbt") == 1
+                  command = list(command)
+                  command[-1] = command[-1].replace(
+                      "bash webots --stdout --stderr --batch --mode=fast /workspace/worlds/crazyflie_obstacle_direct.wbt",
+                      "bash bash -c 'xdpyinfo >/dev/null || exit 70; exit "+str(expected)+"'")
+                  return real(command, **kw)
+              with patch.object(subject.subprocess,"run",side_effect=control):
+                  if expected == 139:
+                      # The native fatal classifier must refuse this if its
+                      # existing classifier interprets the log as fatal; the
+                      # shell transport test still requires both actual codes.
+                      code, log = subject.run_world(root,artifacts,"host-"+str(expected),"worlds/crazyflie_obstacle_direct.wbt")
+                  else:
+                      code, log = subject.run_world(root,artifacts,"host-"+str(expected),"worlds/crazyflie_obstacle_direct.wbt")
+              assert code == expected, (code, expected, log)
+              assert "WBB_OBSTACLE_XVFB_STATUS wrapper="+str(expected)+" child="+str(expected) in log
+          PY
+      - name: Build unchanged flight controllers and observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          for controller in crazyflie_square_position crazyflie_l_course crazyflie_collision_observer; do
+            docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w "/workspace/controllers/$controller" cyberbotics/webots:R2025a-ubuntu22.04 bash -lc 'make clean && make' 2>&1 | tee "ci-artifacts/crazyflie-first-obstacle/build-$controller.log"
+          done
+      - name: Run existing direct and detour predicates
+        run: python3 tools/ci/run_crazyflie_first_obstacle.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-obstacle-owned-xauth
+          path: |
+            ci-artifacts/crazyflie-first-obstacle/
+            ci-artifacts/crazyflie-obstacle-contact.txt
+            ci-artifacts/crazyflie-l-course-result.txt
+          if-no-files-found: error
