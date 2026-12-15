@@ -79,11 +79,23 @@ def observed_boundary():
             i + 1 for i, line in enumerate(lines) if "Segmentation fault" in line]
     journal = ARM / "browser-events.jsonl"
     if journal.is_file():
-        rows = [json.loads(line)["event"] for line in journal.read_text().splitlines()]
-        evidence["browser_stages"] = [row["stage"] for row in rows]
+        try:
+            rows = [json.loads(line)["event"] for line in journal.read_text().splitlines()]
+            stages = [row["stage"] for row in rows]
+            if not all(isinstance(stage, str) for stage in stages):
+                raise ValueError("invalid browser stage")
+            evidence["browser_stages"] = stages
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            evidence["browser_observation_error"] = type(error).__name__
     retirement = ARM / "retirement.json"
     if retirement.is_file():
-        evidence["retirement"] = json.loads(retirement.read_text())
+        try:
+            value = json.loads(retirement.read_text())
+            if not isinstance(value, dict):
+                raise ValueError("invalid retirement record")
+            evidence["retirement"] = value
+        except (OSError, ValueError, TypeError) as error:
+            evidence["retirement_observation_error"] = type(error).__name__
     return evidence
 
 
@@ -92,7 +104,7 @@ def main():
     capture.OUT = OUT
     record = dict(schema=1, status="UNPROVEN", raw_core_uploaded=False,
                   original_red_subject=SUBJECT, runner_blob=RUNNER_BLOB,
-                  subject_returncode=None)
+                  subject_returncode=None, subject_timed_out=False, subject_init=True)
     def interrupted(signum, frame):
         raise InterruptedError(f"capture interrupted by signal {signum}")
     old = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
@@ -124,7 +136,9 @@ def main():
             preflight.unlink()
             ARM.mkdir(parents=True)
             cid = directory / "subject.cid"
-            command = ["docker", "run", "--rm", "--pull", "never", "--cidfile", str(cid),
+            # The verified remote contrast found a ready X server while its
+            # wrapper stalled; --init permits the same wrapper to start its child.
+            command = ["docker", "run", "--rm", "--init", "--pull", "never", "--cidfile", str(cid),
                        *capture.core_mount(str(directory)),
                        "-e", "LIBGL_ALWAYS_SOFTWARE=true",
                        "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
@@ -141,6 +155,10 @@ def main():
                 try:
                     record["subject_returncode"] = subprocess.run(
                         command, timeout=900, check=False).returncode
+                except subprocess.TimeoutExpired:
+                    record["subject_timed_out"] = True
+                    if not cid.is_file():
+                        raise RuntimeError("timeout without owned subject container identity")
                 finally:
                     capture.retire_container(cid)
             record["native_core_inventory"] = capture.inventory_native_cores(directory, "webots-bin")
@@ -158,8 +176,12 @@ def main():
             code = analyse(found[0], BINARY, "pause-host-backtrace")
             record["backtrace_returncode"] = code
             if code == 0:
+                boundary = record["observed_boundary"]
+                complete = (not record["subject_timed_out"] and
+                            not any(key.endswith("_observation_error") for key in boundary))
                 record["status"] = ("CAPTURED_PID_MATCH"
-                                    if record["launcher_pid_match"] else "CAPTURED_PHASE_UNPROVEN")
+                                    if record["launcher_pid_match"] and complete
+                                    else "CAPTURED_PHASE_UNPROVEN")
             else:
                 record["status"] = "UNPROVEN"
             if code:
