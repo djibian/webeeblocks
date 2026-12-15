@@ -163,7 +163,7 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
         # R2025a's Linux webots script forwards TERM to webots-bin. Sending
         # TERM to its whole group also hits the engine directly and races
         # its internal controllers. xvfb-run is not that launcher.
-        escalated = False
+        escalation_causes = []
         if via_launcher:
             child.terminate()
             # Popen checks again and skips TERM if it observes an exit.
@@ -174,7 +174,7 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
             except ProcessLookupError:pass
         try:child.wait(timeout=term_timeout)
         except subprocess.TimeoutExpired:
-            escalated = True
+            escalation_causes.append('leader-wait-timeout')
             try:os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError:pass
             child.wait(timeout=5)
@@ -182,7 +182,7 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
         if group['status']=='unknown':
             raise RuntimeError('owned native process group status unproven after wrapper exit')
         if group['status']=='nonempty':
-            escalated = True
+            escalation_causes.append('residual-group')
             # The leader's return code is not the descendants' exit evidence.
             try:os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError:pass
@@ -195,8 +195,9 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
                 if time.monotonic()>=deadline:
                     raise RuntimeError('owned native process group survived SIGKILL')
                 time.sleep(.05)
-        if via_launcher and escalated:
-            raise RuntimeError('Webots launcher required group escalation; refuse seal')
+        if via_launcher and escalation_causes:
+            raise RuntimeError('Webots launcher required group escalation; refuse seal: '
+                               + ','.join(escalation_causes))
         if via_launcher and exited_before_term:
             raise RuntimeError(f'Webots launcher exited before TERM: {child.returncode}')
 
