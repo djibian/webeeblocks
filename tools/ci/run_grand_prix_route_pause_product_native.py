@@ -740,7 +740,7 @@ def main():
                 raise RuntimeError('real R2025a GUI Qt settings unavailable')
             webots_port=unused_local_port()
             # External Xvfb stays alive until the direct launcher retires.
-            command = [str(home/'webots'),'--stdout','--stderr','--minimize',
+            command = [str(home/'webots'),'--stdout','--stderr','--minimize','--batch',
                        f'--port={webots_port}','--mode=realtime',str(world)]
             log = OUT/'webots.log'
             capture = NativeLogCapture(log)

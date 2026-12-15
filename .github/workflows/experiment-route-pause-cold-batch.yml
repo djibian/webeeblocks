@@ -1,0 +1,115 @@
+name: Experiment strict cold PAUSE with batch modal suppression
+on:
+  push:
+    branches: ['experiment/665-pause-batch-modal-25392be']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bind exact single-argument strict native contrast
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD~3)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' '.github/workflows/experiment-route-pause-cold-batch.yml' 'tools/ci/run_grand_prix_route_pause_product_native.py' | sort)"
+          test "$(git rev-parse HEAD^:tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "8dc5bb04873d11e91c8461407f0c638514bfce30"
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          p = 'tools/ci/run_grand_prix_route_pause_product_native.py'
+          original = subprocess.check_output(['git','show','HEAD^:'+p])
+          old = b"command = [str(home/'webots'),'--stdout','--stderr','--minimize',"
+          assert original.count(old) == 1
+          assert Path(p).read_bytes() == original.replace(old, old+b"'--batch',")
+          PY
+          python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          bash tools/prepare_runtime_v2.sh
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Observe cold profile and execute strict ordinary PAUSE with only --batch
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-webots/{product-native-pause,cold-batch}
+          docker image inspect --format '{{.Id}}' "$image" > ci-artifacts/runtime-v2-webots/cold-batch/image.txt
+          docker run --init --rm -i \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -v "$PWD:/workspace" -w /workspace "$image" bash -s <<'CONTAINER'
+          set -euo pipefail
+          out=ci-artifacts/runtime-v2-webots/cold-batch
+          sha256sum /usr/local/webots/bin/webots-bin > "$out/engine.sha256"
+          grep -q '^1445efb2820d151dee40b79ef4128dca7e4a75e02630b49354e557c7e35e66eb ' "$out/engine.sha256"
+          snapshot() {
+            /usr/bin/python3 - "$1" <<'PY' > "$out/$1.json"
+          import hashlib, json, os, sys
+          from pathlib import Path
+          from PyQt5.QtCore import QSettings
+          if os.geteuid() == 0:
+              QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, '/root/.config/')
+          settings = QSettings(QSettings.NativeFormat, QSettings.UserScope, 'Cyberbotics', 'Webots-R2025a')
+          settings.setFallbacksEnabled(False)
+          key = 'Internal/firstLaunch'
+          path = Path(settings.fileName())
+          selected = {k: str(settings.value(k)) for k in settings.allKeys()
+                      if k.startswith(('OpenGL/', 'Rendering/')) or
+                      any(word in k.lower() for word in ('renderer', 'shadow', 'antialias', 'ambientocclusion', 'texturequality'))}
+          print(json.dumps({'stage':sys.argv[1], 'path':str(path),
+                            'file_exists':path.is_file(),
+                            'sha256':hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+                            'first_launch_present':settings.contains(key),
+                            'first_launch_effective_default_true':settings.value(key, True, type=bool),
+                            'render_values':selected, 'status':int(settings.status())}, sort_keys=True))
+          PY
+          }
+          chmod +x tools/ci/webots_runtime_v2_browser.sh
+          python3 tools/ci/test_pause_wwi_evidence.py
+          snapshot before-strict
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = json.loads(Path('ci-artifacts/runtime-v2-webots/cold-batch/before-strict.json').read_text())
+          assert p['status'] == 0 and p['first_launch_effective_default_true'] is True, p
+          PY
+          set +e
+          xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_route_pause_product_native.py --pause
+          strict_rc=$?
+          set -e
+          snapshot after-strict
+          printf '%s\n' "$strict_rc" > "$out/strict-exit.txt"
+          test "$strict_rc" -eq 0
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          p = Path('ci-artifacts/runtime-v2-webots/product-native-pause')
+          result = json.loads((p/'result.json').read_text())
+          seal = json.loads((p/'retirement.json').read_text())
+          assert result['status'] == 'NATIVE_E2E_PASS_NOT_PEDAGOGICAL_ACCEPTANCE'
+          assert seal == {'strict_retirement':True,'stdout_eof':True,'before_term':None,'launcher_exit':0,
+                          'group':{'status':'empty','members':[],'evidence':'kernel-pgid-esrch'}}
+          for key,name in [('webots_log_sha256','webots.log'),('evidence_sha256','browser-events.jsonl')]:
+              assert result[key] == hashlib.sha256((p/name).read_bytes()).hexdigest()
+          print('PASS strict cold ordinary PAUSE with batch; diagnostic only', seal)
+          PY
+          CONTAINER
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-cold-batch
+          path: |
+            ci-artifacts/runtime-v2-webots/product-native-pause/
+            ci-artifacts/runtime-v2-webots/cold-batch/
+          if-no-files-found: error
