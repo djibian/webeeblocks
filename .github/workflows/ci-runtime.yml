@@ -1,6 +1,7 @@
 name: CI Runtime Suite
 # RUNTIME_CORE_SINGLE_QUALIFICATION_V1
 # ROUTE_PAUSE_STRICT_SEAL_V1
+# RESET_REPLAY_STRICT_RETIREMENT_V1
 
 on:
   workflow_call:
@@ -999,7 +1000,20 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
-          docker run --rm \
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_reset=0
+          docker_init=()
+          if grep -Fxq '# RESET_REPLAY_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            strict_reset=1
+            docker_init=(--init)
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict RESET replay retirement contract"
+            exit 1
+          fi
+          docker run --rm "${docker_init[@]}" \
+            -e "WEBEEBLOCKS_STRICT_RESET_REPLAY=$strict_reset" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -1028,19 +1042,27 @@ jobs:
               sleep 0.5
               # READY (20s), four programs (45s each) and three resets (12s each)
               # already allow 236s, before browser startup. Native RESET stays 5s.
-              timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_RESET_REPLAY" = 1 ]; then
+                xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-reset/xvfb.log \
+                  timeout -k 5s 300s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --reset-replay
+              else
+                timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-reset/webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-reset/exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "$code" -ne 0 ] && { [ "$strict_reset" = 1 ] || [ "$code" -ne 124 ]; }; then exit "$code"; fi
           if [ "${capture_status[1]}" -ne 0 ]; then
             echo '::error::native log capture failed'
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-reset/webots.log
+          if [ "$strict_reset" = 1 ]; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --reset-replay --verify
+          fi
 
       - name: Validate workspace preservation, reset pose and replay
         shell: bash

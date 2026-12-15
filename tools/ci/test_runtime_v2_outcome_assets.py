@@ -207,8 +207,16 @@ class OutcomeAssetsTests(unittest.TestCase):
         browser.assert_called_once_with("chrome")
         self.assertIn(browser_image, argv)
         inner = argv[-1]
-        self.assertEqual(inner.count("timeout -k 5s 35s xvfb-run -a webots"), 1)
-        self.assertIn("--batch --mode=realtime /workspace/worlds/runtime_v2_outcome_probe.wbt", inner)
+        self.assertEqual(inner.count(
+            "xvfb-run -a timeout -k 5s 35s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --outcome-freshness"), 1)
+        self.assertIn("--init", argv)
+        from run_runtime_v2_wwi_native import profile_settings
+        art, command = profile_settings("outcome-freshness")
+        self.assertEqual(art, runner.ROOT / "ci-artifacts/runtime-v2-outcome-provider")
+        self.assertEqual(command, [
+            "webots", "--stdout", "--stderr", "--batch", "--mode=realtime",
+            str(runner.ROOT / "worlds/runtime_v2_outcome_probe.wbt"),
+        ])
         self.assertNotIn("--no-rendering", inner)
         self.assertNotIn("--minimize", inner)  # separate Qt intervention, not smuggled into asset preparation
 
