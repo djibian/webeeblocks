@@ -995,7 +995,7 @@ class WorkflowTests(unittest.TestCase):
                             path.write_text(output, encoding="utf-8")
                         run = subprocess.run(
                             ["bash", "-o", "pipefail", "-c",
-                             f"set +e\nstrict_wwi=0\n(exit {code}) | (cat; exit {capture_code})\n" + script +
+                             f"set +e\nstrict_wwi=0\nstrict_reset=0\nstrict_project=0\n(exit {code}) | (cat; exit {capture_code})\n" + script +
                              "\nprintf 'continued\\n'\n"],
                             cwd=tmp, env={**os.environ, "PYTHONPATH": str(ROOT)},
                             capture_output=True, text=True)
@@ -1004,50 +1004,105 @@ class WorkflowTests(unittest.TestCase):
 
     def test_wwi_retirement_selection_uses_exact_tracked_subject(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        step = workflow.split("      - name: Run real Blockly to dynamic Webots Runtime v2\n", 1)[1]
-        selector = textwrap.dedent(step.split("          # Exact historical targets", 1)[1]
-                                   .split("          docker run --rm", 1)[0].split("\n", 1)[1])
-        # Include the real target resolution and fail-closed checks, not a
-        # second implementation of the historical/modern decision.
-        selector = selector[selector.index("target_workflow="):]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            wf = root / ".github/workflows/ci-runtime.yml"
-            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
-            wf.parent.mkdir(parents=True)
-            runner.parent.mkdir(parents=True)
-            for advertised, tracked, present, event, expected in (
-                (False, False, False, "issues", "0"),
-                (False, False, True, "issues", "0"),
-                (False, False, False, "pull_request", None),
-                (True, False, False, "issues", None),
-                (True, True, True, "pull_request", "1"),
-                (True, True, True, "issues", "1"),
-                (True, True, False, "issues", None),
-            ):
-                with self.subTest(advertised=advertised, tracked=tracked, present=present, event=event):
-                    wf.write_text("run_runtime_v2_wwi_native.py\n" if advertised else "historical\n")
-                    runner.unlink(missing_ok=True)
-                    if tracked:
-                        runner.write_text("# runner\n")
-                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
-                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
-                    if present:
-                        runner.write_text("# runner\n")
-                    else:
-                        runner.unlink(missing_ok=True)
-                    result = subprocess.run(
-                        ["bash", "-o", "pipefail", "-c",
-                         selector + '\nprintf "selected=%s\\n" "$strict_wwi"\n'],
-                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
-                        capture_output=True, text=True)
-                    if expected is None:
-                        self.assertNotEqual(result.returncode, 0)
-                    else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertIn("selected=" + expected, result.stdout)
+        for step_name, strict, drain, strict_marker in (
+                ("Run real Blockly to dynamic Webots Runtime v2", "strict_wwi", "wwi_drain",
+                 "run_runtime_v2_wwi_native.py"),
+                ("Run real Webots reset/replay scenario", "strict_reset", "reset_drain",
+                 "# RESET_REPLAY_STRICT_RETIREMENT_V1")):
+            step = workflow.split("      - name: " + step_name + "\n", 1)[1]
+            selector = textwrap.dedent("          target_workflow=" + step.split(
+                "          target_workflow=", 1)[1].split("          docker run --rm", 1)[0])
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                wf = root / ".github/workflows/ci-runtime.yml"
+                runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+                server = root / "tools/ci/runtime_wwi_event_server.py"
+                wf.parent.mkdir(parents=True)
+                runner.parent.mkdir(parents=True)
+                # tracked vs on-disk files must be distinguished for fixed historical subjects.
+                for advertised, tracked, present, draining, server_tracked, server_present, event, expected in (
+                    (False, False, False, False, False, False, "issues", "0:0"),
+                    (False, False, True, False, False, False, "issues", "0:0"),
+                    (False, False, False, False, False, False, "pull_request", None),
+                    (True, False, False, False, False, False, "issues", None),
+                    (True, True, True, False, True, True, "issues", "1:0"),
+                    (True, True, True, False, True, True, "pull_request", None),
+                    (True, True, False, False, False, False, "issues", None),
+                    (True, True, True, True, True, True, "pull_request", "1:1"),
+                    (True, True, True, True, True, True, "issues", "1:1"),
+                    (True, True, True, True, False, True, "issues", None),
+                    (True, True, True, True, True, False, "pull_request", None),
+                    (False, False, False, True, True, True, "issues", None),
+                ):
+                    with self.subTest(step=step_name, event=event, drain=draining, expected=expected):
+                        wf.write_text((strict_marker + "\n" if advertised else "historical\n")
+                                      + ("# WWI_HTTP_DRAIN_V1\n" if draining else ""))
+                        for path, is_tracked in ((runner, tracked), (server, server_tracked)):
+                            path.unlink(missing_ok=True)
+                            if is_tracked:
+                                path.write_text("# tracked\n")
+                        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                        subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                        "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                        for path, exists in ((runner, present), (server, server_present)):
+                            if exists:
+                                path.write_text("# present\n")
+                            else:
+                                path.unlink(missing_ok=True)
+                        result = subprocess.run(
+                            ["bash", "-o", "pipefail", "-c",
+                             selector + f'\nprintf "selected=%s:%s\\n" "${strict}" "${drain}"\n'],
+                            cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                            capture_output=True, text=True)
+                        if expected is None:
+                            self.assertNotEqual(result.returncode, 0)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn("selected=" + expected, result.stdout)
+
+    def test_shared_wwi_drain_requires_checked_collector_retirement(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        outcome = (ROOT / "tools/ci/run_runtime_v2_outcome_freshness.py").read_text(encoding="utf-8")
+        arms = []
+        for artifact, flag, pid in (
+                ("runtime-v2-reset", "WEBEEBLOCKS_RESET_HTTP_DRAIN", "server"),
+                ("runtime-v2-webots", "WEBEEBLOCKS_WWI_HTTP_DRAIN", "event_server_pid")):
+            # Extract the actual inner shell tail, retaining its checked wait.
+            step = workflow.split("              drain_args=()\n" +
+                                  f'              if [ "${flag}" = 1 ]; then\n', 1)[1]
+            self.assertIn('drain_args=(--drain-on-term)', step.split("sleep 0.5", 1)[0])
+            self.assertIn(f'--output /workspace/ci-artifacts/{artifact}/browser-events.jsonl "${{drain_args[@]}}" &', step)
+            tail = textwrap.dedent(f'              if [ "${flag}" = 1 ]; then\n' +
+                                   step.rsplit(f'              if [ "${flag}" = 1 ]; then\n', 1)[1]
+                                   .split("            ' \\", 1)[0])
+            arms.append((artifact, f'{flag}=1\n{pid}=$server\n', tail))
+        self.assertIn("runtime-v2-outcome-provider/browser-events.jsonl --drain-on-term &", outcome)
+        tail = outcome.split("# Preserve the existing observer retirement/validation, but check the collector.\n", 1)[1].split("'''.strip()", 1)[0]
+        # This is a shell propagation test, not a Webots or HTTP replay.
+        # The real child handles TERM and exits with each controlled status.
+        child = ("import pathlib,signal,sys;"
+                 "signal.signal(signal.SIGTERM,lambda *_:sys.exit(int(sys.argv[1])));"
+                 "pathlib.Path('child-ready').touch();"
+                 "signal.pause()")
+        observer = shlex.quote(child.replace("child-ready", "observer-ready"))
+        observer_prefix = (shlex.quote(sys.executable) + " -c " + observer
+                           + " 0 &\nstartup_observer=$!\n"
+                           + 'for i in {1..100}; do test -f observer-ready && break; sleep .01; done\n'
+                           + 'test -f observer-ready\n')
+        arms.append(("outcome", observer_prefix, tail))
+        for name, prefix, tail in arms:
+            for status in (0, 1, 142):
+                with self.subTest(profile=name, status=status), tempfile.TemporaryDirectory() as tmp:
+                    script = ("set -e\n" + shlex.quote(sys.executable) + " -c " + shlex.quote(child)
+                              + f" {status} &\nserver=$!\n"
+                              + 'trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT\n'
+                              + 'for i in {1..100}; do test -f child-ready && break; sleep .01; done\n'
+                              + 'test -f child-ready\n' + prefix + tail + '\necho continued\n')
+                    result = subprocess.run(["bash", "-c", script], cwd=tmp, timeout=10,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual("continued" in result.stdout, status == 0)
 
     def test_current_wwi_shell_tail_refuses_timeout_even_with_nominal_log(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
@@ -1255,6 +1310,164 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("--no-rendering", profile_settings(profile)[1])
 
 
+    def test_project_files_strict_profile_preserves_transaction_and_native_flight(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import observe, verify_retirement, profile_settings
+        def ast(distance):
+            return {"version": 1, "semantics": "webeeblocks-ast-v1", "program": [
+                {"kind": "takeoff", "height_m": 0.5},
+                {"kind": "repeat", "count": 3, "body": [{"kind": "if", "condition": {
+                    "kind": "compare", "op": "LT", "left": {"kind": "range", "direction": "front", "unit": "m"},
+                    "right": {"kind": "number", "value": 0.5}},
+                    "then": [{"kind": "move", "direction": "left", "distance_m": distance}],
+                    "else": [{"kind": "move", "direction": "forward", "distance_m": 0.3}]}]},
+                {"kind": "land"}]}
+        boundary = {"open": True, "save": True, "secureContext": True}
+        simple = {"version": 1, "semantics": "webeeblocks-ast-v1", "program": [
+            {"kind": "takeoff", "height_m": 0.5}, {"kind": "land"}]}
+        records = (
+            ("FILE_API_BOUNDARY", boundary), ("INITIAL_AST", ast(0.3)),
+            ("CANCELLATION_STATE_OK", {"writes": 1}), ("SAVE_AS_OK", {"writes": 1, "bytes": 4421}),
+            ("SAVE_WRITE_ABORT_OK", {"writes": 1, "aborts": 1, "bytes": 4421}),
+            ("EDIT_NO_WRITE_OK", {"writes": 1}), ("OPEN_ROUNDTRIP_OK", ast(0.3)),
+            ("PICKER_OPTIONS_OK", {"save": [".wbb"], "open": [".wbb", ".json"], "suggestedName": "project.wbb"}),
+            ("SAVE_UPDATE_OK", {"writes": 2, "ast": ast(0.7)}),
+            ("FAIL_CLOSED_OK", {"writes": 2, "ast": ast(0.7)}),
+            ("RUN_DEBUG_NO_WRITE_OK", {"writes": 2, "pauses": 2}),
+            ("PROJECT_FILES_TEST_COMPLETE", {"ast": simple, "fileApi": boundary}),
+        )
+        def encode(items):
+            return b"".join((json.dumps({"seq": i, "wall_ms": i, "event": n, "detail": d}) + "\n").encode()
+                            for i, (n, d) in enumerate(items))
+        journal = encode(records)
+        native = (("WEBEEBLOCKS_RUNTIME_V2 RESPONSE 1 SCENE_OK " + "a" * 64 + "\n")
+                  + "WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF height=0.500000000 stop=1\n"
+                  + "WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK\n"
+                  + "WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n"
+                  + "WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1\nWEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK\n").encode()
+        profile = "project-files"
+        bound = observe(profile, journal, native)
+        self.assertIsNotNone(bound)
+        for i in range(len(records)):
+            self.assertIsNone(observe(profile, encode(records[:i] + records[i+1:]), native))
+        for i, detail in (
+            (0, dict(boundary, open=1)), (2, {"writes": 2}), (3, {"writes": True, "bytes": 4421}),
+            (4, {"writes": 1, "aborts": 0, "bytes": 4421}), (4, {"writes": 1, "aborts": 1, "bytes": 7}),
+            (5, {"writes": 2}), (6, ast(0.7)), (7, dict(records[7][1], save=[".json"])),
+            (8, {"writes": 2, "ast": ast(0.3)}), (9, {"writes": 2, "ast": ast(0.3)}),
+            (10, {"writes": 2, "pauses": 1}), (11, {"ast": ast(0.7), "fileApi": boundary}),
+            (11, {"ast": simple, "fileApi": dict(boundary, save=False)}),
+        ):
+            with self.subTest(event=records[i][0], detail=detail):
+                bad = records[:i] + ((records[i][0], detail),) + records[i+1:]
+                self.assertIsNone(observe(profile, encode(bad), native))
+        for bad in (journal[:-1], encode(records[:4] + records[5:6] + records[4:5] + records[6:]),
+                    encode(records + records[-1:])):
+            self.assertIsNone(observe(profile, bad, native))
+        for bad in (native.replace(b"RESPONSE 2 OK\n", b"RESPONSE 2 ERR UNSAFE_OR_TIMEOUT\n"),
+                    native.replace(b"RESPONSE 3 OK", b"RESPONSE 2 OK"),
+                    native.replace(b"TRACE LAND stop=1", b"TRACE LAND stop=0"),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK\n", b""),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n", b""),
+                    native.replace(b"TRACE LAND_TOUCHDOWN time=8.832000000", b"TRACE LAND_TOUCHDOWN time=nan"),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n",
+                                   b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n" * 2),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n", b"")
+                          .replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF", b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\nWEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF", 1),
+                    native.replace(b"TRACE LAND stop=1", b"TRACE LAND stop=0\nWEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1"),
+                    native.replace(b"TRACE LAND_TOUCHDOWN", b"TRACE RESET x=0 y=0 z=0\nWEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN")):
+            self.assertIsNone(observe(profile, journal, bad))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "browser-events.jsonl").write_bytes(journal)
+            log = root / "native-retirement.log"
+            log.write_bytes(native)
+            aggregate = root / "webots.log"
+            aggregate.write_bytes(native)
+            (root / "exit-code.txt").write_text("0\n")
+            seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
+                    "before_term": None, "group": {"status": "empty", "members": [],
+                                                    "evidence": "kernel-pgid-esrch"},
+                    "native_sha256": hashlib.sha256(native).hexdigest(),
+                    "trigger": bound, "post_retirement_terminal": bound}
+            (root / "retirement.json").write_text(json.dumps(seal))
+            verify_retirement(root, profile)
+            # ERROR from the outer container/server need not be in the sealed native log.
+            aggregate.write_bytes(native + b"ERROR: event-server diagnostic\n")
+            with self.assertRaisesRegex(RuntimeError, "project-file aggregate contains ERROR"):
+                verify_retirement(root, profile)
+            aggregate.write_bytes(native)
+            for tail in (b"INFO: late diagnostic\n", b"WEBEEBLOCKS_RUNTIME_V2 FATAL other\n"):
+                log.write_bytes(native + tail)
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root, profile)
+        self.assertEqual(profile_settings(profile)[1][-1], str(ROOT / "worlds/crazyflie_runtime_v2.wbt"))
+        self.assertNotIn("--no-rendering", profile_settings(profile)[1])
+
+    def test_project_files_strict_dispatch_and_timeout(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  runtime-v2-project-files:\n", 1)[1].split("\n  reset-contract-fast:\n", 1)[0]
+        self.assertIn("timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files", job)
+        self.assertIn("timeout -k 5s 90s xvfb-run -a webots", job)
+        self.assertIn("python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify", job)
+        self.assertIn("drain_args=(--drain-on-term)", job)
+        self.assertIn('kill -TERM "$server"\n                wait "$server"\n                trap - EXIT', job)
+        selector = textwrap.dedent("          target_workflow=" + job.split("          target_workflow=", 1)[1]
+                                   .split("          docker run --rm", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+            server = root / "tools/ci/runtime_wwi_event_server.py"
+            wf.parent.mkdir(parents=True)
+            runner.parent.mkdir(parents=True)
+            for advertised, tracked, present, drain, server_tracked, event, expected in (
+                (False, False, False, False, False, "issues", "0:0"),
+                (False, True, True, False, False, "issues", "0:0"),
+                (False, True, True, False, False, "pull_request", None),
+                (True, False, True, False, False, "issues", None),
+                (True, True, False, False, False, "issues", None),
+                (True, True, True, False, False, "issues", "1:0"),
+                (True, True, True, False, True, "pull_request", None),
+                (True, True, True, True, False, "pull_request", None),
+                (False, True, True, True, True, "issues", None),
+                (True, True, True, True, True, "pull_request", "1:1"),
+            ):
+                wf.write_text(("# PROJECT_FILES_STRICT_RETIREMENT_V1\n" if advertised else "historical\n")
+                              + ("# PROJECT_FILES_HTTP_DRAIN_V1\n" if drain else ""))
+                runner.unlink(missing_ok=True)
+                server.unlink(missing_ok=True)
+                if tracked:
+                    runner.write_text("# runner\n")
+                if server_tracked:
+                    server.write_text("# server\n")
+                subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                if present:
+                    runner.write_text("# runner\n")
+                else:
+                    runner.unlink(missing_ok=True)
+                result = subprocess.run(["bash", "-o", "pipefail", "-c",
+                                         selector + '\nprintf "selected=%s:%s\\n" "$strict_project" "$project_drain"\n'],
+                                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                                        capture_output=True, text=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("selected=" + expected, result.stdout)
+            log = "ci-artifacts/runtime-v2-project-files/webots.log"
+            path = root / log
+            path.parent.mkdir(parents=True)
+            path.write_text("DONE\n")
+            tail = textwrap.dedent(job.split("2>&1 | tee " + log + "\n", 1)[1].split("\n      - name:", 1)[0])
+            result = subprocess.run(["bash", "-o", "pipefail", "-c",
+                                     "set +e\nstrict_project=1\n(exit 124) | cat\n" + tail],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 124)
+
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
         # Exercise only executed capture boundaries; historical skipped jobs
         # are not reactivated. Keep each original status envelope.
@@ -1422,40 +1635,82 @@ with tempfile.TemporaryDirectory() as tmp:
     def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
         # Exercise the actual Firefox validator with an otherwise valid
         # synthetic transcript, not the Chrome path or a duplicate predicate.
-        events = [
-            {"event": "FIREFOX_BROKER_READY", "detail": {
-                "mode": "wwi-native", "userAgent": "Firefox/155.0"}},
-            *({"event": name} for name in (
-                "FIREFOX_SAVE_AS_OK", "FIREFOX_SAVE_AS_CANCEL_OK",
-                "FIREFOX_OPEN_CANCEL_OK", "FIREFOX_OPEN_OK",
-                "FIREFOX_SAME_FILE_SAVE_OK")),
-            *({"event": "INVALID_OPEN_REJECTED", "detail": {"label": label}}
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import reactive_project_ast
+        name = "roundtrip.wbb"
+        def saved(distance):
+            return {"name": name, "ast": reactive_project_ast(distance)}
+        records = [
+            ("FIREFOX_BROKER_READY", {"mode": "wwi-native", "userAgent": "Firefox/155.0",
+                                      "ast": reactive_project_ast(0.3)}),
+            ("FIREFOX_SAVE_AS_OK", saved(0.3)),
+            ("FIREFOX_SAVE_AS_CANCEL_OK", {"target": name}),
+            ("FIREFOX_OPEN_CANCEL_OK", {"target": name}),
+            ("FIREFOX_OPEN_OK", saved(0.3)),
+            ("FIREFOX_SAME_FILE_SAVE_OK", saved(0.7)),
+            *(("INVALID_OPEN_REJECTED", {"label": label, "message": "rejected"})
               for label in ("malformed", "unsupported-version", "unknown-activity")),
-            {"event": "FIREFOX_TARGET_PRESERVED_OK", "detail": {"name": "roundtrip.wbb"}},
-            {"event": "FIREFOX_PROJECT_FILES_TEST_COMPLETE"},
+            ("FIREFOX_TARGET_PRESERVED_OK", saved(0.6)),
+            ("FIREFOX_PROJECT_FILES_TEST_COMPLETE", dict(saved(0.6), mode="wwi-native")),
         ]
+        def encode(items):
+            return "".join(json.dumps({"seq": i, "wall_ms": i, "event": n, "detail": d}) + "\n"
+                           for i, (n, d) in enumerate(items))
+        save_title = "Enregistrer le projet WebeeBlocks"
+        open_title = "Ouvrir un projet WebeeBlocks"
+        dialogs = "\n".join([
+            f"DIALOG_STEP_OK 1 accept {save_title}", f"DIALOG_STEP_OK 2 cancel {save_title}",
+            f"DIALOG_STEP_OK 3 cancel {open_title}", f"DIALOG_STEP_OK 4 accept {open_title}",
+            "INVALID_PROJECT_FIXTURES_READY",
+            *[f"DIALOG_STEP_OK {i} accept {open_title}" for i in (5, 6, 7)],
+            "FIREFOX_DIALOG_PLAN_COMPLETE",
+        ]) + "\n"
+        def project(distance):
+            number = {"type": "math_number", "fields": {"NUM": distance}}
+            move = {"type": "webeeblocks_v2_move", "fields": {"DIRECTION": "left"},
+                    "inputs": {"DISTANCE": {"shadow": number}}}
+            conditional = {"type": "controls_if", "inputs": {"DO0": {"block": move}}}
+            repeat = {"type": "controls_repeat_ext", "inputs": {"DO": {"block": conditional}}}
+            takeoff = {"type": "webeeblocks_v2_takeoff", "next": {"block": repeat}}
+            return {"format": "webeeblocks-project", "version": 1,
+                    "activity": {"id": "reactive-obstacle-v2", "semantics": "webeeblocks-ast-v1"},
+                    "workspace": {"blocks": {"blocks": [takeoff]}}}
         runner = (
-            "import sys; from pathlib import Path; "
-            "import run_runtime_v2_firefox_project_files as runner; "
-            "runner.ARTIFACT = Path(sys.argv[1]); runner.validate()"
+            "import sys\nfrom pathlib import Path\nfrom unittest.mock import patch\n"
+            "import run_runtime_v2_firefox_project_files as runner\n"
+            "runner.ARTIFACT = Path(sys.argv[1])\n"
+            "with patch.object(runner, 'verify_saved_project') as verify:\n"
+            "    runner.validate()\n"
+            "    verify.assert_called_once_with(runner.ARTIFACT / 'roundtrip.wbb', runner.reactive_project_ast(0.6))\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
                 "firefox-version.txt": "Mozilla Firefox 155.0",
-                "browser-events.jsonl": "\n".join(map(json.dumps, events)),
+                "browser-events.jsonl": encode(records),
                 "x11-stale-regression.log":
                     "PASS: real X11 stale-window probe consumes only the exact vanished XID",
-                "dialog-driver.log": "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE",
-                "roundtrip.wbb": json.dumps({"format": "webeeblocks-project", "version": 1}),
+                "dialog-driver.log": dialogs,
+                "roundtrip.wbb": json.dumps(project(0.6)),
             }
             for name, value in files.items():
                 (root / name).write_text(value, encoding="utf-8")
             cases = (
                 ("Terminating", 0, True),
-                ("WARNING: controller crashed", 143, True),
-                ("FATAL unsafe attitude or action timeout", 137, True),
+                ("WARNING: controller crashed", 143, False),
+                ("FATAL unsafe attitude or action timeout", 137, False),
+                ("Terminating", 1, False),
                 ("Aborted student program", 0, True),
+                ("WARNING: ordinary diagnostic", 0, True),
+                *(("WARNING: 'crazyflie_runtime_v2' controller exited with status: " + str(status) + ".", 0, False)
+                  for status in (1, 2, 134, 139)),
+                ("WARNING: controller crashed", 0, False),
+                ("Starts the <generic> controller instead.", 0, False),
+                ("XIO:  fatal IO error 2", 0, False),
+                ("X11 connection broke", 0, False),
+                ("X connection to :99 broken (explicit kill or server shutdown).", 0, False),
+                ("WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout\n", 0, False),
+                ("WEBEEBLOCKS_RUNTIME_V2 TRACE LAND", 0, False),
                 ("Segmentation fault", 0, False),
                 ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
                 ('Could not find the Qt platform plugin "xcb"', 0, False),
@@ -1477,6 +1732,33 @@ with tempfile.TemporaryDirectory() as tmp:
                         capture_output=True, text=True)
                     self.assertEqual(run.returncode == 0, accepted, run.stderr)
                     self.assertEqual("PASS: Firefox 155" in run.stdout, accepted)
+
+            (root / "webots.log").write_text("Terminating\n")
+            (root / "webots-exit-code.txt").write_text("0\n")
+            for filename, value in (
+                ("browser-events.jsonl", encode(records[:-1])),
+                ("browser-events.jsonl", encode(records)[:-1]),
+                ("browser-events.jsonl", encode(records + records[-1:])),
+                ("browser-events.jsonl", encode(records[:1] + records[4:5] + records[1:4] + records[5:])),
+                ("browser-events.jsonl", encode(records[:1] + [("FIREFOX_SAVE_AS_OK", saved(0.7))] + records[2:])),
+                ("browser-events.jsonl", encode(records[:2] + [("FIREFOX_SAVE_AS_CANCEL_OK", {"target": "other.wbb"})] + records[3:])),
+                ("browser-events.jsonl", encode(records[:3] + [("FIREFOX_OPEN_CANCEL_OK", {"target": "other.wbb"})] + records[4:])),
+                ("browser-events.jsonl", encode(records[:5] + [("FIREFOX_SAME_FILE_SAVE_OK", saved(0.3))] + records[6:])),
+                ("browser-events.jsonl", encode(records[:6] + [("INVALID_OPEN_REJECTED", {"label": "malformed", "message": ""})] + records[7:])),
+                ("browser-events.jsonl", encode(records[:9] + [("FIREFOX_TARGET_PRESERVED_OK", saved(0.7))] + records[10:])),
+                ("browser-events.jsonl", encode(records[:-1] + [("FIREFOX_PROJECT_FILES_TEST_COMPLETE", dict(saved(0.6), mode="browser-native"))])),
+                ("dialog-driver.log", "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE"),
+                ("roundtrip.wbb", json.dumps({"format": "webeeblocks-project", "version": 1})),
+                # Saved AST mismatches are exercised with real Blockly in the existing JS project-files suite.
+                ("roundtrip.wbb", json.dumps(dict(project(0.6), version=True))),
+            ):
+                with self.subTest(filename=filename, value=value[:100]):
+                    (root / filename).write_text(value, encoding="utf-8")
+                    run = subprocess.run([sys.executable, "-c", runner, tmp], cwd=tmp,
+                                         env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+                                         capture_output=True, text=True)
+                    self.assertNotEqual(run.returncode, 0, run.stdout)
+                    (root / filename).write_text(files[filename], encoding="utf-8")
 
     def test_bounded_native_jobs_retain_complete_oracles_after_outer_budget_adjustment(self):
         # CI 39782202176: two jobs reached their original 12/15-min outer
@@ -2902,6 +3184,23 @@ esac
         subprocess.run(
             [sys.executable, str(ROOT / "tools/ci/test_c_feasibility.py")],
             cwd=ROOT, check=True, timeout=120,
+        )
+
+    def test_event_collector_http_contract_preflight(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/ci/test_runtime_v2_wwi_event_server.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=60)
+        print(result.stdout + result.stderr, flush=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_runtime_v2_outcome_assets_preflight(self) -> None:
+        # Run the existing deterministic preparation/launcher contract before
+        # expensive native fan-out. Keep its original native-runner invocation.
+        # Like the C feasibility host oracle above, use this existing mandatory
+        # repository-contract owner; no unrelated X3 firmware build is needed.
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools/ci/test_runtime_v2_outcome_assets.py")],
+            cwd=ROOT, check=True, timeout=30,
         )
 
     def test_strategy_timing_retires_the_owned_webots_group(self):

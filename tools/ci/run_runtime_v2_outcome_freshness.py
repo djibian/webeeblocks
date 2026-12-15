@@ -96,9 +96,9 @@ printf "%s\n" \
   "newBrowserWindow=false" \
   > /root/.config/Cyberbotics/Webots-R2025a.conf
 python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-  --output /workspace/ci-artifacts/runtime-v2-outcome-provider/browser-events.jsonl &
+  --output /workspace/ci-artifacts/runtime-v2-outcome-provider/browser-events.jsonl --drain-on-term &
 server=$!
-trap "kill $server 2>/dev/null || true" EXIT
+trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
 sleep 0.5
 phase=webots_execution
 # Keep the original startup observer and native failure horizon.
@@ -110,6 +110,13 @@ python3 -u /workspace/tools/ci/observe_outcome_startup.py \
 startup_observer=$!
 trap 'kill "$startup_observer" "$server" 2>/dev/null || true; wait "$startup_observer" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
 xvfb-run -a timeout -k 5s 35s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --outcome-freshness
+# Preserve the existing observer retirement/validation, but check the collector.
+kill "$startup_observer" 2>/dev/null || true
+wait "$startup_observer" 2>/dev/null || true
+trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+kill -TERM "$server"
+trap - EXIT
+wait "$server"
 '''.strip()
 
     env = os.environ.copy()
