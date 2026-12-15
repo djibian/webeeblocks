@@ -1,0 +1,160 @@
+name: Experiment strict cold PAUSE read-only modal observation
+on:
+  push:
+    branches: ['experiment/665-pause-cold-modal-observation-25392be']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bind exact unchanged strict native subject
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD~3)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-route-pause-cold-modal-observation.yml"
+          test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
+          python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          bash tools/prepare_runtime_v2.sh
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Observe actual cold GUI without dialog interaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-webots/{product-native-pause,cold-modal-observation}
+          docker image inspect --format '{{.Id}}' "$image" > ci-artifacts/runtime-v2-webots/cold-modal-observation/image.txt
+          docker run --init --rm -i \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -v "$PWD:/workspace" -w /workspace "$image" bash -s <<'CONTAINER'
+          set -euo pipefail
+          out=ci-artifacts/runtime-v2-webots/cold-modal-observation
+          sha256sum /usr/local/webots/bin/webots-bin > "$out/engine.sha256"
+          grep -q '^1445efb2820d151dee40b79ef4128dca7e4a75e02630b49354e557c7e35e66eb ' "$out/engine.sha256"
+          snapshot() {
+            /usr/bin/python3 - "$1" <<'PY' > "$out/$1.json"
+          import hashlib, json, os, sys
+          from pathlib import Path
+          from PyQt5.QtCore import QSettings
+          if os.geteuid() == 0:
+              QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, '/root/.config/')
+          settings = QSettings(QSettings.NativeFormat, QSettings.UserScope, 'Cyberbotics', 'Webots-R2025a')
+          settings.setFallbacksEnabled(False)
+          key = 'Internal/firstLaunch'
+          path = Path(settings.fileName())
+          selected = {k: str(settings.value(k)) for k in settings.allKeys()
+                      if k.startswith(('OpenGL/', 'Rendering/')) or
+                      any(word in k.lower() for word in ('renderer', 'shadow', 'antialias', 'ambientocclusion', 'texturequality'))}
+          print(json.dumps({'stage':sys.argv[1], 'path':str(path),
+                            'file_exists':path.is_file(),
+                            'sha256':hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+                            'first_launch_present':settings.contains(key),
+                            'first_launch_effective_default_true':settings.value(key, True, type=bool),
+                            'render_values':selected, 'status':int(settings.status())}, sort_keys=True))
+          PY
+          }
+          chmod +x tools/ci/webots_runtime_v2_browser.sh
+          python3 tools/ci/test_pause_wwi_evidence.py
+          snapshot before-strict
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = json.loads(Path('ci-artifacts/runtime-v2-webots/cold-modal-observation/before-strict.json').read_text())
+          assert p['status'] == 0 and p['first_launch_effective_default_true'] is True, p
+          PY
+          set +e
+          cat > /tmp/wbb-observe-modal.py <<'PY'
+          import json, re, subprocess, sys, time
+          from pathlib import Path
+          from PyQt5.QtGui import QGuiApplication
+          out = Path('ci-artifacts/runtime-v2-webots/cold-modal-observation')
+          p = Path('ci-artifacts/runtime-v2-webots/product-native-pause')
+          app = QGuiApplication([])
+          if not app.primaryScreen():
+              raise RuntimeError('X11 screen missing')
+          seen = set()
+          def command(args):
+              try:
+                  c = subprocess.run(args, capture_output=True, text=True,
+                                     errors='replace', timeout=2)
+                  return {'rc': c.returncode, 'stdout': c.stdout, 'stderr': c.stderr}
+              except (OSError, subprocess.TimeoutExpired) as e:
+                  return {'error': str(e)}
+          def capture(stage):
+              if stage in seen:
+                  return
+              seen.add(stage)
+              t = time.monotonic()
+              tree = command(['xwininfo','-root','-tree'])
+              # Root children only, bounded; never send events or focus a window.
+              ids = re.findall(r'^     (0x[0-9a-f]+) ', tree.get('stdout',''), re.M)
+              props = {i: command(['xprop','-id',i,'WM_CLASS','WM_NAME',
+                                   '_NET_WM_NAME','WM_TRANSIENT_FOR',
+                                   '_NET_WM_WINDOW_TYPE','_NET_WM_STATE'])
+                       for i in ids[:20]}
+              pix = app.primaryScreen().grabWindow(0)
+              saved = not pix.isNull() and pix.save(str(out/(stage+'.png')))
+              (out/(stage+'.json')).write_text(json.dumps({
+                  'stage':stage, 'monotonic':t, 'tree':tree, 'properties':props,
+                  'root_image_saved':saved}, indent=2))
+          def read(path):
+              return path.read_text(errors='replace') if path.is_file() else ''
+          proc = subprocess.Popen([sys.executable,
+              'tools/ci/run_grand_prix_route_pause_product_native.py','--pause'])
+          while proc.poll() is None:
+              native = read(p/'webots.log')
+              events = read(p/'browser-events.jsonl')
+              if native.count('System below the minimal requirements') >= 2:
+                  capture('warning-replayed')
+              if 'WEBEEBLOCKS_RUNTIME_V2 READY' in native:
+                  capture('native-ready')
+              if '"FROZEN_CLOCK_START"' in events:
+                  capture('frozen-clock')
+              if '"RESET_CONFIRMED"' in events:
+                  capture('reset-confirmed')
+              time.sleep(.2)
+          rc = proc.wait()
+          (out/'observer-summary.json').write_text(json.dumps({
+              'captured_stages':sorted(seen), 'subject_exit':rc}, indent=2))
+          raise SystemExit(rc if rc >= 0 else 128-rc)
+          PY
+          xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" /usr/bin/python3 /tmp/wbb-observe-modal.py
+          strict_rc=$?
+          set -e
+          snapshot after-strict
+          printf '%s\n' "$strict_rc" > "$out/strict-exit.txt"
+          test "$strict_rc" -eq 0
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          p = Path('ci-artifacts/runtime-v2-webots/product-native-pause')
+          result = json.loads((p/'result.json').read_text())
+          seal = json.loads((p/'retirement.json').read_text())
+          assert result['status'] == 'NATIVE_E2E_PASS_NOT_PEDAGOGICAL_ACCEPTANCE'
+          assert seal == {'strict_retirement':True,'stdout_eof':True,'before_term':None,'launcher_exit':0,
+                          'group':{'status':'empty','members':[],'evidence':'kernel-pgid-esrch'}}
+          for key,name in [('webots_log_sha256','webots.log'),('evidence_sha256','browser-events.jsonl')]:
+              assert result[key] == hashlib.sha256((p/name).read_bytes()).hexdigest()
+          print('PASS strict cold ordinary PAUSE with observation; diagnostic only', seal)
+          PY
+          CONTAINER
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-route-pause-cold-modal-observation
+          path: |
+            ci-artifacts/runtime-v2-webots/product-native-pause/
+            ci-artifacts/runtime-v2-webots/cold-modal-observation/
+          if-no-files-found: error
