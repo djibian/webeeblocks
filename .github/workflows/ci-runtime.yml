@@ -4,6 +4,7 @@ name: CI Runtime Suite
 # RESET_REPLAY_STRICT_RETIREMENT_V1
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
+# WWI_HTTP_DRAIN_V1
 
 on:
   workflow_call:
@@ -1066,8 +1067,19 @@ jobs:
             echo "::error::Exact PR subject lacks strict RESET replay retirement contract"
             exit 1
           fi
+          reset_drain=0
+          if grep -Fxq '# WWI_HTTP_DRAIN_V1' <<< "$target_workflow"; then
+            test "$strict_reset" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            reset_drain=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks RESET replay HTTP drain contract"
+            exit 1
+          fi
           docker run --rm "${docker_init[@]}" \
             -e "WEBEEBLOCKS_STRICT_RESET_REPLAY=$strict_reset" \
+            -e "WEBEEBLOCKS_RESET_HTTP_DRAIN=$reset_drain" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -1089,10 +1101,18 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_RESET_HTTP_DRAIN" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-reset/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-reset/browser-events.jsonl "${drain_args[@]}" &
               server=$!
-              trap "kill $server 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_RESET_HTTP_DRAIN" = 1 ]; then
+                trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              else
+                trap "kill $server 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
               # READY (20s), four programs (45s each) and three resets (12s each)
               # already allow 236s, before browser startup. Native RESET stays 5s.
@@ -1101,6 +1121,12 @@ jobs:
                   timeout -k 5s 300s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --reset-replay
               else
                 timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
+              if [ "$WEBEEBLOCKS_RESET_HTTP_DRAIN" = 1 ]; then
+                kill -TERM "$server"
+                # On this path the child is reaped by the checked wait, even on failure.
+                trap - EXIT
+                wait "$server"
               fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-reset/webots.log
@@ -1393,8 +1419,19 @@ jobs:
             echo "::error::Exact subject lacks its required WWI retirement runner"
             exit 1
           fi
+          wwi_drain=0
+          if grep -Fxq '# WWI_HTTP_DRAIN_V1' <<< "$target_workflow"; then
+            test "$strict_wwi" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            wwi_drain=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks dynamic WWI HTTP drain contract"
+            exit 1
+          fi
           docker run --rm \
             -e "WEBEEBLOCKS_STRICT_WWI=$strict_wwi" \
+            -e "WEBEEBLOCKS_WWI_HTTP_DRAIN=$wwi_drain" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -1416,10 +1453,18 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_WWI_HTTP_DRAIN" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-webots/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-webots/browser-events.jsonl "${drain_args[@]}" &
               event_server_pid=$!
-              trap "kill $event_server_pid 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_WWI_HTTP_DRAIN" = 1 ]; then
+                trap "kill $event_server_pid 2>/dev/null || true; wait $event_server_pid 2>/dev/null || true" EXIT
+              else
+                trap "kill $event_server_pid 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
               # The fixed Color LED step covers visible rendering. This witness
               # requires the real Robot Window, sensors, and native motion trace.
@@ -1427,6 +1472,12 @@ jobs:
                 timeout -k 5s 300s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py
               else
                 timeout -k 5s 300s xvfb-run -a webots --stdout --stderr --batch --mode=realtime --no-rendering /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
+              if [ "$WEBEEBLOCKS_WWI_HTTP_DRAIN" = 1 ]; then
+                kill -TERM "$event_server_pid"
+                # On this path the child is reaped by the checked wait, even on failure.
+                trap - EXIT
+                wait "$event_server_pid"
               fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-webots/webots.log

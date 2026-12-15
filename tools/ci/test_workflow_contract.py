@@ -1004,50 +1004,105 @@ class WorkflowTests(unittest.TestCase):
 
     def test_wwi_retirement_selection_uses_exact_tracked_subject(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
-        step = workflow.split("      - name: Run real Blockly to dynamic Webots Runtime v2\n", 1)[1]
-        selector = textwrap.dedent(step.split("          # Exact historical targets", 1)[1]
-                                   .split("          docker run --rm", 1)[0].split("\n", 1)[1])
-        # Include the real target resolution and fail-closed checks, not a
-        # second implementation of the historical/modern decision.
-        selector = selector[selector.index("target_workflow="):]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            wf = root / ".github/workflows/ci-runtime.yml"
-            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
-            wf.parent.mkdir(parents=True)
-            runner.parent.mkdir(parents=True)
-            for advertised, tracked, present, event, expected in (
-                (False, False, False, "issues", "0"),
-                (False, False, True, "issues", "0"),
-                (False, False, False, "pull_request", None),
-                (True, False, False, "issues", None),
-                (True, True, True, "pull_request", "1"),
-                (True, True, True, "issues", "1"),
-                (True, True, False, "issues", None),
-            ):
-                with self.subTest(advertised=advertised, tracked=tracked, present=present, event=event):
-                    wf.write_text("run_runtime_v2_wwi_native.py\n" if advertised else "historical\n")
-                    runner.unlink(missing_ok=True)
-                    if tracked:
-                        runner.write_text("# runner\n")
-                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
-                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
-                    if present:
-                        runner.write_text("# runner\n")
-                    else:
-                        runner.unlink(missing_ok=True)
-                    result = subprocess.run(
-                        ["bash", "-o", "pipefail", "-c",
-                         selector + '\nprintf "selected=%s\\n" "$strict_wwi"\n'],
-                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
-                        capture_output=True, text=True)
-                    if expected is None:
-                        self.assertNotEqual(result.returncode, 0)
-                    else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertIn("selected=" + expected, result.stdout)
+        for step_name, strict, drain, strict_marker in (
+                ("Run real Blockly to dynamic Webots Runtime v2", "strict_wwi", "wwi_drain",
+                 "run_runtime_v2_wwi_native.py"),
+                ("Run real Webots reset/replay scenario", "strict_reset", "reset_drain",
+                 "# RESET_REPLAY_STRICT_RETIREMENT_V1")):
+            step = workflow.split("      - name: " + step_name + "\n", 1)[1]
+            selector = textwrap.dedent("          target_workflow=" + step.split(
+                "          target_workflow=", 1)[1].split("          docker run --rm", 1)[0])
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                wf = root / ".github/workflows/ci-runtime.yml"
+                runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+                server = root / "tools/ci/runtime_wwi_event_server.py"
+                wf.parent.mkdir(parents=True)
+                runner.parent.mkdir(parents=True)
+                # tracked vs on-disk files must be distinguished for fixed historical subjects.
+                for advertised, tracked, present, draining, server_tracked, server_present, event, expected in (
+                    (False, False, False, False, False, False, "issues", "0:0"),
+                    (False, False, True, False, False, False, "issues", "0:0"),
+                    (False, False, False, False, False, False, "pull_request", None),
+                    (True, False, False, False, False, False, "issues", None),
+                    (True, True, True, False, True, True, "issues", "1:0"),
+                    (True, True, True, False, True, True, "pull_request", None),
+                    (True, True, False, False, False, False, "issues", None),
+                    (True, True, True, True, True, True, "pull_request", "1:1"),
+                    (True, True, True, True, True, True, "issues", "1:1"),
+                    (True, True, True, True, False, True, "issues", None),
+                    (True, True, True, True, True, False, "pull_request", None),
+                    (False, False, False, True, True, True, "issues", None),
+                ):
+                    with self.subTest(step=step_name, event=event, drain=draining, expected=expected):
+                        wf.write_text((strict_marker + "\n" if advertised else "historical\n")
+                                      + ("# WWI_HTTP_DRAIN_V1\n" if draining else ""))
+                        for path, is_tracked in ((runner, tracked), (server, server_tracked)):
+                            path.unlink(missing_ok=True)
+                            if is_tracked:
+                                path.write_text("# tracked\n")
+                        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                        subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                        "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                        for path, exists in ((runner, present), (server, server_present)):
+                            if exists:
+                                path.write_text("# present\n")
+                            else:
+                                path.unlink(missing_ok=True)
+                        result = subprocess.run(
+                            ["bash", "-o", "pipefail", "-c",
+                             selector + f'\nprintf "selected=%s:%s\\n" "${strict}" "${drain}"\n'],
+                            cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                            capture_output=True, text=True)
+                        if expected is None:
+                            self.assertNotEqual(result.returncode, 0)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn("selected=" + expected, result.stdout)
+
+    def test_shared_wwi_drain_requires_checked_collector_retirement(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        outcome = (ROOT / "tools/ci/run_runtime_v2_outcome_freshness.py").read_text(encoding="utf-8")
+        arms = []
+        for artifact, flag, pid in (
+                ("runtime-v2-reset", "WEBEEBLOCKS_RESET_HTTP_DRAIN", "server"),
+                ("runtime-v2-webots", "WEBEEBLOCKS_WWI_HTTP_DRAIN", "event_server_pid")):
+            # Extract the actual inner shell tail, retaining its checked wait.
+            step = workflow.split("              drain_args=()\n" +
+                                  f'              if [ "${flag}" = 1 ]; then\n', 1)[1]
+            self.assertIn('drain_args=(--drain-on-term)', step.split("sleep 0.5", 1)[0])
+            self.assertIn(f'--output /workspace/ci-artifacts/{artifact}/browser-events.jsonl "${{drain_args[@]}}" &', step)
+            tail = textwrap.dedent(f'              if [ "${flag}" = 1 ]; then\n' +
+                                   step.rsplit(f'              if [ "${flag}" = 1 ]; then\n', 1)[1]
+                                   .split("            ' \\", 1)[0])
+            arms.append((artifact, f'{flag}=1\n{pid}=$server\n', tail))
+        self.assertIn("runtime-v2-outcome-provider/browser-events.jsonl --drain-on-term &", outcome)
+        tail = outcome.split("# Preserve the existing observer retirement/validation, but check the collector.\n", 1)[1].split("'''.strip()", 1)[0]
+        # This is a shell propagation test, not a Webots or HTTP replay.
+        # The real child handles TERM and exits with each controlled status.
+        child = ("import pathlib,signal,sys;"
+                 "signal.signal(signal.SIGTERM,lambda *_:sys.exit(int(sys.argv[1])));"
+                 "pathlib.Path('child-ready').touch();"
+                 "signal.pause()")
+        observer = shlex.quote(child.replace("child-ready", "observer-ready"))
+        observer_prefix = (shlex.quote(sys.executable) + " -c " + observer
+                           + " 0 &\nstartup_observer=$!\n"
+                           + 'for i in {1..100}; do test -f observer-ready && break; sleep .01; done\n'
+                           + 'test -f observer-ready\n')
+        arms.append(("outcome", observer_prefix, tail))
+        for name, prefix, tail in arms:
+            for status in (0, 1, 142):
+                with self.subTest(profile=name, status=status), tempfile.TemporaryDirectory() as tmp:
+                    script = ("set -e\n" + shlex.quote(sys.executable) + " -c " + shlex.quote(child)
+                              + f" {status} &\nserver=$!\n"
+                              + 'trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT\n'
+                              + 'for i in {1..100}; do test -f child-ready && break; sleep .01; done\n'
+                              + 'test -f child-ready\n' + prefix + tail + '\necho continued\n')
+                    result = subprocess.run(["bash", "-c", script], cwd=tmp, timeout=10,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual("continued" in result.stdout, status == 0)
 
     def test_current_wwi_shell_tail_refuses_timeout_even_with_nominal_log(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
