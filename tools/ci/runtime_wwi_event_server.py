@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import signal
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,7 @@ def main() -> int:
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--output', required=True)
     parser.add_argument('--completion-sentinel')
+    parser.add_argument('--drain-on-term', action='store_true')
     args = parser.parse_args()
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -23,8 +25,17 @@ def main() -> int:
 
     write_lock = threading.Lock()
     max_event_bytes = 4 * 1024 * 1024
+    request_failed = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
+        # Bound accepted sockets before even parsing headers in strict mode.
+        timeout = 5 if args.drain_on_term else None
+
+        def log_error(self, fmt, *values):
+            if args.drain_on_term:
+                request_failed.set()
+            super().log_error(fmt, *values)
+
         def _cors(self) -> None:
             self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Access-Control-Allow-Headers', 'Content-Type')
@@ -105,6 +116,40 @@ def main() -> int:
 
         def log_message(self, fmt, *args):
             return
+
+    if args.drain_on_term:
+        class DrainingServer(ThreadingHTTPServer):
+            daemon_threads = False
+            block_on_close = True
+
+            def handle_error(self, request, client_address):
+                request_failed.set()
+                super().handle_error(request, client_address)
+
+        server = DrainingServer((args.host, args.port), Handler)
+        server.timeout = 0.1
+        stopping = False
+
+        def stop(signum, frame):
+            nonlocal stopping
+            if not stopping:
+                stopping = True
+                # The drain is bounded even if a handler or disk operation hangs.
+                signal.setitimer(signal.ITIMER_REAL, 8)
+
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.signal(signal.SIGTERM, stop)
+        try:
+            while not stopping:
+                server.handle_request()
+        finally:
+            # Close admission first, then join all accepted non-daemon handlers.
+            server.server_close()
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        if request_failed.is_set():
+            print('ERROR: HTTP event evidence drain encountered a request failure', flush=True)
+            return 1
+        return 0
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     try:

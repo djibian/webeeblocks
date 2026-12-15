@@ -1355,6 +1355,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files", job)
         self.assertIn("timeout -k 5s 90s xvfb-run -a webots", job)
         self.assertIn("python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify", job)
+        self.assertIn("drain_args=(--drain-on-term)", job)
+        self.assertIn('kill -TERM "$server"\n                wait "$server"\n                trap - EXIT', job)
         selector = textwrap.dedent("          target_workflow=" + job.split("          target_workflow=", 1)[1]
                                    .split("          docker run --rm", 1)[0])
         with tempfile.TemporaryDirectory() as tmp:
@@ -1362,21 +1364,29 @@ class WorkflowTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             wf = root / ".github/workflows/ci-runtime.yml"
             runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+            server = root / "tools/ci/runtime_wwi_event_server.py"
             wf.parent.mkdir(parents=True)
             runner.parent.mkdir(parents=True)
-            for advertised, tracked, present, event, expected in (
-                (False, False, False, "issues", "0"),
-                (False, True, True, "issues", "0"),
-                (False, True, True, "pull_request", None),
-                (True, False, True, "issues", None),
-                (True, True, False, "issues", None),
-                (True, True, True, "issues", "1"),
-                (True, True, True, "pull_request", "1"),
+            for advertised, tracked, present, drain, server_tracked, event, expected in (
+                (False, False, False, False, False, "issues", "0:0"),
+                (False, True, True, False, False, "issues", "0:0"),
+                (False, True, True, False, False, "pull_request", None),
+                (True, False, True, False, False, "issues", None),
+                (True, True, False, False, False, "issues", None),
+                (True, True, True, False, False, "issues", "1:0"),
+                (True, True, True, False, True, "pull_request", None),
+                (True, True, True, True, False, "pull_request", None),
+                (False, True, True, True, True, "issues", None),
+                (True, True, True, True, True, "pull_request", "1:1"),
             ):
-                wf.write_text("# PROJECT_FILES_STRICT_RETIREMENT_V1\n" if advertised else "historical\n")
+                wf.write_text(("# PROJECT_FILES_STRICT_RETIREMENT_V1\n" if advertised else "historical\n")
+                              + ("# PROJECT_FILES_HTTP_DRAIN_V1\n" if drain else ""))
                 runner.unlink(missing_ok=True)
+                server.unlink(missing_ok=True)
                 if tracked:
                     runner.write_text("# runner\n")
+                if server_tracked:
+                    server.write_text("# server\n")
                 subprocess.run(["git", "add", "-A"], cwd=root, check=True)
                 subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
                                 "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
@@ -1385,7 +1395,7 @@ class WorkflowTests(unittest.TestCase):
                 else:
                     runner.unlink(missing_ok=True)
                 result = subprocess.run(["bash", "-o", "pipefail", "-c",
-                                         selector + '\nprintf "selected=%s\\n" "$strict_project"\n'],
+                                         selector + '\nprintf "selected=%s:%s\\n" "$strict_project" "$project_drain"\n'],
                                         cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
                                         capture_output=True, text=True)
                 if expected is None:
@@ -3120,6 +3130,13 @@ esac
             [sys.executable, str(ROOT / "tools/ci/test_c_feasibility.py")],
             cwd=ROOT, check=True, timeout=120,
         )
+
+    def test_event_collector_http_contract_preflight(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/ci/test_runtime_v2_wwi_event_server.py")],
+            cwd=ROOT, capture_output=True, text=True, timeout=30)
+        print(result.stdout + result.stderr, flush=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_runtime_v2_outcome_assets_preflight(self) -> None:
         # Run the existing deterministic preparation/launcher contract before

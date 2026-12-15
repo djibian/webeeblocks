@@ -3,6 +3,7 @@ name: CI Runtime Suite
 # ROUTE_PAUSE_STRICT_SEAL_V1
 # RESET_REPLAY_STRICT_RETIREMENT_V1
 # PROJECT_FILES_STRICT_RETIREMENT_V1
+# PROJECT_FILES_HTTP_DRAIN_V1
 
 on:
   workflow_call:
@@ -857,6 +858,7 @@ jobs:
           fi
           target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
           strict_project=0
+          project_drain=0
           docker_init=()
           if grep -Fxq '# PROJECT_FILES_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
             git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
@@ -867,8 +869,18 @@ jobs:
             echo "::error::Exact PR subject lacks strict project-file retirement contract"
             exit 1
           fi
+          if grep -Fxq '# PROJECT_FILES_HTTP_DRAIN_V1' <<< "$target_workflow"; then
+            test "$strict_project" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            project_drain=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks project-file HTTP drain contract"
+            exit 1
+          fi
           docker run --rm "${docker_init[@]}" \
             -e "WEBEEBLOCKS_STRICT_PROJECT_FILES=$strict_project" \
+            -e "WEBEEBLOCKS_PROJECT_HTTP_DRAIN=$project_drain" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -891,8 +903,12 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_PROJECT_HTTP_DRAIN" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-project-files/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-project-files/browser-events.jsonl "${drain_args[@]}" &
               server=$!
               if [ "$WEBEEBLOCKS_STRICT_PROJECT_FILES" = 1 ]; then
                 trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
@@ -905,6 +921,12 @@ jobs:
                   timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files
               else
                 timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
+              if [ "$WEBEEBLOCKS_PROJECT_HTTP_DRAIN" = 1 ]; then
+                # Success requires admitted HTTP handlers to finish and the server to exit 0.
+                kill -TERM "$server"
+                wait "$server"
+                trap - EXIT
               fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-project-files/webots.log
