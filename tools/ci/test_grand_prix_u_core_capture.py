@@ -479,6 +479,87 @@ class CoreCaptureTests(unittest.TestCase):
             self.assertTrue(record['restored'])
             self.assertFalse(record['raw_core_uploaded'])
 
+    def test_native_core_inventory_vetoes_successful_subject_exit(self):
+        # Real temporary inventory entries; no native crash or GDB is simulated
+        # as actual evidence. The synthetic acquisition isolates host admission.
+        cases = (
+            ('none', 0, 0, 0, 0),
+            ('foreign', 0, 0, 0, 0),
+            ('regular', 0, 0, 1, 1),
+            ('regular', 0, 1, 1, 1),
+            ('empty', 0, 0, 1, 0),
+            ('oversized', 0, 0, 1, 0),
+            ('symlink', 0, 0, 1, 0),
+            ('directory', 0, 0, 1, 0),
+            ('regular', 17, 0, 17, 1),
+            ('none', 17, 0, 17, 0),
+        )
+        for kind, subject_rc, gdb_rc, expected, backtraces in cases:
+            with self.subTest(kind=kind, subject_rc=subject_rc, gdb_rc=gdb_rc), \
+                    tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / 'evidence'
+                @contextmanager
+                def route(directory, record):
+                    record['restored'] = False
+                    try:
+                        yield
+                    finally:
+                        record['restored'] = True
+                def preflight(directory):
+                    core = directory/'core.gp-core-probe.1.1'
+                    core.write_bytes(b'core')
+                    return core, directory/'gp-core-probe'
+                subjects, analyses = [], []
+                def run(command, **kwargs):
+                    if command[0] == sys.executable:
+                        subjects.append(command)
+                        root = Path(kwargs['env']['WEBEEBLOCKS_GP_CORE_DIR'])
+                        core = root/'core.webots-bin.2.2'
+                        if kind == 'regular':
+                            core.write_bytes(b'core')
+                        elif kind == 'empty':
+                            core.touch()
+                        elif kind == 'oversized':
+                            core.write_bytes(b'123456789')
+                        elif kind == 'symlink':
+                            target = root/'other'
+                            target.write_bytes(b'core')
+                            core.symlink_to(target)
+                        elif kind == 'directory':
+                            core.mkdir()
+                        elif kind == 'foreign':
+                            (root/'core.other.2.2').write_bytes(b'core')
+                        return subprocess.CompletedProcess(command, subject_rc)
+                    return subprocess.CompletedProcess(command, 0)
+                def analyse(core, binary, label):
+                    if label == 'core-capture-preflight':
+                        (out/(label+'.txt')).write_text(
+                            '[Thread debugging using libthread_db enabled]\n'
+                            'WBB_PRIMARY_BEGIN\n#0 wbb_expected_crash\nWBB_PRIMARY_END\n'
+                            'Thread 2 (LWP 2):\n#0 wbb_worker_wait\n'
+                            'Thread 1 (LWP 1):\n#0 wbb_expected_crash\n')
+                        return 0
+                    analyses.append(label)
+                    return gdb_rc
+                with (patch.object(capture, 'OUT', out),
+                      patch.object(capture, 'CORE_LIMIT', 8),
+                      patch.object(capture, 'kernel_capture', side_effect=route),
+                      patch.object(capture, 'preflight', side_effect=preflight),
+                      patch.object(capture, 'analyse', side_effect=analyse),
+                      patch.object(capture.subprocess, 'run', side_effect=run),
+                      patch.object(capture, 'retire_container')):
+                    self.assertEqual(capture.host_main(), expected)
+                record = json.loads((out/'core-capture-host.json').read_text())
+                self.assertEqual(len(subjects), 1)
+                self.assertEqual(len(analyses), backtraces)
+                self.assertEqual(record['subject_returncode'], subject_rc)
+                self.assertEqual(bool(record['native_core_inventory']),
+                                 kind not in ('none', 'foreign'))
+                self.assertTrue(record['restored'])
+                self.assertFalse(record['raw_core_uploaded'])
+                if backtraces:
+                    self.assertEqual(record['backtrace_returncode'], gdb_rc)
+
     def test_unknown_container_retirement_is_not_blindly_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             cid = Path(tmp)/'container.cid'

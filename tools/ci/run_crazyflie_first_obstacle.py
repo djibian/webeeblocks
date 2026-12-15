@@ -13,10 +13,24 @@ L_RESULT = "ci-artifacts/crazyflie-l-course-result.txt"
 
 def run_world(root: Path, artifacts: Path, label: str, world: str) -> tuple[int, str]:
     log_path = artifacts / f"{label}.log"
-    inner = (
-        "timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=fast "
-        f"/workspace/{world}"
-    )
+    # Explicit, private authorization lifetime rather than xvfb-run's implicit
+    # temporary-directory ownership. Preserve both child and wrapper exits.
+    inner = r"""set -eu
+auth_dir=$(mktemp -d /var/tmp/wbb-obstacle-xauth.XXXXXXXX)
+export WBB_XVFB_CHILD_STATUS="$auth_dir/child-status"
+touch "$auth_dir/Xauthority"
+set +e
+XVFB_RUN_TMPDIR= timeout -k 5s 90s xvfb-run -a -e /dev/stderr -f "$auth_dir/Xauthority" bash -c '"$@"; rc=$?; printf "%s\n" "$rc" > "$WBB_XVFB_CHILD_STATUS" || exit 1; exit "$rc"' bash webots --stdout --stderr --batch --mode=fast /workspace/""" + world + r"""
+wrapper=$?
+set -e
+child=missing
+if test -f "$WBB_XVFB_CHILD_STATUS"; then child=$(cat "$WBB_XVFB_CHILD_STATUS"); fi
+printf 'WBB_OBSTACLE_XVFB_STATUS wrapper=%s child=%s\n' "$wrapper" "$child"
+if ! rm -r -- "$auth_dir"; then exit 1; fi
+if test "$wrapper" = 124; then exit 124; fi
+if test "$child" != "$wrapper"; then exit 1; fi
+exit "$wrapper"
+"""
     command = [
         "docker", "run", "--rm",
         "-e", "LIBGL_ALWAYS_SOFTWARE=true",
