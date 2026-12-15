@@ -1,0 +1,115 @@
+name: Experiment 665 exact ELF call-site attribution (no native execution)
+on:
+  push:
+    branches: ['experiment/665-loadworld-return-sites-2976fbe']
+permissions:
+  contents: read
+jobs:
+  map:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify isolated diagnostic subject and pinned original image
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-665-loadworld-return-sites.yml"
+          bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Locate return sites from the two actual PAUSE backtraces in the identical ELF
+        run: |
+          set -euo pipefail
+          out="$PWD/ci-artifacts/665-loadworld-return-sites"
+          mkdir -p "$out"
+          work="$(mktemp -d)"
+          cid=""
+          cleanup() {
+            if [ -n "$cid" ]; then docker rm "$cid" >/dev/null; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          image="cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099"
+          cid="$(docker create --entrypoint /bin/true "$image")"
+          docker cp "$cid:/usr/local/webots/bin/webots-bin" "$work/webots-bin"
+          echo "1445efb2820d151dee40b79ef4128dca7e4a75e02630b49354e557c7e35e66eb  $work/webots-bin" | sha256sum -c -
+          docker image inspect --format '{{.Id}}' "$image" > "$out/image-id.txt"
+          python3 - "$work/webots-bin" "$out" <<'PY'
+          import hashlib
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+          binary, out = map(Path, sys.argv[1:])
+          symbol = "_ZN13WbApplication9loadWorldE7QStringbb"
+          result = dict(status="UNPROVEN", binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                        artifacts=[16842821457, 16843216523],
+                        source_commit="c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b",
+                        scope="static call-site attribution only; no native execution or qualification")
+          def command(*args, input=None):
+              return subprocess.run(args, input=input, text=True, capture_output=True,
+                                    check=True, timeout=30).stdout
+          def is_call(s):
+              return bool(re.match(r"^callq?\s", s))
+          try:
+              if result["binary_sha256"] != "1445efb2820d151dee40b79ef4128dca7e4a75e02630b49354e557c7e35e66eb":
+                  raise RuntimeError("actual captured ELF identity not established")
+              raw = command("objdump", "-d", "--no-show-raw-insn", "--disassemble="+symbol, str(binary))
+              demangled = command("c++filt", input=raw)
+              rows = [(int(m.group(1),16),m.group(2).strip())
+                      for line in demangled.splitlines()
+                      if (m := re.match(r"^\s*([0-9a-fA-F]+):\s+(.+)$",line))]
+              if not rows:
+                  raise RuntimeError("exact function disassembly missing")
+              anchors = [rows[i+1][0] for i,(_,s) in enumerate(rows[:-1])
+                         if is_call(s) and "WbProtoManager::retrieveExternProto(" in s]
+              if len(anchors)!=1 or anchors[0] % 4096 != 0x606:
+                  raise RuntimeError("unique shared stack return anchor not established")
+              anchor = anchors[0]
+              # Both independent traces have identical slot-frame displacement.
+              # Verify the second symbol range without relying on process ASLR.
+              table = command("nm","-D","-S","--defined-only",str(binary))
+              table = command("c++filt",input=table)
+              slot_pc = anchor + 0xcf7
+              slots = []
+              for line in table.splitlines():
+                  m = re.match(r"^([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+\S\s+(.+)$",line)
+                  if m and int(m[1],16)<=slot_pc<int(m[1],16)+int(m[2],16):
+                      if "QSlotObject" in m[3] and "WbApplication" in m[3] and "impl(" in m[3]:
+                          slots.append(m[3])
+              if not slots:
+                  raise RuntimeError("second stack anchor not verified in ELF symbols")
+              result["anchor_verified"] = True
+              result["slot_anchor_verified"] = True
+              sites = []
+              for artifact, delta, low in [(16842821457,0x628,0xc2e),(16843216523,0x70d,0xd13)]:
+                  address = anchor + delta
+                  if address % 4096 != low:
+                      raise RuntimeError("stack alignment mismatch")
+                  indices = [i for i,(a,_) in enumerate(rows) if a==address]
+                  if len(indices)!=1 or indices[0]==0 or not is_call(rows[indices[0]-1][1]):
+                      raise RuntimeError("observed return is not immediately after a mapped call")
+                  call = rows[indices[0]-1][1]
+                  target = re.search(r"<(.+)>",call)
+                  sites.append(dict(artifact=artifact, return_delta=hex(delta),
+                                    preceding_call_target=target.group(1) if target else
+                                    "indirect or unnamed call",
+                                    direct_named_target=bool(target)))
+              result["sites"] = sites
+              result["status"] = "MAPPED"
+          except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+              result["reason"] = type(error).__name__+": "+str(error)[:500]
+          finally:
+              (out/"mapping.json").write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")
+              print(json.dumps(result,indent=2,sort_keys=True),flush=True)
+          raise SystemExit(0 if result["status"]=="MAPPED" else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-665-loadworld-return-sites
+          path: ci-artifacts/665-loadworld-return-sites/
+          if-no-files-found: error
