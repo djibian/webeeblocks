@@ -7,6 +7,7 @@ in the separate mandatory native runtime job.
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -21,7 +22,7 @@ from run_webots_pause_wwi_probe import (
 from pause_wwi_evidence import verify_native_pause_evidence
 from run_grand_prix_route_pause_product_native import (
     native_reset_log_pending, verify_native_stop_postconditions,
-    verify_native_land_ack_before_reset,
+    verify_native_land_ack_before_reset, require_native_pause_attempt,
 )
 
 
@@ -224,7 +225,43 @@ def check_land_ack_scheduling():
             raise AssertionError('unbound or premature independent LAND accepted')
 
 
+def check_pause_attempt_binding():
+    # Exercise the common admission predicate used by both real PAUSE arms,
+    # including the ordinary arm when no negative mission oracle fires.
+    native = 'GP_U_ADMISSION attempt=1 start_ms=4320\n'
+    ack = re.compile(r'^GP_ROUTE_PAUSE_V1 (PAUSED|RESUMED) nonce=([0-9a-f]{32})'
+                     r' attempt=([1-9][0-9]*) seq=([1-9][0-9]*)$')
+    nonce = 'a' * 32
+
+    def matches(count, attempt):
+        return [ack.fullmatch(f'GP_ROUTE_PAUSE_V1 {stage} nonce={nonce} '
+                              f'attempt={attempt} seq={seq}')
+                for stage, seq in [('PAUSED', 1), ('RESUMED', 1), ('PAUSED', 2),
+                                   ('RESUMED', 2), ('PAUSED', 3)][:count]]
+
+    for count in (5, 3):  # ordinary and real Chrome-loss respectively
+        valid = matches(count, 1)
+        assert require_native_pause_attempt(native, valid) == 4320
+        for log, observed in (
+                (native, matches(count, 2)),
+                (native.replace('attempt=1', 'attempt=2'), valid),
+                (native.replace('attempt=1', 'attempt=2'), matches(count, 2)),
+                ('', valid),
+                (native * 2, valid),
+                (native + 'GP_U_ADMISSION attempt=2 start_ms=4330\n', valid),
+                (native.replace('start_ms=4320', 'start_ms=invalid'), valid),
+                (native, valid[:-1] + [None]),
+                (native, [])):
+            try:
+                require_native_pause_attempt(log, observed)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError('unbound PAUSE attempt accepted')
+
+
 def main():
+    check_pause_attempt_binding()
     check_reset_log_publication()
     check_land_ack_scheduling()
     with tempfile.TemporaryDirectory(prefix="wb-pause-verifier-") as tmp:

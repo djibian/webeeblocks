@@ -320,6 +320,18 @@ def verify_exclusive_document(items):
         raise RuntimeError('refused document recovery changed across owner RESET')
 
 
+def require_native_pause_attempt(native, matches):
+    """Bind the browser PAUSE/RESUME identity to this fresh native flight."""
+    admissions = [re.fullmatch(r'GP_U_ADMISSION attempt=([1-9][0-9]*) start_ms=([0-9]+)', line)
+                  for line in native.splitlines() if line.startswith('GP_U_ADMISSION ')]
+    # Each arm is a separate fresh flight; a later attempt is not this witness.
+    if (len(admissions) != 1 or admissions[0] is None or
+            admissions[0].group(1) != '1' or not matches or
+            any(m is None or m.group(3) != admissions[0].group(1) for m in matches)):
+        raise RuntimeError('browser PAUSE attempt does not match native admission')
+    return int(admissions[0].group(2))
+
+
 def verify(log_path, journal, compiled, world):
     items, journal_digest = read_events(journal)
     require_terminal_event(items, 'PASS')
@@ -363,6 +375,7 @@ def verify(log_path, journal, compiled, world):
         raise RuntimeError('real product binary did not publish runtime READY')
     if 'Segmentation fault' in native:
         raise RuntimeError('native segmentation fault during integration proof')
+    require_native_pause_attempt(native, parsed)
     verify_native_land_ack_before_reset(native, items)
     negative_oracle = verify_native_stop_postconditions(native, items)
     report = {'schema': 'gp-route-native-pause-e2e-r2025a-v1',
@@ -506,8 +519,7 @@ def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wal
        any(marker in native for marker in (
             'GP_ROUTE_SAFETY_LAND ', 'WEBEEBLOCKS_RUNTIME_V2 TRACE RESET')):
         raise RuntimeError('window loss contaminated by crash, safety LAND or RESET')
-    admission = [re.fullmatch(r'GP_U_ADMISSION attempt=1 start_ms=(\d+)', line)
-                 for line in lines if line.startswith('GP_U_ADMISSION ')]
+    admitted = require_native_pause_attempt(native, matches)
     forced = [(i, re.fullmatch(
         r'GP_U_DEADLINE time_ms=([1-9][0-9]*) command=LAND interrupted_id=-1', line))
         for i, line in enumerate(lines) if line.startswith('GP_U_DEADLINE ')]
@@ -517,12 +529,10 @@ def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wal
               if line == 'WEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1']
     ack_land = [i for i, line in enumerate(lines)
                 if line == 'WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK']
-    if (len(admission) != 1 or admission[0] is None or len(forced) != 1 or
-        forced[0][1] is None or len(ground) != 1 or len(landed) != 1 or
+    if (len(forced) != 1 or forced[0][1] is None or len(ground) != 1 or len(landed) != 1 or
         len(ack_land) != 1 or not
         (forced[0][0] < ground[0] < landed[0] < ack_land[0])):
         raise RuntimeError('true independent native LAND absent after browser termination')
-    admitted = int(admission[0].group(1))
     failed_at = int(forced[0][1].group(1))
     if not 0 < failed_at - admitted < 15000:
         raise RuntimeError('lost-browser LAND not before native low-flight oracle window')
