@@ -1,7 +1,7 @@
-name: Experiment cold PAUSE after explicit graphics-warning acknowledgement
+name: Experiment actual per-instance loading marker across renderer acknowledgement
 on:
   push:
-    branches: ['experiment/665-cold-warning-ack-5ec1041']
+    branches: ['experiment/665-cold-loading-marker-d760a32']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,10 +20,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "5ec10415292bee4a7df3109bffebbbca71ef4260"
-          test "$(git rev-parse HEAD~2)" = "39029d05fc9f4749f29e643004f8c6867ff4a23a"
-          test "$(git rev-parse HEAD~3)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
-          test "$(git rev-parse HEAD~5)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git rev-parse HEAD^)" = "d760a3226f191b44f643493fbdec317850cdc1ef"
+          test "$(git rev-parse HEAD~2)" = "5ec10415292bee4a7df3109bffebbbca71ef4260"
+          test "$(git rev-parse HEAD~3)" = "39029d05fc9f4749f29e643004f8c6867ff4a23a"
+          test "$(git rev-parse HEAD~4)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD~6)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-route-pause-cold-modal-observation.yml"
           test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
           python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
@@ -110,7 +111,7 @@ jobs:
           PY
           set +e
           cat > /tmp/wbb-observe-modal.py <<'PY'
-          import ctypes as C, hashlib, json, re, subprocess, sys, time
+          import ctypes as C, hashlib, json, os, re, stat, subprocess, sys, time
           from pathlib import Path
           from PyQt5.QtGui import QGuiApplication, QImage
           out = Path('ci-artifacts/runtime-v2-webots/cold-modal-observation')
@@ -126,11 +127,83 @@ jobs:
                   return {'rc': c.returncode, 'stdout': c.stdout, 'stderr': c.stderr}
               except (OSError, subprocess.TimeoutExpired) as e:
                   return {'error': str(e)}
+          def stat_identity(pid):
+              fields = (Path('/proc')/str(pid)/'stat').read_text().rsplit(')',1)[1].split()
+              # After comm: state, ppid ... starttime (field 22).
+              return int(fields[1]), int(fields[19])
+          def belongs_to_subject(pid):
+              for _ in range(32):
+                  if pid == proc.pid:
+                      return True
+                  if pid <= 1:
+                      return False
+                  pid, _ = stat_identity(pid)
+              return False
+          def marker_sample():
+              # Observe only the actual engine descendant of this disposable
+              # runner, not arbitrary Webots instances or global temp files.
+              try:
+                  matches = []
+                  for entry in Path('/proc').iterdir():
+                      if not entry.name.isdecimal():
+                          continue
+                      pid = int(entry.name)
+                      try:
+                          if (entry/'exe').resolve(strict=True) != Path('/usr/local/webots/bin/webots-bin'):
+                              continue
+                          if belongs_to_subject(pid):
+                              matches.append(entry)
+                      except (OSError, ValueError, IndexError):
+                          continue
+                  if len(matches) != 1:
+                      raise RuntimeError('exact engine descendant not unique')
+                  entry = matches[0]
+                  pid = int(entry.name)
+                  _, ticks = stat_identity(pid)
+                  args = (entry/'cmdline').read_bytes().split(b'\0')
+                  ports = [int(a[7:]) for a in args if re.fullmatch(rb'--port=[0-9]+',a)]
+                  worlds = [os.fsdecode(a) for a in args if a.endswith(b'/project/worlds/route.wbt')]
+                  if len(ports) != 1 or not 1 <= ports[0] <= 65535 or len(worlds) != 1:
+                      raise RuntimeError('exact native port/world not established')
+                  # Read only the three path-selection values; never archive
+                  # other environment variables. Pinned Linux WbStandardPaths.
+                  env = {}
+                  for pair in (entry/'environ').read_bytes().split(b'\0'):
+                      k, sep, v = pair.partition(b'=')
+                      if sep and k in (b'WEBOTS_TMPDIR', b'USER', b'USERNAME'):
+                          env[os.fsdecode(k)] = os.fsdecode(v)
+                  user = env.get('USER') or env.get('USERNAME') or 'default'
+                  root = Path(env.get('WEBOTS_TMPDIR') or '/tmp')
+                  if not root.is_dir():
+                      root = Path('/tmp')
+                  if not root.is_absolute() or not user or '/' in user or user in ('.','..'):
+                      raise RuntimeError('unexpected upstream temp path')
+                  directory = root/'webots'/user/str(ports[0])
+                  info = directory.stat()
+                  if not stat.S_ISDIR(info.st_mode):
+                      raise RuntimeError('not an instance directory')
+                  marker = directory/'loading'
+                  try:
+                      f = marker.stat()
+                      if not stat.S_ISREG(f.st_mode):
+                          raise RuntimeError('loading marker not regular')
+                      marker_record = {'present':True,'inode':f.st_ino,'size':f.st_size}
+                  except FileNotFoundError:
+                      marker_record = {'present':False}
+                  if stat_identity(pid)[1] != ticks or not belongs_to_subject(pid):
+                      raise RuntimeError('engine identity changed during observation')
+                  return {'status':'OBSERVED','pid':pid,'start_ticks':ticks,
+                          'port':ports[0],'world':worlds[0],
+                          'directory':str(directory),'device':info.st_dev,
+                          'directory_inode':info.st_ino,'marker':marker_record}
+              except (OSError, ValueError, IndexError, RuntimeError) as error:
+                  return {'status':'UNPROVEN','reason':type(error).__name__+': '+str(error)[:200]}
           def capture(stage):
               if stage in seen:
                   return
               seen.add(stage)
               t = time.monotonic()
+              marker = marker_sample()
               tree = command(['xwininfo','-root','-tree'])
               # Root children only, bounded; never send events or focus a window.
               ids = re.findall(r'^     (0x[0-9a-f]+) ', tree.get('stdout',''), re.M)
@@ -142,7 +215,7 @@ jobs:
               saved = not pix.isNull() and pix.save(str(out/(stage+'.png')))
               (out/(stage+'.json')).write_text(json.dumps({
                   'stage':stage, 'monotonic':t, 'tree':tree, 'properties':props,
-                  'root_image_saved':saved}, indent=2))
+                  'root_image_saved':saved,'loading_marker':marker}, indent=2))
           def acknowledge_warning():
               # Match the entire visible 500x332 RGB warning in both actual
               # cold RED archives 16867221673 and 16865049765 at native READY.
@@ -234,9 +307,36 @@ jobs:
           (out/'observer-summary.json').write_text(json.dumps({
               'captured_stages':sorted(seen), 'subject_exit':rc,
               'acknowledgement':acknowledgement}, indent=2))
+          # Distinguish the diagnostic result from the unmodified strict
+          # mission outcome. No new condition in the actual native runner.
+          stages = ('native-ready','warning-acknowledged','frozen-clock','reset-confirmed')
+          samples = {}
+          status = 'UNPROVEN'
+          try:
+              for name in stages:
+                  samples[name] = json.loads((out/(name+'.json')).read_text())['loading_marker']
+              assert all(x['status']=='OBSERVED' for x in samples.values())
+              fields = ('pid','start_ticks','port','world','directory','device','directory_inode')
+              identity = tuple(samples['native-ready'][k] for k in fields)
+              assert all(tuple(x[k] for k in fields)==identity for x in samples.values())
+              http = json.loads((p/'robot-window-http-preflight.json').read_text())
+              assert http['http_status']==200 and http['native_webots_port']==samples['native-ready']['port']
+              assert acknowledgement and acknowledgement.get('disappeared') is True
+              if samples['native-ready']['marker']['present'] and not any(
+                      samples[name]['marker']['present'] for name in ('frozen-clock','reset-confirmed')):
+                  status = 'PRESENT_AT_READY_ABSENT_AFTER_ACK'
+              else:
+                  status = 'CONTRAST_NOT_ESTABLISHED'
+          except (OSError, ValueError, KeyError, TypeError, AssertionError) as error:
+              status = 'UNPROVEN'
+          (out/'loading-marker-discriminant.json').write_text(json.dumps({
+              'status':status,'subject_exit':rc,'samples':samples,
+              'claim':'observed per-instance marker only; not full loadWorld return'},indent=2))
           if not acknowledgement or acknowledgement.get('disappeared') is not True:
               raise SystemExit(1)
-          raise SystemExit(rc if rc >= 0 else 128-rc)
+          if rc != 0:
+              raise SystemExit(rc if rc >= 0 else 128-rc)
+          raise SystemExit(0 if status=='PRESENT_AT_READY_ABSENT_AFTER_ACK' else 1)
           PY
           xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" /usr/bin/python3 /tmp/wbb-observe-modal.py
           strict_rc=$?
@@ -267,7 +367,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: experiment-route-pause-cold-warning-ack
+          name: experiment-route-pause-cold-loading-marker
           path: |
             ci-artifacts/runtime-v2-webots/product-native-pause/
             ci-artifacts/runtime-v2-webots/cold-modal-observation/
