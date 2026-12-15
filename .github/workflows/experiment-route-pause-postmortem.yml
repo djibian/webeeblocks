@@ -1,7 +1,7 @@
 name: Experiment route PAUSE private post-mortem
 on:
   push:
-    branches: ['experiment/665-pause-postmortem-25392be']
+    branches: ['experiment/665-pause-postmortem-init-d44faf3']
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 5
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -20,14 +20,42 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "ff20eab6a40e2281dad72c82925ecdeacbf016f0"
-          test "$(git rev-parse HEAD~2)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD^)" = "3b0d3404639dd028155e30b7721bfa8fc2b70a45"
+          test "$(git rev-parse HEAD~2)" = "d44faf3535db0579a746efbf2fea3592e5c28804"
+          test "$(git rev-parse HEAD~4)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
           test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
-          test "$(git diff --name-only HEAD~2 HEAD)" = "$(printf '%s\n' .github/workflows/experiment-route-pause-postmortem.yml experiments/route-pause-retirement/capture.py)"
+          test "$(git diff --name-only HEAD~4 HEAD)" = "$(printf '%s\n' .github/workflows/experiment-route-pause-postmortem.yml experiments/route-pause-retirement/capture.py)"
           bash tools/prepare_runtime_v2.sh
           python3 -m py_compile experiments/route-pause-retirement/capture.py tools/ci/run_grand_prix_route_pause_product_native.py
+          test "$(git hash-object experiments/route-pause-retirement/capture.py)" = "dfafbbe13683d81ea1e7a81586b3afb0525c5c76"
           node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
           bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Refute auxiliary parse coupling before native acquisition
+        run: |
+          python3 - <<'PY'
+          import runpy, tempfile
+          from pathlib import Path
+          ns = runpy.run_path("experiments/route-pause-retirement/capture.py")
+          observe = ns["observed_boundary"]
+          with tempfile.TemporaryDirectory() as d:
+              p = Path(d)
+              observe.__globals__["ARM"] = p
+              (p / "webots.log").write_text("x: 139 Segmentation fault webots-bin\n")
+              journal = p / "browser-events.jsonl"
+              retirement = p / "retirement.json"
+              for bad_journal, bad_retirement in [(False,False),(True,False),(False,True),(True,True)]:
+                  journal.write_text('{"event":{"stage":"READY"}}\n' if not bad_journal else '{"event":')
+                  retirement.write_text('{"eof":true}' if not bad_retirement else '[')
+                  got = observe()
+                  assert got["launcher_sigsegv_pids"] == [139], got
+                  assert ("browser_observation_error" in got) == bad_journal, got
+                  assert ("retirement_observation_error" in got) == bad_retirement, got
+                  if not bad_journal: assert got["browser_stages"] == ["READY"]
+                  if not bad_retirement: assert got["retirement"] == {"eof": True}
+              journal.write_text('{"event":{}}\n')
+              assert observe()["browser_observation_error"] == "KeyError"
+          print("PASS five auxiliary parsing contrasts; no native claim")
+          PY
       - name: Private core capture and offline post-mortem of unchanged ordinary PAUSE arm
         run: python3 experiments/route-pause-retirement/capture.py
       - uses: actions/upload-artifact@v4
