@@ -166,6 +166,15 @@ def run_scenario(browser_image: str) -> None:
             HTML.write_bytes(original)
 
 
+def verify_saved_project(project_path: Path, expected_ast: dict) -> None:
+    """Reopen the actual broker-written bytes through the product validator."""
+    subprocess.run(
+        ["node", str(ROOT / "tools/ci/test_runtime_v2_project_files.js"),
+         "--verify-firefox-saved", str(project_path)],
+        cwd=ROOT, input=json.dumps(expected_ast), text=True, timeout=30, check=True,
+    )
+
+
 def validate() -> None:
     version = (ARTIFACT / "firefox-version.txt").read_text(encoding="utf-8", errors="replace")
     if "Mozilla Firefox 155.0" not in version:
@@ -227,19 +236,6 @@ def validate() -> None:
             or type(project.get("version")) is not int or project["version"] != 1
             or project.get("activity") != {"id": "reactive-obstacle-v2", "semantics": "webeeblocks-ast-v1"}):
         raise AssertionError(project)
-    # Inspect the actual file written by the Qt broker. This is a bounded
-    # fixture check, not another Blockly-to-AST compiler.
-    blocks = project["workspace"]["blocks"]["blocks"]
-    if len(blocks) != 1 or blocks[0].get("type") != "webeeblocks_v2_takeoff":
-        raise AssertionError("unexpected saved top-level program")
-    repeat = blocks[0]["next"]["block"]
-    conditional = repeat["inputs"]["DO"]["block"]
-    move = conditional["inputs"]["DO0"]["block"]
-    number = move["inputs"]["DISTANCE"]["shadow"]
-    if (repeat.get("type") != "controls_repeat_ext" or conditional.get("type") != "controls_if"
-            or move.get("type") != "webeeblocks_v2_move" or move["fields"].get("DIRECTION") != "left"
-            or number.get("type") != "math_number" or number["fields"].get("NUM") != 0.6):
-        raise AssertionError("final left-distance edit absent from saved project")
     extras = sorted(path.name for path in ARTIFACT.glob("roundtrip*.wbb") if path.name != "roundtrip.wbb")
     if extras:
         raise AssertionError(f"unexpected duplicate Save files: {extras}")
@@ -253,6 +249,7 @@ def validate() -> None:
     require_no_fatal_exit_statuses([SimpleNamespace(returncode=code)])
     if code != 0:
         raise AssertionError(f"Firefox Webots launcher exited with {code}")
+    verify_saved_project(project_path, reactive_project_ast(0.6))
     print("PASS: Firefox 155 -> real Webots Robot Window -> Qt/WWI Open/Save As/same-file Save/cancellation/fail-closed invalid Open")
 
 

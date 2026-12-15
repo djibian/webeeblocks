@@ -1611,9 +1611,12 @@ with tempfile.TemporaryDirectory() as tmp:
                     "activity": {"id": "reactive-obstacle-v2", "semantics": "webeeblocks-ast-v1"},
                     "workspace": {"blocks": {"blocks": [takeoff]}}}
         runner = (
-            "import sys; from pathlib import Path; "
-            "import run_runtime_v2_firefox_project_files as runner; "
-            "runner.ARTIFACT = Path(sys.argv[1]); runner.validate()"
+            "import sys\nfrom pathlib import Path\nfrom unittest.mock import patch\n"
+            "import run_runtime_v2_firefox_project_files as runner\n"
+            "runner.ARTIFACT = Path(sys.argv[1])\n"
+            "with patch.object(runner, 'verify_saved_project') as verify:\n"
+            "    runner.validate()\n"
+            "    verify.assert_called_once_with(runner.ARTIFACT / 'roundtrip.wbb', runner.reactive_project_ast(0.6))\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1671,7 +1674,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 ("browser-events.jsonl", encode(records[:-1] + [("FIREFOX_PROJECT_FILES_TEST_COMPLETE", dict(saved(0.6), mode="browser-native"))])),
                 ("dialog-driver.log", "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE"),
                 ("roundtrip.wbb", json.dumps({"format": "webeeblocks-project", "version": 1})),
-                ("roundtrip.wbb", json.dumps(project(0.7))),
+                # Saved AST mismatches are exercised with real Blockly in the existing JS project-files suite.
                 ("roundtrip.wbb", json.dumps(dict(project(0.6), version=True))),
             ):
                 with self.subTest(filename=filename, value=value[:100]):

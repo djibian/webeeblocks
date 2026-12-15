@@ -1542,9 +1542,65 @@ async function proveAltitudeBlocklyProjectRoundTrip(){
   w.dispose();
 }
 
+
+function verifyFirefoxSavedProject(text, expectedAst) {
+  const profile = activityProfile('reactive-obstacle-v2');
+  const options = {Blockly, profiles: Profiles, activitiesDocument: Activities.DOCUMENT,
+    blockCatalog: Activities.BLOCK_CATALOG, semanticAst: SemanticAst, activityContract: ActivityContract};
+  const reopened = ProjectFiles.validateProjectText(text, profile, options);
+  assert.strictEqual(reopened.profile.id, profile.id);
+  assert.deepStrictEqual(reopened.ast, expectedAst, 'persisted Firefox project differs from terminal AST');
+}
+
+function proveFirefoxSavedProjectReadback() {
+  const profile = activityProfile('reactive-obstacle-v2');
+  const options = {Blockly, profiles: Profiles, activitiesDocument: Activities.DOCUMENT,
+    blockCatalog: Activities.BLOCK_CATALOG, semanticAst: SemanticAst, activityContract: ActivityContract};
+  const workspace = new Blockly.Workspace();
+  try {
+    const xml = fs.readFileSync(path.join(ROOT, 'tools/ci/fixtures/CrazyflieReactiveV2.xml'), 'utf8');
+    Blockly.Xml.domToWorkspace(Blockly.utils.xml.textToDom(xml), workspace);
+    const move = workspace.getBlocksByType('webeeblocks_v2_move', false)[0];
+    assert.strictEqual(move.getFieldValue('DIRECTION'), 'left');
+    setMotionNumber(move, 'DISTANCE', 0.6);
+    const expected = ast(workspace, profile);
+    const saved = ProjectFiles.encodeProject(profile, workspace, options);
+    verifyFirefoxSavedProject(saved, expected);
+    // Mutate only saved bytes, leaving the reported live terminal AST unchanged.
+    const mutations = [
+      ({distance}) => { distance.shadow.fields.NUM = 0.7; },
+      ({distance}) => { distance.block = {type: 'math_number', id: 'readback-override', fields: {NUM: 0.7}}; },
+      ({repeat}) => { repeat.inputs.TIMES.block.fields.NUM = 2; },
+      ({takeoff}) => { takeoff.inputs.HEIGHT.shadow.fields.NUM = 0.7; },
+      ({conditional}) => { conditional.inputs.ELSE.block.inputs.DISTANCE.shadow.fields.NUM = 0.9; },
+      ({repeat}) => { delete repeat.next; }
+    ];
+    for (const mutate of mutations) {
+      const altered = JSON.parse(saved);
+      const takeoff = altered.workspace.blocks.blocks[0];
+      const repeat = takeoff.next.block;
+      const conditional = repeat.inputs.DO.block;
+      const distance = conditional.inputs.DO0.block.inputs.DISTANCE;
+      mutate({takeoff, repeat, conditional, distance});
+      assert.throws(() => verifyFirefoxSavedProject(JSON.stringify(altered), expected));
+    }
+  } finally {
+    workspace.dispose();
+  }
+}
+
 // An unresolved Promise alone does not keep Node alive. Require suite completion.
 process.exitCode = 1;
 (async function() {
+  if (process.argv[2] === '--verify-firefox-saved') {
+    assert.strictEqual(process.argv.length, 4);
+    verifyFirefoxSavedProject(fs.readFileSync(process.argv[3], 'utf8'),
+      JSON.parse(fs.readFileSync(0, 'utf8')));
+    console.log('PASS actual Firefox saved project reopens to terminal AST');
+    process.exitCode = 0;
+    return;
+  }
+  proveFirefoxSavedProjectReadback();
   await proveOrientationBlocklyProjectRoundTrip();
   await proveAltitudeBlocklyProjectRoundTrip();
   await provePortableOpenKeepsCurrentActivityAndFlightGate();
