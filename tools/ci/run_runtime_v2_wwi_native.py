@@ -153,6 +153,17 @@ def outcome_terminal(events, native):
     return {'event': expected[-1][0], 'wall_ms': rows[-1]['wall_ms'], 'event_count': len(rows)}
 
 
+def reactive_project_ast(distance):
+    return {'version': 1, 'semantics': 'webeeblocks-ast-v1', 'program': [
+        {'kind': 'takeoff', 'height_m': 0.5},
+        {'kind': 'repeat', 'count': 3, 'body': [{'kind': 'if', 'condition': {
+            'kind': 'compare', 'op': 'LT', 'left': {'kind': 'range', 'direction': 'front', 'unit': 'm'},
+            'right': {'kind': 'number', 'value': 0.5}},
+            'then': [{'kind': 'move', 'direction': 'left', 'distance_m': distance}],
+            'else': [{'kind': 'move', 'direction': 'forward', 'distance_m': 0.3}]}]},
+        {'kind': 'land'}]}
+
+
 def project_files_terminal(events, native):
     if not events or not events.endswith(b'\n'):
         return None
@@ -176,19 +187,10 @@ def project_files_terminal(events, native):
     # The fixture specifies the original reactive program and changes only the
     # first move distance on the successful update. Compare actual AST values,
     # not Blockly-generated identifiers or serialized project byte counts.
-    def reactive(distance):
-        return {'version': 1, 'semantics': 'webeeblocks-ast-v1', 'program': [
-            {'kind': 'takeoff', 'height_m': 0.5},
-            {'kind': 'repeat', 'count': 3, 'body': [{'kind': 'if', 'condition': {
-                'kind': 'compare', 'op': 'LT', 'left': {'kind': 'range', 'direction': 'front', 'unit': 'm'},
-                'right': {'kind': 'number', 'value': 0.5}},
-                'then': [{'kind': 'move', 'direction': 'left', 'distance_m': distance}],
-                'else': [{'kind': 'move', 'direction': 'forward', 'distance_m': 0.3}]}]},
-            {'kind': 'land'}]}
     # JSON comparison preserves the distinction between booleans and numbers.
     def same(a, b):
         return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
-    initial, updated = reactive(0.3), reactive(0.7)
+    initial, updated = reactive_project_ast(0.3), reactive_project_ast(0.7)
     if not all(same(detail[i], initial) for i in (1, 6)) or not all(
             same(detail[i].get('ast'), updated) for i in (8, 9)):
         return None

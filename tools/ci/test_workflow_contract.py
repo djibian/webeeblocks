@@ -1570,18 +1570,46 @@ with tempfile.TemporaryDirectory() as tmp:
     def test_firefox_project_files_retirement_rejects_observed_native_fatal_evidence(self):
         # Exercise the actual Firefox validator with an otherwise valid
         # synthetic transcript, not the Chrome path or a duplicate predicate.
-        events = [
-            {"event": "FIREFOX_BROKER_READY", "detail": {
-                "mode": "wwi-native", "userAgent": "Firefox/155.0"}},
-            *({"event": name} for name in (
-                "FIREFOX_SAVE_AS_OK", "FIREFOX_SAVE_AS_CANCEL_OK",
-                "FIREFOX_OPEN_CANCEL_OK", "FIREFOX_OPEN_OK",
-                "FIREFOX_SAME_FILE_SAVE_OK")),
-            *({"event": "INVALID_OPEN_REJECTED", "detail": {"label": label}}
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import reactive_project_ast
+        name = "roundtrip.wbb"
+        def saved(distance):
+            return {"name": name, "ast": reactive_project_ast(distance)}
+        records = [
+            ("FIREFOX_BROKER_READY", {"mode": "wwi-native", "userAgent": "Firefox/155.0",
+                                      "ast": reactive_project_ast(0.3)}),
+            ("FIREFOX_SAVE_AS_OK", saved(0.3)),
+            ("FIREFOX_SAVE_AS_CANCEL_OK", {"target": name}),
+            ("FIREFOX_OPEN_CANCEL_OK", {"target": name}),
+            ("FIREFOX_OPEN_OK", saved(0.3)),
+            ("FIREFOX_SAME_FILE_SAVE_OK", saved(0.7)),
+            *(("INVALID_OPEN_REJECTED", {"label": label, "message": "rejected"})
               for label in ("malformed", "unsupported-version", "unknown-activity")),
-            {"event": "FIREFOX_TARGET_PRESERVED_OK", "detail": {"name": "roundtrip.wbb"}},
-            {"event": "FIREFOX_PROJECT_FILES_TEST_COMPLETE"},
+            ("FIREFOX_TARGET_PRESERVED_OK", saved(0.6)),
+            ("FIREFOX_PROJECT_FILES_TEST_COMPLETE", dict(saved(0.6), mode="wwi-native")),
         ]
+        def encode(items):
+            return "".join(json.dumps({"seq": i, "wall_ms": i, "event": n, "detail": d}) + "\n"
+                           for i, (n, d) in enumerate(items))
+        save_title = "Enregistrer le projet WebeeBlocks"
+        open_title = "Ouvrir un projet WebeeBlocks"
+        dialogs = "\n".join([
+            f"DIALOG_STEP_OK 1 accept {save_title}", f"DIALOG_STEP_OK 2 cancel {save_title}",
+            f"DIALOG_STEP_OK 3 cancel {open_title}", f"DIALOG_STEP_OK 4 accept {open_title}",
+            "INVALID_PROJECT_FIXTURES_READY",
+            *[f"DIALOG_STEP_OK {i} accept {open_title}" for i in (5, 6, 7)],
+            "FIREFOX_DIALOG_PLAN_COMPLETE",
+        ]) + "\n"
+        def project(distance):
+            number = {"type": "math_number", "fields": {"NUM": distance}}
+            move = {"type": "webeeblocks_v2_move", "fields": {"DIRECTION": "left"},
+                    "inputs": {"DISTANCE": {"shadow": number}}}
+            conditional = {"type": "controls_if", "inputs": {"DO0": {"block": move}}}
+            repeat = {"type": "controls_repeat_ext", "inputs": {"DO": {"block": conditional}}}
+            takeoff = {"type": "webeeblocks_v2_takeoff", "next": {"block": repeat}}
+            return {"format": "webeeblocks-project", "version": 1,
+                    "activity": {"id": "reactive-obstacle-v2", "semantics": "webeeblocks-ast-v1"},
+                    "workspace": {"blocks": {"blocks": [takeoff]}}}
         runner = (
             "import sys; from pathlib import Path; "
             "import run_runtime_v2_firefox_project_files as runner; "
@@ -1591,18 +1619,19 @@ with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
                 "firefox-version.txt": "Mozilla Firefox 155.0",
-                "browser-events.jsonl": "\n".join(map(json.dumps, events)),
+                "browser-events.jsonl": encode(records),
                 "x11-stale-regression.log":
                     "PASS: real X11 stale-window probe consumes only the exact vanished XID",
-                "dialog-driver.log": "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE",
-                "roundtrip.wbb": json.dumps({"format": "webeeblocks-project", "version": 1}),
+                "dialog-driver.log": dialogs,
+                "roundtrip.wbb": json.dumps(project(0.6)),
             }
             for name, value in files.items():
                 (root / name).write_text(value, encoding="utf-8")
             cases = (
                 ("Terminating", 0, True),
-                ("WARNING: controller crashed", 143, True),
-                ("FATAL unsafe attitude or action timeout", 137, True),
+                ("WARNING: controller crashed", 143, False),
+                ("FATAL unsafe attitude or action timeout", 137, False),
+                ("Terminating", 1, False),
                 ("Aborted student program", 0, True),
                 ("Segmentation fault", 0, False),
                 ('Bus error "$webots_home/bin/webots-bin" "$@"', 0, False),
@@ -1625,6 +1654,33 @@ with tempfile.TemporaryDirectory() as tmp:
                         capture_output=True, text=True)
                     self.assertEqual(run.returncode == 0, accepted, run.stderr)
                     self.assertEqual("PASS: Firefox 155" in run.stdout, accepted)
+
+            (root / "webots.log").write_text("Terminating\n")
+            (root / "webots-exit-code.txt").write_text("0\n")
+            for filename, value in (
+                ("browser-events.jsonl", encode(records[:-1])),
+                ("browser-events.jsonl", encode(records)[:-1]),
+                ("browser-events.jsonl", encode(records + records[-1:])),
+                ("browser-events.jsonl", encode(records[:1] + records[4:5] + records[1:4] + records[5:])),
+                ("browser-events.jsonl", encode(records[:1] + [("FIREFOX_SAVE_AS_OK", saved(0.7))] + records[2:])),
+                ("browser-events.jsonl", encode(records[:2] + [("FIREFOX_SAVE_AS_CANCEL_OK", {"target": "other.wbb"})] + records[3:])),
+                ("browser-events.jsonl", encode(records[:3] + [("FIREFOX_OPEN_CANCEL_OK", {"target": "other.wbb"})] + records[4:])),
+                ("browser-events.jsonl", encode(records[:5] + [("FIREFOX_SAME_FILE_SAVE_OK", saved(0.3))] + records[6:])),
+                ("browser-events.jsonl", encode(records[:6] + [("INVALID_OPEN_REJECTED", {"label": "malformed", "message": ""})] + records[7:])),
+                ("browser-events.jsonl", encode(records[:9] + [("FIREFOX_TARGET_PRESERVED_OK", saved(0.7))] + records[10:])),
+                ("browser-events.jsonl", encode(records[:-1] + [("FIREFOX_PROJECT_FILES_TEST_COMPLETE", dict(saved(0.6), mode="browser-native"))])),
+                ("dialog-driver.log", "DIALOG_STEP_OK\n" * 7 + "FIREFOX_DIALOG_PLAN_COMPLETE"),
+                ("roundtrip.wbb", json.dumps({"format": "webeeblocks-project", "version": 1})),
+                ("roundtrip.wbb", json.dumps(project(0.7))),
+                ("roundtrip.wbb", json.dumps(dict(project(0.6), version=True))),
+            ):
+                with self.subTest(filename=filename, value=value[:100]):
+                    (root / filename).write_text(value, encoding="utf-8")
+                    run = subprocess.run([sys.executable, "-c", runner, tmp], cwd=tmp,
+                                         env={**os.environ, "PYTHONPATH": str(ROOT / "tools/ci")},
+                                         capture_output=True, text=True)
+                    self.assertNotEqual(run.returncode, 0, run.stdout)
+                    (root / filename).write_text(files[filename], encoding="utf-8")
 
     def test_bounded_native_jobs_retain_complete_oracles_after_outer_budget_adjustment(self):
         # CI 39782202176: two jobs reached their original 12/15-min outer

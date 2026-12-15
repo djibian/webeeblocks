@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 from grand_prix_u_log_capture import require_no_fatal_exit_statuses, require_no_terminal_crash
 from runtime_v2_outcome_assets import prepare as prepare_assets
+from run_runtime_v2_wwi_native import reactive_project_ast
 
 ROOT = Path(__file__).resolve().parents[2]
 HTML = ROOT / "plugins/robot_windows/blockly_v2/blockly_v2.html"
@@ -169,41 +170,76 @@ def validate() -> None:
     version = (ARTIFACT / "firefox-version.txt").read_text(encoding="utf-8", errors="replace")
     if "Mozilla Firefox 155.0" not in version:
         raise AssertionError(f"unexpected Firefox version: {version!r}")
-    events = [json.loads(line) for line in (ARTIFACT / "browser-events.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-    errors = [e for e in events if e.get("event") in {"ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION"}]
-    if errors:
-        raise AssertionError(errors[0])
-    names = [e.get("event") for e in events]
-    required = (
+    journal = (ARTIFACT / "browser-events.jsonl").read_text(encoding="utf-8")
+    if not journal.endswith("\n"):
+        raise AssertionError("incomplete Firefox journal")
+    events = [json.loads(line) for line in journal.splitlines()]
+    names = (
         "FIREFOX_BROKER_READY", "FIREFOX_SAVE_AS_OK", "FIREFOX_SAVE_AS_CANCEL_OK",
         "FIREFOX_OPEN_CANCEL_OK", "FIREFOX_OPEN_OK", "FIREFOX_SAME_FILE_SAVE_OK",
+        "INVALID_OPEN_REJECTED", "INVALID_OPEN_REJECTED", "INVALID_OPEN_REJECTED",
         "FIREFOX_TARGET_PRESERVED_OK", "FIREFOX_PROJECT_FILES_TEST_COMPLETE",
     )
-    for name in required:
-        if name not in names:
-            raise AssertionError((name, names))
-    rejected = [e for e in events if e.get("event") == "INVALID_OPEN_REJECTED"]
-    labels = [e.get("detail", {}).get("label") for e in rejected]
-    if labels != ["malformed", "unsupported-version", "unknown-activity"]:
-        raise AssertionError(labels)
-    ready = next(e["detail"] for e in events if e.get("event") == "FIREFOX_BROKER_READY")
-    if ready.get("mode") != "wwi-native" or "Firefox/155.0" not in ready.get("userAgent", ""):
-        raise AssertionError(ready)
-    final = next(e["detail"] for e in events if e.get("event") == "FIREFOX_TARGET_PRESERVED_OK")
-    if final.get("name") != "roundtrip.wbb":
-        raise AssertionError(final)
+    if len(events) != len(names) or any(
+            type(row) is not dict or type(row.get("seq")) is not int or row["seq"] != i
+            or row.get("event") != names[i] or type(row.get("wall_ms")) is not int
+            or type(row.get("detail")) is not dict for i, row in enumerate(events)):
+        raise AssertionError("unexpected Firefox causal journal")
+    detail = [row["detail"] for row in events]
+    ready = detail[0]
+    if (ready.get("mode") != "wwi-native" or not isinstance(ready.get("userAgent"), str)
+            or "Firefox/155.0" not in ready["userAgent"] or detail[10].get("mode") != "wwi-native"):
+        raise AssertionError("unexpected Firefox broker mode/version")
+    if any(detail[i].get("name") != "roundtrip.wbb" for i in (1, 4, 5, 9, 10)) or any(
+            detail[i].get("target") != "roundtrip.wbb" for i in (2, 3)):
+        raise AssertionError("Firefox project target changed")
+    for i, distance in ((0, 0.3), (1, 0.3), (4, 0.3), (5, 0.7), (9, 0.6), (10, 0.6)):
+        if json.dumps(detail[i].get("ast"), sort_keys=True) != json.dumps(
+                reactive_project_ast(distance), sort_keys=True):
+            raise AssertionError(f"unexpected AST at {names[i]}")
+    for i, label in enumerate(("malformed", "unsupported-version", "unknown-activity"), 6):
+        if (detail[i].get("label") != label or not isinstance(detail[i].get("message"), str)
+                or not detail[i]["message"].strip()):
+            raise AssertionError(f"unproven rejection of {label}")
     x11_regression = (ARTIFACT / "x11-stale-regression.log").read_text(
         encoding="utf-8", errors="replace"
     )
     if "PASS: real X11 stale-window probe consumes only the exact vanished XID" not in x11_regression:
         raise AssertionError(x11_regression)
     driver = (ARTIFACT / "dialog-driver.log").read_text(encoding="utf-8", errors="replace")
-    if driver.count("DIALOG_STEP_OK") != 7 or "FIREFOX_DIALOG_PLAN_COMPLETE" not in driver:
+    save = "Enregistrer le projet WebeeBlocks"
+    open_title = "Ouvrir un projet WebeeBlocks"
+    expected_dialogs = [
+        f"DIALOG_STEP_OK 1 accept {save}", f"DIALOG_STEP_OK 2 cancel {save}",
+        f"DIALOG_STEP_OK 3 cancel {open_title}", f"DIALOG_STEP_OK 4 accept {open_title}",
+        "INVALID_PROJECT_FIXTURES_READY",
+        *[f"DIALOG_STEP_OK {i} accept {open_title}" for i in (5, 6, 7)],
+        "FIREFOX_DIALOG_PLAN_COMPLETE",
+    ]
+    markers = [line for line in driver.splitlines() if line.startswith(
+        ("DIALOG_STEP_OK", "INVALID_PROJECT_FIXTURES_READY", "FIREFOX_DIALOG_PLAN_COMPLETE"))]
+    if markers != expected_dialogs:
         raise AssertionError(driver)
     project_path = ARTIFACT / "roundtrip.wbb"
     project = json.loads(project_path.read_text(encoding="utf-8"))
-    if project.get("format") != "webeeblocks-project" or project.get("version") != 1:
+    if (set(project) != {"format", "version", "activity", "workspace"}
+            or project.get("format") != "webeeblocks-project"
+            or type(project.get("version")) is not int or project["version"] != 1
+            or project.get("activity") != {"id": "reactive-obstacle-v2", "semantics": "webeeblocks-ast-v1"}):
         raise AssertionError(project)
+    # Inspect the actual file written by the Qt broker. This is a bounded
+    # fixture check, not another Blockly-to-AST compiler.
+    blocks = project["workspace"]["blocks"]["blocks"]
+    if len(blocks) != 1 or blocks[0].get("type") != "webeeblocks_v2_takeoff":
+        raise AssertionError("unexpected saved top-level program")
+    repeat = blocks[0]["next"]["block"]
+    conditional = repeat["inputs"]["DO"]["block"]
+    move = conditional["inputs"]["DO0"]["block"]
+    number = move["inputs"]["DISTANCE"]["shadow"]
+    if (repeat.get("type") != "controls_repeat_ext" or conditional.get("type") != "controls_if"
+            or move.get("type") != "webeeblocks_v2_move" or move["fields"].get("DIRECTION") != "left"
+            or number.get("type") != "math_number" or number["fields"].get("NUM") != 0.6):
+        raise AssertionError("final left-distance edit absent from saved project")
     extras = sorted(path.name for path in ARTIFACT.glob("roundtrip*.wbb") if path.name != "roundtrip.wbb")
     if extras:
         raise AssertionError(f"unexpected duplicate Save files: {extras}")
@@ -215,6 +251,8 @@ def validate() -> None:
         raise AssertionError("Native world/fixture error")
     code = int((ARTIFACT / "webots-exit-code.txt").read_text(encoding="utf-8"))
     require_no_fatal_exit_statuses([SimpleNamespace(returncode=code)])
+    if code != 0:
+        raise AssertionError(f"Firefox Webots launcher exited with {code}")
     print("PASS: Firefox 155 -> real Webots Robot Window -> Qt/WWI Open/Save As/same-file Save/cancellation/fail-closed invalid Open")
 
 
