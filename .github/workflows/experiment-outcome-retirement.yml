@@ -1,0 +1,102 @@
+name: Outcome freshness direct retirement (experiment)
+on:
+  push:
+    branches: ['experiment/665-outcome-freshness-retirement-b8be33c']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify isolated exact source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'b8be33c53f9bec4edf6f9c036617e21248c7a6ea'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/experiment-outcome-retirement.yml tools/ci/experiment_outcome_retirement.py tools/ci/experiment_run_outcome_freshness.py)"
+          git diff --exit-code HEAD^ HEAD -- tools/ci/run_runtime_v2_outcome_freshness.py tools/ci/run_runtime_v2_wwi_native.py worlds/runtime_v2_outcome_probe.wbt plugins/robot_windows/outcome_probe/outcome_probe.js controllers/runtime_v2_outcome_probe/runtime_v2_outcome_probe.py
+          python3 -m py_compile tools/ci/experiment_outcome_retirement.py tools/ci/experiment_run_outcome_freshness.py
+      - name: Falsify the actual experimental terminal predicate
+        run: |
+          python3 - <<'PY'
+          import sys, json, hashlib, tempfile
+          from pathlib import Path
+          sys.path.insert(0, "tools/ci")
+          from experiment_outcome_retirement import terminal, require_clean_native
+          records = [
+              ("PROBE_READY", {"ready": True}),
+              ("ATTEMPT_A_COMPLETED", {"oracle": "ci-outcome-v1"}),
+              ("ATTEMPT_A", {"status": "achieved"}),
+              ("RESET_OK", {"ready": True}),
+              ("NO_STALE_AFTER_RESET", {"code": "OUTCOME_UNAVAILABLE"}),
+              ("ATTEMPT_B_COMPLETED", {"oracle": "ci-outcome-v1"}),
+              ("ATTEMPT_B", {"status": "not-achieved"}),
+              ("OUTCOME_PROVIDER_TEST_COMPLETE", {"first": "achieved", "second": "not-achieved"}),
+          ]
+          rows = [{"event": event, "detail": detail, "wall_ms": i} for i, (event, detail) in enumerate(records)]
+          def encode(rows):
+              return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+          journal = encode(rows)
+          native = b"".join(x.encode() + b"\n" for x in [
+              "WEBEEBLOCKS_OUTCOME_PROBE observe attempt=1",
+              "WEBEEBLOCKS_OUTCOME_PROBE publish attempt=1 status=achieved",
+              "WEBEEBLOCKS_OUTCOME_PROBE observe attempt=2",
+              "WEBEEBLOCKS_OUTCOME_PROBE publish attempt=2 status=not-achieved",
+          ])
+          result = terminal(journal, native)
+          assert result and result["journal_sha256"] == hashlib.sha256(journal).hexdigest()
+          negatives = [
+              (encode(rows[:-1]), native),
+              (encode(rows[:3] + [rows[4], rows[3]] + rows[5:]), native),
+              (encode(rows + [rows[-1]]), native),
+              (encode(rows + [{"event":"ERROR","detail":{},"wall_ms":9}]), native),
+              (encode(rows[:4] + [dict(rows[4], detail={"code":"STALE"})] + rows[5:]), native),
+              (journal[:-1], native),
+              (journal, native.replace(b"observe attempt=2\n", b"")),
+              (journal, native.replace(b"status=not-achieved", b"status=achieved")),
+              (journal, native + b"WEBEEBLOCKS_OUTCOME_PROBE observe attempt=3\n"),
+          ]
+          for bad_journal, bad_native in negatives:
+              assert terminal(bad_journal, bad_native) is None
+          with tempfile.TemporaryDirectory() as tmp:
+              path = Path(tmp) / "native.log"
+              path.write_bytes(native)
+              assert require_clean_native(path) == native
+              for tail in (b"Segmentation fault\n", b"controller exited with status: 2.\n",
+                           b"WEBEEBLOCKS_OUTCOME_PROBE publish", b"X11 connection broke\n"):
+                  path.write_bytes(native + tail)
+                  try:
+                      require_clean_native(path)
+                  except RuntimeError:
+                      pass
+                  else:
+                      raise AssertionError(tail)
+          print("PASS one nominal and 13 contradictory transcript controls (synthetic)")
+          PY
+      - name: Restore verified R2025a outcome asset cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+      - name: Prepare identical Blockly product assets
+        run: bash ./tools/prepare_runtime_v2.sh
+      - name: Native outcome freshness contrast
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
+          WEBEEBLOCKS_RESET_PHASE_TRACE: '1'
+          WEBEEBLOCKS_RESET_PHASE_DEFER_STEPS: '0'
+          WEBEEBLOCKS_CI_TARGET_SHA: 'b8be33c53f9bec4edf6f9c036617e21248c7a6ea'
+        run: python3 tools/ci/experiment_run_outcome_freshness.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outcome-freshness-direct-retirement
+          path: ci-artifacts/runtime-v2-outcome-provider/
+          if-no-files-found: warn
