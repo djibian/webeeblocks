@@ -1,0 +1,25 @@
+name: Experiment PAUSE browser journal completeness
+on:
+  push:
+    branches: ['experiment/665-pause-journal-completeness-25392be']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind exact host-only contrast
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git hash-object tools/ci/pause_trace_journal.py)" = "43d13e94eb9c93b5c8ab6ba08cdd691c13fa90db"
+          test "$(git hash-object tools/ci/test_pause_trace_journal.py)" = "5e1e22764364e4a0bd5d9a338f5ea919884cf95a"
+          python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py tools/ci/pause_trace_journal.py tools/ci/test_pause_trace_journal.py
+          node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
+          python3 tools/ci/test_pause_trace_journal.py -v

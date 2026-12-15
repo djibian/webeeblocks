@@ -14,14 +14,12 @@ import re
 import socket
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +30,7 @@ from tools.grand_prix.run_product_vertical_native import compile_native
 from tools.grand_prix.launch_linux import ensure_webots_assets, ensure_blockly_assets
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 from runtime_v2_outcome_assets import prepare as prepare_pinned_assets
+from pause_trace_journal import trace_server, read_events, require_terminal_event
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, owned_process_group_state,
     require_no_terminal_crash, require_no_fatal_exit_statuses,
@@ -42,7 +41,6 @@ WINDOW_LOSS_MODE = False  # Test-only second actual R2025a/Chrome run.
 FIXTURE = ROOT / 'tools/ci/fixtures/grand_prix_route_pause_browser.js'
 HTML = ROOT / 'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'
 BROWSER = ROOT / 'tools/ci/webots_runtime_v2_browser.sh'
-SCHEMA = 'gp-route-native-pause-browser-v1'
 EXPECTED = (
     'REAL_UI_READY', 'SECOND_DOCUMENT_REFUSED', 'BLOCKLY_PROGRAM_BUILT', 'BEFORE_TAKEOFF_PAUSED',
     'BEFORE_TAKEOFF_RESUMED', 'FROZEN_CLOCK_START', 'PAUSED_DOCUMENT_REFUSED',
@@ -155,48 +153,6 @@ def prepare_project(folder, port):
     return project, world
 
 
-def trace_server():
-    OUT.mkdir(parents=True, exist_ok=True)
-    journal = OUT / 'browser-events.jsonl'
-    journal.unlink(missing_ok=True)
-    lock = threading.Lock()
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            if self.path != '/trace':
-                self.send_error(404)
-                return
-            try:
-                size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size < 8192:
-                    raise ValueError('invalid event length')
-                event = json.loads(self.rfile.read(size))
-                if (type(event) is not dict or event.get('schema') != SCHEMA or
-                    type(event.get('stage')) is not str or
-                    len(event['stage']) > 80 or
-                    type(event.get('wall_ms')) is not int):
-                    raise ValueError('invalid browser event')
-                packet = {'host_wall_s': time.monotonic(), 'event': event}
-                with lock:
-                    with journal.open('a', encoding='utf-8') as output:
-                        output.write(json.dumps(packet, sort_keys=True) + '\n')
-                        output.flush()
-                        os.fsync(output.fileno())
-            except (ValueError, TypeError, json.JSONDecodeError):
-                self.send_error(400)
-                return
-            self.send_response(204)
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-
-        def log_message(self, *args):
-            return
-
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, journal
-
-
 def stop_group(process):
     if process is None or process.poll() is not None:
         return
@@ -212,14 +168,6 @@ def stop_group(process):
         except ProcessLookupError:
             pass
         process.wait(timeout=4)
-
-
-def events(journal):
-    result = []
-    if journal.exists():
-        for line in journal.read_text().splitlines():
-            result.append(json.loads(line)['event'])
-    return result
 
 
 def exact_reset_reply(items):
@@ -382,7 +330,8 @@ def verify_exclusive_document(items):
 
 
 def verify(log_path, journal, compiled, world):
-    items = events(journal)
+    items, journal_digest = read_events(journal)
+    require_terminal_event(items, 'PASS')
     stages = [e['stage'] for e in items]
     if 'FAIL' in stages:
         failure = next(e.get('value') for e in items if e['stage'] == 'FAIL')
@@ -438,7 +387,7 @@ def verify(log_path, journal, compiled, world):
               'fresh_document_refused_during_native_pause_and_preserved_after_reset': True,
               'negative_mission_oracle': negative_oracle,
               'grand_prix_mission_success_claimed': False,
-              'evidence_sha256': sha(journal), 'webots_log_sha256': sha(log_path),
+              'evidence_sha256': journal_digest, 'webots_log_sha256': sha(log_path),
               'product_safety_relaxation': False, 'physical_flight_authorized': False}
     (OUT / 'result.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     print('GP_ROUTE_NATIVE_PAUSE_PRODUCT_PASS', json.dumps(report), flush=True)
@@ -533,7 +482,8 @@ def test_post_abort_evaluator_classifier_adversarial():
 def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wall_s,
                               *, observed_land_wall_seconds=None):
     """A real killed Chrome must release native Webots PAUSE and force LAND."""
-    items = events(journal)
+    items, journal_digest = read_events(journal)
+    require_terminal_event(items, 'NATIVE_WINDOW_LOSS_READY')
     stages = [e['stage'] for e in items]
     if 'FAIL' in stages or stages.count('NATIVE_WINDOW_LOSS_READY') != 1 or \
        stages.count('REAL_UI_READY') != 1 or 'PASS' in stages:
@@ -600,7 +550,7 @@ def verify_actual_window_loss(log_path, journal, compiled, world, pid, abort_wal
             time.monotonic()-abort_wall_s if observed_land_wall_seconds is None
             else observed_land_wall_seconds, 3),
         'world_sha256': sha(world), 'webots_log_sha256': sha(log_path),
-        'event_sha256': sha(journal),
+        'event_sha256': journal_digest,
         'flight_binary_sha256': compiled['product_binary_sha256'],
         'negative_mission_oracle': None,
         'post_abort_evaluator_close': post_abort_close,
@@ -665,7 +615,7 @@ def main():
                  'browser-main.pid','browser-terminated.json','retirement.json'):
         (OUT/name).unlink(missing_ok=True)
     compiled = compile_native(home)
-    server, journal = trace_server()
+    server, journal = trace_server(OUT / 'browser-events.jsonl')
     process = browser_process = None
     browser_stdout = None
     lost_browser_pid = None
@@ -780,7 +730,7 @@ def main():
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError('real product Webots process ended early')
-                    current = events(journal)
+                    current = server.snapshot()
                     if any(item['stage']=='FAIL' for item in current):
                         raise RuntimeError('real product browser reported FAIL')
                     if WINDOW_LOSS_MODE:
@@ -850,9 +800,10 @@ def main():
                 observed_land_wall_seconds = time.monotonic() - lost_browser_wall
             terminal_observed = True
     finally:
-        server.shutdown()
-        server.server_close()
-        (OUT/'retirement.json').write_text(json.dumps(retirement, sort_keys=True, indent=2) + '\n')
+        try:
+            server.seal()
+        finally:
+            (OUT/'retirement.json').write_text(json.dumps(retirement, sort_keys=True, indent=2) + '\n')
     if not (terminal_observed and retirement['strict_retirement']
             and retirement['stdout_eof'] and retirement.get('group') ==
                 {'status': 'empty', 'members': [], 'evidence': 'kernel-pgid-esrch'}):
