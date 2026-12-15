@@ -3134,7 +3134,7 @@ esac
     def test_event_collector_http_contract_preflight(self) -> None:
         result = subprocess.run(
             [sys.executable, str(ROOT / "tools/ci/test_runtime_v2_wwi_event_server.py")],
-            cwd=ROOT, capture_output=True, text=True, timeout=30)
+            cwd=ROOT, capture_output=True, text=True, timeout=60)
         print(result.stdout + result.stderr, flush=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

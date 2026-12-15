@@ -59,7 +59,8 @@ runpy.run_path(str(path), run_name='__main__')
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
         try:
-            for _ in range(100):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise AssertionError('event collector exited unexpectedly')
                 try:
