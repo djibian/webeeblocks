@@ -14,9 +14,9 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from grand_prix_u_log_capture import require_no_fatal_exit_statuses, require_no_terminal_crash
+from grand_prix_u_log_capture import require_no_fatal_exit_statuses
 from runtime_v2_outcome_assets import prepare as prepare_assets
-from run_runtime_v2_wwi_native import reactive_project_ast
+from run_runtime_v2_wwi_native import reactive_project_ast, require_clean_native
 
 ROOT = Path(__file__).resolve().parents[2]
 HTML = ROOT / "plugins/robot_windows/blockly_v2/blockly_v2.html"
@@ -242,9 +242,9 @@ def validate() -> None:
     webots_log = (ARTIFACT / "webots.log").read_text(encoding="utf-8", errors="replace")
     if 'Could not find the Qt platform plugin "xcb"' in webots_log:
         raise AssertionError("controller did not receive the product Qt plugin runtime environment")
-    require_no_terminal_crash(ARTIFACT / "webots.log")
-    if "ERROR:" in webots_log:
-        raise AssertionError("Native world/fixture error")
+    # This normal Qt file witness has no intentional controller failure.
+    # Use the same observed-output veto as Chrome, without claiming a pipe seal.
+    require_clean_native(ARTIFACT / "webots.log", "project-files")
     code = int((ARTIFACT / "webots-exit-code.txt").read_text(encoding="utf-8"))
     require_no_fatal_exit_statuses([SimpleNamespace(returncode=code)])
     if code != 0:
