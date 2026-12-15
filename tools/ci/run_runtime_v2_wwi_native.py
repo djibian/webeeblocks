@@ -153,9 +153,89 @@ def outcome_terminal(events, native):
     return {'event': expected[-1][0], 'wall_ms': rows[-1]['wall_ms'], 'event_count': len(rows)}
 
 
+def project_files_terminal(events, native):
+    if not events or not events.endswith(b'\n'):
+        return None
+    try:
+        rows = [json.loads(line) for line in events.splitlines()]
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+    names = ('FILE_API_BOUNDARY', 'INITIAL_AST', 'CANCELLATION_STATE_OK', 'SAVE_AS_OK',
+             'SAVE_WRITE_ABORT_OK', 'EDIT_NO_WRITE_OK', 'OPEN_ROUNDTRIP_OK', 'PICKER_OPTIONS_OK',
+             'SAVE_UPDATE_OK', 'FAIL_CLOSED_OK', 'RUN_DEBUG_NO_WRITE_OK', 'PROJECT_FILES_TEST_COMPLETE')
+    if len(rows) != len(names) or any(
+            type(row) is not dict or type(row.get('seq')) is not int or row['seq'] != i
+            or row.get('event') != names[i] or type(row.get('wall_ms')) is not int
+            or type(row.get('detail')) is not dict for i, row in enumerate(rows)):
+        return None
+    detail = [row['detail'] for row in rows]
+    boundary = detail[0]
+    if (set(boundary) != {'open', 'save', 'secureContext'}
+            or any(type(value) is not bool for value in boundary.values())):
+        return None
+    # The fixture specifies the original reactive program and changes only the
+    # first move distance on the successful update. Compare actual AST values,
+    # not Blockly-generated identifiers or serialized project byte counts.
+    def reactive(distance):
+        return {'version': 1, 'semantics': 'webeeblocks-ast-v1', 'program': [
+            {'kind': 'takeoff', 'height_m': 0.5},
+            {'kind': 'repeat', 'count': 3, 'body': [{'kind': 'if', 'condition': {
+                'kind': 'compare', 'op': 'LT', 'left': {'kind': 'range', 'direction': 'front', 'unit': 'm'},
+                'right': {'kind': 'number', 'value': 0.5}},
+                'then': [{'kind': 'move', 'direction': 'left', 'distance_m': distance}],
+                'else': [{'kind': 'move', 'direction': 'forward', 'distance_m': 0.3}]}]},
+            {'kind': 'land'}]}
+    # JSON comparison preserves the distinction between booleans and numbers.
+    def same(a, b):
+        return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    initial, updated = reactive(0.3), reactive(0.7)
+    if not all(same(detail[i], initial) for i in (1, 6)) or not all(
+            same(detail[i].get('ast'), updated) for i in (8, 9)):
+        return None
+    if any(type(detail[i].get('writes')) is not int or detail[i]['writes'] != count
+           for i, count in ((2, 1), (3, 1), (4, 1), (5, 1), (8, 2), (9, 2), (10, 2))):
+        return None
+    size = detail[3].get('bytes')
+    if (type(size) is not int or size <= 0 or type(detail[4].get('bytes')) is not int
+            or detail[4]['bytes'] != size or type(detail[4].get('aborts')) is not int
+            or detail[4]['aborts'] != 1):
+        return None
+    picker = detail[7]
+    if (picker.get('save') != ['.wbb'] or picker.get('open') != ['.wbb', '.json']
+            or not isinstance(picker.get('suggestedName'), str)
+            or not picker['suggestedName'].endswith('.wbb')
+            or type(detail[10].get('pauses')) is not int or detail[10]['pauses'] < 2):
+        return None
+    simple = {'version': 1, 'semantics': 'webeeblocks-ast-v1', 'program': [
+        {'kind': 'takeoff', 'height_m': 0.5}, {'kind': 'land'}]}
+    if not same(detail[11].get('ast'), simple) or not same(detail[11].get('fileApi'), boundary):
+        return None
+    # The modeled file API is distinct from the final real debug flight. Bind
+    # native TAKEOFF and LAND completion in the same controller stdout stream.
+    lines = native[:native.rfind(b'\n')+1].decode('utf-8', errors='replace').splitlines()
+    protocol = [s for s in lines if s.startswith((PREFIX + 'TRACE ', PREFIX + 'RESPONSE '))]
+    responses = [s for s in protocol if s.startswith(PREFIX + 'RESPONSE ')]
+    if (len(responses) != 3 or not re.fullmatch(re.escape(PREFIX) + r'RESPONSE [1-9][0-9]* SCENE_OK [0-9a-f]{64}', responses[0])
+            or any(not re.fullmatch(re.escape(PREFIX) + r'RESPONSE [1-9][0-9]* OK', s) for s in responses[1:])):
+        return None
+    ids = [int(s.split()[2]) for s in responses]
+    if ids != sorted(set(ids)):
+        return None
+    takeoff = PREFIX + 'TRACE TAKEOFF height=0.500000000 stop=1'
+    land = PREFIX + 'TRACE LAND stop=1'
+    if (protocol.count(takeoff) != 1 or protocol.count(land) != 1
+            or protocol.index(responses[0]) >= protocol.index(takeoff)
+            or protocol.index(takeoff) + 1 != protocol.index(responses[1])
+            or protocol.index(responses[1]) >= protocol.index(land)
+            or protocol.index(land) + 1 != protocol.index(responses[2])
+            or protocol[-1] != responses[2]):
+        return None
+    return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'], 'last_response': responses[-1]}
+
+
 def observe(profile, events, native):
     check = {'wwi': terminal, 'reset-replay': reset_replay_terminal,
-             'outcome-freshness': outcome_terminal}[profile]
+             'outcome-freshness': outcome_terminal, 'project-files': project_files_terminal}[profile]
     result = check(events, native)
     if result is None:
         return None
@@ -168,6 +248,7 @@ def profile_settings(profile):
         'wwi': ('runtime-v2-webots', 'crazyflie_runtime_v2.wbt', ['--no-rendering']),
         'reset-replay': ('runtime-v2-reset', 'crazyflie_runtime_v2.wbt', []),
         'outcome-freshness': ('runtime-v2-outcome-provider', 'runtime_v2_outcome_probe.wbt', []),
+        'project-files': ('runtime-v2-project-files', 'crazyflie_runtime_v2.wbt', []),
     }[profile]
     return (ROOT / 'ci-artifacts' / art,
             ['webots', '--stdout', '--stderr', '--batch', '--mode=realtime',
@@ -285,7 +366,7 @@ def verify_retirement(root, profile='wwi'):
 if __name__ == "__main__":
     args = sys.argv[1:]
     profile = 'wwi'
-    if args and args[0] in ('--reset-replay', '--outcome-freshness'):
+    if args and args[0] in ('--reset-replay', '--outcome-freshness', '--project-files'):
         profile = args.pop(0)[2:]
     if not args:
         main(profile)

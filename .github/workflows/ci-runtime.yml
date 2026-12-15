@@ -2,6 +2,7 @@ name: CI Runtime Suite
 # RUNTIME_CORE_SINGLE_QUALIFICATION_V1
 # ROUTE_PAUSE_STRICT_SEAL_V1
 # RESET_REPLAY_STRICT_RETIREMENT_V1
+# PROJECT_FILES_STRICT_RETIREMENT_V1
 
 on:
   workflow_call:
@@ -854,7 +855,20 @@ jobs:
             browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
             browser_source=locked
           fi
-          docker run --rm \
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_project=0
+          docker_init=()
+          if grep -Fxq '# PROJECT_FILES_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            strict_project=1
+            docker_init=(--init)
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict project-file retirement contract"
+            exit 1
+          fi
+          docker run --rm "${docker_init[@]}" \
+            -e "WEBEEBLOCKS_STRICT_PROJECT_FILES=$strict_project" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -880,16 +894,25 @@ jobs:
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
                 --output /workspace/ci-artifacts/runtime-v2-project-files/browser-events.jsonl &
               server=$!
-              trap "kill $server 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_STRICT_PROJECT_FILES" = 1 ]; then
+                trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              else
+                trap "kill $server 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
-              timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_PROJECT_FILES" = 1 ]; then
+                xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-project-files/xvfb.log \
+                  timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files
+              else
+                timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-project-files/webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-project-files/exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "$code" -ne 0 ] && { [ "$strict_project" = 1 ] || [ "$code" -ne 124 ]; }; then exit "$code"; fi
           if [ "${capture_status[1]}" -ne 0 ]; then
             echo '::error::native log capture failed'
             exit 1
@@ -900,6 +923,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if grep -Fxq '# PROJECT_FILES_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify
+            exit 0
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict project-file retirement contract"
+            exit 1
+          fi
+          # Original exact historical target, not a modern fallback.
           python3 - <<'PY'
           import json
           from pathlib import Path
