@@ -153,9 +153,93 @@ def outcome_terminal(events, native):
     return {'event': expected[-1][0], 'wall_ms': rows[-1]['wall_ms'], 'event_count': len(rows)}
 
 
+def observability_terminal(events, native, unsafe=False):
+    """Diagnostic trigger for the fixed existing observability fixtures only."""
+    if not events or not events.endswith(b'\n'):
+        return None
+    try:
+        rows = [json.loads(line) for line in events.splitlines()]
+        expected = 'UNSAFE_SCENARIO_DONE' if unsafe else 'STEP_SCENARIO_DONE'
+        if (not rows or any(type(r) is not dict or type(r.get('seq')) is not int
+                or r['seq'] != i or type(r.get('wall_ms')) is not int
+                or not isinstance(r.get('event'), str) for i,r in enumerate(rows))):
+            return None
+        names = [r['event'] for r in rows]
+        if (names[-1] != expected or names.count(expected) != 1
+                or any(n in ('ERROR','WINDOW_ERROR','UNHANDLED_REJECTION') for n in names)):
+            return None
+        detail = rows[-1]['detail']
+        snapshot = detail['snapshot'] if unsafe else detail
+        if not (snapshot['state'] == ('ARRÊTÉ' if unsafe else 'TERMINÉ')
+                and type(snapshot['pending']) is int and snapshot['pending'] == 0
+                and snapshot['runtimeRunning'] is False
+                and snapshot['nextDisabled'] is True and snapshot['continueDisabled'] is True):
+            return None
+        lines = native[:native.rfind(b'\n')+1].decode('utf-8', errors='replace').splitlines()
+        protocol = [l for l in lines if l.startswith((PREFIX+'TRACE ', PREFIX+'RESPONSE '))]
+        fatals = [l for l in lines if l.startswith(PREFIX+'FATAL')]
+        if unsafe:
+            if (names != ['STATE','STATE','STATE','DIAGNOSTIC','STATE',expected]
+                    or [rows[i]['detail']['state'] for i in (0,1,2,4)] !=
+                    ['INITIALISATION','PRÊT','EXÉCUTION','ARRÊTÉ']
+                    or rows[3]['detail'] != detail['diagnostic']
+                    or detail['diagnostic']['machineCode'] != 'UNSAFE_OR_TIMEOUT'
+                    or detail['diagnostic']['studentState'] != 'ARRÊTÉ'
+                    or snapshot['detail'] != 'L’action n’a pas pu être terminée'
+                    or rows[4]['detail']['detail'] != snapshot['detail']
+                    or fatals != [EXPECTED_RESET_FATAL] or len(protocol) != 4
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* SCENE_OK [0-9a-f]{64}',protocol[0])
+                    or protocol[1] != PREFIX+'TRACE TAKEOFF height=1.000000000 stop=1'
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* OK',protocol[2])
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* ERR UNSAFE_OR_TIMEOUT',protocol[3])):
+                return None
+            ids = [int(protocol[i].split()[2]) for i in (0,2,3)]
+            if ids != sorted(set(ids)):
+                return None
+        else:
+            if (len(rows)<2 or names[-2] != 'STEP_CONTINUE_DONE'
+                    or rows[-2]['detail']['snapshot'] != snapshot or fatals):
+                return None
+            tx = [r['detail'].split() for r in rows if r['event']=='WWI_TX']
+            responses = [l.split() for l in protocol if l.startswith(PREFIX+'RESPONSE ')]
+            if (len(tx)!=11 or len(responses)!=11
+                    or any(len(t)<4 or t[:2]!=[PREFIX.strip(),'REQUEST'] for t in tx)
+                    or any(len(rx)<4 for rx in responses)
+                    or [t[2] for t in tx]!=[rx[2] for rx in responses]
+                    or len(set(t[2] for t in tx))!=11
+                    or [t[3] for t in tx]!=['SCENE','RESET','SCENE','TAKEOFF','RANGE','MOVE','RANGE','MOVE','RANGE','MOVE','LAND']):
+                return None
+            for t,rx in zip(tx,responses):
+                if t[3]=='SCENE':
+                    if rx[3:]!=['SCENE_OK',t[-1]]: return None
+                elif t[3]=='RANGE':
+                    if len(rx)!=5 or rx[3]!='VALUE': return None
+                elif rx[3:]!=['OK']: return None
+            traces = [l for l in protocol if l.startswith(PREFIX+'TRACE ')]
+            if (len(traces)!=10 or not traces[0].startswith(PREFIX+'TRACE RESET ')
+                    or traces[1]!=PREFIX+'TRACE TAKEOFF height=0.500000000 stop=1'
+                    or traces[-1]!=PREFIX+'TRACE LAND stop=1'
+                    or not re.fullmatch(re.escape(PREFIX)+r'TRACE LAND_TOUCHDOWN time=[0-9]+\.[0-9]{9}',traces[-2])
+                    or [l for l in traces if l.startswith(PREFIX+'TRACE MOVE ')]!=
+                       [PREFIX+f'TRACE MOVE {d} distance=0.300000000 stop=1' for d in ('left','forward','left')]):
+                return None
+            sensors = [r['detail'] for r in rows if r['event']=='DEBUG_SENSOR']
+            values = [float(rx[4]) for rx in responses if rx[3]=='VALUE']
+            if (len(sensors)!=3 or len(values)!=3 or not all(
+                    sensor['sensorDirection']=='front' and type(sensor['sensorValue']) in (int,float)
+                    and abs(sensor['sensorValue']-v)<1e-9 for sensor,v in zip(sensors,values))):
+                return None
+        return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'],
+                'last_response': [l for l in protocol if l.startswith(PREFIX+'RESPONSE ')][-1]}
+    except (ValueError, UnicodeError, RecursionError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+
+
 def observe(profile, events, native):
     check = {'wwi': terminal, 'reset-replay': reset_replay_terminal,
-             'outcome-freshness': outcome_terminal}[profile]
+             'outcome-freshness': outcome_terminal,
+             'observability-step': observability_terminal,
+             'observability-unsafe': lambda e,n: observability_terminal(e,n,unsafe=True)}[profile]
     result = check(events, native)
     if result is None:
         return None
@@ -168,6 +252,8 @@ def profile_settings(profile):
         'wwi': ('runtime-v2-webots', 'crazyflie_runtime_v2.wbt', ['--no-rendering']),
         'reset-replay': ('runtime-v2-reset', 'crazyflie_runtime_v2.wbt', []),
         'outcome-freshness': ('runtime-v2-outcome-provider', 'runtime_v2_outcome_probe.wbt', []),
+        'observability-step': ('runtime-v2-observability/step', 'crazyflie_runtime_v2.wbt', []),
+        'observability-unsafe': ('runtime-v2-observability/unsafe', 'crazyflie_runtime_v2.wbt', []),
     }[profile]
     return (ROOT / 'ci-artifacts' / art,
             ['webots', '--stdout', '--stderr', '--batch', '--mode=realtime',
@@ -198,7 +284,7 @@ def require_clean_native(path, profile='wwi'):
             profile != 'wwi' and "X connection to " in decoded):
         raise RuntimeError("contradictory retirement output (not a SIGSEGV attribution)")
     if any(PREFIX + "FATAL" in line and not (
-            profile == 'reset-replay' and line == EXPECTED_RESET_FATAL)
+            profile in ('reset-replay', 'observability-unsafe') and line == EXPECTED_RESET_FATAL)
            for line in decoded.splitlines()):
         raise RuntimeError("unexpected native runtime FATAL")
     return native
@@ -285,7 +371,7 @@ def verify_retirement(root, profile='wwi'):
 if __name__ == "__main__":
     args = sys.argv[1:]
     profile = 'wwi'
-    if args and args[0] in ('--reset-replay', '--outcome-freshness'):
+    if args and args[0] in ('--reset-replay', '--outcome-freshness', '--observability-step', '--observability-unsafe'):
         profile = args.pop(0)[2:]
     if not args:
         main(profile)
