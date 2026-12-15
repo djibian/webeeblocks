@@ -1,7 +1,7 @@
-name: Experiment strict cold PAUSE read-only modal observation
+name: Experiment cold PAUSE with only startup update check disabled
 on:
   push:
-    branches: ['experiment/665-pause-cold-modal-observation-25392be']
+    branches: ['experiment/665-cold-update-check-off-39029d0']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,15 +20,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
-          test "$(git rev-parse HEAD~3)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git rev-parse HEAD^)" = "39029d05fc9f4749f29e643004f8c6867ff4a23a"
+          test "$(git rev-parse HEAD~4)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-route-pause-cold-modal-observation.yml"
           test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
           python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
           node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
           bash tools/prepare_runtime_v2.sh
           bash tools/ci/pull_pinned_historical_webots.sh
-      - name: Observe actual cold GUI without dialog interaction
+      - name: Observe actual cold GUI with only supported startup update preference changed
         shell: bash
         run: |
           set -euo pipefail
@@ -53,6 +53,7 @@ jobs:
           settings = QSettings(QSettings.NativeFormat, QSettings.UserScope, 'Cyberbotics', 'Webots-R2025a')
           settings.setFallbacksEnabled(False)
           key = 'Internal/firstLaunch'
+          update_key = 'General/checkWebotsUpdateOnStartup'
           path = Path(settings.fileName())
           selected = {k: str(settings.value(k)) for k in settings.allKeys()
                       if k.startswith(('OpenGL/', 'Rendering/')) or
@@ -62,17 +63,46 @@ jobs:
                             'sha256':hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
                             'first_launch_present':settings.contains(key),
                             'first_launch_effective_default_true':settings.value(key, True, type=bool),
+                            'update_check_present':settings.contains(update_key),
+                            'update_check_effective_default_true':settings.value(update_key, True, type=bool),
                             'render_values':selected, 'status':int(settings.status())}, sort_keys=True))
           PY
           }
           chmod +x tools/ci/webots_runtime_v2_browser.sh
           python3 tools/ci/test_pause_wwi_evidence.py
+          snapshot before-setting
+          /usr/bin/python3 - <<'PY'
+          import os
+          from PyQt5.QtCore import QSettings
+          if os.geteuid() == 0:
+              QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, '/root/.config/')
+          p = QSettings(QSettings.NativeFormat, QSettings.UserScope, 'Cyberbotics', 'Webots-R2025a')
+          p.setFallbacksEnabled(False)
+          key = 'General/checkWebotsUpdateOnStartup'
+          assert p.status() == QSettings.NoError
+          assert p.value('Internal/firstLaunch', True, type=bool) is True
+          assert p.value(key, True, type=bool) is True
+          p.setValue(key, False)
+          p.sync()
+          q = QSettings(QSettings.NativeFormat, QSettings.UserScope, 'Cyberbotics', 'Webots-R2025a')
+          q.setFallbacksEnabled(False)
+          assert p.status() == q.status() == QSettings.NoError
+          assert q.contains(key) and q.value(key, True, type=bool) is False
+          assert q.value('Internal/firstLaunch', True, type=bool) is True
+          PY
           snapshot before-strict
           python3 - <<'PY'
           import json
           from pathlib import Path
-          p = json.loads(Path('ci-artifacts/runtime-v2-webots/cold-modal-observation/before-strict.json').read_text())
-          assert p['status'] == 0 and p['first_launch_effective_default_true'] is True, p
+          d = Path('ci-artifacts/runtime-v2-webots/cold-modal-observation')
+          before = json.loads((d/'before-setting.json').read_text())
+          p = json.loads((d/'before-strict.json').read_text())
+          assert before['status'] == p['status'] == 0
+          assert before['first_launch_effective_default_true'] is p['first_launch_effective_default_true'] is True
+          assert before['first_launch_present'] == p['first_launch_present']
+          assert before['update_check_effective_default_true'] is True
+          assert p['update_check_present'] and p['update_check_effective_default_true'] is False
+          assert before['render_values'] == p['render_values'], (before, p)
           PY
           set +e
           cat > /tmp/wbb-observe-modal.py <<'PY'
@@ -153,7 +183,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: experiment-route-pause-cold-modal-observation
+          name: experiment-route-pause-cold-update-check-off
           path: |
             ci-artifacts/runtime-v2-webots/product-native-pause/
             ci-artifacts/runtime-v2-webots/cold-modal-observation/
