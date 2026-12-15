@@ -21,9 +21,10 @@
   // order (including PASS before a required predecessor). Native callbacks
   // remain non-blocking; missing observations still fail the host oracle.
   let traceTail = Promise.resolve();
+  let traceSequence = 0;
   function record(stage, value) {
     const event = JSON.stringify({schema:'gp-route-native-pause-browser-v1',
-      stage, wall_ms:Math.round(performance.now()), value:value===undefined?null:value});
+      stage, seq:traceSequence++, wall_ms:Math.round(performance.now()), value:value===undefined?null:value});
     traceTail = traceTail.then(()=>fetch(endpoint, {method:'POST',mode:'no-cors',
       headers:{'Content-Type':'text/plain'},body:event,keepalive:true})).catch(()=>{});
   }
