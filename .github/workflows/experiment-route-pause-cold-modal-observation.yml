@@ -1,7 +1,7 @@
-name: Experiment cold PAUSE with only startup update check disabled
+name: Experiment cold PAUSE after explicit graphics-warning acknowledgement
 on:
   push:
-    branches: ['experiment/665-pause-cold-update-off-39029d0']
+    branches: ['experiment/665-cold-warning-ack-5ec1041']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,16 +20,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "39029d05fc9f4749f29e643004f8c6867ff4a23a"
-          test "$(git rev-parse HEAD~2)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
-          test "$(git rev-parse HEAD~4)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
+          test "$(git rev-parse HEAD^)" = "5ec10415292bee4a7df3109bffebbbca71ef4260"
+          test "$(git rev-parse HEAD~2)" = "39029d05fc9f4749f29e643004f8c6867ff4a23a"
+          test "$(git rev-parse HEAD~3)" = "25392be329f2a9ab6e0103aa430986ad9aa665b9"
+          test "$(git rev-parse HEAD~5)" = "2976fbe2372e3ec9ac0bf5f43cf579550cf56ecb"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/experiment-route-pause-cold-modal-observation.yml"
           test "$(git hash-object tools/ci/run_grand_prix_route_pause_product_native.py)" = "205a46b069ee00f9b27482c79cb39fc4ce4a9641"
           python3 -m py_compile tools/ci/run_grand_prix_route_pause_product_native.py
           node --check tools/ci/fixtures/grand_prix_route_pause_browser.js
           bash tools/prepare_runtime_v2.sh
           bash tools/ci/pull_pinned_historical_webots.sh
-      - name: Observe actual cold GUI with supported update check preference only
+      - name: Observe actual cold GUI and acknowledge only the exact known renderer warning
         shell: bash
         run: |
           set -euo pipefail
@@ -74,7 +75,8 @@ jobs:
           snapshot pristine
           # Only the supported startup version-check setting is changed, in
           # this disposable CI profile. Do not initialize the renderer or
-          # firstLaunch, accept dialogs, or suppress the GPU warning.
+          # firstLaunch or suppress the GPU warning. The observer below may
+          # acknowledge only the exact known visible warning once.
           /usr/bin/python3 - <<'PY'
           import os
           from PyQt5.QtCore import QSettings
@@ -108,9 +110,9 @@ jobs:
           PY
           set +e
           cat > /tmp/wbb-observe-modal.py <<'PY'
-          import json, re, subprocess, sys, time
+          import ctypes as C, hashlib, json, re, subprocess, sys, time
           from pathlib import Path
-          from PyQt5.QtGui import QGuiApplication
+          from PyQt5.QtGui import QGuiApplication, QImage
           out = Path('ci-artifacts/runtime-v2-webots/cold-modal-observation')
           p = Path('ci-artifacts/runtime-v2-webots/product-native-pause')
           app = QGuiApplication([])
@@ -141,10 +143,75 @@ jobs:
               (out/(stage+'.json')).write_text(json.dumps({
                   'stage':stage, 'monotonic':t, 'tree':tree, 'properties':props,
                   'root_image_saved':saved}, indent=2))
+          def acknowledge_warning():
+              # Match the entire visible 500x332 RGB warning in both actual
+              # cold RED archives 16867221673 and 16865049765 at native READY.
+              # A different window, style, text or geometry is not authorized.
+              d = json.loads((out/'native-ready.json').read_text())
+              assert d['tree']['rc'] == 0 and d['root_image_saved']
+              modals = [(i,v['stdout']) for i,v in d['properties'].items()
+                        if v.get('rc') == 0 and '_NET_WM_STATE(ATOM) = _NET_WM_STATE_MODAL' in v['stdout']]
+              assert len(modals) == 1, modals
+              wid, props = modals[0]
+              assert 'WM_CLASS(STRING) = "webots-bin", "Webots"' in props
+              assert 'WM_NAME(STRING) = "Warning"' in props
+              assert '_NET_WM_WINDOW_TYPE_DIALOG' in props and 'WM_TRANSIENT_FOR(WINDOW)' in props
+              pix = app.primaryScreen().grabWindow(0)
+              assert not pix.isNull() and pix.width() == 1280 and pix.height() == 900
+              im = pix.toImage().copy(380,244,500,332).convertToFormat(QImage.Format_RGB888)
+              assert im.width() == 500 and im.height() == 332 and im.bytesPerLine() == 1500
+              bits = im.constBits()
+              bits.setsize(im.bytesPerLine()*im.height())
+              digest = hashlib.sha256(bytes(bits)).hexdigest()
+              assert digest == '7e8ae58be1189fcb653379f7899e174f7bb3077c340ac3f0d50ac6f85b7be9c1', digest
+              # One ordinary X11 pointer click on the visible OK button.
+              # No synthetic close, no key sequence, no window search beyond
+              # the exact observed modal on this disposable private display.
+              x = C.CDLL('libX11.so.6')
+              xt = C.CDLL('libXtst.so.6')
+              x.XOpenDisplay.argtypes = [C.c_char_p]
+              x.XOpenDisplay.restype = C.c_void_p
+              x.XDefaultRootWindow.argtypes = [C.c_void_p]
+              x.XDefaultRootWindow.restype = C.c_ulong
+              x.XSync.argtypes = [C.c_void_p,C.c_int]
+              x.XCloseDisplay.argtypes = [C.c_void_p]
+              x.XQueryPointer.argtypes = [C.c_void_p,C.c_ulong,C.POINTER(C.c_ulong),C.POINTER(C.c_ulong),
+                                          C.POINTER(C.c_int),C.POINTER(C.c_int),C.POINTER(C.c_int),
+                                          C.POINTER(C.c_int),C.POINTER(C.c_uint)]
+              x.XQueryPointer.restype = C.c_int
+              xt.XTestFakeMotionEvent.argtypes = [C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_ulong]
+              xt.XTestFakeButtonEvent.argtypes = [C.c_void_p,C.c_uint,C.c_int,C.c_ulong]
+              display = x.XOpenDisplay(None)
+              assert display
+              try:
+                  root = x.XDefaultRootWindow(display)
+                  assert xt.XTestFakeMotionEvent(display,0,833,552,0)
+                  x.XSync(display,0)
+                  root_return, child = C.c_ulong(), C.c_ulong()
+                  rx,ry,wx,wy,mask = C.c_int(),C.c_int(),C.c_int(),C.c_int(),C.c_uint()
+                  assert x.XQueryPointer(display,root,C.byref(root_return),C.byref(child),
+                                        C.byref(rx),C.byref(ry),C.byref(wx),C.byref(wy),C.byref(mask))
+                  assert child.value == int(wid,16) and (rx.value,ry.value) == (833,552)
+                  assert xt.XTestFakeButtonEvent(display,1,1,0)
+                  assert xt.XTestFakeButtonEvent(display,1,0,0)
+                  x.XSync(display,0)
+              finally:
+                  x.XCloseDisplay(display)
+              deadline = time.monotonic() + 5
+              while time.monotonic() < deadline:
+                  tree = command(['xwininfo','-root','-tree'])
+                  if tree.get('rc') == 0 and wid not in tree['stdout'] and '"Warning"' not in tree['stdout']:
+                      capture('warning-acknowledged')
+                      return {'window':wid,'rgb_sha256':digest,'point':[833,552],
+                              'disappeared':True}
+                  time.sleep(.1)
+              raise RuntimeError('exact acknowledged renderer warning did not disappear')
           def read(path):
               return path.read_text(errors='replace') if path.is_file() else ''
           proc = subprocess.Popen([sys.executable,
               'tools/ci/run_grand_prix_route_pause_product_native.py','--pause'])
+          acknowledgement = None
+          acknowledgement_attempted = False
           while proc.poll() is None:
               native = read(p/'webots.log')
               events = read(p/'browser-events.jsonl')
@@ -152,6 +219,12 @@ jobs:
                   capture('warning-replayed')
               if 'WEBEEBLOCKS_RUNTIME_V2 READY' in native:
                   capture('native-ready')
+                  if not acknowledgement_attempted:
+                      acknowledgement_attempted = True
+                      try:
+                          acknowledgement = acknowledge_warning()
+                      except Exception as error:
+                          acknowledgement = {'error':repr(error),'disappeared':False}
               if '"FROZEN_CLOCK_START"' in events:
                   capture('frozen-clock')
               if '"RESET_CONFIRMED"' in events:
@@ -159,7 +232,10 @@ jobs:
               time.sleep(.2)
           rc = proc.wait()
           (out/'observer-summary.json').write_text(json.dumps({
-              'captured_stages':sorted(seen), 'subject_exit':rc}, indent=2))
+              'captured_stages':sorted(seen), 'subject_exit':rc,
+              'acknowledgement':acknowledgement}, indent=2))
+          if not acknowledgement or acknowledgement.get('disappeared') is not True:
+              raise SystemExit(1)
           raise SystemExit(rc if rc >= 0 else 128-rc)
           PY
           xvfb-run -a -e ci-artifacts/runtime-v2-webots/product-native-pause/xvfb.log -s "-screen 0 1280x900x24" /usr/bin/python3 /tmp/wbb-observe-modal.py
@@ -185,13 +261,13 @@ jobs:
                           'group':{'status':'empty','members':[],'evidence':'kernel-pgid-esrch'}}
           for key,name in [('webots_log_sha256','webots.log'),('evidence_sha256','browser-events.jsonl')]:
               assert result[key] == hashlib.sha256((p/name).read_bytes()).hexdigest()
-          print('PASS strict cold ordinary PAUSE with startup update check disabled; diagnostic only', seal)
+          print('PASS strict cold ordinary PAUSE after exact renderer warning acknowledged; diagnostic only', seal)
           PY
           CONTAINER
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: experiment-route-pause-cold-update-off
+          name: experiment-route-pause-cold-warning-ack
           path: |
             ci-artifacts/runtime-v2-webots/product-native-pause/
             ci-artifacts/runtime-v2-webots/cold-modal-observation/
