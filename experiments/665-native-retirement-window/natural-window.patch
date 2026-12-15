@@ -1,0 +1,25 @@
+--- a/tools/ci/grand_prix_u_log_capture.py
++++ b/tools/ci/grand_prix_u_log_capture.py
+@@ -172,6 +172,7 @@
+         else:
+             try:os.killpg(child.pid,signal.SIGTERM)
+             except ProcessLookupError:pass
++        normal_deadline = time.monotonic() + term_timeout if via_launcher else None
+         try:child.wait(timeout=term_timeout)
+         except subprocess.TimeoutExpired:
+             escalated = True
+@@ -179,6 +180,14 @@
+             except ProcessLookupError:pass
+             child.wait(timeout=5)
+         group=owned_process_group_state(child.pid)
++        # Experimental: use only the remaining normal retirement window.
++        if via_launcher and not escalated and not exited_before_term and child.returncode == 0:
++            while group['status'] == 'nonempty':
++                remaining = normal_deadline - time.monotonic()
++                if remaining <= 0:
++                    break
++                time.sleep(min(.05, remaining))
++                group = owned_process_group_state(child.pid)
+         if group['status']=='unknown':
+             raise RuntimeError('owned native process group status unproven after wrapper exit')
+         if group['status']=='nonempty':
