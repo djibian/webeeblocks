@@ -1,0 +1,86 @@
+name: Experiment Firefox saved AST archive readback
+on:
+  push:
+    branches: ['experiment/1309-firefox-saved-readback-6f3b89f']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  readback:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6f3b89f2ed9cf855199cf6c2dd45a199f85402f6
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pinned Blockly preparation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 6f3b89f2ed9cf855199cf6c2dd45a199f85402f6
+          bash tools/prepare_runtime_v2.sh
+      - name: Existing project files host suite
+        run: node tools/ci/test_runtime_v2_project_files.js
+      - name: Read original private native artifact and bind exact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api /repos/djibian/webeeblocks/actions/artifacts/16870229034/zip > "$RUNNER_TEMP/original.zip"
+          echo "38a8d412f95f4b497777924b2c907754c79fa9fc1b818b0d67009bae496d45e6  $RUNNER_TEMP/original.zip" | sha256sum -c -
+      - name: Entire actual validator on original archive and independent saved-only mutations
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import copy, json, os, subprocess, sys, tempfile, zipfile
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / "tools/ci"))
+          import run_runtime_v2_firefox_project_files as runner
+          with tempfile.TemporaryDirectory() as temp:
+              root = Path(temp)
+              with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"]) / "original.zip") as z:
+                  assert len(z.namelist()) == 19 and z.testzip() is None
+                  for name in z.namelist():
+                      if name.startswith("firefox/"):
+                          target = root / Path(name).name
+                          target.write_bytes(z.read(name))
+              runner.ARTIFACT = root
+              project = root / "roundtrip.wbb"
+              original = project.read_bytes()
+              runner.validate()
+              print("PASS nominal original archive; full actual validator")
+              def mutate(label, apply):
+                  o = json.loads(original)
+                  t = o["workspace"]["blocks"]["blocks"][0]
+                  r = t["next"]["block"]
+                  c = r["inputs"]["DO"]["block"]
+                  d = c["inputs"]["DO0"]["block"]["inputs"]["DISTANCE"]
+                  apply(t,r,c,d)
+                  project.write_text(json.dumps(o))
+                  try:
+                      runner.validate()
+                  except subprocess.CalledProcessError:
+                      print("PASS refuses", label)
+                  else:
+                      raise AssertionError("contradictory saved file accepted: " + label)
+                  finally:
+                      project.write_bytes(original)
+              mutations = [
+                  ("stale left distance", lambda t,r,c,d: d["shadow"]["fields"].update(NUM=.7)),
+                  ("active block overrides shadow", lambda t,r,c,d: d.update(block={"type":"math_number","id":"readback-override","fields":{"NUM":.7}})),
+                  ("missing LAND", lambda t,r,c,d: r.pop("next")),
+                  ("replaced LAND", lambda t,r,c,d: r["next"].update(block={"type":"webeeblocks_v2_takeoff","id":"replacement-takeoff","inputs":{"HEIGHT":{"shadow":{"type":"math_number","id":"replacement-height","fields":{"NUM":.5}}}}})),
+                  ("takeoff height", lambda t,r,c,d: t["inputs"]["HEIGHT"]["shadow"]["fields"].update(NUM=1)),
+                  ("repeat count", lambda t,r,c,d: r["inputs"]["TIMES"]["block"]["fields"].update(NUM=5)),
+                  ("comparison", lambda t,r,c,d: c["inputs"]["IF0"]["block"]["fields"].update(OP="GT")),
+                  ("else distance", lambda t,r,c,d: c["inputs"]["ELSE"]["block"]["inputs"]["DISTANCE"]["shadow"]["fields"].update(NUM=.9)),
+                  ("missing ELSE", lambda t,r,c,d: (c["inputs"].pop("ELSE"),c.pop("extraState"))),
+              ]
+              for label, fn in mutations:
+                  mutate(label, fn)
+              runner.validate()
+              print("PASS nominal original again; nine independent contradictions refused")
+          PY
