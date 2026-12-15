@@ -1,0 +1,181 @@
+name: Chrome project file retirement (isolated native contrast)
+on:
+  push:
+    branches: ['experiment/665-project-files-retirement-e16d5ce']
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    # Native Save/Open validation starts after browser and Docker preparation.
+    # Do not relax the unchanged 90s Webots budget or fail-closed assertions.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify isolated exact source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e16d5ce18bdee7e059003cf57f971a55da854d9d
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/experiment-project-files-retirement.yml tools/ci/run_runtime_v2_wwi_native.py)"
+          python3 -m py_compile tools/ci/run_runtime_v2_wwi_native.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned Blockly 13.2.1 assets
+        run: ./tools/prepare_runtime_v2.sh
+
+      - name: Validate project file core contract
+        run: |
+          node --check plugins/robot_windows/blockly/webeeblocks/project_files.js
+          node --check plugins/robot_windows/blockly_v2/project_ui.js
+          node --check tools/ci/test_runtime_v2_project_files.js
+          node --check tools/ci/test_progression_decision_h_variant_ui.js
+          python3 -m py_compile tools/ci/prepare_runtime_v2_project_files.py
+          node tools/ci/test_runtime_v2_project_files.js
+          node tools/ci/test_progression_decision_h_variant_ui.js
+          grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
+            plugins/robot_windows/blockly/webeeblocks/project_files.js \
+            plugins/robot_windows/blockly_v2/project_ui.js && exit 1
+          test "$?" -eq 1
+
+      - name: Pull official Webots R2025a image
+        run: bash tools/ci/pull_pinned_historical_webots.sh
+
+      - name: Build unchanged Runtime v2 controller
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-artifacts/runtime-v2-project-files
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace/controllers/crazyflie_runtime_v2 \
+            cyberbotics/webots:R2025a-ubuntu22.04 \
+            bash -lc 'make clean && make' \
+            2>&1 | tee ci-artifacts/runtime-v2-project-files/build.log
+
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
+      - name: Prepare real Robot Window project-file harness
+        id: project-files-harness
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
+        run: |
+          set -euo pipefail
+          # Only the distinct Chrome acquisition is needed for this diagnostic.
+          # The canonical real Firefox Qt picker obligation remains untouched.
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          python3 tools/ci/prepare_runtime_v2_project_files_chrome.py
+          echo "browser_image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Exercise explicit Save As Open Save and fail-closed behavior
+        shell: bash
+        env:
+          PROJECT_FILES_BROWSER_IMAGE: ${{ steps.project-files-harness.outputs.browser_image }}
+        run: |
+          set -o pipefail
+          set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -n "$PROJECT_FILES_BROWSER_IMAGE" ]; then
+            if ! [[ "$PROJECT_FILES_BROWSER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid shared project-file browser image ID"
+              exit 1
+            fi
+            browser_image="$PROJECT_FILES_BROWSER_IMAGE"
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject did not supply its shared locked browser image"
+            exit 1
+          elif [ -f tools/ci/prepare_webots_browser.py ]; then
+            # Historical exact subjects predate the shared preparation output.
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          fi
+          docker run --rm --init \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-project-files \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            "$browser_image" \
+            bash -lc '
+              set -e
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
+              chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
+              mkdir -p /workspace/ci-artifacts/runtime-v2-project-files /root/.config/Cyberbotics
+              printf "%s\n" \
+                "[RobotWindow]" \
+                "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
+                "newBrowserWindow=false" \
+                > /root/.config/Cyberbotics/Webots-R2025a.conf
+              python3 /workspace/tools/ci/runtime_wwi_event_server.py \
+                --output /workspace/ci-artifacts/runtime-v2-project-files/browser-events.jsonl &
+              server=$!
+              trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              sleep 0.5
+              xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-project-files/xvfb.log \
+                timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files
+            ' \
+            2>&1 | tee ci-artifacts/runtime-v2-project-files/webots.log
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
+          set -e
+          echo "$code" > ci-artifacts/runtime-v2-project-files/exit-code.txt
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-project-files/webots.log
+          python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify
+
+      - name: Validate causal project-file evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          event_path = Path('ci-artifacts/runtime-v2-project-files/browser-events.jsonl')
+          assert event_path.exists() and event_path.stat().st_size > 0, 'missing browser project-file evidence'
+          events = [json.loads(line) for line in event_path.read_text().splitlines() if line.strip()]
+          errors = [e for e in events if e.get('event') in ('ERROR','WINDOW_ERROR','UNHANDLED_REJECTION')]
+          assert not errors, errors[:1]
+          names = [e.get('event') for e in events]
+          for required in ('FILE_API_BOUNDARY','INITIAL_AST','SAVE_AS_OK','CANCELLATION_STATE_OK','EDIT_NO_WRITE_OK','OPEN_ROUNDTRIP_OK','PICKER_OPTIONS_OK','SAVE_UPDATE_OK','FAIL_CLOSED_OK','RUN_DEBUG_NO_WRITE_OK','PROJECT_FILES_TEST_COMPLETE'):
+              assert required in names, (required, names)
+          boundary = next(e['detail'] for e in events if e.get('event') == 'FILE_API_BOUNDARY')
+          assert set(boundary) == {'open','save','secureContext'}, boundary
+          save_as = next(e['detail'] for e in events if e.get('event') == 'SAVE_AS_OK')
+          save_update = next(e['detail'] for e in events if e.get('event') == 'SAVE_UPDATE_OK')
+          assert save_as['writes'] == 1, save_as
+          assert save_update['writes'] == 2, save_update
+          no_write = next(e['detail'] for e in events if e.get('event') == 'RUN_DEBUG_NO_WRITE_OK')
+          assert no_write['writes'] == 2, no_write
+          assert save_update['ast']['semantics'] == 'webeeblocks-ast-v1', save_update
+          log = Path('ci-artifacts/runtime-v2-project-files/webots.log').read_text(errors='replace')
+          assert 'ERROR:' not in log, log[-2000:]
+          print('PASS: real R2025a Robot Window explicit project round-trip/save/fail-closed; browser file API boundary=', boundary)
+          PY
+
+      - name: Upload project-file diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: experiment-project-files-retirement
+          path: ci-artifacts/runtime-v2-project-files/
+          if-no-files-found: error
