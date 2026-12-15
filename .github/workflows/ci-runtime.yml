@@ -1,5 +1,6 @@
 name: CI Runtime Suite
 # RUNTIME_CORE_SINGLE_QUALIFICATION_V1
+# ROUTE_PAUSE_STRICT_SEAL_V1
 
 on:
   workflow_call:
@@ -1178,7 +1179,18 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
-          docker run --rm \
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          pause_seal=historical
+          docker_init=()
+          if grep -Fxq '# ROUTE_PAUSE_STRICT_SEAL_V1' <<< "$target_workflow"; then
+            pause_seal=strict
+            docker_init=(--init)
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict PAUSE retirement contract"
+            exit 1
+          fi
+          docker run --rm "${docker_init[@]}" \
+            -e "WEBEEBLOCKS_PAUSE_SEAL=$pause_seal" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -1195,12 +1207,44 @@ jobs:
               fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               python3 /workspace/tools/ci/test_pause_wwi_evidence.py
+              if [ "$WEBEEBLOCKS_PAUSE_SEAL" = strict ]; then
+                python3 /workspace/tools/ci/test_pause_trace_journal.py -v
+              fi
               python3 /workspace/tools/ci/run_webots_pause_wwi_probe.py
               # Actual route flight and evaluator, real Blockly Robot Window,
               # step-debug PAUSE/RESUME, native frozen clock, STOP and RESET.
               # Deliberately fail the required Runtime suite if unproven.
-              python3 /workspace/tools/ci/run_grand_prix_route_pause_product_native.py
+              if [ "$WEBEEBLOCKS_PAUSE_SEAL" = strict ]; then
+                for arm in pause window-loss; do
+                  dir=ci-artifacts/runtime-v2-webots/product-native-pause
+                  if [ "$arm" = window-loss ]; then dir="$dir-window-loss"; fi
+                  mkdir -p "$dir"
+                  xvfb-run -a -e "$dir/xvfb.log" -s "-screen 0 1280x900x24" \
+                    python3 /workspace/tools/ci/run_grand_prix_route_pause_product_native.py "--$arm"
+                done
+              else
+                python3 /workspace/tools/ci/run_grand_prix_route_pause_product_native.py
+              fi
             '
+          if [ "$pause_seal" = strict ]; then
+            python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('ci-artifacts/runtime-v2-webots')
+          for suffix,key,status in (
+              ('','evidence_sha256','NATIVE_E2E_PASS_NOT_PEDAGOGICAL_ACCEPTANCE'),
+              ('-window-loss','event_sha256','NATIVE_LOST_REAL_CHROME_FAIL_CLOSED_PASS')):
+              p = root/('product-native-pause'+suffix)
+              result = json.loads((p/'result.json').read_text())
+              seal = json.loads((p/'retirement.json').read_text())
+              assert result['status'] == status, result
+              assert seal == {'strict_retirement':True,'stdout_eof':True,'before_term':None,
+                              'launcher_exit':0,'group':{'status':'empty','members':[],
+                                                         'evidence':'kernel-pgid-esrch'}}, seal
+              for field,name in ((key,'browser-events.jsonl'),('webots_log_sha256','webots.log')):
+                  assert result[field] == hashlib.sha256((p/name).read_bytes()).hexdigest(), name
+          PY
+          fi
 
       - name: Prepare fixed Color LED render proof
         run: |
