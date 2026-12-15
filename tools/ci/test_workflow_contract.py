@@ -6,6 +6,7 @@ import os
 import textwrap
 import sys
 import json
+import hashlib
 import re
 import shlex
 import subprocess
@@ -1067,7 +1068,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_wwi_direct_retirement_refuses_incomplete_or_contradictory_evidence(self):
         with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
-            from run_runtime_v2_wwi_native import terminal, verify_retirement, PREFIX, TX, RX
+            from run_runtime_v2_wwi_native import terminal, observe, verify_retirement, PREFIX, TX, RX
 
         rows = [{"seq": i, "event": event, "detail": detail, "wall_ms": i}
                 for i, (event, detail) in enumerate((
@@ -1100,10 +1101,12 @@ class WorkflowTests(unittest.TestCase):
             root = Path(tmp)
             (root / "browser-events.jsonl").write_bytes(events)
             (root / "native-retirement.log").write_bytes(native)
+            bound = observe("wwi", events, native)
             seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
                     "before_term": None, "group": {"status": "empty", "members": [],
                                                     "evidence": "kernel-pgid-esrch"},
-                    "trigger": trigger, "post_retirement_terminal": trigger}
+                    "native_sha256": hashlib.sha256(native).hexdigest(),
+                    "trigger": bound, "post_retirement_terminal": bound}
             (root / "exit-code.txt").write_text("0\n")
             (root / "retirement.json").write_text(json.dumps(seal))
             verify_retirement(root)
@@ -1135,9 +1138,15 @@ class WorkflowTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "incomplete protocol record"):
                         verify_retirement(root)
             # Do not impose a new newline requirement on unrelated diagnostics.
-            log_path.write_bytes(native + b"INFO: native diagnostic")
+            harmless = native + b"INFO: native diagnostic"
+            log_path.write_bytes(harmless)
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root)
+            (root / "retirement.json").write_text(json.dumps(
+                {**seal, "native_sha256": hashlib.sha256(harmless).hexdigest()}))
             verify_retirement(root)
             log_path.write_bytes(native)
+            (root / "retirement.json").write_text(json.dumps(seal))
             (root / "exit-code.txt").write_text("124\n")
             with self.assertRaises(RuntimeError):
                 verify_retirement(root)
@@ -1145,6 +1154,95 @@ class WorkflowTests(unittest.TestCase):
             (root / "browser-events.jsonl").write_bytes(events + encode([dict(rows[-1], seq=4)]))
             with self.assertRaises(RuntimeError):
                 verify_retirement(root)
+
+    def test_wwi_native_other_profiles_keep_distinct_causal_oracles(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import observe, verify_retirement, require_clean_native, profile_settings
+        def encode(rows):
+            return b"".join((json.dumps(row) + "\n").encode() for row in rows)
+        records = (
+            ("PROBE_READY", {"ready": True}),
+            ("ATTEMPT_A_COMPLETED", {"oracle": "ci-outcome-v1"}),
+            ("ATTEMPT_A", {"status": "achieved"}),
+            ("RESET_OK", {"ready": True}),
+            ("NO_STALE_AFTER_RESET", {"code": "OUTCOME_UNAVAILABLE"}),
+            ("ATTEMPT_B_COMPLETED", {"oracle": "ci-outcome-v1"}),
+            ("ATTEMPT_B", {"status": "not-achieved"}),
+            ("OUTCOME_PROVIDER_TEST_COMPLETE", {"first": "achieved", "second": "not-achieved"}),
+        )
+        rows = [{"event": name, "detail": detail, "wall_ms": i}
+                for i, (name, detail) in enumerate(records)]
+        outcome = encode(rows)
+        first = b"WEBEEBLOCKS_OUTCOME_PROBE observe attempt=1\nWEBEEBLOCKS_OUTCOME_PROBE publish attempt=1 status=achieved\n"
+        reset = b"WEBEEBLOCKS_RUNTIME_V2 TRACE RESET x=0 y=0 z=0.015\nWEBEEBLOCKS_RUNTIME_V2 RESPONSE 4 OK\n"
+        second = b"WEBEEBLOCKS_OUTCOME_PROBE observe attempt=2\nWEBEEBLOCKS_OUTCOME_PROBE publish attempt=2 status=not-achieved\n"
+        native = first + reset + second
+        self.assertIsNotNone(observe("outcome-freshness", outcome, native))
+        # Different controllers can observe attempt2 before RESET stdout.
+        lines = second.splitlines(keepends=True)
+        self.assertIsNotNone(observe("outcome-freshness", outcome, first + lines[0] + reset + lines[1]))
+        for bad in (outcome[:-1], encode(rows[:-1]), encode(rows[::-1]),
+                    encode(rows[:2] + [rows[3], rows[2]] + rows[4:]),
+                    encode(rows[:1] + rows[2:]), encode(rows[:5] + rows[6:]),
+                    encode(rows + [dict(rows[6], detail={"status": "achieved"})]),
+                    encode([dict(rows[0], detail={"ready": 1}), *rows[1:]]),
+                    encode([*rows[:3], dict(rows[3], detail={"ready": 1}), *rows[4:]]),
+                    encode([*rows[:-1], dict(rows[-1], detail={"first": "not-achieved", "second": "achieved"})])):
+            self.assertIsNone(observe("outcome-freshness", bad, native))
+        for bad in (first + second, reset + first + second,
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 4 OK\n", b""),
+                    native.replace(reset.splitlines(keepends=True)[0], b""),
+                    second + reset + first, native + second):
+            self.assertIsNone(observe("outcome-freshness", outcome, bad))
+        names = ('NORMAL_FIRST_DONE', 'RESET_EVENT', 'RESET_OK',
+                 'NORMAL_REPLAY_DONE', 'RESET_EVENT', 'RESET_OK',
+                 'UNSAFE_FIRST_DONE', 'RESET_EVENT', 'RESET_OK', 'UNSAFE_REPLAY_DONE')
+        replay_rows = [{"seq": i, "wall_ms": i, "event": n} for i, n in enumerate(names)]
+        replay = encode(replay_rows)
+        fatal = b"WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout\n"
+        err1 = b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 13 ERR UNSAFE_OR_TIMEOUT\n"
+        err2 = b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 17 ERR UNSAFE_OR_TIMEOUT\n"
+        replay_native = reset + reset + fatal + err1 + reset + fatal + err2
+        self.assertIsNotNone(observe("reset-replay", replay, replay_native))
+        self.assertIsNotNone(observe("reset-replay", replay, reset + reset + err1 + fatal + reset + err2 + fatal))
+        for bad in (encode(replay_rows[:-1]), encode(replay_rows + [dict(replay_rows[-1], seq=10)]),
+                    encode([dict(row, seq=i) for i, row in enumerate(
+                        replay_rows[:1] + replay_rows[2:4] + replay_rows[1:2] + replay_rows[4:])])):
+            self.assertIsNone(observe("reset-replay", bad, replay_native))
+        for bad in (replay_native.replace(err2, b""), replay_native + fatal,
+                    replay_native.replace(fatal, b"WEBEEBLOCKS_RUNTIME_V2 FATAL other\n"),
+                    reset + fatal + err1 + reset + reset + fatal + err2):
+            self.assertIsNone(observe("reset-replay", replay, bad))
+        for profile, journal, log in (("outcome-freshness", outcome, native),
+                                       ("reset-replay", replay, replay_native)):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "native-retirement.log"
+                path.write_bytes(log)
+                self.assertEqual(require_clean_native(path, profile), log)
+                (root / "browser-events.jsonl").write_bytes(journal)
+                (root / "exit-code.txt").write_text("0\n")
+                bound = observe(profile, journal, log)
+                seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
+                        "before_term": None, "group": {"status": "empty", "members": [],
+                                                        "evidence": "kernel-pgid-esrch"},
+                        "native_sha256": hashlib.sha256(log).hexdigest(),
+                        "trigger": bound, "post_retirement_terminal": bound}
+                (root / "retirement.json").write_text(json.dumps(seal))
+                verify_retirement(root, profile)
+                for tail in (b"INFO: late diagnostic\n", b"X11 connection broke\n",
+                             b"WEBEEBLOCKS_RUNTIME_V2 FATAL other\n", b"WEBEEBLOCKS_RUNTIME_V2"):
+                    path.write_bytes(log + tail)
+                    with self.assertRaises(RuntimeError):
+                        verify_retirement(root, profile)
+                path.write_bytes(log)
+                (root / "browser-events.jsonl").write_bytes(journal + journal)
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root, profile)
+        self.assertIn("--no-rendering", profile_settings("wwi")[1])
+        for profile in ("reset-replay", "outcome-freshness"):
+            self.assertNotIn("--no-rendering", profile_settings(profile)[1])
+
 
     def test_other_active_native_logs_refuse_fatal_output_and_failed_capture(self):
         # Exercise only executed capture boundaries; historical skipped jobs

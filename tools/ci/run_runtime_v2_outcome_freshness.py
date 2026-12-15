@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from observe_outcome_startup import validate_capture
+from run_runtime_v2_wwi_native import verify_retirement
 from prepare_webots_browser import prepare as prepare_browser
 from runtime_v2_outcome_assets import prepare as prepare_assets
 
@@ -100,15 +101,15 @@ server=$!
 trap "kill $server 2>/dev/null || true" EXIT
 sleep 0.5
 phase=webots_execution
-# Observation only: original timeout, world, oracle and stdout remain unchanged.
-# The process monitor is killed on every script exit, including timeout=124.
+# Keep the original startup observer and native failure horizon.
+# Both background children are stopped and reaped on container exit.
 python3 -u /workspace/tools/ci/observe_outcome_startup.py \
   --output /workspace/ci-artifacts/runtime-v2-outcome-provider/native-startup-processes.jsonl \
   --interval 0.5 --max-samples 84 \
   2>/workspace/ci-artifacts/runtime-v2-outcome-provider/native-startup-observer.err &
 startup_observer=$!
-trap "kill $startup_observer $server 2>/dev/null || true" EXIT
-timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/runtime_v2_outcome_probe.wbt
+trap 'kill "$startup_observer" "$server" 2>/dev/null || true; wait "$startup_observer" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+xvfb-run -a timeout -k 5s 35s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --outcome-freshness
 '''.strip()
 
     env = os.environ.copy()
@@ -126,7 +127,7 @@ timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /
             return fail(f"CI environment preparation / locked browser (no native launch): {exc}")
         run_result = subprocess.run(
             [
-                "docker", "run", "--rm",
+                "docker", "run", "--rm", "--init",
                 "-e", "LIBGL_ALWAYS_SOFTWARE=true",
                 "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
                 "-e", "WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-outcome-provider",
@@ -147,46 +148,15 @@ timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /
     webots_log = run_result.stdout or ""
     (ARTIFACT_ROOT / "webots.log").write_text(webots_log, encoding="utf-8")
     (ARTIFACT_ROOT / "exit-code.txt").write_text(str(run_result.returncode) + "\n", encoding="utf-8")
-    if run_result.returncode not in (0, 124):
+    if run_result.returncode != 0:
         return fail(f"Webots probe exited with {run_result.returncode}", webots_log[-6000:])
-
-    event_path = ARTIFACT_ROOT / "browser-events.jsonl"
-    if not event_path.exists() or event_path.stat().st_size == 0:
-        return fail("missing browser outcome evidence", webots_log[-6000:])
+    # The closed journal/native predicate now proves exact ordered readiness,
+    # publication, RESET and no-stale-result evidence; do not keep a weaker
+    # duplicate membership/first-match validator.
     try:
-        events = [json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except Exception as exc:
-        return fail(f"invalid browser outcome evidence: {exc}")
-
-    errors = [event for event in events if event.get("event") in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION")]
-    if errors:
-        return fail("browser probe reported an error", json.dumps(errors[0], ensure_ascii=False))
-    names = [event.get("event") for event in events]
-    required = (
-        "PROBE_READY",
-        "ATTEMPT_A",
-        "RESET_OK",
-        "NO_STALE_AFTER_RESET",
-        "ATTEMPT_B",
-        "OUTCOME_PROVIDER_TEST_COMPLETE",
-    )
-    missing = [name for name in required if name not in names]
-    if missing:
-        return fail(f"missing causal events: {missing}", json.dumps(names))
-
-    first = next(event["detail"] for event in events if event.get("event") == "ATTEMPT_A")
-    stale = next(event["detail"] for event in events if event.get("event") == "NO_STALE_AFTER_RESET")
-    second = next(event["detail"] for event in events if event.get("event") == "ATTEMPT_B")
-    if first != {"status": "achieved"}:
-        return fail(f"unexpected attempt A outcome: {first}")
-    if stale != {"code": "OUTCOME_UNAVAILABLE"}:
-        return fail(f"stale attempt survived reset: {stale}")
-    if second != {"status": "not-achieved"}:
-        return fail(f"unexpected attempt B outcome: {second}")
-    if "WEBEEBLOCKS_OUTCOME_PROBE publish attempt=1 status=achieved" not in webots_log:
-        return fail("attempt A publication is absent from Webots evidence")
-    if "WEBEEBLOCKS_OUTCOME_PROBE publish attempt=2 status=not-achieved" not in webots_log:
-        return fail("attempt B publication is absent from Webots evidence")
+        verify_retirement(ARTIFACT_ROOT, "outcome-freshness")
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        return fail(f"strict outcome evidence unproven: {exc}", webots_log[-6000:])
     if "ERROR:" in webots_log:
         return fail("Webots emitted an ERROR line", webots_log[-6000:])
 
