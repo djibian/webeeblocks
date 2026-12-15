@@ -154,20 +154,11 @@ def prepare_project(folder, port):
 
 
 def stop_group(process):
-    if process is None or process.poll() is not None:
-        return
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=4)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait(timeout=4)
+    # The fallback Chrome owns a separate session. Its leader may already
+    # have been killed by the loss arm; the group must still retire before
+    # removing the temporary project and sealing the browser journal.
+    if process is not None:
+        stop_groups([process])
 
 
 def exact_reset_reply(items):
