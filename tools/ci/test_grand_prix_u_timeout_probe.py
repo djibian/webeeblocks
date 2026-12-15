@@ -164,11 +164,29 @@ class OwnedNativeGroupRetirementTests(unittest.TestCase):
         with (patch.object(runner.os, 'killpg') as kill,
               patch.object(process_support, 'owned_process_group_state', side_effect=[
                   {'status': 'nonempty'}, {'status': 'empty'}])):
-            with self.assertRaisesRegex(RuntimeError, 'required group escalation'):
+            with self.assertRaisesRegex(RuntimeError, 'required group escalation; refuse seal: residual-group$'):
                 process_support.stop_groups([child], term_timeout=10, via_launcher=True)
         child.terminate.assert_called_once_with()
         child.wait.assert_called_once_with(timeout=10)
         kill.assert_called_once_with(223, runner.signal.SIGKILL)
+
+    def test_direct_launcher_timeout_diagnosis_keeps_refusal_and_cleanup(self):
+        for states, reason in [
+                ([{'status': 'empty'}], 'leader-wait-timeout'),
+                ([{'status': 'nonempty'}, {'status': 'empty'}],
+                 'leader-wait-timeout,residual-group')]:
+            with self.subTest(reason=reason):
+                child = unittest.mock.Mock(pid=223, returncode=None)
+                child.wait.side_effect = [subprocess.TimeoutExpired('webots', 10), 0]
+                with (patch.object(runner.os, 'killpg') as kill,
+                      patch.object(process_support, 'owned_process_group_state',
+                                   side_effect=states)):
+                    with self.assertRaisesRegex(RuntimeError, 'refuse seal: ' + reason + '$'):
+                        process_support.stop_groups([child], term_timeout=10, via_launcher=True)
+                child.terminate.assert_called_once_with()
+                self.assertEqual(child.wait.call_args_list, [call(timeout=10), call(timeout=5)])
+                self.assertEqual(kill.call_args_list,
+                                 [call(223, runner.signal.SIGKILL)] * len(states))
 
     def test_clean_group_needs_no_extra_sigkill(self):
         child=SimpleNamespace(pid=145, wait=lambda timeout: -15)
