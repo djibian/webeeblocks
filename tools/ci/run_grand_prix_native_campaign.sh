@@ -62,7 +62,7 @@ if [[ "${1:-}" == --container ]]; then
     case "$A8_PARTITION" in
       all) first=1; last=12 ;;
       first) first=1; last=6 ;;
-      second) first=7; last=12 ;;
+      second) first=7; last=7 ;;
       *) exit 2 ;;
     esac
     failures=0

@@ -6,6 +6,8 @@ This is not a generic descendant-lifetime or other-file guarantee (#656).
 """
 from contextlib import contextmanager
 import os
+import json
+import sys
 from pathlib import Path
 import re
 import signal
@@ -151,6 +153,36 @@ def require_no_fatal_exit_statuses(children):
                 str(index) + ' code=' + str(code))
 
 
+def _experiment_snapshot(child, stage, started):
+    """Diagnostic only: /proc is not retirement authority."""
+    rows = []
+    errors = 0
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / 'stat').read_text()
+            end = raw.rfind(')')
+            fields = raw[end + 2:].split()
+            if int(fields[2]) != child.pid:
+                continue
+            row = dict(pid=int(entry.name), comm=raw[raw.index('(')+1:end],
+                       state=fields[0], ppid=int(fields[1]), pgid=int(fields[2]),
+                       sid=int(fields[3]), start_ticks=int(fields[19]))
+            try:
+                row['wchan'] = (entry / 'wchan').read_text().strip()
+            except OSError:
+                row['wchan'] = None
+            rows.append(row)
+        except (OSError, ValueError, IndexError):
+            errors += 1
+    print('A8_RETIREMENT_OBSERVATION ' + json.dumps(dict(
+        stage=stage, elapsed_s=time.monotonic()-started,
+        leader=child.pid, returncode=child.returncode,
+        members=sorted(rows,key=lambda x:x['pid']), scan_errors=errors),
+        sort_keys=True), file=sys.stderr, flush=True)
+
+
 def stop_groups(children, *, term_timeout=5, via_launcher=False):
     """Retire the entire owned group, not just the direct xvfb-run launcher.
 
@@ -164,7 +196,9 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
         # TERM to its whole group also hits the engine directly and races
         # its internal controllers. xvfb-run is not that launcher.
         escalated = False
+        started = time.monotonic()
         if via_launcher:
+            _experiment_snapshot(child, 'before_launcher_term', started)
             child.terminate()
             # Popen checks again and skips TERM if it observes an exit.
             # Still contain the group before refusing this early exit.
@@ -174,14 +208,20 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
             except ProcessLookupError:pass
         try:child.wait(timeout=term_timeout)
         except subprocess.TimeoutExpired:
+            if via_launcher:
+                _experiment_snapshot(child, 'leader_wait_timeout_before_kill', started)
             escalated = True
             try:os.killpg(child.pid,signal.SIGKILL)
             except ProcessLookupError:pass
             child.wait(timeout=5)
         group=owned_process_group_state(child.pid)
+        if via_launcher:
+            _experiment_snapshot(child, 'after_leader_wait_' + group['status'], started)
         if group['status']=='unknown':
             raise RuntimeError('owned native process group status unproven after wrapper exit')
         if group['status']=='nonempty':
+            if via_launcher:
+                _experiment_snapshot(child, 'residual_group_before_kill', started)
             escalated = True
             # The leader's return code is not the descendants' exit evidence.
             try:os.killpg(child.pid,signal.SIGKILL)
@@ -195,6 +235,8 @@ def stop_groups(children, *, term_timeout=5, via_launcher=False):
                 if time.monotonic()>=deadline:
                     raise RuntimeError('owned native process group survived SIGKILL')
                 time.sleep(.05)
+        if via_launcher:
+            _experiment_snapshot(child, 'final', started)
         if via_launcher and escalated:
             raise RuntimeError('Webots launcher required group escalation; refuse seal')
         if via_launcher and exited_before_term:
