@@ -1,0 +1,30 @@
+name: Exact project-file host preflight (isolated contrast)
+on:
+  push:
+    branches: ['experiment/665-project-files-host-6f3b89f']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify unchanged candidate sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 6f3b89f2ed9cf855199cf6c2dd45a199f85402f6
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/experiment-project-files-host.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare same pinned Blockly inputs as native job
+        run: ./tools/prepare_runtime_v2.sh
+      - name: Run existing project-file host suites before native fan-out
+        run: |
+          set -euo pipefail
+          node tools/ci/test_runtime_v2_project_files.js
+          node tools/ci/test_progression_decision_h_variant_ui.js
