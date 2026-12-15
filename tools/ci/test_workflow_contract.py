@@ -1312,13 +1312,23 @@ class WorkflowTests(unittest.TestCase):
         for bad in (native.replace(b"RESPONSE 2 OK\n", b"RESPONSE 2 ERR UNSAFE_OR_TIMEOUT\n"),
                     native.replace(b"RESPONSE 3 OK", b"RESPONSE 2 OK"),
                     native.replace(b"TRACE LAND stop=1", b"TRACE LAND stop=0"),
-                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK\n", b"")):
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK\n", b""),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n", b""),
+                    native.replace(b"TRACE LAND_TOUCHDOWN time=8.832000000", b"TRACE LAND_TOUCHDOWN time=nan"),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n",
+                                   b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n" * 2),
+                    native.replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\n", b"")
+                          .replace(b"WEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF", b"WEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN time=8.832000000\nWEBEEBLOCKS_RUNTIME_V2 TRACE TAKEOFF", 1),
+                    native.replace(b"TRACE LAND stop=1", b"TRACE LAND stop=0\nWEBEEBLOCKS_RUNTIME_V2 TRACE LAND stop=1"),
+                    native.replace(b"TRACE LAND_TOUCHDOWN", b"TRACE RESET x=0 y=0 z=0\nWEBEEBLOCKS_RUNTIME_V2 TRACE LAND_TOUCHDOWN")):
             self.assertIsNone(observe(profile, journal, bad))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "browser-events.jsonl").write_bytes(journal)
             log = root / "native-retirement.log"
             log.write_bytes(native)
+            aggregate = root / "webots.log"
+            aggregate.write_bytes(native)
             (root / "exit-code.txt").write_text("0\n")
             seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
                     "before_term": None, "group": {"status": "empty", "members": [],
@@ -1327,6 +1337,11 @@ class WorkflowTests(unittest.TestCase):
                     "trigger": bound, "post_retirement_terminal": bound}
             (root / "retirement.json").write_text(json.dumps(seal))
             verify_retirement(root, profile)
+            # ERROR from the outer container/server need not be in the sealed native log.
+            aggregate.write_bytes(native + b"ERROR: event-server diagnostic\n")
+            with self.assertRaisesRegex(RuntimeError, "project-file aggregate contains ERROR"):
+                verify_retirement(root, profile)
+            aggregate.write_bytes(native)
             for tail in (b"INFO: late diagnostic\n", b"WEBEEBLOCKS_RUNTIME_V2 FATAL other\n"):
                 log.write_bytes(native + tail)
                 with self.assertRaises(RuntimeError):

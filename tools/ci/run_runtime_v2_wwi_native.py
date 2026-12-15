@@ -223,12 +223,10 @@ def project_files_terminal(events, native):
         return None
     takeoff = PREFIX + 'TRACE TAKEOFF height=0.500000000 stop=1'
     land = PREFIX + 'TRACE LAND stop=1'
-    if (protocol.count(takeoff) != 1 or protocol.count(land) != 1
-            or protocol.index(responses[0]) >= protocol.index(takeoff)
-            or protocol.index(takeoff) + 1 != protocol.index(responses[1])
-            or protocol.index(responses[1]) >= protocol.index(land)
-            or protocol.index(land) + 1 != protocol.index(responses[2])
-            or protocol[-1] != responses[2]):
+    if (len(protocol) != 6 or protocol[0] != responses[0]
+            or protocol[1] != takeoff or protocol[2] != responses[1]
+            or not re.fullmatch(re.escape(PREFIX) + r'TRACE LAND_TOUCHDOWN time=[0-9]+\.[0-9]{9}', protocol[3])
+            or protocol[4] != land or protocol[5] != responses[2]):
         return None
     return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'], 'last_response': responses[-1]}
 
@@ -349,6 +347,9 @@ def main(profile='wwi'):
 def verify_retirement(root, profile='wwi'):
     """Bind the final archive after the container/event server has stopped."""
     seal = json.loads((root / "retirement.json").read_text())
+    # The outer aggregate includes setup/server diagnostics outside the native pipe.
+    if profile == 'project-files' and 'ERROR:' in (root / 'webots.log').read_text(errors='replace'):
+        raise RuntimeError("project-file aggregate contains ERROR")
     native = require_clean_native(root / "native-retirement.log", profile)
     final = observe(profile, (root / "browser-events.jsonl").read_bytes(), native)
     if not ((root / "exit-code.txt").read_text().strip() == "0"
