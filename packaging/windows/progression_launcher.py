@@ -512,10 +512,21 @@ def controller_census(root, process):
     return answer
 
 
+def start_failure_detail(native, name):
+    """Keep only the bounded native error suffix of a matched startup failure."""
+    for line in native.splitlines():
+        if name.casefold() in line.casefold():
+            match = re.search("failed to start:", line, re.IGNORECASE)
+            if match:
+                return line[match.end():].strip()[:512]
+    return None
+
+
 def classify(native, name, observation):
+    if start_failure_detail(native, name) is not None:
+        return "failed-to-start"
     escaped = re.escape(name)
     for pattern, category in (
-        (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*failed to start:|^[^\r\n]*failed to start:[^\r\n]*{escaped}", "failed-to-start"),
         (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller crashed", "crashed"),
         (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller exited with status", "exited-with-status"),
         (rf"(?im)^[^\r\n]*{escaped}[^\r\n]*controller exited successfully", "exited-successfully"),
@@ -593,14 +604,20 @@ class Journal:
             self.clock.update(native)
             census = controller_census(self.root, process)
             categories = {}
+            start_failure_details = {}
             for key, (_, _, name) in CONTROLLERS.items():
                 categories[key] = classify(native, name, census[key])
+                if categories[key] == "failed-to-start":
+                    detail = start_failure_detail(native, name)
+                    if detail:
+                        start_failure_details[key] = detail
                 if categories[key] == "not-observed" and key in self.seen:
                     categories[key] = "previously-observed-now-absent"
                 if census[key] == "permanent-process-observed":
                     self.seen.add(key)
             self.samples.append(dict(utc=datetime.now(timezone.utc).isoformat(), phase=phase,
                 **categories, native_log_readable=readable, native_ready_observed=self.ready,
+                native_start_failure_details=start_failure_details,
                 startup_timing_marker_observed=self.clock.timing,
                 simulation_progress=self.clock.progress(readable, phase),
                 native_startup_clock_ms=[dict(sample=seq, time_ms=ms)
@@ -629,22 +646,21 @@ def browser_arguments(name):
         refuse(f"{name} introuvable. Demandez à votre administrateur un navigateur autorisé.")
     if name == "Firefox":
         return [str(exe), "-new-window"]
-    profile = local / "WebeeBlocks" / "Chrome-R2025a"
-    policy_present = False
+    args = [str(exe), "--no-first-run", "--no-default-browser-check", "--new-window"]
     for hive, access in registry_values():
         for key in (r"SOFTWARE\Policies\Google\Chrome", r"SOFTWARE\WOW6432Node\Policies\Google\Chrome"):
-            present, mandated = registry_value(hive, access, key, "UserDataDir")
+            present, _ = registry_value(hive, access, key, "UserDataDir")
             if present:
-                policy_present = True
-                if not isinstance(mandated, str) or not Path(mandated).is_absolute() or not same_path(mandated, profile):
-                    refuse("Chrome : politique UserDataDir impose un autre profil. Consultez votre administrateur ou choisissez Firefox si autorisé.")
+                # Chrome owns interpretation, precedence, access and profile
+                # locking for managed profiles (including network paths).
+                # Never override, create, probe or clean a policy-owned profile.
+                print("Chrome : UserDataDir détecté ; Chrome détermine le profil applicable.", flush=True)
+                return args
     profile = private_dir(private_dir(local, "WebeeBlocks"), "Chrome-R2025a")
     with tempfile.NamedTemporaryFile(dir=profile, prefix=".webeeblocks-write-", suffix=".tmp") as probe:
         probe.write(b"probe")
         probe.flush()
-    args = [str(exe), "--no-first-run", "--no-default-browser-check", "--new-window"]
-    if not policy_present:
-        args.insert(1, "--user-data-dir=" + str(profile))
+    args.insert(1, "--user-data-dir=" + str(profile))
     return args
 
 
