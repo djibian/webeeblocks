@@ -233,9 +233,187 @@ def project_files_terminal(events, native):
     return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'], 'last_response': responses[-1]}
 
 
+def observability_step(rows, protocol, fatals):
+    # The fixture has seven explicit holds. Bind each to its actual pause,
+    # resume and command count, not just its duplicated milestone report.
+    if fatals:
+        return False
+
+    def indexed(name):
+        return [(i, r['detail']) for i, r in enumerate(rows) if r['event'] == name]
+
+    def unique(name):
+        (entry,) = indexed(name)
+        return entry
+
+    pauses, resumes = indexed('DEBUG_PAUSED'), indexed('DEBUG_RESUMED')
+    holds = [unique(name) for name in (
+        'STEP_TAKEOFF_HELD', 'STEP_REPEAT_HELD', 'STEP_RANGE_HELD',
+        'STEP_NUMBER_HELD_AFTER_SENSOR', 'STEP_COMPARE_HELD', 'STEP_IF_HELD',
+        'SEMANTIC_DECISION_CHAIN_OK')]
+    expected = [('takeoff', 'webeeblocks_v2_takeoff'), ('repeat', 'controls_repeat_ext'),
+                ('range', 'webeeblocks_v2_range'), ('number', 'math_number'),
+                ('compare', 'logic_compare'), ('if', 'controls_if'),
+                ('move', 'webeeblocks_v2_move')]
+    tx = indexed('WWI_TX')
+    sensors = indexed('DEBUG_SENSOR')
+    if len(pauses) != 7 or len(resumes) != 7 or len(tx) != 11 or len(sensors) != 3:
+        return False
+    for j, ((p, pause), (h, held), (r, resume), (kind, block_type)) in enumerate(
+            zip(pauses, holds, resumes, expected)):
+        if not (p < h < r < (pauses[j+1][0] if j < 6 else len(rows)-1)
+                and pause['kind'] == kind and pause['blockType'] == block_type
+                and isinstance(pause['blockId'], str) and pause['blockId']
+                and type(pause['txCount']) is int
+                and pause['txCount'] == sum(t < p for t, _ in tx)
+                and {k: v for k, v in pause.items() if k != 'txCount'} == resume):
+            return False
+        copy = held['pause'] if j == 3 else held['pauses'][-1] if j == 6 else held
+        if copy != pause:
+            return False
+    if (pauses[1][1]['iteration'] != 0 or 'decision' in pauses[5][1]
+            or pauses[6][1]['direction'] != 'left'
+            or holds[6][1]['pauses'] != [v for _, v in pauses[2:]]
+            or holds[3][1]['sensor'] != sensors[0][1]
+            or holds[6][1]['sensor'] != sensors[0][1]):
+        return False
+    failed, failure = unique('TECHNICAL_FAILURE_OK')
+    reset, ready = unique('TECHNICAL_FAILURE_RESET_OK')
+    continuation, final = unique('STEP_CONTINUE_DONE')
+    if not (failure['state'] == 'ERREUR' and ready['state'] == 'PRÊT'
+            and tx[0][0] < failed < tx[1][0] < reset < tx[2][0] < pauses[0][0]
+            and resumes[0][0] < tx[3][0] < pauses[1][0]
+            and resumes[2][0] < tx[4][0] < sensors[0][0] < pauses[3][0]
+            and resumes[6][0] < tx[5][0]
+            and tx[7][0] < tx[8][0] < sensors[2][0] < tx[9][0]
+            and tx[9][0] < tx[10][0] < continuation):
+        return False
+    ast = reactive_project_ast(.3)
+    asts = indexed('AST')
+    if len(asts) != 2 or any(json.dumps(a, sort_keys=True) != json.dumps(ast, sort_keys=True)
+                             for a in [asts[0][1], asts[1][1], final['ast']]):
+        return False
+
+    # Compare one ordered native stdout protocol, including the trace before
+    # its ACK. No cross-stream order assumption for the unsafe FATAL.
+    commands = ['SCENE', 'RESET', 'SCENE', 'TAKEOFF', 'RANGE', 'MOVE',
+                'RANGE', 'MOVE', 'RANGE', 'MOVE', 'LAND']
+    records = iter(protocol)
+    last_id = 0
+    directions = ('left', 'forward', 'left')
+    for j, ((pos, raw), command) in enumerate(zip(tx, commands)):
+        parts = raw.split()
+        if (len(parts) < 4 or parts[:2] != [PREFIX.strip(), 'REQUEST']
+                or re.fullmatch(r'[1-9][0-9]*', parts[2]) is None
+                or int(parts[2]) <= last_id or parts[3] != command):
+            return False
+        last_id = int(parts[2])
+        args = parts[4:]
+        ack = PREFIX + f'RESPONSE {last_id} '
+        if command == 'SCENE':
+            if (len(args) != 2 or args[0] != 'legacy-v1'
+                    or re.fullmatch(r'[0-9a-f]{64}', args[1]) is None
+                    or next(records) != ack + 'SCENE_OK ' + args[1]):
+                return False
+            continue
+        if command == 'RESET':
+            if args or not next(records).startswith(PREFIX + 'TRACE RESET '):
+                return False
+        elif command == 'TAKEOFF':
+            if (len(args) != 1 or float(args[0]) != .5
+                    or next(records) != PREFIX + 'TRACE TAKEOFF height=0.500000000 stop=1'):
+                return False
+        elif command == 'RANGE':
+            k = (j-4)//2
+            sensor_pos, sensor = sensors[k]
+            range_pause = pauses[2][1]
+            if (args != ['front'] or not pos < sensor_pos < tx[j+1][0]
+                    or any(sensor[key] != range_pause[key] for key in ('path','blockId','blockType','direction'))
+                    or sensor['sensorDirection'] != 'front'
+                    or type(sensor['sensorValue']) not in (int, float)):
+                return False
+            trace = re.fullmatch(re.escape(PREFIX) + r'TRACE RANGE front value=([0-9.]+)', next(records))
+            response = re.fullmatch(re.escape(ack) + r'VALUE ([0-9.]+)', next(records))
+            if (not trace or not response
+                    or not abs(float(trace[1])-float(response[1])) < 1e-9
+                    or not abs(sensor['sensorValue']-float(response[1])) < 1e-9
+                    or ('left' if sensor['sensorValue'] < .5 else 'forward') != directions[k]):
+                return False
+            continue
+        elif command == 'MOVE':
+            direction = directions[(j-5)//2]
+            if (len(args) != 2 or args[0] != direction or float(args[1]) != .3
+                    or next(records) != PREFIX + f'TRACE MOVE {direction} distance=0.300000000 stop=1'):
+                return False
+        elif command == 'LAND':
+            if (args or not re.fullmatch(re.escape(PREFIX) + r'TRACE LAND_TOUCHDOWN time=[0-9]+\.[0-9]{9}', next(records))
+                    or next(records) != PREFIX + 'TRACE LAND stop=1'):
+                return False
+        if next(records) != ack + 'OK':
+            return False
+    return next(records, None) is None
+
+
+def observability_terminal(events, native, unsafe=False):
+    """Terminal causal evidence for the fixed observability fixtures."""
+    if not events or not events.endswith(b'\n'):
+        return None
+    try:
+        rows = [json.loads(line) for line in events.splitlines()]
+        expected = 'UNSAFE_SCENARIO_DONE' if unsafe else 'STEP_SCENARIO_DONE'
+        if (not rows or any(type(r) is not dict or type(r.get('seq')) is not int
+                or r['seq'] != i or type(r.get('wall_ms')) is not int
+                or not isinstance(r.get('event'), str) for i,r in enumerate(rows))):
+            return None
+        names = [r['event'] for r in rows]
+        if (names[-1] != expected or names.count(expected) != 1
+                or any(n in ('ERROR','WINDOW_ERROR','UNHANDLED_REJECTION') for n in names)):
+            return None
+        detail = rows[-1]['detail']
+        snapshot = detail['snapshot'] if unsafe else detail
+        if not (snapshot['state'] == ('ARRÊTÉ' if unsafe else 'TERMINÉ')
+                and type(snapshot['pending']) is int and snapshot['pending'] == 0
+                and snapshot['runtimeRunning'] is False
+                and snapshot['nextDisabled'] is True and snapshot['continueDisabled'] is True):
+            return None
+        lines = native[:native.rfind(b'\n')+1].decode('utf-8', errors='replace').splitlines()
+        protocol = [l for l in lines if l.startswith((PREFIX+'TRACE ', PREFIX+'RESPONSE '))]
+        fatals = [l for l in lines if l.startswith(PREFIX+'FATAL')]
+        if unsafe:
+            if (names != ['STATE','STATE','STATE','DIAGNOSTIC','STATE',expected]
+                    or [rows[i]['detail']['state'] for i in (0,1,2,4)] !=
+                    ['INITIALISATION','PRÊT','EXÉCUTION','ARRÊTÉ']
+                    or rows[3]['detail'] != detail['diagnostic']
+                    or detail['diagnostic']['machineCode'] != 'UNSAFE_OR_TIMEOUT'
+                    or detail['diagnostic']['studentState'] != 'ARRÊTÉ'
+                    or snapshot['detail'] != 'L’action n’a pas pu être terminée'
+                    or rows[4]['detail']['detail'] != snapshot['detail']
+                    or fatals != [EXPECTED_RESET_FATAL] or len(protocol) != 4
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* SCENE_OK [0-9a-f]{64}',protocol[0])
+                    or protocol[1] != PREFIX+'TRACE TAKEOFF height=1.000000000 stop=1'
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* OK',protocol[2])
+                    or not re.fullmatch(re.escape(PREFIX)+r'RESPONSE [1-9][0-9]* ERR UNSAFE_OR_TIMEOUT',protocol[3])):
+                return None
+            ids = [int(protocol[i].split()[2]) for i in (0,2,3)]
+            if ids != sorted(set(ids)):
+                return None
+        else:
+            if (len(rows)<2 or names[-2] != 'STEP_CONTINUE_DONE'
+                    or rows[-2]['detail']['snapshot'] != snapshot or fatals):
+                return None
+            if not observability_step(rows, protocol, fatals):
+                return None
+        return {'seq': rows[-1]['seq'], 'wall_ms': rows[-1]['wall_ms'],
+                'last_response': [l for l in protocol if l.startswith(PREFIX+'RESPONSE ')][-1]}
+    except (ValueError, UnicodeError, RecursionError, TypeError, KeyError, IndexError, AttributeError, StopIteration):
+        return None
+
+
 def observe(profile, events, native):
     check = {'wwi': terminal, 'reset-replay': reset_replay_terminal,
-             'outcome-freshness': outcome_terminal, 'project-files': project_files_terminal}[profile]
+             'outcome-freshness': outcome_terminal, 'project-files': project_files_terminal,
+             'observability-step': observability_terminal,
+             'observability-unsafe': lambda e,n: observability_terminal(e,n,unsafe=True)}[profile]
     result = check(events, native)
     if result is None:
         return None
@@ -249,6 +427,8 @@ def profile_settings(profile):
         'reset-replay': ('runtime-v2-reset', 'crazyflie_runtime_v2.wbt', []),
         'outcome-freshness': ('runtime-v2-outcome-provider', 'runtime_v2_outcome_probe.wbt', []),
         'project-files': ('runtime-v2-project-files', 'crazyflie_runtime_v2.wbt', []),
+        'observability-step': ('runtime-v2-observability/step', 'crazyflie_runtime_v2.wbt', []),
+        'observability-unsafe': ('runtime-v2-observability/unsafe', 'crazyflie_runtime_v2.wbt', []),
     }[profile]
     return (ROOT / 'ci-artifacts' / art,
             ['webots', '--stdout', '--stderr', '--batch', '--mode=realtime',
@@ -279,7 +459,7 @@ def require_clean_native(path, profile='wwi'):
             profile != 'wwi' and "X connection to " in decoded):
         raise RuntimeError("contradictory retirement output (not a SIGSEGV attribution)")
     if any(PREFIX + "FATAL" in line and not (
-            profile == 'reset-replay' and line == EXPECTED_RESET_FATAL)
+            profile in ('reset-replay', 'observability-unsafe') and line == EXPECTED_RESET_FATAL)
            for line in decoded.splitlines()):
         raise RuntimeError("unexpected native runtime FATAL")
     return native
@@ -352,6 +532,9 @@ def verify_retirement(root, profile='wwi'):
     # The outer aggregate includes setup/server diagnostics outside the native pipe.
     if profile == 'project-files' and 'ERROR:' in (root / 'webots.log').read_text(errors='replace'):
         raise RuntimeError("project-file aggregate contains ERROR")
+    if profile.startswith('observability-') and 'ERROR:' in (
+            root.parent / (root.name + '-webots.log')).read_text(errors='replace'):
+        raise RuntimeError("observability aggregate contains ERROR")
     native = require_clean_native(root / "native-retirement.log", profile)
     final = observe(profile, (root / "browser-events.jsonl").read_bytes(), native)
     if not ((root / "exit-code.txt").read_text().strip() == "0"
@@ -369,7 +552,8 @@ def verify_retirement(root, profile='wwi'):
 if __name__ == "__main__":
     args = sys.argv[1:]
     profile = 'wwi'
-    if args and args[0] in ('--reset-replay', '--outcome-freshness', '--project-files'):
+    if args and args[0] in ('--reset-replay', '--outcome-freshness', '--project-files',
+                            '--observability-step', '--observability-unsafe'):
         profile = args.pop(0)[2:]
     if not args:
         main(profile)
