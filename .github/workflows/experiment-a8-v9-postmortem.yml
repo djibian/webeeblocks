@@ -1,0 +1,139 @@
+name: A8 V9 retirement post-mortem (non-decision)
+on:
+  push:
+    branches: [experiment/665-a8-v9-postmortem-27aeccc]
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Preserve original immutable red and contrast ZIPs outside main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/experiment/665-a8-v9-postmortem-27aeccc
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 27aeccce28eb716b60f541858b1b4a5c202eb7e2
+          target=experiments/a8-v9-retirement/evidence
+          mkdir -p "$target"
+          while read -r id size sha blob; do
+            zip="$target/a8-$id.zip"
+            gh api repos/djibian/webeeblocks/actions/artifacts/"$id"/zip > "$zip"
+            echo "$sha  $zip" | sha256sum -c
+            test "$(wc -c < "$zip")" -eq "$size"
+            test "$(git hash-object "$zip")" = "$blob"
+            python3 -m zipfile -t "$zip"
+          done <<'EOF'
+          16931736127 9411904 034292b49c683bce9f912933b750eb4d1e55875e987bd917ae0117c44fdf1ee4 50dc8ff72002e4fcab5ce50e15407048762e8f45
+          16979826760 9372206 c7ebe717d38751cc7fc59b3dcb988118cdd4f8a2a2c3376cd76d3a01b71e8631 6441e2870ed40e1153fa06d93d18b8650d0b0ff6
+          16980544431 9379326 bf22c90dafac8fa7e8f626b3af880c00f1390538831f03d937991b9b12641c94 d6fd3cc726717b0ee8303413d6474ccab64475bd
+          EOF
+          cat > "$target/README.md" <<'EOF'
+          # Exact A8/V9 native retirement failure with independent positive contrasts
+          - 16931736127: #1309, H ef3c04f3cfdcbeb848324c17690769cc9e780f29, run 49648890624, second partition PASS.
+          - 16979826760: #1311, H 520cfe02de67f5f8195c56ca18f7f959b5ec6de8, run 49755448868, job 153277500401, V9 exit 134 after final LAND.
+          - 16980544431: #1311, H 68834e6155f6b49125c566a94c71e522700f61b0, run 49759406169, second partition PASS.
+          All 123 CRCs checked, exact original ZIP bytes and Git blob identities preserved. Source subjects remain their original refs. None proves the allocator cause; no transferred PASS or release/physical authorization.
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$target"
+          git rm .github/workflows/experiment-a8-v9-postmortem.yml
+          git commit -m 'Preserve exact A8 V9 native retirement refutation and contrasts off main'
+          git push origin HEAD:refs/heads/experiment/665-a8-v9-postmortem-27aeccc
+
+  capture:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      ACTIVITY: '8'
+      A8_PARTITION: second
+      TARGET_SHA: 27aeccce28eb716b60f541858b1b4a5c202eb7e2
+      PROTO_SHA: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
+      WEBOTS_OFFICIAL_IMAGE: cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
+      WEBOTS_M2_IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: cyberbotics/webots
+          ref: ${{ env.PROTO_SHA }}
+          path: webots-assets
+          sparse-checkout: |
+            /projects/robots/bitcraze/crazyflie/protos/
+            /projects/default/protos/textures/fast_helix.png
+            /projects/appearances/protos/textures/parquetry/chequered_parquetry_*.jpg
+            /projects/objects/backgrounds/protos/TexturedBackground.proto
+            /projects/objects/backgrounds/protos/TexturedBackgroundLight.proto
+            /projects/objects/floors/protos/Floor.proto
+            /projects/appearances/protos/Parquetry.proto
+            /projects/default/worlds/textures/cubic/mountains_*.jpg
+            /projects/default/worlds/textures/cubic/mountains_*.hdr
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bind exact source and prepare only observed V9 with private core capture
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git -C ../harness rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C ../harness rev-parse HEAD^)" = "$TARGET_SHA"
+          mkdir -p ../provenance
+          printf '%s\n' "workflow_sha=$GITHUB_SHA" "target_sha=$TARGET_SHA" "activity=8" "variant=9" "run_id=$GITHUB_RUN_ID" "run_attempt=$GITHUB_RUN_ATTEMPT" "webots_source=$PROTO_SHA" "image=$WEBOTS_OFFICIAL_IMAGE" > ../provenance/run.txt
+          python3 ../harness/experiments/a8-v9-retirement/adapt.py . ../harness
+          git diff -- tools/ci/run_grand_prix_u_core_capture.py > ../provenance/capture-adaptation.patch
+          git -C ../harness diff -- tools/ci/run_grand_prix_native_campaign.sh > ../provenance/campaign-adaptation.patch
+          python3 -m py_compile tools/ci/run_grand_prix_u_core_capture.py
+          bash -n ../harness/tools/ci/run_grand_prix_native_campaign.sh
+          python3 tools/ci/run_grand_prix_u_core_capture.py 2>&1 | tee ../provenance/capture.log
+      - name: Confirm exact observed V9 world if created
+        if: always()
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          world=ci-artifacts/grand-prix-u-geometry/route-a8-v9-native/world.wbt
+          if [[ -f "$world" ]]; then
+            echo "ff62d1c0028e94849a682e1bc8f6da65537647cfe9d39da020ddf206cc5f98c7  $world" | sha256sum -c
+          fi
+      - name: Preserve bounded diagnostic evidence only (never raw cores or memory)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a8-v9-retirement-postmortem
+          path: |
+            provenance/
+            candidate/ci-artifacts/grand-prix-u/core-capture-*.json
+            candidate/ci-artifacts/grand-prix-u/core-capture-*.txt
+            candidate/ci-artifacts/grand-prix-u/startup-host-backtrace*.json
+            candidate/ci-artifacts/grand-prix-u/startup-host-backtrace*.txt
+            candidate/ci-artifacts/grand-prix-u-geometry/route-a8-native/
+            candidate/ci-artifacts/grand-prix-u-geometry/route-a8-v9-native/
+            candidate/ci-artifacts/grand-prix-u-geometry/production-pilot-build.log
+          if-no-files-found: error
