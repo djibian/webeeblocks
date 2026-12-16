@@ -1310,6 +1310,193 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("--no-rendering", profile_settings(profile)[1])
 
 
+    def test_observability_retirement_binds_steps_and_native_protocol(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import observe, reactive_project_ast, PREFIX
+        import copy
+        rows = []
+        protocol = []
+        def emit(event, detail):
+            rows.append({"event": event, "detail": detail, "wall_ms": len(rows)})
+        def request(command, args, traces, result):
+            number = 1 + sum(r["event"] == "WWI_TX" for r in rows)
+            emit("WWI_TX", PREFIX + f"REQUEST {number} {command}" + (" " + args if args else ""))
+            protocol.extend(PREFIX + trace for trace in traces)
+            protocol.append(PREFIX + f"RESPONSE {number} {result}")
+        def hold(kind, block_type, marker, extra=None, **fields):
+            detail = {"kind": kind, "blockType": block_type, "blockId": kind, "path": [kind],
+                      **fields, "txCount": sum(r["event"] == "WWI_TX" for r in rows)}
+            emit("DEBUG_PAUSED", detail)
+            emit(marker, extra(detail) if extra else detail)
+            emit("DEBUG_RESUMED", {k: v for k, v in detail.items() if k != "txCount"})
+            return detail
+        ast = reactive_project_ast(.3)
+        nonce = "1" * 64
+        request("SCENE", "legacy-v1 " + nonce, [], "SCENE_OK " + nonce)
+        emit("AST", ast)
+        emit("TECHNICAL_FAILURE_OK", {"state": "ERREUR"})
+        request("RESET", "", ["TRACE RESET x=0"], "OK")
+        emit("TECHNICAL_FAILURE_RESET_OK", {"state": "PRÊT"})
+        emit("AST", ast)
+        request("SCENE", "legacy-v1 " + "2"*64, [], "SCENE_OK " + "2"*64)
+        hold("takeoff", "webeeblocks_v2_takeoff", "STEP_TAKEOFF_HELD")
+        request("TAKEOFF", "0.5", ["TRACE TAKEOFF height=0.500000000 stop=1"], "OK")
+        hold("repeat", "controls_repeat_ext", "STEP_REPEAT_HELD", iteration=0)
+        first_range = hold("range", "webeeblocks_v2_range", "STEP_RANGE_HELD", direction="front")
+        def sense(value):
+            v = f"{value:.9f}"
+            request("RANGE", "front", ["TRACE RANGE front value=" + v], "VALUE " + v)
+            sensor = {k: first_range[k] for k in ("path", "blockId", "blockType", "direction")}
+            sensor.update(sensorDirection="front", sensorValue=value)
+            emit("DEBUG_SENSOR", sensor)
+            return sensor
+        def move(direction):
+            request("MOVE", direction + " 0.3", [f"TRACE MOVE {direction} distance=0.300000000 stop=1"], "OK")
+        sensor = sense(.42)
+        number = hold("number", "math_number", "STEP_NUMBER_HELD_AFTER_SENSOR",
+                      extra=lambda p: {"sensor": sensor, "pause": p})
+        compare = hold("compare", "logic_compare", "STEP_COMPARE_HELD")
+        branch = hold("if", "controls_if", "STEP_IF_HELD")
+        hold("move", "webeeblocks_v2_move", "SEMANTIC_DECISION_CHAIN_OK",
+             extra=lambda p: {"sensor": sensor, "pauses": [first_range, number, compare, branch, p]},
+             direction="left")
+        move("left")
+        sense(.67)
+        move("forward")
+        sense(.38)
+        move("left")
+        request("LAND", "", ["TRACE LAND_TOUCHDOWN time=20.000000000", "TRACE LAND stop=1"], "OK")
+        final = {"state": "TERMINÉ", "pending": 0, "runtimeRunning": False,
+                 "nextDisabled": True, "continueDisabled": True}
+        emit("STEP_CONTINUE_DONE", {"ast": ast, "snapshot": final})
+        emit("STEP_SCENARIO_DONE", final)
+        def encode(entries):
+            return b"".join((json.dumps({**r, "seq": i}) + "\n").encode() for i, r in enumerate(entries))
+        native = ("\n".join(protocol) + "\n").encode()
+        profile = "observability-step"
+        self.assertIsNotNone(observe(profile, encode(rows), native))
+        # Late reports, missing resume, wrong copied measurement and wrong AST.
+        def where(entries, name):
+            return next(i for i, r in enumerate(entries) if r["event"] == name)
+        for name in ("DEBUG_RESUMED", "DEBUG_SENSOR", "SEMANTIC_DECISION_CHAIN_OK"):
+            changed = copy.deepcopy(rows)
+            changed.pop(where(changed, name))
+            self.assertIsNone(observe(profile, encode(changed), native))
+        changed = copy.deepcopy(rows)
+        changed[where(changed, "STEP_NUMBER_HELD_AFTER_SENSOR")]["detail"]["sensor"] = {"sensorValue": .99}
+        self.assertIsNone(observe(profile, encode(changed), native))
+        changed = copy.deepcopy(rows)
+        i = next(i for i,r in enumerate(changed) if r["event"] == "WWI_TX" and "MOVE left" in r["detail"])
+        changed.insert(where(changed, "SEMANTIC_DECISION_CHAIN_OK"), changed.pop(i))
+        self.assertIsNone(observe(profile, encode(changed), native))
+        self.assertIsNone(observe(profile, encode(rows), native.replace(
+            b"TRACE RANGE front value=0.670000000", b"TRACE RANGE front value=0.870000000")))
+        self.assertIsNone(observe(profile, encode(rows), native.replace(
+            b"TRACE TAKEOFF height=0.500000000 stop=1\n" + (PREFIX+"RESPONSE 4 OK\n").encode(),
+            b"TRACE TAKEOFF height=0.500000000 stop=0\n" + (PREFIX+"RESPONSE 4 OK\n").encode())))
+
+    def test_observability_unsafe_preserves_intended_fatal_and_closed_evidence(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import observe, verify_retirement, PREFIX, EXPECTED_RESET_FATAL
+        diagnostic = {"machineCode": "UNSAFE_OR_TIMEOUT", "studentState": "ARRÊTÉ"}
+        snapshot = {"state": "ARRÊTÉ", "detail": "L’action n’a pas pu être terminée",
+                    "pending": 0, "runtimeRunning": False, "nextDisabled": True, "continueDisabled": True}
+        records = [("STATE", {"state": v}) for v in ("INITIALISATION","PRÊT","EXÉCUTION")]
+        records += [("DIAGNOSTIC", diagnostic), ("STATE", {"state": "ARRÊTÉ", "detail": snapshot["detail"]}),
+                    ("UNSAFE_SCENARIO_DONE", {"diagnostic": diagnostic, "snapshot": snapshot})]
+        journal = b"".join((json.dumps({"seq": i, "wall_ms": i, "event": n, "detail": d})+"\n").encode()
+                           for i,(n,d) in enumerate(records))
+        log = ("\n".join([PREFIX+"RESPONSE 1 SCENE_OK "+"a"*64,
+                           PREFIX+"TRACE TAKEOFF height=1.000000000 stop=1",
+                           PREFIX+"RESPONSE 2 OK", EXPECTED_RESET_FATAL,
+                           PREFIX+"RESPONSE 3 ERR UNSAFE_OR_TIMEOUT"])+"\n").encode()
+        profile = "observability-unsafe"
+        bound = observe(profile,journal,log)
+        self.assertIsNotNone(bound)
+        self.assertIsNone(observe(profile,journal,log.replace((EXPECTED_RESET_FATAL+"\n").encode(),b"")))
+        self.assertIsNone(observe(profile,journal,log+(EXPECTED_RESET_FATAL+"\n").encode()))
+        self.assertIsNone(observe(profile,journal,log+(PREFIX+"RESPONSE 4 OK\n").encode()))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)/"unsafe"
+            root.mkdir()
+            evidence = {"browser-events.jsonl": journal, "native-retirement.log": log, "exit-code.txt": b"0\n",
+                        "retirement.json": json.dumps({"strict_retirement": True, "stdout_eof": True,
+                            "launcher_exit": 0, "before_term": None,
+                            "group": {"status": "empty", "members": [], "evidence": "kernel-pgid-esrch"},
+                            "native_sha256": hashlib.sha256(log).hexdigest(),
+                            "trigger": bound, "post_retirement_terminal": bound}).encode()}
+            for name,data in evidence.items():
+                (root/name).write_bytes(data)
+            aggregate = root.parent/"unsafe-webots.log"
+            aggregate.write_bytes(log)
+            verify_retirement(root,profile)
+            for path,data in ((aggregate,log+b"ERROR: late shutdown\n"),(root/"exit-code.txt",b"124\n"),
+                              (root/"browser-events.jsonl",journal+b'{"event":"ERROR","seq":6,"wall_ms":6}\n')):
+                old=path.read_bytes()
+                path.write_bytes(data)
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root,profile)
+                path.write_bytes(old)
+
+
+    def test_observability_retirement_dispatch_and_checked_drain(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text()
+        for mode, name, budget in (
+                ("step", "Run real Robot Window semantic step scenario", 125),
+                ("unsafe", "Run real wall-blocked action to controller fail-safe", 190)):
+            block = workflow.split("      - name: " + name + "\n", 1)[1].split("\n      - name:", 1)[0]
+            selector = textwrap.dedent("          target_workflow=" + block.split(
+                "          target_workflow=", 1)[1].split("          docker run", 1)[0])
+            self.assertIn(f"timeout -k 5s {budget}s xvfb-run", block)
+            self.assertIn(f"--observability-{mode} --verify", block)
+            self.assertIn('if [ "$code" -ne 0 ] && { [ "$strict_obs" = 1 ] || [ "$code" -ne 124 ]; }', block)
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                wf = root / ".github/workflows/ci-runtime.yml"
+                runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+                server = root / "tools/ci/runtime_wwi_event_server.py"
+                wf.parent.mkdir(parents=True)
+                runner.parent.mkdir(parents=True)
+                subprocess.run(["git","init","-q"], cwd=root, check=True)
+                for marker, tracked, disk, event, expected in (
+                        (False, False, False, "issues", "0"),
+                        (False, True, True, "issues", "0"),
+                        (False, True, True, "pull_request", None),
+                        (True, False, True, "issues", None),
+                        (True, True, False, "pull_request", None),
+                        (True, True, True, "pull_request", "1")):
+                    wf.write_text("# OBSERVABILITY_STRICT_RETIREMENT_V1\n" if marker else "# historical\n")
+                    for path in (runner, server):
+                        path.unlink(missing_ok=True)
+                        if tracked: path.touch()
+                    subprocess.run(["git","add","-A"], cwd=root, check=True)
+                    subprocess.run(["git","-c","user.name=test","-c","user.email=test@example.invalid",
+                                    "commit","-qm","subject","--allow-empty"], cwd=root, check=True)
+                    for path in (runner, server):
+                        if disk: path.touch()
+                        else: path.unlink(missing_ok=True)
+                    result = subprocess.run(["bash","-c",selector+'\nprintf "%s" "$strict_obs"'],
+                                            cwd=root, env={**os.environ,"GITHUB_EVENT_NAME":event},
+                                            capture_output=True,text=True)
+                    self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
+                    if expected is not None:
+                        self.assertEqual(result.stdout, expected)
+            tail = textwrap.dedent("                kill -TERM" + block.split(
+                "                kill -TERM", 1)[1].split("              else", 1)[0])
+            child = ("import pathlib,signal,sys;"
+                     "signal.signal(signal.SIGTERM,lambda *_:sys.exit(int(sys.argv[1])));"
+                     "pathlib.Path('child-ready').touch();signal.pause()")
+            for status in (0, 1, 142):
+                with tempfile.TemporaryDirectory() as tmp:
+                    script = ("set -e\n" + shlex.quote(sys.executable) + " -c " + shlex.quote(child)
+                              + f" {status} &\nserver=$!\n"
+                              + 'for i in {1..100}; do test -f child-ready && break; sleep .01; done\n'
+                              + 'test -f child-ready\n' + tail + "\necho continued\n")
+                    result = subprocess.run(["bash","-c",script],cwd=tmp,timeout=10,capture_output=True,text=True)
+                    self.assertEqual(result.returncode,status,result.stderr)
+                    self.assertEqual("continued" in result.stdout,status == 0)
+
+
     def test_project_files_strict_profile_preserves_transaction_and_native_flight(self):
         with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
             from run_runtime_v2_wwi_native import observe, verify_retirement, profile_settings

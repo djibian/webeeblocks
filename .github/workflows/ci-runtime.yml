@@ -5,6 +5,7 @@ name: CI Runtime Suite
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
 # WWI_HTTP_DRAIN_V1
+# OBSERVABILITY_STRICT_RETIREMENT_V1
 
 on:
   workflow_call:
@@ -582,7 +583,24 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
-          docker run --rm \
+          # Select only the exact tracked subject, never a leftover runner.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_obs=0
+          obs_docker_args=(--rm)
+          if grep -Fxq '# OBSERVABILITY_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            strict_obs=1
+            obs_docker_args+=(--init)
+            mkdir -p ci-artifacts/runtime-v2-observability/step || exit 1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks observability retirement contract"
+            exit 1
+          fi
+          docker run "${obs_docker_args[@]}" \
+            -e "WEBEEBLOCKS_STRICT_OBSERVABILITY=$strict_obs" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -605,27 +623,50 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-observability/step/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-observability/step/browser-events.jsonl "${drain_args[@]}" &
               server=$!
-              trap "kill $server 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              else
+                trap "kill $server 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
               # Preserve the existing 65 s startup/stepping prefix and allow the
               # existing browser-authorized 60 s Continue phase to finish.
               # This host envelope does not change any native/action deadline.
-              timeout -k 5s 125s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                timeout -k 5s 125s xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-observability/step/xvfb.log \
+                  python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --observability-step
+                kill -TERM "$server"
+                trap - EXIT
+                wait "$server"
+              else
+                timeout -k 5s 125s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-observability/step-webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/step-exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "$strict_obs" = 1 ]; then
+            echo "$code" > ci-artifacts/runtime-v2-observability/step/exit-code.txt
+          fi
+          if [ "$code" -ne 0 ] && { [ "$strict_obs" = 1 ] || [ "$code" -ne 124 ]; }; then exit "$code"; fi
           if [ "${capture_status[1]}" -ne 0 ]; then
             echo '::error::native log capture failed'
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/step-webots.log
+
+          if [ "$strict_obs" = 1 ]; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --observability-step --verify
+          fi
 
       - name: Validate causal semantic steps, active block and fresh raw sensor
         shell: bash
@@ -703,7 +744,24 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
-          docker run --rm \
+          # Select only the exact tracked subject, never a leftover runner.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_obs=0
+          obs_docker_args=(--rm)
+          if grep -Fxq '# OBSERVABILITY_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            strict_obs=1
+            obs_docker_args+=(--init)
+            mkdir -p ci-artifacts/runtime-v2-observability/unsafe || exit 1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks observability retirement contract"
+            exit 1
+          fi
+          docker run "${obs_docker_args[@]}" \
+            -e "WEBEEBLOCKS_STRICT_OBSERVABILITY=$strict_obs" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -726,24 +784,47 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-observability/unsafe/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-observability/unsafe/browser-events.jsonl "${drain_args[@]}" &
               server=$!
-              trap "kill $server 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              else
+                trap "kill $server 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
-              timeout -k 5s 190s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_OBSERVABILITY" = 1 ]; then
+                timeout -k 5s 190s xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-observability/unsafe/xvfb.log \
+                  python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --observability-unsafe
+                kill -TERM "$server"
+                trap - EXIT
+                wait "$server"
+              else
+                timeout -k 5s 190s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-observability/unsafe-webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-observability/unsafe-exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          if [ "$strict_obs" = 1 ]; then
+            echo "$code" > ci-artifacts/runtime-v2-observability/unsafe/exit-code.txt
+          fi
+          if [ "$code" -ne 0 ] && { [ "$strict_obs" = 1 ] || [ "$code" -ne 124 ]; }; then exit "$code"; fi
           if [ "${capture_status[1]}" -ne 0 ]; then
             echo '::error::native log capture failed'
             exit 1
           fi
           python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-observability/unsafe-webots.log
+
+          if [ "$strict_obs" = 1 ]; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --observability-unsafe --verify
+          fi
 
       - name: Validate neutral student stop and preserved fail-closed code
         shell: bash
