@@ -513,12 +513,27 @@ def controller_census(root, process):
 
 
 def start_failure_detail(native, name):
-    """Keep only the bounded native error suffix of a matched startup failure."""
-    for line in native.splitlines():
+    """Keep bounded native detail, including R2025a's following warnings."""
+    lines = native.splitlines()
+    warning = re.compile(rf"^\s*WARNING:\s*{re.escape(name)}:\s*(.+)$", re.IGNORECASE)
+    for index, line in enumerate(lines):
         if name.casefold() in line.casefold():
             match = re.search("failed to start:", line, re.IGNORECASE)
             if match:
-                return line[match.end():].strip()[:512]
+                suffix = line[match.end():].strip()
+                # R2025a prints the attempted command on this line and its
+                # explanation on immediately following controller warnings.
+                # Prefer the explanation to a quoted executable path (which
+                # may disclose a user directory and consume the whole bound).
+                details = []
+                for following in lines[index + 1:index + 4]:
+                    next_warning = warning.match(following)
+                    if not next_warning or "failed to start:" in next_warning[1].casefold():
+                        break
+                    details.append(next_warning[1].strip())
+                if details and suffix.startswith('"'):
+                    return " | ".join(details)[:512]
+                return " | ".join(part for part in [suffix, *details] if part)[:512]
     return None
 
 

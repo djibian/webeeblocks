@@ -80,6 +80,32 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(launcher.classify("grand_prix_route_flight: failed to start:",
                                              "grand_prix_route_flight", "not-observed"), "failed-to-start")
 
+            # Native Windows R2025a negative in run 49755448868, artifact
+            # 16978233869: first warning is the attempted command, followed by
+            # the controller-specific explanation. These strings are evidence,
+            # not a determination of the true OS denial mechanism.
+            native = (
+                'WARNING: grand_prix_route_flight: failed to start: "C:\\User private path\\grand_prix_route_flight.exe" gp-progression-v1-a1-v1\n'
+                'WARNING: grand_prix_route_flight: This is not a valid executable file.\n'
+                'WARNING: grand_prix_route_flight: Maybe it has the wrong binary architecture: try to recompile this controller.\n'
+                'WARNING: grand_prix_route_evaluator: failed to start: Other detail\n'
+                'WARNING: grand_prix_route_evaluator: Unrelated explanation\n'
+            )
+            self.assertEqual(launcher.start_failure_detail(native, "grand_prix_route_flight"),
+                             "This is not a valid executable file. | Maybe it has the wrong binary architecture: try to recompile this controller.")
+            self.assertEqual(launcher.start_failure_detail(native, "grand_prix_route_evaluator"),
+                             "Other detail | Unrelated explanation")
+            journal.stderr.write_text(native, encoding="utf-8")
+            with patch.object(launcher, "controller_census", return_value=census):
+                journal.observe(Mock(), "startup-observation")
+            sample = json.loads(journal.path.read_text(encoding="utf-8"))["samples"][-1]
+            self.assertEqual(sample["native_start_failure_details"]["flight"],
+                             launcher.start_failure_detail(native, "grand_prix_route_flight"))
+            self.assertNotIn("User private path", sample["native_start_failure_details"]["flight"])
+            self.assertEqual(len(launcher.start_failure_detail(
+                'WARNING: grand_prix_route_flight: failed to start: "C:\\flight.exe"\n'
+                'WARNING: grand_prix_route_flight: ' + 'x'*600, "grand_prix_route_flight")), 512)
+
     def test_census_checks_actual_path_and_parent(self):
         process = Mock(pid=20)
         process.poll.return_value = None
