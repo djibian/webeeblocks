@@ -53,6 +53,59 @@ class LauncherTests(unittest.TestCase):
         clock.update("GP_ROUTE_STARTUP_CLOCK_V1 sample=1 time_ms=16")
         self.assertEqual(clock.progress(True, "startup-observation"), "clock-observation-invalid")
 
+    def test_start_failure_detail_is_bound_to_matching_controller(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            session = Mock(token="123456789abc", path=root)
+            with patch.object(launcher, "local_base", return_value=root):
+                journal = launcher.Journal(root, session, "a"*40, 24, 20)
+            journal.stdout.write_text("unrelated line\n", encoding="utf-8")
+            journal.stderr.write_text(
+                "grand_prix_route_flight: failed to start: Access is denied\n"
+                "grand_prix_route_evaluator: ordinary status\n"
+                "other: failed to start: unrelated error\n", encoding="utf-8")
+            census = {"flight": "not-observed", "evaluator": "permanent-process-observed"}
+            with patch.object(launcher, "controller_census", return_value=census):
+                journal.observe(Mock(), "startup-observation")
+            sample = json.loads(journal.path.read_text(encoding="utf-8"))["samples"][0]
+            self.assertEqual(sample["flight"], "failed-to-start")
+            self.assertEqual(sample["evaluator"], "permanent-process-observed")
+            self.assertEqual(sample["native_start_failure_details"], {"flight": "Access is denied"})
+            self.assertFalse(sample["native_ready_observed"])
+            self.assertEqual(sample["simulation_progress"], "not-established")
+            self.assertEqual(launcher.start_failure_detail(
+                "failed to start: grand_prix_route_flight " + "x"*600, "grand_prix_route_flight"),
+                ("grand_prix_route_flight " + "x"*600)[:512])
+            self.assertIsNone(launcher.start_failure_detail("unrelated failure", "grand_prix_route_flight"))
+            self.assertEqual(launcher.classify("grand_prix_route_flight: failed to start:",
+                                             "grand_prix_route_flight", "not-observed"), "failed-to-start")
+
+            # Native Windows R2025a negative in run 49755448868, artifact
+            # 16978233869: first warning is the attempted command, followed by
+            # the controller-specific explanation. These strings are evidence,
+            # not a determination of the true OS denial mechanism.
+            native = (
+                'WARNING: grand_prix_route_flight: failed to start: "C:\\User private path\\grand_prix_route_flight.exe" gp-progression-v1-a1-v1\n'
+                'WARNING: grand_prix_route_flight: This is not a valid executable file.\n'
+                'WARNING: grand_prix_route_flight: Maybe it has the wrong binary architecture: try to recompile this controller.\n'
+                'WARNING: grand_prix_route_evaluator: failed to start: Other detail\n'
+                'WARNING: grand_prix_route_evaluator: Unrelated explanation\n'
+            )
+            self.assertEqual(launcher.start_failure_detail(native, "grand_prix_route_flight"),
+                             "This is not a valid executable file. | Maybe it has the wrong binary architecture: try to recompile this controller.")
+            self.assertEqual(launcher.start_failure_detail(native, "grand_prix_route_evaluator"),
+                             "Other detail | Unrelated explanation")
+            journal.stderr.write_text(native, encoding="utf-8")
+            with patch.object(launcher, "controller_census", return_value=census):
+                journal.observe(Mock(), "startup-observation")
+            sample = json.loads(journal.path.read_text(encoding="utf-8"))["samples"][-1]
+            self.assertEqual(sample["native_start_failure_details"]["flight"],
+                             launcher.start_failure_detail(native, "grand_prix_route_flight"))
+            self.assertNotIn("User private path", sample["native_start_failure_details"]["flight"])
+            self.assertEqual(len(launcher.start_failure_detail(
+                'WARNING: grand_prix_route_flight: failed to start: "C:\\flight.exe"\n'
+                'WARNING: grand_prix_route_flight: ' + 'x'*600, "grand_prix_route_flight")), 512)
+
     def test_census_checks_actual_path_and_parent(self):
         process = Mock(pid=20)
         process.poll.return_value = None
@@ -69,7 +122,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(launcher.controller_census(root, process),
                                  {"flight": "not-observed", "evaluator": "not-observed"})
 
-    def test_browser_selection_and_policy_refusal(self):
+    def test_browser_selection_and_managed_policy_delegation(self):
         with tempfile.TemporaryDirectory(prefix="WBB browser fixture ") as temp:
             local = Path(temp)
             chrome = local / "Google/Chrome/Application/chrome.exe"
@@ -81,19 +134,30 @@ class LauncherTests(unittest.TestCase):
             with patch.dict(os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": ""}), \
                     patch.object(launcher, "local_base", return_value=local), \
                     patch.object(launcher, "registry_values", return_value=[(1, 1)]):
+                normal_args = [str(chrome), "--no-first-run", "--no-default-browser-check", "--new-window"]
+                # Even a network path or Chrome policy variable belongs to Chrome.
+                # No local profile creation or write-probe in the managed branch.
+                for mandated in (str(profile), str(local / "foreign"),
+                                 r"U:\System\Chrome", r"\\server\profiles",
+                                 "${user_name}", ""):
+                    with self.subTest(mandated=mandated), \
+                            patch.object(launcher, "registry_value", return_value=(True, mandated)), \
+                            patch.object(launcher, "private_dir") as private, \
+                            patch.object(launcher.tempfile, "NamedTemporaryFile") as probe:
+                        self.assertEqual(launcher.browser_arguments("Chrome"), normal_args)
+                        self.assertEqual(launcher.browser_arguments("Firefox"), [str(firefox), "-new-window"])
+                        private.assert_not_called()
+                        probe.assert_not_called()
+                self.assertFalse(profile.exists())
+                # A policy in a later registry location must also be delegated.
+                with patch.object(launcher, "registry_value", side_effect=[(False, None), (True, r"U:\System\Chrome")]):
+                    self.assertEqual(launcher.browser_arguments("Chrome"), normal_args)
+                self.assertFalse(profile.exists())
                 with patch.object(launcher, "registry_value", return_value=(False, None)):
                     args = launcher.browser_arguments("Chrome")
-                    self.assertEqual(args[0], str(chrome))
-                    self.assertIn("--user-data-dir=" + str(profile), args)
+                    self.assertEqual(args, [str(chrome), "--user-data-dir=" + str(profile), *normal_args[1:]])
                     self.assertEqual(launcher.browser_arguments("Firefox"), [str(firefox), "-new-window"])
                     self.assertEqual(list(profile.iterdir()), [])
-                with patch.object(launcher, "registry_value", return_value=(True, str(profile))):
-                    self.assertFalse(any(arg.startswith("--user-data-dir=")
-                                         for arg in launcher.browser_arguments("Chrome")))
-                with patch.object(launcher, "registry_value", return_value=(True, str(local / "foreign"))):
-                    with self.assertRaisesRegex(ValueError, "UserDataDir"):
-                        launcher.browser_arguments("Chrome")
-                    self.assertEqual(launcher.browser_arguments("Firefox"), [str(firefox), "-new-window"])
 
     def test_http_scope_and_abort_recovery(self):
         with tempfile.TemporaryDirectory() as temp:

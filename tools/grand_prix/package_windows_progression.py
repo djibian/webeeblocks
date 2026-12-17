@@ -461,7 +461,7 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
             "Le lancement quotidien ne requiert ni PowerShell ni installation de Python. "
             "Enregistrer les projets .wbb hors du dossier du paquet, dont le manifeste est vérifié au démarrage. "
             "Ne pas modifier les ACL, stratégies PowerShell, antivirus ou politiques navigateur pour contourner un refus. "
-            "Chrome : profil local demandé, une politique UserDataDir incompatible est signalée. "
+            "Chrome : profil local dédié sans UserDataDir imposé ; sinon Chrome applique lui-même son profil administré, sans surcharge ni intervention de WebeeBlocks sur ce profil. "
             "Firefox : profil et politiques habituels, accès fichiers par le broker natif. "
             "La qualification graphique et le fonctionnement avec les politiques réelles restent à établir.\n\n"
             "ACCEPTATION-WINDOWS.md couvre les 35 variantes A1–A8, "
