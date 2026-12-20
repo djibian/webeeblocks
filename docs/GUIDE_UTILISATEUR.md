@@ -1,10 +1,12 @@
-# WebeeBlocks — Guide élève et enseignant (v0.1.0)
+# WebeeBlocks — Guide élève et enseignant (v0.1.1)
 
 ## Installer et ouvrir
 
 1. Installer **Webots R2025a** officiel sur Windows (avec l'aide du responsable informatique si nécessaire) et disposer de Chrome, navigateur de référence.
-2. Télécharger [WebeeBlocks v0.1.0](https://github.com/djibian/webeeblocks/releases/tag/v0.1.0). L'enseignant vérifie le SHA-256 du ZIP par rapport à la release, puis extrait l'archive dans un dossier local accessible en écriture. Ne pas lancer depuis le ZIP.
-3. Double-cliquer sur **Lancer-Progression.cmd**, choisir l'activité et le parcours, attendre **PRÊT** dans Blockly. Ne pas ouvrir une seconde simulation en parallèle.
+2. Télécharger [WebeeBlocks v0.1.1](https://github.com/djibian/webeeblocks/releases/tag/v0.1.1). L'enseignant vérifie le SHA-256 du ZIP par rapport à la release, puis extrait l'archive dans un dossier local accessible en écriture. Ne pas lancer depuis le ZIP.
+3. Double-cliquer sur **Lancer-Progression.exe**, choisir l'activité, le parcours et un navigateur autorisé, attendre **PRÊT** dans Blockly. Ne pas ouvrir une seconde simulation en parallèle.
+
+En établissement administré, l'administrateur réseau prend en charge les éventuelles autorisations applicatives nécessaires pour les exécutables vérifiés. Les élèves ne modifient pas les politiques de sécurité.
 
 Il n'est pas nécessaire d'installer Python, Node.js ou un environnement de programmation. Après préparation, aucun service Internet n'est nécessaire à l'activité. Les fichiers du réseau scolaire restent soumis à sa disponibilité.
 
@@ -49,4 +51,4 @@ Préparer un poste et faire un essai simple de lancement, arrêt, RESET et sauve
 
 La [matrice pédagogique détaillée](GRAND_PRIX_PEDAGOGICAL_PROGRESSION_1-8.md) définit les objectifs et règles exactes. Pour un signalement, noter version, activité/parcours, Windows, navigateur, message exact, étapes, et joindre si possible un projet anonymisé et une capture (sans données d'élèves) dans une [issue](https://github.com/djibian/webeeblocks/issues).
 
-**Limite de la version** : la qualification automatisée v0.1.0 est réussie ; le nouveau test enseignant complet n'a pas été effectué, sur décision propriétaire limitée à cette publication. Le document ACCEPTATION-WINDOWS.md embarqué est un protocole de qualification conservé tel quel, non un guide élève. Aucun vol sur drone réel n'est autorisé.
+**État d'acceptation** : la qualification automatisée v0.1.1 est réussie ; le 18 décembre 2026, le déploiement et la fluidité ont été validés sur le parc Windows du lycée et A1/A2 ont été réussies par les élèves sans problème rapporté. L'[acceptation pédagogique A3–A8](https://github.com/djibian/webeeblocks/issues/1053#issuecomment-7893333261) se poursuit. L'accueil unifié #1312 reste à développer. Le document ACCEPTATION-WINDOWS.md embarqué est un protocole de qualification conservé tel quel, non un guide élève. Aucun vol sur drone réel n'est autorisé.

@@ -6,13 +6,13 @@ WebeeBlocks est un environnement pédagogique libre, en français, destiné nota
 
 ## Commencer
 
-- [Télécharger la version v0.1.0 pour Windows](https://github.com/djibian/webeeblocks/releases/tag/v0.1.0).
-- Installer Webots **R2025a**, extraire l'archive et lancer `Lancer-Progression.cmd`.
+- [Télécharger la version v0.1.1 pour Windows](https://github.com/djibian/webeeblocks/releases/tag/v0.1.1).
+- Installer Webots **R2025a**, extraire l'archive et lancer `Lancer-Progression.exe`.
 - Suivre le [guide élève et enseignant](docs/GUIDE_UTILISATEUR.md).
 
 La première version distribuée propose **8 activités Grand Prix, 35 parcours et 8 projets de départ .wbb**. Elle fonctionne sans service Internet pendant l'activité, dans une session scolaire disposant de ses ressources locales. Aucun compte élève ni code textuel.
 
-La release a passé sa qualification automatisée ; la nouvelle acceptation enseignante n'a pas été effectuée. Cette version est **exclusivement destinée à la simulation**.
+La release a passé sa qualification automatisée. Le 18 décembre 2026, le déploiement et la fluidité sous Windows ont été validés en classe et les élèves ont réussi A1 et A2 sans problème rapporté. L'[acceptation pédagogique A3–A8](https://github.com/djibian/webeeblocks/issues/1053#issuecomment-7893333261) est en cours. Cette version est **exclusivement destinée à la simulation**.
 
 ## Le parcours Grand Prix
 
