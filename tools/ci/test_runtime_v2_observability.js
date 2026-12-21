@@ -25,10 +25,6 @@ assert(!projectUiSource.includes('workspace.setIsReadOnly(runtimeLocked)'),
   'legacy runtime-only edit lock would permit stale READY to unlock blocks');
 assert(projectUiSource.includes('blocklyDiv.inert = runtimeProjectPending || editorReadOnly;'),
   'no Blockly read-only API must trigger the fully inert fallback');
-assert(projectUiSource.includes("window.addEventListener('webeeblocks-runtime-v2-outcome-settled', renderButtons)"),
-  'editor must re-evaluate its guard after the native outcome settles');
-assert(mainSource.includes("window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-outcome-settled'))"),
-  'settled outcome must signal the project UI to restore editing');
 assert.match(projectUiSource, /blocklyDiv\.inert = runtimeProjectPending;/);
 assert.doesNotMatch(projectUiSource, /\bvar busy\b/, 'document transaction must not have a second mutable busy flag');
 assert.doesNotMatch(projectUiSource, /blocklyDiv\.inert = runtimeLocked;/);
@@ -166,6 +162,7 @@ async function proveOutcomePendingBlocksResetAndLateVerdicts() {
   let failExecution = false;
   let resetCalls = 0;
   let outcomeReads = 0;
+  const runtimeEvents = [];
   const profile = {runtime:{maxSteps:100}, evaluation:{type:'mission-state-v1'}};
   const backend = {
     ready:true,
@@ -185,7 +182,11 @@ async function proveOutcomePendingBlocksResetAndLateVerdicts() {
       serialization:{workspaces:{save(){return {blocks:[]};}}}
     },
     document:{getElementById:element, body:{dataset:{}}, currentScript:null},
-    window:{dispatchEvent(){}, addEventListener(){}},
+    window:{dispatchEvent(event) {
+      if (event.type === 'webeeblocks-runtime-v2') runtimeEvents.push(event.detail.state);
+      if (event.type === 'webeeblocks-runtime-v2-outcome-settled')
+        runtimeEvents.push({outcomePending:context.runtimeOutcomePending});
+    }, addEventListener(){}},
     CustomEvent:function(type, init){this.type=type;this.detail=init&&init.detail;},
     WebeeBlocksRuntimeOutcome:Outcome,
     WebeeBlocksActivityContract:{
@@ -221,8 +222,11 @@ async function proveOutcomePendingBlocksResetAndLateVerdicts() {
   await context.resetSimulation(); // Direct/stale callback must be guarded too.
   assert.strictEqual(resetCalls,0,'RESET overlapped an unsettled mission result');
   assert.strictEqual(context.runtimeTerminal,true);
+  assert.deepStrictEqual(runtimeEvents,['EXÉCUTION'],'native verdict must not settle before completion');
   missionCompletion.resolve();
   await firstRun;
+  assert.deepStrictEqual(runtimeEvents,['EXÉCUTION','MISSION RÉUSSIE',{outcomePending:false}],
+    'success must signal the project UI once, after terminal status and guard release');
   assert.strictEqual(outcomeReads,1);
   assert.strictEqual(context.runtimeOutcomePending,false);
   assert.strictEqual(element('runtimeState').textContent,'MISSION RÉUSSIE');
@@ -234,6 +238,7 @@ async function proveOutcomePendingBlocksResetAndLateVerdicts() {
 
   // An UNSAFE_OR_TIMEOUT can await an irreversible world-failure witness.
   // Its read must also finish before any later RESET invalidates the attempt.
+  runtimeEvents.length = 0;
   failExecution = true;
   const secondRun = context.runProgram();
   await until(() => context.runtimeOutcomePending && outcomeReads === 2, 'failure witness wait');
@@ -243,8 +248,11 @@ async function proveOutcomePendingBlocksResetAndLateVerdicts() {
     'failure-witness read exposed RESET before exact-attempt evidence');
   await context.resetSimulation();
   assert.strictEqual(resetCalls,1,'RESET overlapped unresolved failure-witness read');
+  assert.deepStrictEqual(runtimeEvents,['EXÉCUTION'],'failure must not settle before native witness');
   failureOutcome.resolve({status:'not-achieved'});
   await secondRun;
+  assert.deepStrictEqual(runtimeEvents,['EXÉCUTION','MISSION NON RÉUSSIE',{outcomePending:false}],
+    'failure must signal the project UI once, after terminal status and guard release');
   assert.strictEqual(context.runtimeOutcomePending,false,'failure path left UI permanently locked');
   assert.strictEqual(element('runtimeState').textContent,'MISSION NON RÉUSSIE');
   assert.strictEqual(element('resetSimulation').disabled,false);
