@@ -11,7 +11,11 @@
   var LIGHT_COLORS = Object.freeze(['off','red','green','blue','yellow','white']);
   var ARITHMETIC_OPS = Object.freeze(['ADD','MINUS','MULTIPLY','DIVIDE']);
   function fail(message){throw new Error('semantic AST: '+message);}
-  function studentFail(message,detail){var error=new Error('semantic AST: '+message);error.code='PROGRAM_INVALID';error.studentDetail=detail;throw error;}
+  function studentFail(message,detail,incompleteWorkspace){
+    var error=new Error('semantic AST: '+message);error.code='PROGRAM_INVALID';error.studentDetail=detail;
+    if(incompleteWorkspace)error.incompleteWorkspace=true;
+    throw error;
+  }
   function finite(value,name){var n=Number(value);if(!Number.isFinite(n))fail(name+' must be finite');return n;}
   var NUMERIC_LABELS = Object.freeze({height_m:'décoller : hauteur',HEIGHT:'décoller : hauteur',distance_m:'déplacement : distance',DISTANCE:'déplacement : distance',angle_deg:'tourner : angle',wait_s:'attendre : durée',speed_m_s:'vitesse',repeat:'répéter : nombre de répétitions'});
   function bounded(value,name,limits){
@@ -46,7 +50,7 @@
         inputName==='A'||inputName==='B'?'Complétez les deux entrées du calcul ou de la comparaison.':
         inputName==='VALUE'||inputName==='DELTA'?'Indiquez la valeur à affecter ou à ajouter à la variable.':
         'Complétez la valeur manquante dans le bloc.';
-      studentFail('missing value input '+inputName,detail);
+      studentFail('missing value input '+inputName,detail,true);
     }
     return compileExpression(child);
   }
@@ -204,7 +208,7 @@
   function validateFlightBoundaries(program){
     var takeoffIndex=program.findIndex(function(s){return s.kind!=='set_variable';});
     if(program.length<2||takeoffIndex<0||program[takeoffIndex].kind!=='takeoff'||program[program.length-1].kind!=='land')
-      studentFail('program must start with takeoff and end with land','Après les initialisations, le programme doit commencer par « décoller » et se terminer par « atterrir ».');
+      studentFail('program must start with takeoff and end with land','Après les initialisations, le programme doit commencer par « décoller » et se terminer par « atterrir ».',true);
     for(var i=0;i<program.length;i++){
       var statement=program[i];
       if(statement.kind==='takeoff'&&i!==takeoffIndex)studentFail('takeoff is only allowed after initial assignments','Utilisez un seul bloc « décoller », au début du programme après les initialisations.');
@@ -224,8 +228,8 @@
       if(procedures.definitions.has(key))studentFail('duplicate procedure: '+signature[0],'Donnez des noms différents aux procédures.');
       procedures.definitions.set(key,block);return false;
     });
-    if(tops.length===0)studentFail('Crazyflie program must have exactly one top-level sequence','Construisez un programme relié avant de lancer.');
-    if(tops.length!==1)studentFail('Crazyflie program must have exactly one top-level sequence','Des blocs sont détachés du programme principal. Reliez-les ou supprimez-les avant de lancer.');
+    if(tops.length===0)studentFail('Crazyflie program must have exactly one top-level sequence','Construisez un programme relié avant de lancer.',true);
+    if(tops.length!==1)studentFail('Crazyflie program must have exactly one top-level sequence','Des blocs sont détachés du programme principal. Reliez-les ou supprimez-les avant de lancer.',true);
     // Check even unused definitions: invalid calls/cycles must not hide outside main.
     procedures.definitions.forEach(function(block,key){
       procedures.stack.push(key);

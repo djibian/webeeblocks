@@ -129,21 +129,18 @@
   }
 
   function optionalAst(profile, workspace, options) {
+    var ast;
     try {
-      var ast = options.semanticAst.compileWorkspace(workspace);
-      options.activityContract.preflightAst(profile, ast);
-      if (ast.semantics !== SEMANTICS) fail('unsupported AST semantics: ' + String(ast.semantics));
-      return ast;
+      ast = options.semanticAst.compileWorkspace(workspace);
     } catch (error) {
-      var message = String(error && error.message || error);
-      var incomplete = [
-        'Crazyflie program must have exactly one top-level sequence',
-        'program must start with takeoff and end with land',
-        'missing value input '
-      ].some(function(fragment) { return message.indexOf(fragment) >= 0; });
-      if (incomplete) return null;
+      // Only the compiler can identify an unfinished workspace. Preflight
+      // and AST format failures must still block Open and portable Save.
+      if (error && error.code === 'PROGRAM_INVALID' && error.incompleteWorkspace === true) return null;
       throw error;
     }
+    options.activityContract.preflightAst(profile, ast);
+    if (ast.semantics !== SEMANTICS) fail('unsupported AST semantics: ' + String(ast.semantics));
+    return ast;
   }
 
   function createProject(profile, workspace, options) {
