@@ -9,6 +9,7 @@ import ast
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -124,6 +125,44 @@ class PupilA4Tests(unittest.TestCase):
         self.assertIn("A4_PUPIL_RUNNER_TERMINATION",source)
         self.assertIn("outcomes==[('A','1','achieved','4'),('B','2','achieved','4')]",source)
         self.assertIn("valid=valid and trace_ok",source)
+
+    def test_both_a4_admission_guards_refuse_explicit_terminal_crash(self):
+        # Exercise the actual post-verdict guard in both runners without
+        # pretending to acquire a physical result in this host-only test.
+        from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash
+        for path,fnname in (
+                (RUN,'run'),
+                (RUN.with_name('run_classroom_decision_h_blind.py'),'main')):
+            tree=ast.parse(path.read_text(encoding='utf-8'),filename=str(path))
+            function=next(n for n in tree.body if
+                          isinstance(n,ast.FunctionDef) and n.name==fnname)
+            guard_index=next(i for i,node in enumerate(function.body) if
+                isinstance(node,ast.Try) and any(
+                    isinstance(n,ast.Call) and isinstance(n.func,ast.Name)
+                    and n.func.id=='require_no_terminal_crash'
+                    for n in ast.walk(node)))
+            guard=compile(ast.Module(
+                body=function.body[guard_index-1:guard_index+2],
+                type_ignores=[]),str(path),'exec')
+            for tail,expected_crash in (
+                ('INFO: observer: Terminating.\n',False),
+                ("WARNING: 'observer' controller crashed.\n",False),
+                ('WEBEEBLOCKS_RUNTIME_V2 FATAL unsafe attitude or action timeout\n',False),
+                ('Segmentation fault (core dumped)\n',True),
+                ('Fatal glibc error: synthetic controlled refusal\n',True)):
+                for prior_valid in (True,False):
+                    with self.subTest(path=path.name,tail=tail,prior=prior_valid):
+                        with tempfile.TemporaryDirectory() as d:
+                            log=Path(d)/'webots.log'
+                            log.write_text('MISSION RESULT recorded\n'+tail,
+                                           encoding='utf-8')
+                            namespace={'require_no_terminal_crash':require_no_terminal_crash,
+                                       'log_path':log,'logfile':log,'valid':prior_valid}
+                            exec(guard,namespace)
+                            self.assertEqual(namespace['valid'],
+                                             prior_valid and not expected_crash)
+                            self.assertEqual(namespace['native_terminal_crash'] is not None,
+                                             expected_crash)
 
     def test_browser_script_never_generates_a_fresh_second_project(self):
         js=JS.read_text(encoding='utf-8')

@@ -21,6 +21,7 @@ import time
 
 import prepare_classroom_decision_h_pupil as world
 import run_classroom_altitude_scene_ack as ack
+from grand_prix_u_log_capture import require_no_terminal_crash
 
 ARTIFACT=world.ROOT/'ci-artifacts/progression-decision-h-blockly'
 REQUIRED=(
@@ -215,7 +216,16 @@ def run()->int:
                        f['id']==7 and f['kind']=='OK'),None)
         trace_ok=(sent is not None and received is not None and sent<received)
     valid=valid and trace_ok
-    summary={'pass':valid,'required_missing':missing,'ordered':ordered,
+    # Mission/physical verdicts do not establish native crash-free output.
+    # Preserve the collected diagnostics; this is not a stdout retirement seal.
+    native_terminal_crash=None
+    try:
+        require_no_terminal_crash(log_path)
+    except RuntimeError as error:
+        native_terminal_crash=str(error)
+    valid=valid and native_terminal_crash is None
+    summary={'pass':valid,'native_terminal_crash':native_terminal_crash,
+             'required_missing':missing,'ordered':ordered,
              'wwi_frames':wwi_frames,'wwi_trace_attested':trace_ok,
              'events_ordered':in_order,'native_outcomes':outcomes,
              'rays_m':rays,'moves':moves,'vertical':vertical,
