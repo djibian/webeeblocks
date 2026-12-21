@@ -8,6 +8,16 @@ def browser_binary():
     raise RuntimeError('no Chrome/Chromium binary found; set CHROME_BIN')
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self,fmt,*args): pass
+class StepNavigationHandler(QuietHandler):
+    def do_GET(self):
+        if self.path == '/plugins/' and self.headers.get('Upgrade', '').lower() == 'websocket':
+            # This positive UI smoke injects READY through RobotWindow.receive.
+            # Leave its real WWI connection pending until the browser exits,
+            # rather than racing the synthetic READY with an HTTP rejection.
+            self.server.smoke_done.wait()
+            return
+        super().do_GET()
+
 def collect_browser_dom(process, timeout):
     # A timeout may mean a descendant still holds a pipe after the browser
     # itself exited. Only tolerate the host-requested SIGKILL shutdown case.
@@ -304,15 +314,19 @@ def main():
     # Real product HTML entry points, including the three Grand Prix windows.
     # Synthetic READY follows the existing RobotWindow/WWI receipt path; it
     # does not claim a native Webots simulation or trusted physical UI gesture.
-    with socketserver.TCPServer(('127.0.0.1',0),QuietHandler) as server:
+    with http.server.ThreadingHTTPServer(('127.0.0.1',0),StepNavigationHandler) as server:
+        server.smoke_done = threading.Event()
         port=server.server_address[1]; threading.Thread(target=server.serve_forever,daemon=True).start()
         url=f'http://127.0.0.1:{port}/tools/ci/blockly_step_navigation_harness.html'
-        proc=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox',
-            '--disable-dev-shm-usage','--disable-background-networking',
-            '--virtual-time-budget=22000','--dump-dom',url],
-            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        smoke_stdout,smoke_stderr,smoke_forced_shutdown=collect_browser_dom(proc,90)
-        server.shutdown()
+        try:
+            proc=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox',
+                '--disable-dev-shm-usage','--disable-background-networking',
+                '--virtual-time-budget=22000','--dump-dom',url],
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            smoke_stdout,smoke_stderr,smoke_forced_shutdown=collect_browser_dom(proc,90)
+        finally:
+            server.smoke_done.set()
+            server.shutdown()
     smoke_marker='PASS step navigation across four real HTML entry points'
     observed=re.search(r'<pre id="result"([^>]*)>([^<]*)</pre>',smoke_stdout)
     if not observed or 'data-status="PASS"' not in observed.group(1) or html.unescape(observed.group(2)).strip()!=smoke_marker:
