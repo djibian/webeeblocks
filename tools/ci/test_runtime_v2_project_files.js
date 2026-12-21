@@ -1135,6 +1135,50 @@ async function provePortableOpenKeepsCurrentActivityAndFlightGate() {
 }
 
 // Compatible vocabulary does not imply compatible numeric motion bounds.
+async function provePortableIncompleteDiagnosticBoundary() {
+  const profile = activityProfile('progression-sequence-v1');
+  const workspace = buildWorkspace(0.3,0.8,true);
+  const transport = memoryTransport();
+  let unsupportedSemantics = false;
+  const formerDiagnostic = 'Crazyflie program must have exactly one top-level sequence';
+  const semanticAst = {compileWorkspace(ws) {
+    let program;
+    try { program = SemanticAst.compileWorkspace(ws); }
+    catch (error) {
+      // Simulate editing compiler wording without changing the kind of error.
+      error.message = 'La compilation ne trouve pas de programme relié.';
+      throw error;
+    }
+    if (unsupportedSemantics) program.semantics = formerDiagnostic;
+    return program;
+  }};
+  const manager = ProjectFiles.createManager({
+    Blockly, profiles: Profiles, activitiesDocument: Activities.DOCUMENT,
+    blockCatalog: Activities.BLOCK_CATALOG, semanticAst, activityContract: ActivityContract,
+    workspace, getProfile: () => profile,
+    setProfile() { assert.fail('portable Open switched activity'); }, transport
+  });
+  const nominal = manager.encodeCurrent();
+  try {
+    transport.state.openText = ProjectFiles.createStarterText(profile.id);
+    assert.strictEqual((await manager.openIntoCurrentActivity()).ast, null);
+    assert.strictEqual(workspace.getAllBlocks(false).length, 0);
+    await manager.save();
+    const unfinished = transport.state.currentText;
+    assert.deepStrictEqual(ProjectFiles.parseProject(unfinished).workspace,
+      JSON.parse(JSON.stringify(Blockly.serialization.workspaces.save(workspace))));
+    transport.state.openText = unfinished;
+    assert.strictEqual((await manager.openIntoCurrentActivity()).ast, null);
+    transport.state.openText = nominal;
+    unsupportedSemantics = true;
+    await assert.rejects(manager.openIntoCurrentActivity(), /unsupported AST semantics/);
+    assert.strictEqual(workspace.getAllBlocks(false).length, 0);
+    assert.strictEqual(transport.state.writes.length, 1);
+    assert.strictEqual(transport.state.currentText, unfinished);
+    assert(manager.hasCurrentTarget());
+  } finally { workspace.dispose(); }
+}
+
 async function provePortableSaveKeepsValidNumericSource() {
   const source=activityProfile('grand-prix-a6-native-experimental-v1');
   const current=activityProfile('progression-sequence-v1');
@@ -1604,6 +1648,7 @@ process.exitCode = 1;
   await proveOrientationBlocklyProjectRoundTrip();
   await proveAltitudeBlocklyProjectRoundTrip();
   await provePortableOpenKeepsCurrentActivityAndFlightGate();
+  await provePortableIncompleteDiagnosticBoundary();
   await provePortableSaveKeepsValidNumericSource();
   await provePortableHistoricalSpeedPrecision();
   await proveForeignFutureBlockImportsButCannotLaunch();

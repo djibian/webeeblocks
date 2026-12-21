@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const Activities = require('../../plugins/robot_windows/blockly/webeeblocks/activities');
 const Profiles = require('../../plugins/robot_windows/blockly/webeeblocks/activity_profiles');
 const Projects = require('../../plugins/robot_windows/blockly/webeeblocks/project_files');
+const SemanticAst = require('../../plugins/robot_windows/blockly/webeeblocks/semantic_ast');
 const WwiBackend = require('../../plugins/robot_windows/blockly/webeeblocks/wwi_backend');
 
 const variable = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js', 'utf8');
@@ -89,6 +90,7 @@ function run(loops) {
     Blockly: {
       Workspace: class {
         getAllBlocks() { return []; }
+        getTopBlocks() { return []; }
         dispose() {}
       },
       serialization: {workspaces: {load(_data, workspace) { workspace.loaded = true; }}}
@@ -96,7 +98,7 @@ function run(loops) {
     profiles: Profiles,
     activitiesDocument: a.context.WebeeBlocksActivities.DOCUMENT,
     blockCatalog: catalog,
-    semanticAst: {compileWorkspace() { throw new Error('Crazyflie program must have exactly one top-level sequence'); }},
+    semanticAst: SemanticAst,
     activityContract: {preflightWorkspace() {}}
   };
   const checked = Projects.validateProjectText(text, profile, options);
@@ -126,6 +128,7 @@ async function proveSameFileAcrossHostRoutes() {
     constructor() { this.state = empty(); }
     clear() { this.state = empty(); }
     getAllBlocks() { return []; } // transport test, not Blockly preflight
+    getTopBlocks() { return []; }
     dispose() {}
   }
   const Blockly = {
@@ -139,12 +142,7 @@ async function proveSameFileAcrossHostRoutes() {
     Blockly, profiles: Profiles,
     activitiesDocument: context.WebeeBlocksActivities.DOCUMENT,
     blockCatalog: catalog,
-    semanticAst: {
-      compileWorkspace() {
-        // An unfinished pupil sketch is editable and savable, not successful.
-        throw new Error('Crazyflie program must have exactly one top-level sequence');
-      }
-    },
+    semanticAst: SemanticAst,
     activityContract: {
       preflightWorkspace() {},
       applyFieldBounds() {}
