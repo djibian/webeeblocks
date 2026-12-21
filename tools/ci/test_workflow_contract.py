@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import os
+import ast
 import textwrap
 import sys
 import json
@@ -1001,6 +1002,164 @@ class WorkflowTests(unittest.TestCase):
                             capture_output=True, text=True)
                         self.assertEqual(run.returncode == 0, accepted, run.stderr)
                         self.assertEqual("continued" in run.stdout, accepted)
+
+    def test_clean_checkout_strict_retirement_is_exact_target_opt_in(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text()
+        job = workflow.split("  clean-checkout-runtime-v2:\n", 1)[1].split(
+            "  runtime-v2-observability:", 1)[0]
+        self.assertIn("timeout -k 5s 35s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --clean-checkout", job)
+        self.assertIn("timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime", job)
+        self.assertIn("python3 tools/ci/run_runtime_v2_wwi_native.py --clean-checkout --verify", job)
+        self.assertIn('if [ "$code" -ne 0 ] && { [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ] || [ "$code" -ne 124 ]; }; then', job)
+        self.assertIn("drain_args=(--drain-on-term)", job)
+        self.assertIn('kill -TERM "$event_server_pid"\n                trap - EXIT\n                wait "$event_server_pid"', job)
+        selector = textwrap.dedent("          target_workflow=" + job.split(
+            "          target_workflow=", 1)[1].split("          echo \"WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
+            server = root / "tools/ci/runtime_wwi_event_server.py"
+            wf.parent.mkdir(parents=True)
+            runner.parent.mkdir(parents=True)
+            for marker, tracked, present, event, explicit, expected in (
+                (False, False, False, "issues", True, "0"),
+                (False, True, True, "issues", True, "0"),
+                (False, True, True, "workflow_dispatch", False, None),
+                (False, True, True, "pull_request", True, None),
+                (True, False, True, "issues", True, None),
+                (True, True, False, "pull_request", False, None),
+                (True, True, True, "pull_request", False, "1"),
+                (True, True, True, "issues", True, "1"),
+            ):
+                with self.subTest(marker=marker, tracked=tracked, present=present, event=event):
+                    wf.write_text("# CLEAN_CHECKOUT_STRICT_RETIREMENT_V1\n" if marker else "historical\n")
+                    for path in (runner, server):
+                        path.unlink(missing_ok=True)
+                        if tracked:
+                            path.write_text("# tracked\n")
+                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                    # A different on-disk workflow cannot opt-in or opt-out.
+                    wf.write_text("historical\n" if marker else "# CLEAN_CHECKOUT_STRICT_RETIREMENT_V1\n")
+                    for path in (runner, server):
+                        if present:
+                            path.write_text("# present\n")
+                        else:
+                            path.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", selector + '\nprintf "selected=%s\\n" "$strict_clean"\n'],
+                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event,
+                                       "WEBEEBLOCKS_EXPLICIT_TARGET_SHA": "explicit" if explicit else ""},
+                        capture_output=True, text=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("selected=" + expected, result.stdout)
+
+    def test_clean_checkout_preparation_truncates_harness_only_after_guard(self):
+        path = ROOT / "tools/ci/prepare_runtime_v2_webots.py"
+        tree = ast.parse(path.read_text())
+        script = next(node for node in tree.body if isinstance(node, ast.Assign)
+                      and [getattr(target, "id", None) for target in node.targets] == ["script"])
+        profile = tree.body[tree.body.index(script) + 1]
+        self.assertIsInstance(profile, ast.If)
+        self.assertEqual(ast.unparse(profile.test), "clean_checkout")
+        def render(clean):
+            env = {"clean_checkout": clean, "fixture": "<xml/>", "json": json}
+            exec(compile(ast.Module(body=[script, profile], type_ignores=[]), str(path), "exec"), env)
+            return env["script"]
+        default = render(False)
+        clean = render(True)
+        boundary = "    await report('PRE_READY_GUARD_OK', snapshot());"
+        self.assertEqual(default.count(boundary), 1)
+        self.assertEqual(clean, default.replace(boundary, boundary + "\n    return;", 1))
+        self.assertLess(default.index(boundary), default.index("await report('READY', snapshot());"))
+        self.assertIn("await report('DONE',", default)
+
+    def test_clean_checkout_terminal_and_drained_suffix_refuse_false_green(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import observe, verify_retirement, PREFIX, profile_settings
+        snap = dict(hasBlockly=True, hasWorkspace=True, hasRobotWindow=True, hasBackend=True,
+                    submitDisabled=True, blocklyVersion="13.2.1", state="INITIALISATION",
+                    backendReady=False, runtimeRunning=False, astEvents=0, wwiTxCount=0,
+                    backendPending=0, backendNextId=1)
+        def rows(*pairs):
+            return [dict(seq=i, wall_ms=i, event=event, detail=detail)
+                    for i, (event, detail) in enumerate(pairs)]
+        def encode(entries):
+            return b"".join((json.dumps(row) + "\n").encode() for row in entries)
+        good = rows(("HARNESS_START", snap), ("DIAG", snap), ("STATE", {"state":"INITIALISATION"}),
+                    ("BLOCKLY_VERSION", "13.2.1"), ("FIXTURE_IMPORTED", {"topBlocks":1}),
+                    ("PRE_READY", snap), ("PRE_READY_GUARD_OK", snap))
+        events = encode(good)
+        native = (PREFIX + "CI READY_DELAY_BEGIN time=2.016\n").encode()
+        ready = native + (PREFIX + "CI READY_DELAY_END time=12.000\n" + PREFIX + "READY\n").encode()
+        trigger = observe("clean-checkout", events, native)
+        self.assertIsNotNone(trigger)
+        suffix = rows(("WWI_RX", PREFIX+"READY"), ("STATE", {"state":"PRÊT"}),
+                      ("WWI_RX", PREFIX+"READY HELLO"), ("DIAG", dict(snap, backendReady=True,
+                                                                   state="PRÊT", submitDisabled=False)))
+        suffix = [dict(row, seq=i+len(good)) for i,row in enumerate(suffix)]
+        extended = encode(good + suffix)
+        self.assertEqual(observe("clean-checkout", extended, ready), trigger)
+        self.assertIsNone(observe("clean-checkout", extended, native))
+        self.assertNotIn("--no-rendering", profile_settings("clean-checkout")[1])
+        self.assertIn("--no-rendering", profile_settings("wwi")[1])
+        for i in range(len(good)):
+            self.assertIsNone(observe("clean-checkout", encode(good[:i]), native))
+        for key, value in (("backendReady", True), ("submitDisabled", False), ("runtimeRunning", True),
+                           ("astEvents", 1), ("wwiTxCount", 1), ("backendPending", 1),
+                           ("backendNextId", 2), ("hasRobotWindow", False), ("blocklyVersion", "1"),
+                           ("state", "PRÊT"), ("backendPending", False), ("backendNextId", True)):
+            for idx in (5, 6):
+                bad = list(good)
+                bad[idx] = dict(good[idx], detail=dict(snap, **{key:value}))
+                with self.subTest(key=key, idx=idx):
+                    self.assertIsNone(observe("clean-checkout", encode(bad), native))
+        for name in ("ERROR", "WINDOW_ERROR", "UNHANDLED_REJECTION", "AST", "WWI_TX", "NATIVE_PROTOCOL_TX",
+                     "SUBMIT", "READY", "DONE", "PRE_READY_GUARD_OK"):
+            self.assertIsNone(observe("clean-checkout", extended + encode(
+                [dict(seq=len(good+suffix), wall_ms=10, event=name, detail=None)]), ready))
+        self.assertIsNone(observe("clean-checkout", extended + encode(
+            [dict(seq=len(good+suffix), wall_ms=10, event="STATE", detail={"state":"EXÉCUTION"})]), ready))
+        self.assertIsNone(observe("clean-checkout", events[:-1], native))
+        self.assertIsNone(observe("clean-checkout", events, b""))
+        for line in ("TRACE TAKEOFF", "RESPONSE 1 OK", "FATAL", "REQUEST 1 TAKEOFF", "CI MOVE_END extra"):
+            self.assertIsNone(observe("clean-checkout", events, native + (PREFIX+line+"\n").encode()))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "browser-events.jsonl").write_bytes(extended)
+            (root / "native-retirement.log").write_bytes(ready)
+            (root / "webots.log").write_bytes(ready)
+            (root / "exit-code.txt").write_text("0\n")
+            seal = {"strict_retirement": True, "stdout_eof": True, "launcher_exit": 0,
+                    "before_term": None, "group": {"status": "empty", "members": [],
+                                                    "evidence": "kernel-pgid-esrch"},
+                    "native_sha256": hashlib.sha256(ready).hexdigest(),
+                    "trigger": trigger, "post_retirement_terminal": trigger,
+                    "retired_journal_bytes": len(events),
+                    "retired_journal_sha256": hashlib.sha256(events).hexdigest()}
+            (root / "retirement.json").write_text(json.dumps(seal))
+            verify_retirement(root, "clean-checkout")
+            for mutation in ({"retired_journal_sha256": "wrong"}, {"retired_journal_bytes": len(events)-1},
+                             {"stdout_eof":False}, {"launcher_exit":124}, {"native_sha256":"wrong"}):
+                (root / "retirement.json").write_text(json.dumps({**seal, **mutation}))
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root, "clean-checkout")
+            (root / "retirement.json").write_text(json.dumps(seal))
+            for bad in (extended.replace(b'"wall_ms": 1', b'"wall_ms": 2', 1),
+                        extended + encode([dict(seq=len(good+suffix), wall_ms=10, event="WWI_TX", detail="flight")])):
+                (root / "browser-events.jsonl").write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    verify_retirement(root, "clean-checkout")
+            (root / "browser-events.jsonl").write_bytes(extended)
+            (root / "exit-code.txt").write_text("124\n")
+            with self.assertRaises(RuntimeError):
+                verify_retirement(root, "clean-checkout")
 
     def test_wwi_retirement_selection_uses_exact_tracked_subject(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
