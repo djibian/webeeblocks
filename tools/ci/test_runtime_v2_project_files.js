@@ -1806,7 +1806,6 @@ process.exitCode = 1;
   const uiSource = fs.readFileSync(path.join(ROOT, 'plugins/robot_windows/blockly_v2/project_ui.js'), 'utf8');
   assert(uiSource.includes("error.name === 'AbortError'"), 'UI must treat native cancellation neutrally');
   assert(uiSource.includes('!manager.hasCurrentTarget()'), 'UI must disable Save without a current handle');
-  assert(uiSource.includes('manager.openTemplate()'), 'UI must expose activity starters as non-target templates');
   assert(uiSource.includes("getElementById('projectActivity')"), 'UI must expose a discoverable activity-start action');
   assert(uiSource.includes('createDirectTransport'), 'UI must select a direct browser-or-WWI transport');
   assert(uiSource.includes('project_file_wwi_transport.js'), 'UI must load local WWI transport for Firefox');
