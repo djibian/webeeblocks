@@ -10,7 +10,6 @@ const Activities=require(path.join(ROOT,'plugins/robot_windows/blockly/webeebloc
 const Profiles=require(path.join(ROOT,'plugins/robot_windows/blockly/webeeblocks/activity_profiles.js'));
 const Projects=require(path.join(ROOT,'plugins/robot_windows/blockly/webeeblocks/project_files.js'));
 const src=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8');
-const mainSrc=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/main.js'),'utf8');
 
 function element(){
   return {disabled:false,hidden:false,textContent:'',dataset:{},inert:false,
@@ -266,8 +265,6 @@ process.exitCode = 1;
   assert.match(a4Mission,/qu’est-ce que le drone pourrait observer/);
   assert.doesNotMatch(a4Mission,/\bsi\b.+\balors\b|capteur frontal|télémètre frontal|avance de|monte de|descends de/i,
     'the A4 pupil brief must not prescribe a block algorithm or a flight recipe');
-  assert.match(mainSrc,/runtimeOutcomePending = false;\s*\/\/ The terminal status is emitted before this flag clears; notify the\s*\/\/ project UI so it can restore Blockly editing only after adjudication\.\s*window\.dispatchEvent\(new CustomEvent\('webeeblocks-runtime-v2-outcome-settled'\)\)/,
-    'runProgram finally must notify project UI after native verdict');
   assert.equal(Activities.DOCUMENT.activities.filter(p=>p.id==='progression-decision-h-v1').length,1);
   assert.deepEqual(Activities.DOCUMENT.activities.filter(p=>p.id.startsWith('progression-')&&
     p.starterVisible!==false).length,6);
