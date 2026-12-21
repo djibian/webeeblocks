@@ -189,7 +189,7 @@ async function provePendingMissionOutcomeKeepsActionsGated(runtime, expectedMaxS
     if (!elements[id]) {
       elements[id] = {
         id, disabled:false, hidden:false, checked:false, textContent:'', onclick:null,
-        setAttribute(){}, addEventListener(){},
+        setAttribute(){}, addEventListener(type, handler){ if (type === 'click') this.onclick = handler; },
         click() {
           if (this.disabled || typeof this.onclick !== 'function') return undefined;
           return this.onclick();
@@ -205,7 +205,8 @@ async function provePendingMissionOutcomeKeepsActionsGated(runtime, expectedMaxS
   let resetCalls = 0;
   const context = {
     console:{log(){},error(){}},
-    Blockly:{Theme:{defineTheme(){return{};}},Themes:{Classic:{}},Events:{UI:'ui',BLOCK_MOVE:'move',BLOCK_CREATE:'create'},Blocks:{}},
+    Blockly:{Theme:{defineTheme(){return{};}},Themes:{Classic:{}},Events:{UI:'ui',BLOCK_MOVE:'move',BLOCK_CREATE:'create'},Blocks:{},
+      serialization:{workspaces:{save(){return {};}}}},
     document:{
       currentScript:{src:'https://example.invalid/main.js'},
       getElementById:element,
@@ -249,7 +250,7 @@ async function provePendingMissionOutcomeKeepsActionsGated(runtime, expectedMaxS
     async resetSimulation() { resetCalls += 1; }
   };
   element('stepMode').checked = false;
-  element('resetSimulation').onclick = context.resetSimulation;
+  context.wireWorkspaceControls();
   context.updateRuntimeActions();
 
   const run = context.runProgram();
@@ -278,6 +279,34 @@ async function provePendingMissionOutcomeKeepsActionsGated(runtime, expectedMaxS
     terminal ? terminal.detail : 'Mission accomplie',
     'actual product main.js must display the exact authorized causal reason');
   assert.strictEqual(element('resetSimulation').disabled, false, 'Reset should reopen only after the mission outcome is presented');
+
+  if (terminal || expectedMaxSteps !== 20000) return;
+  const reset = element('resetSimulation');
+  for (const owner of ['runtimeProjectPending', 'runtimeScenePending']) {
+    context[owner] = true;
+    context.updateRuntimeActions();
+    assert.strictEqual(reset.disabled, true);
+    // Deliver the wired callback directly, independently of DOM suppression.
+    await reset.onclick();
+    assert.strictEqual(resetCalls, 0, 'Manual RESET overtook ' + owner);
+    assert.strictEqual(context.runtimeTerminal, true);
+    context[owner] = false;
+  }
+  context.updateRuntimeActions();
+  assert.strictEqual(reset.disabled, false);
+  await reset.click();
+  assert.strictEqual(resetCalls, 1, 'Manual RESET must reopen after ownership clears');
+  assert.strictEqual(context.runtimeTerminal, false);
+
+  // The explicit scene-preparation path shares the terminal RESET checks,
+  // but must be able to reset while it owns the project operation.
+  context.runtimeTerminal = true;
+  context.runtimeProjectPending = true;
+  assert.strictEqual(element('resetSimulation').disabled, true, 'manual RESET remains closed during a project transaction');
+  await context.resetTerminalSimulation();
+  assert.strictEqual(resetCalls, 2, 'project-owned RESET must not be fenced by its own lock');
+  assert.strictEqual(context.runtimeTerminal, false);
+  assert.strictEqual(context.runtimeProjectPending, true, 'RESET must not release project ownership');
 }
 
 async function provePupilErrorRequiresNativeStop(code) {

@@ -40,7 +40,7 @@ async function scenario(startProfileId, options={}){
   }
   const backendCalls=[],diagnostics=[];
   let holdAck=false,resolveAck=null,failNext=false,saveWrites=0,clearBreakpoints=0;
-  let resetCalls=0;
+  let resetCalls=0,finishReset=null;
   let manager=null;
   const runtimeBackend={ready:true,capabilities:{simulationScenes:true},
     async waitUntilReady(){},
@@ -77,7 +77,11 @@ async function scenario(startProfileId, options={}){
     runtimeRunning:false,runtimeResetPending:false,runtimeStopPending:false,
     runtimeScenePending:false,runtimeTerminal:options.outcomePending===true,runtimeSafetyUnknown:false,
     runtimeOutcomePending:options.outcomePending===true,runtimeProjectPending:false,
-    async resetSimulation(){resetCalls++},
+    async resetTerminalSimulation(){
+      assert.equal(control.projectPending(),true,'variant RESET must retain project ownership');
+      resetCalls++;
+      await new Promise(resolve=>{finishReset=resolve});
+    },
     updateRuntimeActions(){},setRuntimeStatus(){},
     setRuntimeFailure(error){diagnostics.push('native:'+error.message)},
     runtimeDebug:{clearBreakpoints(){clearBreakpoints++}},
@@ -89,7 +93,7 @@ async function scenario(startProfileId, options={}){
     '\n  window.__ciStarterIds = function(){return progressionProfiles().map(p=>p.id);};\n})();\n');
   assert.notEqual(instrumented,src,'cannot instrument private chooser in test');
   const control=new Function(...Object.keys(inputs),instrumented+
-    '\nreturn {setOutcomePending(value){runtimeOutcomePending=value;}};')(...Object.values(inputs));
+    '\nreturn {setOutcomePending(value){runtimeOutcomePending=value;},setTerminal(value){runtimeTerminal=value;},projectPending(){return runtimeProjectPending;}};')(...Object.values(inputs));
   assert(callbacks.load?.length===1,'actual project UI did not subscribe to window load');
   callbacks.load[0]();await flush();
   assert(manager,'real project UI did not initialize its file manager');
@@ -199,6 +203,18 @@ async function scenario(startProfileId, options={}){
   assert.equal(manager.bytes(),bytes);
   assert.equal(saveWrites,0);
   assert(clearBreakpoints>=2,'scene change failed to clear stale debug positions');
+  // A variant selected from a terminal attempt still owns RESET before SCENE.
+  control.setTerminal(true);
+  btn.handlers.click();await flush();
+  assert.equal(resetCalls,1);
+  assert.equal(backendCalls.length,3,'variant sent SCENE before RESET completed');
+  assert.equal(btn.disabled,true,'variant released project ownership during RESET');
+  control.setTerminal(false); // Model the terminal RESET ACK.
+  finishReset();await flush();
+  assert.equal(backendCalls[3].scene,nextScene);
+  assert.match(btn.textContent,nextLabel);
+  assert.equal(manager.bytes(),bytes);
+
   return {kind:'public-A4',status:'PASS',nativeRequests:backendCalls.length};
 }
 // An unresolved Promise alone does not keep Node alive. Only full completion passes.
