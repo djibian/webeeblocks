@@ -409,6 +409,59 @@ def observability_terminal(events, native, unsafe=False):
         return None
 
 
+def clean_checkout_guard(events):
+    # Experimental observation before the original clean-checkout horizon.
+    # Parse complete records, bind the prefix (not a synthetic terminal).
+    if not events or b"\n" not in events:
+        return None
+    try:
+        lines = events[:events.rfind(b"\n") + 1].splitlines(keepends=True)
+        rows = [json.loads(line) for line in lines]
+        guard = [i for i, row in enumerate(rows)
+                 if row.get("event") == "PRE_READY_GUARD_OK"]
+        if len(guard) != 1:
+            return None
+        prefix = rows[:guard[0]+1]
+        if any(type(x.get("seq")) is not int or x["seq"] != i
+               for i, x in enumerate(prefix)):
+            return None
+        names = [x.get("event") for x in prefix]
+        required = ["HARNESS_START", "BLOCKLY_VERSION", "FIXTURE_IMPORTED",
+                    "PRE_READY", "PRE_READY_GUARD_OK"]
+        if any(names.count(n) != 1 for n in required) or [
+                names.index(n) for n in required] != sorted(names.index(n) for n in required):
+            return None
+        if names[0] != "HARNESS_START" or any(n not in required + ["DIAG", "STATE"] for n in names):
+            return None
+        if prefix[names.index("BLOCKLY_VERSION")]["detail"] != "13.2.1":
+            return None
+        top = prefix[names.index("FIXTURE_IMPORTED")]["detail"]["topBlocks"]
+        if type(top) is not int or top <= 0:
+            return None
+        pre, post = (prefix[names.index(n)]["detail"] for n in required[-2:])
+        for snap in (pre, post):
+            if (not all(snap[k] is True for k in (
+                        "hasBlockly", "hasActivities", "hasProfiles", "hasAst",
+                        "hasInterpreter", "hasContract", "hasBackendClass",
+                        "hasWorkspace", "hasRobotWindow", "hasBackend", "submitDisabled"))
+                    or snap["blocklyVersion"] != "13.2.1"
+                    or snap["backendReady"] is not False
+                    or snap["runtimeRunning"] is not False
+                    or snap["state"] != "INITIALISATION"
+                    or any(type(snap[k]) is not int or snap[k] != 0
+                           for k in ("backendPending", "astEvents", "wwiTxCount"))
+                    or type(snap["backendNextId"]) is not int):
+                return None
+        if pre["backendNextId"] != post["backendNextId"]:
+            return None
+        if type(prefix[-1]["wall_ms"]) is not int:
+            return None
+        return {"seq": prefix[-1]["seq"], "wall_ms": prefix[-1]["wall_ms"],
+                "prefix_sha256": hashlib.sha256(b"".join(lines[:len(prefix)])).hexdigest()}
+    except (ValueError, UnicodeError, RecursionError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def observe(profile, events, native):
     check = {'wwi': terminal, 'reset-replay': reset_replay_terminal,
              'outcome-freshness': outcome_terminal, 'project-files': project_files_terminal,
@@ -423,7 +476,7 @@ def observe(profile, events, native):
 
 def profile_settings(profile):
     art, world, rendering = {
-        'wwi': ('runtime-v2-webots', 'crazyflie_runtime_v2.wbt', ['--no-rendering']),
+        'wwi': ('runtime-v2-webots', 'crazyflie_runtime_v2.wbt', []),
         'reset-replay': ('runtime-v2-reset', 'crazyflie_runtime_v2.wbt', []),
         'outcome-freshness': ('runtime-v2-outcome-provider', 'runtime_v2_outcome_probe.wbt', []),
         'project-files': ('runtime-v2-project-files', 'crazyflie_runtime_v2.wbt', []),
@@ -480,6 +533,11 @@ def main(profile='wwi'):
     trigger = None
     evidence = {"strict_retirement": False, "stdout_eof": False}
     started = time.monotonic()
+    if profile == 'wwi':
+        # Clock zero from the container shell, before timeout and xvfb-run.
+        guard_started_ns = int(os.environ["WEBEEBLOCKS_CLEAN_CHECKOUT_MONOTONIC_NS"])
+        if guard_started_ns > time.monotonic_ns():
+            raise RuntimeError("invalid experiment clock")
     try:
         try:
             with capture:
@@ -493,7 +551,14 @@ def main(profile='wwi'):
                             raise RuntimeError("launcher exited before terminal observation")
                         # Do not stop on browser errors: preserve the original
                         # observation horizon for a possibly late native ACK.
-                        trigger = observe(profile, read_events(events), log.read_bytes())
+                        journal = read_events(events)
+                        if profile == 'wwi' and 'clean_checkout_guard' not in evidence:
+                            early_guard = clean_checkout_guard(journal)
+                            if early_guard is not None:
+                                evidence['clean_checkout_guard'] = early_guard
+                                evidence['clean_checkout_guard_elapsed_s'] = (
+                                    time.monotonic_ns() - guard_started_ns) / 1e9
+                        trigger = observe(profile, journal, log.read_bytes())
                         if trigger is not None:
                             evidence["trigger"] = trigger
                             evidence["trigger_elapsed_s"] = time.monotonic() - started
@@ -546,6 +611,12 @@ def verify_retirement(root, profile='wwi'):
             and final is not None
             and final == seal["trigger"] == seal["post_retirement_terminal"]):
         raise RuntimeError("final WWI retirement evidence unproven")
+    if profile == 'wwi':
+        observed = clean_checkout_guard((root / "browser-events.jsonl").read_bytes())
+        elapsed = seal.get("clean_checkout_guard_elapsed_s")
+        if (observed is None or observed != seal.get("clean_checkout_guard")
+                or type(elapsed) not in (int, float) or not 0 <= elapsed <= 35):
+            raise RuntimeError("rendered clean-checkout guard not observed within original 35s")
     print("PASS strict scoped WWI retirement", seal)
 
 
