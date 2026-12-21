@@ -74,12 +74,30 @@ function canStopSimulation() {
     supportsSimulationStop() && !runtimeOutcomePending && !runtimeStopPending && !runtimeStopRequested;
 }
 
+function supportsSimulationReset() {
+  return !!(runtimeBackend && runtimeBackend.capabilities &&
+    runtimeBackend.capabilities.simulationReset === true);
+}
+
+function resetPrerequisitesMet() {
+  return !!(runtimeBackend && runtimeBackend.ready) &&
+    !runtimeSafetyUnknown && !runtimeOutcomePending && !runtimeResetPending &&
+    !runtimeStopPending && !runtimeScenePending;
+}
+
+function canStopForManualReset() {
+  return !!(runtimeDebug && runtimeDebug.waiter) && canStopSimulation();
+}
+
+function canManuallyResetSimulation() {
+  return resetPrerequisitesMet() && supportsSimulationReset() && !runtimeProjectPending &&
+    (runtimeRunning ? canStopForManualReset() : runtimeTerminal);
+}
+
 function updateRuntimeActions() {
-  var ready = !!(runtimeBackend && runtimeBackend.ready);
   var submit = document.getElementById('submit');
   var reset = document.getElementById('resetSimulation');
   var stop = document.getElementById('stopSimulation');
-  var stopSupported = supportsSimulationStop();
   var primaryIsStop = runtimeRunning === true || runtimeOutcomePending === true;
   var primaryLabel = primaryIsStop ? 'Arrêter le vol' : 'Lancer le vol';
   submit.textContent = primaryLabel;
@@ -90,14 +108,9 @@ function updateRuntimeActions() {
     stop.disabled = true;
   }
   if (reset) {
-    var resetSupported = !!(runtimeBackend && runtimeBackend.capabilities && runtimeBackend.capabilities.simulationReset === true);
-    reset.hidden = !resetSupported;
-    var pausedDebugStop = runtimeRunning && runtimeDebug && runtimeDebug.waiter &&
-      stopSupported && !runtimeStopRequested;
-    reset.disabled = !resetSupported || !ready || (runtimeRunning && !pausedDebugStop) ||
-      runtimeOutcomePending || runtimeResetPending || runtimeStopPending ||
-      runtimeScenePending || runtimeProjectPending || runtimeSafetyUnknown ||
-      (!runtimeTerminal && !pausedDebugStop);
+    reset.hidden = !supportsSimulationReset();
+    var pausedDebugStop = canStopForManualReset();
+    reset.disabled = !canManuallyResetSimulation();
     reset.textContent = pausedDebugStop ? 'Arrêter puis réinitialiser' : 'Réinitialiser';
   }
 }
@@ -565,16 +578,20 @@ async function finishManualStop() {
 async function resetSimulation() {
   // RESET during a debugger wait must first obtain the ordinary native STOP ACK.
   // No direct native RESET while an attempt is running or its outcome is pending.
-  if (runtimeSafetyUnknown) return;
-  if (runtimeRunning && runtimeDebug && runtimeDebug.waiter && !runtimeStopPending) {
+  if (!canManuallyResetSimulation()) return;
+  if (runtimeRunning) {
     var executionSettled = runtimeExecutionSettled;
     if (await stopSimulation() !== true) return;
     if (executionSettled) await executionSettled;
   }
-  if (runtimeSafetyUnknown || runtimeRunning || runtimeOutcomePending || runtimeResetPending || runtimeStopPending ||
-      !runtimeTerminal || !runtimeBackend || !runtimeBackend.ready)
-    return;
-  if (!runtimeBackend.capabilities || runtimeBackend.capabilities.simulationReset !== true) {
+  if (canManuallyResetSimulation()) await resetTerminalSimulation();
+}
+
+// Scene preparation already owns the project operation. It may reset a
+// terminal attempt under that ownership but cannot stop an active attempt.
+async function resetTerminalSimulation() {
+  if (!resetPrerequisitesMet() || runtimeRunning || !runtimeTerminal) return;
+  if (!supportsSimulationReset()) {
     setRuntimeFailure(new Error('Simulation reset unavailable'));
     return;
   }

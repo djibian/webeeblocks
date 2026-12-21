@@ -194,7 +194,7 @@
         (typeof runtimeOutcomePending !== 'undefined' && runtimeOutcomePending === true))
       throw new Error('Simulation occupée');
     if (runtimeTerminal) {
-      await resetSimulation();
+      await resetTerminalSimulation();
       if (runtimeTerminal) throw new Error('Réinitialisation requise');
     }
     runtimeScenePending = true;
