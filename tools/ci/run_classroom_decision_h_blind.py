@@ -20,6 +20,7 @@ import time
 
 import prepare_classroom_decision_h_pupil as pupil
 import run_classroom_altitude_scene_ack as ack
+from grand_prix_u_log_capture import require_no_terminal_crash
 
 ROOT=pupil.ROOT
 WORLD=ROOT/'worlds/ci_classroom_decision_h_blind.wbt'
@@ -201,7 +202,16 @@ def main()->int:
            resets_ok and native_reason_ok and native_contact_ok and
            results_ok and no_sensor and browser_ok and invalid_samples and
            'WEBEEBLOCKS_DECISION_H_FATAL' not in log)
-    summary={'pass':valid,'sequence':names,'native_results':results,
+    # Mission/physical verdicts do not establish native crash-free output.
+    # Preserve the collected diagnostics; this is not a stdout retirement seal.
+    native_terminal_crash=None
+    try:
+        require_no_terminal_crash(logfile)
+    except RuntimeError as error:
+        native_terminal_crash=str(error)
+    valid=valid and native_terminal_crash is None
+    summary={'pass':valid,'native_terminal_crash':native_terminal_crash,
+             'sequence':names,'native_results':results,
              'native_failure_reasons':native_reasons,
              'physical_rejection_samples':first_fail,
              'blind_cases':refused,'wrong_pad':wrong_pad,'contact':contact,
