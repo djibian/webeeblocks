@@ -56,19 +56,35 @@ var WebeeBlocksStudentTheme = Blockly.Theme.defineTheme('webeeblocksStudent', {
   startHats: false
 });
 
+// The control and its callback must consult the same admission rule.
+// Stop ownership lasts until the attempt settles, not just until its ACK.
+function canRunProgram() {
+  return !!(runtimeBackend && runtimeBackend.ready) &&
+    !runtimeSafetyUnknown && !runtimeRunning && !runtimeTerminal && !runtimeOutcomePending &&
+    !runtimeResetPending && !runtimeStopPending && !runtimeScenePending && !runtimeProjectPending;
+}
+
+function supportsSimulationStop() {
+  return !!(runtimeBackend && runtimeBackend.capabilities &&
+    runtimeBackend.capabilities.simulationStop === true);
+}
+
+function canStopSimulation() {
+  return runtimeRunning && !!(runtimeBackend && runtimeBackend.ready) &&
+    supportsSimulationStop() && !runtimeOutcomePending && !runtimeStopPending && !runtimeStopRequested;
+}
+
 function updateRuntimeActions() {
   var ready = !!(runtimeBackend && runtimeBackend.ready);
   var submit = document.getElementById('submit');
   var reset = document.getElementById('resetSimulation');
   var stop = document.getElementById('stopSimulation');
-  var stopSupported = !!(runtimeBackend && runtimeBackend.capabilities && runtimeBackend.capabilities.simulationStop === true);
+  var stopSupported = supportsSimulationStop();
   var primaryIsStop = runtimeRunning === true || runtimeOutcomePending === true;
   var primaryLabel = primaryIsStop ? 'Arrêter le vol' : 'Lancer le vol';
   submit.textContent = primaryLabel;
   if (typeof submit.setAttribute === 'function') submit.setAttribute('aria-label', primaryLabel);
-  submit.disabled = primaryIsStop
-    ? (!stopSupported || !ready || runtimeOutcomePending || runtimeStopPending || runtimeStopRequested)
-    : (!ready || runtimeSafetyUnknown || runtimeTerminal || runtimeOutcomePending || runtimeResetPending || runtimeStopPending || runtimeScenePending || runtimeProjectPending);
+  submit.disabled = primaryIsStop ? !canStopSimulation() : !canRunProgram();
   if (stop) {
     stop.hidden = true;
     stop.disabled = true;
@@ -518,10 +534,7 @@ function serializedWorkspace() {
 }
 
 async function stopSimulation() {
-  if (!runtimeRunning || runtimeStopPending || !runtimeBackend || !runtimeBackend.ready)
-    return false;
-  if (!runtimeBackend.capabilities || runtimeBackend.capabilities.simulationStop !== true)
-    return false;
+  if (!canStopSimulation()) return false;
   runtimeStopPending = true;
   runtimeStopRequested = true;
   updateRuntimeActions();
@@ -599,7 +612,7 @@ async function resetSimulation() {
 }
 
 async function runProgram() {
-  if (runtimeSafetyUnknown || runtimeRunning || runtimeTerminal || runtimeOutcomePending || runtimeResetPending || runtimeStopPending || runtimeScenePending || runtimeProjectPending || !runtimeBackend || !runtimeBackend.ready) return;
+  if (!canRunProgram()) return;
   var submit = document.getElementById('submit');
   var stepMode = document.getElementById('stepMode');
   var debugRequested = stepMode.checked === true;

@@ -485,6 +485,14 @@ async function proveDocumentFenceAfterStopReply() {
     assert.equal(context.runtimeOutcomePending,false);
     assert.equal(context.runtimeStopPending,false);
     const warning=element('runtimeDetail').textContent;
+    assert.equal(element('submit').disabled,true,'primary control must remain fenced after STOP');
+    const staleStop=context.activatePrimaryExecution();
+    // Drain an illicit request on the baseline, so a failed assertion does
+    // not wait for a transport timeout. The candidate must emit no request.
+    if(sent.length>2) backend.handleMessage('WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK');
+    assert.equal(await staleStop,false,'stale primary callback launched a second STOP');
+    assert.equal(sent.length,2,'a single interpreter attempt has a single manual STOP');
+    assert.equal(element('runtimeDetail').textContent,warning,'repeated STOP overwrote the first result');
     assert.equal(editor.readOnly,true,'STOP result unlocked the still-running interpreter');
     assert.equal(element('blocklyDiv').inert,false,'keep Blockly navigation usable');
     for(const id of ['projectActivity','projectOpen','projectSave','projectSaveAs'])
