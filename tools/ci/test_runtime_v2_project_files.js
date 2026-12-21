@@ -1134,7 +1134,6 @@ async function provePortableOpenKeepsCurrentActivityAndFlightGate() {
   targetWorkspace.dispose();
 }
 
-// Compatible vocabulary does not imply compatible numeric motion bounds.
 async function provePortableIncompleteDiagnosticBoundary() {
   const profile = activityProfile('progression-sequence-v1');
   const workspace = buildWorkspace(0.3,0.8,true);
@@ -1179,6 +1178,7 @@ async function provePortableIncompleteDiagnosticBoundary() {
   } finally { workspace.dispose(); }
 }
 
+// Compatible vocabulary does not imply compatible numeric motion bounds.
 async function provePortableSaveKeepsValidNumericSource() {
   const source=activityProfile('grand-prix-a6-native-experimental-v1');
   const current=activityProfile('progression-sequence-v1');
