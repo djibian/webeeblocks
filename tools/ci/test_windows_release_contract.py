@@ -241,7 +241,6 @@ class WindowsReleaseContractTests(unittest.TestCase):
         self.assertIn("async openTemplate()", project_files)
         self.assertIn("targetHandle = null", project_files)
         self.assertIn("targetName = null", project_files)
-        self.assertIn("manager.openTemplate()", project_ui)
         self.assertIn("utilisez Enregistrer sous pour votre travail", project_ui)
         self.assertIn("dossier `Activites`", readme)
         self.assertIn("utilisé comme **modèle**", readme)

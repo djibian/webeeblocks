@@ -25,7 +25,14 @@ async function scenario(startProfileId, options={}){
   const callbacks=Object.create(null),events=[];
   const window={addEventListener(type,handler){(callbacks[type]??=[]).push(handler)},
     dispatchEvent(evt){for(const f of callbacks[evt.type]||[])f(evt)}};
-  const document={body:{dataset:{}},getElementById(id){return elements[id]}};
+  let dialog;
+  const document={body:{dataset:{},appendChild(child){dialog=child;}},
+    getElementById(id){return elements[id]},
+    createElement(){
+      return {...element(),children:[],style:{},setAttribute(){},
+        appendChild(child){this.children.push(child);},showModal(){this.open=true;},
+        close(){this.open=false;},remove(){dialog=null;}};
+    }};
   class CustomEvent{constructor(type,options){this.type=type;this.detail=options?.detail}}
   const Blockly={};
   let readOnly=false;
@@ -42,6 +49,8 @@ async function scenario(startProfileId, options={}){
   let holdAck=false,resolveAck=null,failNext=false,saveWrites=0,clearBreakpoints=0;
   let resetCalls=0,finishReset=null;
   let manager=null;
+  const starterCalls=[];
+  let pickerCalls=0;
   const runtimeBackend={ready:true,capabilities:{simulationScenes:true},
     async waitUntilReady(){},
     prepareActivity(profile){
@@ -51,12 +60,14 @@ async function scenario(startProfileId, options={}){
       return Promise.resolve();
     }};
   const WebeeBlocksProjectFiles={
+    createStarterText:Projects.createStarterText,
     createBrowserTransport:()=>({nativeFileSystemAccess:true,mode:'browser-native'}),
     createManager(options){
       manager={nativeFileSystemAccess:true,hasCurrentTarget:()=>true,
         bytes:()=>JSON.stringify({project:JSON.parse(Projects.createStarterText(options.getProfile().id)),
           studentBlocks:workspace.state}),
-        save(){saveWrites++},saveAs(){saveWrites++},open(){saveWrites++},openTemplateText(){saveWrites++}};
+        save(){saveWrites++},saveAs(){saveWrites++},open(){saveWrites++},openTemplate(){pickerCalls++},
+        openTemplateText(...args){starterCalls.push(args)}};
       return manager;
     }};
   // A synthetic published activity in another WBT must never leak into the
@@ -69,7 +80,7 @@ async function scenario(startProfileId, options={}){
     activities:[...Activities.DOCUMENT.activities,future]}};
   const profile=JSON.parse(JSON.stringify(Activities.getProfile(startProfileId)));
   if(options.worldOverride)profile.world=options.worldOverride;
-  const inputs={window,document,CustomEvent,Blockly,workspace,
+  const inputs={window,document,CustomEvent,Blockly,workspace,HTMLDialogElement:class {},
     robotWindow:{send(){},receive(){}},runtimeProfile:profile,
     runtimeBackend,WebeeBlocksProjectFiles,WebeeBlocksActivityProfiles:Profiles,
     WebeeBlocksActivities:localActivities,WebeeBlocksSemanticAst:{},
@@ -102,6 +113,31 @@ async function scenario(startProfileId, options={}){
     const p=localActivities.DOCUMENT.activities.find(v=>v.id===id);
     return p&&p.starterVisible!==false&&p.world===profile.world;
   }), 'activity chooser offered a project from another Webots world');
+  if(options.startActivity){
+    const button=elements.projectActivity;
+    const before=manager.bytes();
+    button.handlers.click();
+    assert(dialog?.open,'Start did not open the in-app activity chooser');
+    dialog.handlers.cancel({preventDefault(){}});
+    await flush();
+    assert.equal(dialog,null,'cancel did not dismiss the activity chooser');
+    assert.equal(manager.bytes(),before,'cancel altered the current project');
+    assert.equal(starterCalls.length+pickerCalls+saveWrites+backendCalls.length+clearBreakpoints,0,
+      'cancel must not apply, open or save a project, prepare a scene, or clear breakpoints');
+
+    button.handlers.click();
+    const list=dialog.children[2];
+    const choice=list.children.find(b=>b.textContent===profile.brief.title);
+    assert(choice,'chooser omitted the current published activity');
+    choice.handlers.click();
+    await flush();
+    assert.equal(pickerCalls,0,'Start opened the external file picker');
+    assert.deepEqual(starterCalls,[[profile.id+'.wbb',Projects.createStarterText(profile.id)]],
+      'Start did not apply the selected embedded starter');
+    assert.equal(saveWrites,0,'Start must not write a project');
+    assert.equal(diagnostics.length,0,'Start reported an error');
+    return {kind:'embedded-starter',status:'PASS'};
+  }
   if(options.worldOverride){
     const expected=options.worldOverride===fixtureWorld?['progression-future-world-v1']:[];
     assert.deepEqual(choices,expected,'incorrect world-bound published choice');
@@ -235,6 +271,9 @@ process.exitCode = 1;
   assert.equal(Activities.DOCUMENT.activities.filter(p=>p.id==='progression-decision-h-v1').length,1);
   assert.deepEqual(Activities.DOCUMENT.activities.filter(p=>p.id.startsWith('progression-')&&
     p.starterVisible!==false).length,6);
+  const starter=await scenario('progression-decision-h-v1',{startActivity:true});
+  assert.equal(starter.status,'PASS');
+  console.log('PASS activity Start: chooser cancel is inert; selected embedded starter, no external picker or write');
   const a4=await scenario('progression-decision-h-v1');
   const pending=await scenario('progression-decision-h-v1',{outcomePending:true});
   const mini=await scenario('progression-mini-grand-prix-v1');
