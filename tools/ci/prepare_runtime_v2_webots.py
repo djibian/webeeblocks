@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import sys
 from pathlib import Path
 
 def instrument_ready_delay(source: str) -> str:
@@ -132,6 +133,10 @@ def instrument_heading_starts(source: str) -> str:
             source = source.replace(native, native_out, 1)
     return source
 
+
+clean_checkout = sys.argv[1:] == ['--clean-checkout']
+if sys.argv[1:] and not clean_checkout:
+    raise SystemExit('unknown Runtime v2 Robot Window preparation profile')
 
 ROOT = Path(__file__).resolve().parents[2]
 html_path = ROOT / 'plugins/robot_windows/blockly_v2/blockly_v2.html'
@@ -584,6 +589,12 @@ script = r'''
 })();
 </script>
 '''.replace('__FIXTURE__', json.dumps(fixture))
+
+if clean_checkout:
+    boundary = "    await report('PRE_READY_GUARD_OK', snapshot());"
+    if script.count(boundary) != 1:
+        raise SystemExit('clean-checkout guard observation point not unique')
+    script = script.replace(boundary, boundary + "\n    return;", 1)
 
 html_path.write_text(html + '\n' + script, encoding='utf-8')
 print('Prepared Runtime v2 real Robot Window harness with causal pre-READY, backend-capability and WWI-sequence discrimination.')

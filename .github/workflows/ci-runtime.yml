@@ -5,6 +5,7 @@ name: CI Runtime Suite
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
 # WWI_HTTP_DRAIN_V1
+# CLEAN_CHECKOUT_STRICT_RETIREMENT_V1
 # OBSERVABILITY_STRICT_RETIREMENT_V1
 
 on:
@@ -415,9 +416,29 @@ jobs:
           test -d plugins/robot_windows/blockly_v2/vendor/media
 
       - name: Prepare real Runtime v2 Robot Window harness
+        shell: bash
+        env:
+          WEBEEBLOCKS_EXPLICIT_TARGET_SHA: ${{ inputs.target_sha }}
         run: |
           python3 -m py_compile tools/ci/prepare_runtime_v2_webots.py
-          python3 tools/ci/prepare_runtime_v2_webots.py
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          strict_clean=0
+          if grep -Fxq '# CLEAN_CHECKOUT_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py
+            test -f tools/ci/run_runtime_v2_wwi_native.py
+            test -f tools/ci/runtime_wwi_event_server.py
+            strict_clean=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ] || [ -z "$WEBEEBLOCKS_EXPLICIT_TARGET_SHA" ]; then
+            echo "::error::Exact subject lacks strict clean-checkout retirement contract"
+            exit 1
+          fi
+          echo "WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT=$strict_clean" >> "$GITHUB_ENV"
+          if [ "$strict_clean" = 1 ]; then
+            python3 tools/ci/prepare_runtime_v2_webots.py --clean-checkout
+          else
+            python3 tools/ci/prepare_runtime_v2_webots.py
+          fi
 
       - name: Pull official Webots R2025a image
         run: bash tools/ci/pull_pinned_historical_webots.sh
@@ -439,6 +460,10 @@ jobs:
         run: |
           set -o pipefail
           set +e
+          case "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" in
+            0|1) ;;
+            *) echo "::error::Clean-checkout profile not selected"; exit 1 ;;
+          esac
           browser_image=cyberbotics/webots:R2025a-ubuntu22.04
           browser_source=historical
           if [ -f tools/ci/prepare_webots_browser.py ]; then
@@ -449,6 +474,7 @@ jobs:
             exit 1
           fi
           docker run --rm \
+            -e "WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT=$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -471,19 +497,34 @@ jobs:
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
                 "newBrowserWindow=false" \
                 > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
               python3 /workspace/tools/ci/runtime_wwi_event_server.py \
-                --output /workspace/ci-artifacts/runtime-v2-clean-checkout/browser-events.jsonl &
+                --output /workspace/ci-artifacts/runtime-v2-clean-checkout/browser-events.jsonl "${drain_args[@]}" &
               event_server_pid=$!
-              trap "kill $event_server_pid 2>/dev/null || true" EXIT
+              if [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ]; then
+                trap "kill $event_server_pid 2>/dev/null || true; wait $event_server_pid 2>/dev/null || true" EXIT
+              else
+                trap "kill $event_server_pid 2>/dev/null || true" EXIT
+              fi
               sleep 0.5
-              timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              if [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ]; then
+                timeout -k 5s 35s xvfb-run -a python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --clean-checkout
+                kill -TERM "$event_server_pid"
+                trap - EXIT
+                wait "$event_server_pid"
+              else
+                timeout -k 5s 35s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
             ' \
             2>&1 | tee ci-artifacts/runtime-v2-clean-checkout/webots.log
           capture_status=("${PIPESTATUS[@]}")
           code=${capture_status[0]}
           set -e
           echo "$code" > ci-artifacts/runtime-v2-clean-checkout/exit-code.txt
-          if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then
+          if [ "$code" -ne 0 ] && { [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ] || [ "$code" -ne 124 ]; }; then
             exit 1
           fi
           if [ "${capture_status[1]}" -ne 0 ]; then
@@ -495,8 +536,16 @@ jobs:
       - name: Prove clean-checkout product path opened Blockly 13.2.1
         run: |
           set -euo pipefail
+          case "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" in
+            0|1) ;;
+            *) echo "::error::Clean-checkout profile not selected"; exit 1 ;;
+          esac
           test -s ci-artifacts/runtime-v2-clean-checkout/browser-events.jsonl
           test -s ci-artifacts/runtime-v2-clean-checkout/browser-launch.log
+          if [ "$WEBEEBLOCKS_STRICT_CLEAN_CHECKOUT" = 1 ]; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --clean-checkout --verify
+            exit 0
+          fi
           python3 - <<'PY'
           import json
           from pathlib import Path

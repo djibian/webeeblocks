@@ -409,14 +409,105 @@ def observability_terminal(events, native, unsafe=False):
         return None
 
 
+def clean_checkout_terminal(events, native):
+    """Prove guarded real packaging startup, not the unrelated WWI mission."""
+    if not events or not events.endswith(b'\n'):
+        return None
+    try:
+        lines = events.splitlines(keepends=True)
+        rows = [json.loads(line) for line in lines]
+        names = [row['event'] for row in rows]
+        ordered = ('HARNESS_START', 'BLOCKLY_VERSION', 'FIXTURE_IMPORTED',
+                   'PRE_READY', 'PRE_READY_GUARD_OK')
+        if (names[0] != ordered[0] or any(names.count(name) != 1 for name in ordered)
+                or any(type(row['seq']) is not int or row['seq'] != i
+                       or type(row['wall_ms']) is not int
+                       for i, row in enumerate(rows))):
+            return None
+        ix = [names.index(name) for name in ordered]
+        if ix != sorted(ix):
+            return None
+        guard = ix[-1]
+        if rows[ix[1]]['detail'] != '13.2.1' or rows[ix[2]]['detail'] != {'topBlocks': 1}:
+            return None
+        native_protocol = [line for line in native.decode('utf-8', errors='replace').splitlines()
+                           if PREFIX in line]
+        if not native_protocol or not re.fullmatch(
+                re.escape(PREFIX) + r'CI READY_DELAY_BEGIN time=\d+\.\d{3}', native_protocol[0]):
+            return None
+        # The controller may finish its delay while retirement is in progress.
+        # No request, response, action trace or fatal record is admissible.
+        if len(native_protocol) > 3 or native_protocol[1:] not in (
+                [], [PREFIX+'CI READY_DELAY_END time=12.000'],
+                [PREFIX+'CI READY_DELAY_END time=12.000', PREFIX+'READY']):
+            return None
+        for i, row in enumerate(rows):
+            name, detail = row['event'], row['detail']
+            if name in ('BLOCKLY_VERSION', 'FIXTURE_IMPORTED'):
+                continue
+            if name == 'STATE':
+                if detail['state'] not in (('INITIALISATION',) if i < guard
+                                           else ('INITIALISATION', 'PRÊT')):
+                    return None
+                if detail['state'] == 'PRÊT' and PREFIX+'READY' not in native_protocol:
+                    return None
+                continue
+            if name == 'WWI_RX' and i > guard:
+                # Autonomous READY and HELLO response are not motion requests.
+                if (detail not in (PREFIX+'READY', PREFIX+'READY HELLO')
+                        or PREFIX+'READY' not in native_protocol):
+                    return None
+                continue
+            if name not in ('HARNESS_START', 'DIAG', 'PRE_READY', 'PRE_READY_GUARD_OK'):
+                return None
+            if (detail['runtimeRunning'] is not False
+                    or any(type(detail[k]) is not int or detail[k] != 0
+                           for k in ('astEvents', 'wwiTxCount'))
+                    or any(detail[k] is not None and
+                           (type(detail[k]) is not int or detail[k] != expected)
+                           for k, expected in (('backendPending', 0), ('backendNextId', 1)))):
+                return None
+            if name in ('PRE_READY', 'PRE_READY_GUARD_OK'):
+                if (not all(detail[k] is True for k in ('hasBlockly', 'hasWorkspace',
+                          'hasRobotWindow', 'hasBackend', 'submitDisabled'))
+                        or detail['blocklyVersion'] != '13.2.1'
+                        or detail['state'] != 'INITIALISATION'
+                        or detail['backendReady'] is not False
+                        or type(detail['backendPending']) is not int
+                        or type(detail['backendNextId']) is not int):
+                    return None
+            elif i < guard and (detail['backendReady'] is not None and detail['backendReady'] is not False
+                                or detail['state'] not in (None, 'INITIALISATION')
+                                or detail['submitDisabled'] is False):
+                return None
+            elif i > guard:
+                # A late diagnostic may show either unready or READY, never a
+                # mixed state, a pending request, or an active execution.
+                if (detail['backendReady'] is True and
+                    (detail['state'] != 'PRÊT' or detail['submitDisabled'] is not False
+                     or PREFIX+'READY' not in native_protocol)):
+                    return None
+                if detail['backendReady'] is not True and (
+                        detail['backendReady'] is not False or detail['state'] != 'INITIALISATION'
+                        or detail['submitDisabled'] is not True):
+                    return None
+        # Hash the canonical guard prefix; benign trailing events may arrive
+        # before the HTTP collector drains. Its complete journal is rechecked.
+        return {'seq': rows[guard]['seq'], 'wall_ms': rows[guard]['wall_ms'],
+                'journal_sha256': hashlib.sha256(b''.join(lines[:guard + 1])).hexdigest()}
+    except (ValueError, UnicodeError, RecursionError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+
+
 def observe(profile, events, native):
-    check = {'wwi': terminal, 'reset-replay': reset_replay_terminal,
+    check = {'wwi': terminal, 'clean-checkout': clean_checkout_terminal,
+             'reset-replay': reset_replay_terminal,
              'outcome-freshness': outcome_terminal, 'project-files': project_files_terminal,
              'observability-step': observability_terminal,
              'observability-unsafe': lambda e,n: observability_terminal(e,n,unsafe=True)}[profile]
     result = check(events, native)
-    if result is None:
-        return None
+    if result is None or profile == 'clean-checkout':
+        return result
     # Bind the actual byte snapshot that satisfied the selected semantic trigger.
     return {**result, 'journal_sha256': hashlib.sha256(events).hexdigest()}
 
@@ -424,6 +515,7 @@ def observe(profile, events, native):
 def profile_settings(profile):
     art, world, rendering = {
         'wwi': ('runtime-v2-webots', 'crazyflie_runtime_v2.wbt', ['--no-rendering']),
+        'clean-checkout': ('runtime-v2-clean-checkout', 'crazyflie_runtime_v2.wbt', []),
         'reset-replay': ('runtime-v2-reset', 'crazyflie_runtime_v2.wbt', []),
         'outcome-freshness': ('runtime-v2-outcome-provider', 'runtime_v2_outcome_probe.wbt', []),
         'project-files': ('runtime-v2-project-files', 'crazyflie_runtime_v2.wbt', []),
@@ -513,10 +605,14 @@ def main(profile='wwi'):
             capture.finish()
             evidence["stdout_eof"] = True
         native = require_clean_native(log, profile)
+        journal = read_events(events)
         if not (evidence["strict_retirement"] and evidence["stdout_eof"]
                 and evidence["group"]["status"] == "empty"
-                and observe(profile, read_events(events), native) == trigger):
+                and observe(profile, journal, native) == trigger):
             raise RuntimeError("closed native or terminal event evidence unproven")
+        if profile == "clean-checkout":
+            evidence["retired_journal_bytes"] = len(journal)
+            evidence["retired_journal_sha256"] = hashlib.sha256(journal).hexdigest()
         evidence["post_retirement_terminal"] = trigger
         evidence["native_sha256"] = hashlib.sha256(native).hexdigest()
     finally:
@@ -530,13 +626,23 @@ def verify_retirement(root, profile='wwi'):
     """Bind the final archive after the container/event server has stopped."""
     seal = json.loads((root / "retirement.json").read_text())
     # The outer aggregate includes setup/server diagnostics outside the native pipe.
-    if profile == 'project-files' and 'ERROR:' in (root / 'webots.log').read_text(errors='replace'):
-        raise RuntimeError("project-file aggregate contains ERROR")
+    if profile in ('project-files', 'clean-checkout') and 'ERROR:' in (root / 'webots.log').read_text(errors='replace'):
+        raise RuntimeError(("project-file" if profile == "project-files" else profile) + " aggregate contains ERROR")
     if profile.startswith('observability-') and 'ERROR:' in (
             root.parent / (root.name + '-webots.log')).read_text(errors='replace'):
         raise RuntimeError("observability aggregate contains ERROR")
     native = require_clean_native(root / "native-retirement.log", profile)
-    final = observe(profile, (root / "browser-events.jsonl").read_bytes(), native)
+    journal = (root / "browser-events.jsonl").read_bytes()
+    final = observe(profile, journal, native)
+    if profile == 'clean-checkout':
+        # The drained journal may extend, never rewrite, the sealed native-EOF
+        # snapshot. The full semantic check above vetoes any late action/error.
+        n = seal["retired_journal_bytes"]
+        if (type(n) is not int or not 0 < n <= len(journal)
+                or journal[n-1:n] != b"\n"
+                or seal["retired_journal_sha256"] != hashlib.sha256(journal[:n]).hexdigest()
+                or observe(profile, journal[:n], native) != final):
+            raise RuntimeError("clean-checkout retired journal prefix unproven")
     if not ((root / "exit-code.txt").read_text().strip() == "0"
             and seal["strict_retirement"] is True and seal["stdout_eof"] is True
             and type(seal["launcher_exit"]) is int and seal["launcher_exit"] == 0
@@ -546,13 +652,15 @@ def verify_retirement(root, profile='wwi'):
             and final is not None
             and final == seal["trigger"] == seal["post_retirement_terminal"]):
         raise RuntimeError("final WWI retirement evidence unproven")
+    if profile == "clean-checkout":
+        print("Drained clean-checkout journal SHA256", hashlib.sha256(journal).hexdigest())
     print("PASS strict scoped WWI retirement", seal)
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
     profile = 'wwi'
-    if args and args[0] in ('--reset-replay', '--outcome-freshness', '--project-files',
+    if args and args[0] in ('--clean-checkout', '--reset-replay', '--outcome-freshness', '--project-files',
                             '--observability-step', '--observability-unsafe'):
         profile = args.pop(0)[2:]
     if not args:
