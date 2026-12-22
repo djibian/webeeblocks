@@ -1,0 +1,22 @@
+name: Experimental neutral chooser focus
+on:
+  push:
+    branches: ['experiment/1312-neutral-chooser-focus']
+permissions:
+  contents: read
+jobs:
+  neutral-focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: google-chrome --version && node experiments/1312-neutral-chooser-focus.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-chooser-focus
+          path: neutral-focus-result.json
+          if-no-files-found: warn
