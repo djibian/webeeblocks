@@ -8,6 +8,10 @@ jobs:
   preview:
     runs-on: ubuntu-22.04
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [helper, batch]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,16 +27,18 @@ jobs:
         shell: bash
         env:
           IMAGE: ${{ steps.image.outputs.image }}
+          ARM: ${{ matrix.arm }}
         run: |
           set -euo pipefail
-          dir=ci-artifacts/1312-catalogue-native
+          dir=ci-artifacts/1312-catalogue-native-${ARM}
           mkdir -p "$dir"
-          container="catalogue-1312-${GITHUB_RUN_ID}"
+          container="catalogue-1312-${GITHUB_RUN_ID}-${ARM}"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           set +e
           timeout -k 5s 110s docker run --rm --init --name "$container" --network none \
             -v "${{ github.workspace }}:/workspace:ro" \
             -v "${{ github.workspace }}/$dir:/artifacts" \
+            -e "NEUTRAL_CATALOGUE_ARM=$ARM" \
             -w /tmp --entrypoint /bin/bash "$IMAGE" -lc '
               set -euo pipefail
               xvfb-run -a -e /artifacts/xvfb.log python3 -u /workspace/experiments/1312-real-catalog-home/run-native.py
@@ -44,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-catalog-home-native
-          path: ci-artifacts/1312-catalogue-native
+          name: real-catalog-home-native-${{ matrix.arm }}
+          path: ci-artifacts/1312-catalogue-native-${{ matrix.arm }}
           if-no-files-found: warn
