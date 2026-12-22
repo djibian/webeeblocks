@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Standalone neutral display catalogue, using only local WebDriver and keyboard."""
-import json, pathlib, socket, subprocess, time, urllib.error, urllib.request
+import json, os, pathlib, signal, socket, subprocess, time, urllib.error, urllib.request
 out=pathlib.Path("display-firefox-result.json")
 result={"status":"UNPROVEN","phases":[]}
 proc=None; session=None
-def req(method,path,body=None):
+def req(method,path,body=None,timeout=15):
     data=None if body is None else json.dumps(body).encode()
-    with urllib.request.urlopen(urllib.request.Request(base+path,data=data,method=method,headers={"Content-Type":"application/json"}),timeout=15) as r:
+    with urllib.request.urlopen(urllib.request.Request(base+path,data=data,method=method,headers={"Content-Type":"application/json"}),timeout=timeout) as r:
         return json.load(r)["value"]
 def execute(script):
     return req("POST",f"/session/{session}/execute/sync",{"script":script,"args":[]})
@@ -25,14 +25,16 @@ try:
         sock.bind(("127.0.0.1",0)); port=sock.getsockname()[1]
     base=f"http://127.0.0.1:{port}"
     with open("display-geckodriver.log","w") as log:
-        proc=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port",str(port)],stdout=log,stderr=subprocess.STDOUT)
+        proc=subprocess.Popen(["geckodriver","--host","127.0.0.1","--port",str(port)],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         for _ in range(30):
             try:
                 if req("GET","/status")["ready"]: break
             except (OSError,ValueError,KeyError): pass
             time.sleep(.5)
         else: raise RuntimeError("driver not ready")
-        reply=req("POST","/session",{"capabilities":{"alwaysMatch":{"browserName":"firefox","moz:firefoxOptions":{"args":["-headless"]}}}})
+        start=time.monotonic(); result["session_request_started"]=True
+        reply=req("POST","/session",{"capabilities":{"alwaysMatch":{"browserName":"firefox","moz:firefoxOptions":{"args":["-headless"]}}}},timeout=45)
+        result["session_creation_seconds"]=round(time.monotonic()-start,3)
         session=reply["sessionId"];result["browser"]=reply["capabilities"]["browserVersion"]
         url=pathlib.Path("experiments/1312-display-catalogue/index.html").resolve().as_uri()
         req("POST",f"/session/{session}/url",{"url":url+"?verify=1"})
@@ -68,9 +70,13 @@ finally:
         try:req("DELETE",f"/session/{session}")
         except Exception as e:result["session_retirement_error"]=repr(e);result["status"]="UNPROVEN"
     if proc:
-        proc.terminate()
+        try:os.killpg(proc.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
         try:proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:proc.kill();proc.wait();result["status"]="UNPROVEN"
+        except subprocess.TimeoutExpired:
+            try:os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            proc.wait();result["status"]="UNPROVEN"
     out.write_text(json.dumps(result,ensure_ascii=False,indent=2))
 print(result["status"])
 if result["status"]!="PASS_DISPLAY_FIREFOX_AND_TRUSTED_KEYBOARD": raise SystemExit(1)
