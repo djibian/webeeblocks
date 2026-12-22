@@ -416,6 +416,7 @@
     // In foreign contexts preserve the source profile as a safe Save fallback.
     // It never selects or authorizes a native scene.
     var importedSourceProfile = null;
+    var cleanBytes = null;
 
     function dependencies() {
       return {
@@ -453,6 +454,28 @@
         if (importedSourceProfile.id === current.id) throw error;
         return portableBytes(importedSourceProfile);
       }
+    }
+    function rememberCurrent() {
+      if (typeof options.confirmDiscard !== 'function') return;
+      try { cleanBytes = currentBytes(); }
+      catch (_) { cleanBytes = null; } // Unknown is never clean.
+    }
+    function requireReplacementConsent() {
+      if (typeof options.confirmDiscard !== 'function') return;
+      if (cleanBytes !== null) {
+        try { if (currentBytes() === cleanBytes) return; }
+        catch (_) { /* A document that cannot be encoded is not clean. */ }
+      }
+      if (options.confirmDiscard() !== true) {
+        var error = new Error('document replacement cancelled');
+        error.name = 'AbortError';
+        throw error;
+      }
+    }
+    function sameTarget(a, b) {
+      // WWI wrappers may be distinct objects for one transport-local reference.
+      return a === b || !!(a && b && a.kind === 'wwi' && b.kind === 'wwi' &&
+        typeof a.reference === 'string' && a.reference.length > 0 && a.reference === b.reference);
     }
     function snapshot() {
       return {profile: options.getProfile(), workspace: options.Blockly.serialization.workspaces.save(options.workspace)};
@@ -539,7 +562,7 @@
     async function prepareAndApply(validated) {
       var previousProfile = options.getProfile();
       if (typeof options.prepareProfile === 'function') await options.prepareProfile(validated.profile);
-      try { applyValidated(validated); }
+      try { applyValidated(validated); rememberCurrent(); }
       catch (error) {
         // Preparation was acknowledged, but the live workspace failed to load.
         // Restore its scene as well as the profile/workspace restored above.
@@ -556,6 +579,7 @@
     async function applyTemplateText(name, text, mode) {
       var validated = validateProjectText(text, options.getProfile(), dependencies());
       var templateName = preserveSelectedName(name || validated.profile.id + EXTENSION);
+      requireReplacementConsent();
       await prepareAndApply(validated);
       var previousHandle = targetHandle;
       targetHandle = null;
@@ -563,6 +587,10 @@
       if (previousHandle) await releaseTarget(previousHandle);
       return {name: templateName, ast: validated.ast, mode: mode || null};
     }
+    if (typeof options.confirmDiscard === 'function' &&
+        Object.prototype.hasOwnProperty.call(options, 'initialCleanBytes')) {
+      cleanBytes = typeof options.initialCleanBytes === 'string' ? options.initialCleanBytes : null;
+    } else rememberCurrent();
     return {
       async openIntoCurrentActivity() {
         var opened = await options.transport.open();
@@ -574,15 +602,17 @@
           validated = validateProjectText(opened.text, options.getProfile(),
                                           dependencies(), true);
           selectedName = preserveSelectedName(opened.name || validated.profile.id + EXTENSION);
+          requireReplacementConsent();
           applyPortableImport(validated);
+          rememberCurrent();
         } catch (error) {
-          if (handle && handle !== targetHandle) await releaseTarget(handle);
+          if (handle && !sameTarget(handle, targetHandle)) await releaseTarget(handle);
           throw error;
         }
         var old = targetHandle;
         targetHandle = handle;
         targetName = selectedName;
-        if (old && old !== handle) await releaseTarget(old);
+        if (old && !sameTarget(old, handle)) await releaseTarget(old);
         return {name: selectedName, ast: validated.ast,
                 sourceActivity: validated.profile.id,
                 activity: options.getProfile().id, mode: opened.mode || null};
@@ -594,16 +624,17 @@
         var nextName;
         try {
           validated = validateProjectText(opened.text, options.getProfile(), dependencies());
-          await prepareAndApply(validated);
           nextName = preserveSelectedName(opened.name || validated.profile.id + EXTENSION);
+          requireReplacementConsent();
+          await prepareAndApply(validated);
         } catch (error) {
-          if (nextHandle && nextHandle !== targetHandle) await releaseTarget(nextHandle);
+          if (nextHandle && !sameTarget(nextHandle, targetHandle)) await releaseTarget(nextHandle);
           throw error;
         }
         var previousHandle = targetHandle;
         targetHandle = nextHandle;
         targetName = nextName;
-        if (previousHandle && previousHandle !== targetHandle) await releaseTarget(previousHandle);
+        if (previousHandle && !sameTarget(previousHandle, targetHandle)) await releaseTarget(previousHandle);
         return {name: targetName, ast: validated.ast, mode: opened.mode || null};
       },
       async openTemplate() {
@@ -612,10 +643,10 @@
         var previousHandle = targetHandle;
         try {
           var result = await applyTemplateText(opened.name, opened.text, opened.mode || null);
-          if (templateHandle && templateHandle !== previousHandle) await releaseTarget(templateHandle);
+          if (templateHandle && !sameTarget(templateHandle, previousHandle)) await releaseTarget(templateHandle);
           return result;
         } catch (error) {
-          if (templateHandle && templateHandle !== targetHandle) await releaseTarget(templateHandle);
+          if (templateHandle && !sameTarget(templateHandle, targetHandle)) await releaseTarget(templateHandle);
           throw error;
         }
       },
@@ -624,25 +655,29 @@
       },
       async saveAs(name) {
         var proposal = normalizeName(name || targetName || options.getProfile().id);
-        var result = await options.transport.saveAs(proposal, currentBytes());
+        var text = currentBytes();
+        var result = await options.transport.saveAs(proposal, text);
         var nextHandle = result.handle || null;
         var nextName;
         try { nextName = preserveSelectedName(result.name || proposal); }
         catch (error) {
-          if (nextHandle && nextHandle !== targetHandle) await releaseTarget(nextHandle);
+          if (nextHandle && !sameTarget(nextHandle, targetHandle)) await releaseTarget(nextHandle);
           throw error;
         }
         var previousHandle = targetHandle;
         targetHandle = nextHandle;
         targetName = nextName;
-        if (previousHandle && previousHandle !== targetHandle) await releaseTarget(previousHandle);
+        if (typeof options.confirmDiscard === 'function') cleanBytes = text;
+        if (previousHandle && !sameTarget(previousHandle, targetHandle)) await releaseTarget(previousHandle);
         return {name: targetName, mode: result.mode || null};
       },
       async save() {
         if (!targetHandle || !targetName) projectFail('no current file; use Save As', 'Utilisez « Enregistrer sous » pour choisir un fichier.');
-        var result = await options.transport.save(targetHandle, targetName, currentBytes());
+        var text = currentBytes();
+        var result = await options.transport.save(targetHandle, targetName, text);
         targetHandle = result.handle || targetHandle;
         targetName = preserveSelectedName(result.name || targetName);
+        if (typeof options.confirmDiscard === 'function') cleanBytes = text;
         return {name: targetName, mode: result.mode || null};
       },
       currentName: function() { return targetName; },
