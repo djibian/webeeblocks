@@ -1,0 +1,34 @@
+# #1312 — Firefox display-only catalogue and trusted keyboard
+
+[Experiment 9fd26029a06c509f4a242a8d39feda1a98771ab1](https://github.com/djibian/webeeblocks/commit/9fd26029a06c509f4a242a8d39feda1a98771ab1) [run 51181077030 job 158075443198](https://github.com/djibian/webeeblocks/actions/runs/51181077030/job/158075443198) success. Exact passive HTML blob 5bf8667a742fee1ddccf87b5b912e538a16409b5; Firefox 162.0 geckodriver 0.37.1. Original ZIP 17598872273, 1579 bytes SHA256 `460f004ff041eb4dba03cf40b9a8a5a004c07f8adcc03569e39afcb641273dc1`, 2/2 CRC. Full 35 ordinal choices and 5 invalid catalogues oracle PASS. Real trusted change events: Tab activity, select A8, Tab variant, select V12, reverse Tab activity, Home then Down A1, variant cleared and exactly one real variant. Session creation 14.719 s (below old 15 s bound), therefore recovery not proof that the increased experimental timeout was necessary. Previous precondition refusal remains RED; no transfer to product timeouts. No product, real scene, physical control, school browser or launcher qualification. Original ZIP, not reconstructed.
+
+```base64
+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
+```
