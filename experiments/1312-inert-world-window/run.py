@@ -12,6 +12,7 @@ phase('PYTHON_STARTED')
 sys.path.insert(0,str(BASE/'tools/ci'))
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, owned_process_group_state, require_no_terminal_crash
 EVENTS=[]; CONNECTED=[]; LOCK=threading.Lock(); DONE=threading.Event()
+PRIMARY=None
 class Handler(http.server.BaseHTTPRequestHandler):
  def allowed(self):
   origin=self.headers.get('Origin','')
@@ -25,6 +26,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if not self.allowed():self.send_error(403);return
   self.respond_headers(204)
  def do_POST(self):
+  global PRIMARY
   if self.path!='/event' or not self.allowed():self.send_error(403);return
   try:
    n=int(self.headers.get('Content-Length','0'));assert 0<n<8192
@@ -32,21 +34,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
   except (ValueError,AssertionError):self.send_error(400);return
   action={}
   with LOCK:
-   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message')};EVENTS.append(evt)
+   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message','bridge')};EVENTS.append(evt)
    with (ART/'events-partial.jsonl').open('a') as f:f.write(json.dumps(evt)+'\n')
+   if e['event']=='PAGE':
+    if PRIMARY is None:PRIMARY=e.get('page')
+    action={'primary':e.get('page')==PRIMARY}
    if e['event']=='CONNECTED':
     label=e.get('label');token=e.get('instance')
     if isinstance(token,str) and re.fullmatch('[0-9a-f]{32}',token) and token not in [x['instance'] for x in CONNECTED]:
      index=len(CONNECTED)
-     if index<3 and label==('A','B','A')[index]:
+     bridge=e.get('bridge')
+     if (index<3 and label==('A','B','A')[index] and e.get('page')==PRIMARY
+         and isinstance(bridge,str) and bridge not in [x['bridge'] for x in CONNECTED]
+         and (index==0 or e.get('text')=='fictitious unsaved document')):
       CONNECTED.append(evt)
       action={'seed':index==0,'next':index<2}
       if index==2:DONE.set()
-     else:EVENTS.append({'event':'UNEXPECTED_NATIVE_INSTANCE','label':label,'instance':token})
+     else:EVENTS.append({'event':'UNEXPECTED_NATIVE_INSTANCE','label':label,'instance':token,'page':e.get('page'),'bridge':bridge,'text':e.get('text')})
   self.respond_headers(200);self.wfile.write(json.dumps(action).encode())
 
 def main():
- result={'preserveDocument':True,'complete':False,'stdout_eof':False};proc=None;server=None;log=None
+ result={'preserveDocument':True,'contrast':'single-page-fresh-bridge','complete':False,'stdout_eof':False};proc=None;server=None;log=None
  with tempfile.TemporaryDirectory(prefix='inert-1312-') as tmp:
   project=Path(tmp)/'project';shutil.copytree(SRC,project);phase('PROJECT_COPIED')
   target=project/'plugins/robot_windows/blockly_v2/webots';target.parent.mkdir(parents=True)
@@ -83,5 +91,10 @@ def main():
   if (not result['complete'] or not result['stdout_eof'] or 'error' in result or len(expected)!=3 or starts!=expected or switches!=expected[:2] or result.get('exit')!=0 or result.get('group',{}).get('status')!='empty' or any(e['event'] in ('ERROR','UNEXPECTED_NATIVE_INSTANCE') for e in EVENTS)):
    print('UNPROVEN inert window cycle; consult raw traces');return 1
   require_no_terminal_crash(ART/'webots.log')
-  print('Observed inert A/B/A native loads and browser handshakes; page/storage persistence assessed separately');return 0
+  if len({x['page'] for x in CONNECTED})!=1 or len({x['bridge'] for x in CONNECTED})!=3:
+   print('UNPROVEN same page and fresh bridge');return 1
+  opens={e['bridge'] for e in EVENTS if e['event']=='SOCKET_OPEN' and e['page']==PRIMARY}
+  if not {x['bridge'] for x in CONNECTED}.issubset(opens):
+   print('UNPROVEN socket opened for each fresh bridge');return 1
+  print('Observed inert A/B/A on one original page with three fresh native bridges; synthetic DOM text conserved. Secondary pages were witnesses only.');return 0
 if __name__=='__main__':sys.exit(main())
