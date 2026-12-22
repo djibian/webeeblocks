@@ -1,0 +1,34 @@
+name: Experiment 1312 inert world window
+on:
+  push:
+    branches: [experiment/1312-inert-window]
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire existing pinned browser image
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Observe inert A to B to A
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          mkdir -p ci-artifacts/1312-inert
+          timeout -k 5s 110s docker run --rm --network none \
+            -v "${{ github.workspace }}:/workspace:ro" \
+            -v "${{ github.workspace }}/ci-artifacts/1312-inert:/artifacts" \
+            -w /tmp "$IMAGE" xvfb-run -a python3 /workspace/experiments/1312-inert-world-window/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inert-world-window-1312
+          path: ci-artifacts/1312-inert

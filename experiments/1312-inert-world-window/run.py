@@ -1,0 +1,80 @@
+import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+from urllib.parse import urlsplit
+BASE=Path('/workspace')
+SRC=BASE/'experiments/1312-inert-world-window/project'
+ART=Path('/artifacts')
+ART.mkdir(exist_ok=True)
+sys.path.insert(0,str(BASE/'tools/ci'))
+from grand_prix_u_log_capture import NativeLogCapture, stop_groups, owned_process_group_state, require_no_terminal_crash
+EVENTS=[]; CONNECTED=[]; LOCK=threading.Lock(); DONE=threading.Event()
+class Handler(http.server.BaseHTTPRequestHandler):
+ def allowed(self):
+  origin=self.headers.get('Origin','')
+  try:
+   u=urlsplit(origin)
+   return u.scheme=='http' and u.hostname in ('localhost','127.0.0.1') and not u.username and not u.password
+  except ValueError:return False
+ def headers(self,n):
+  self.send_response(n);self.send_header('Access-Control-Allow-Origin',self.headers['Origin']);self.send_header('Access-Control-Allow-Headers','Content-Type');self.send_header('Access-Control-Allow-Methods','POST, OPTIONS');self.send_header('Content-Type','application/json');self.end_headers()
+ def do_OPTIONS(self):
+  if not self.allowed():self.send_error(403);return
+  self.headers(204)
+ def do_POST(self):
+  if self.path!='/event' or not self.allowed():self.send_error(403);return
+  try:
+   n=int(self.headers.get('Content-Length','0'));assert 0<n<8192
+   e=json.loads(self.rfile.read(n));assert isinstance(e,dict) and isinstance(e.get('event'),str)
+  except (ValueError,AssertionError):self.send_error(400);return
+  action={}
+  with LOCK:
+   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message')};EVENTS.append(evt)
+   if e['event']=='CONNECTED':
+    label=e.get('label');token=e.get('instance')
+    if isinstance(token,str) and re.fullmatch('[0-9a-f]{32}',token) and token not in [x['instance'] for x in CONNECTED]:
+     index=len(CONNECTED)
+     if index<3 and label==('A','B','A')[index]:
+      CONNECTED.append(evt)
+      action={'seed':index==0,'next':index<2}
+      if index==2:DONE.set()
+     else:EVENTS.append({'event':'UNEXPECTED_NATIVE_INSTANCE','label':label,'instance':token})
+  self.headers(200);self.wfile.write(json.dumps(action).encode())
+
+def main():
+ result={'preserveDocument':True,'complete':False,'stdout_eof':False};proc=None;server=None;log=None
+ with tempfile.TemporaryDirectory(prefix='inert-1312-') as tmp:
+  project=Path(tmp)/'project';shutil.copytree(SRC,project)
+  target=project/'plugins/robot_windows/blockly_v2/webots';target.parent.mkdir(parents=True)
+  shutil.copytree(BASE/'plugins/robot_windows/blockly_v2/webots',target)
+  wrapper=Path(tmp)/'browser.sh';shutil.copyfile(BASE/'tools/ci/webots_runtime_v2_browser.sh',wrapper);wrapper.chmod(0o755)
+  config=Path.home()/'.config/Cyberbotics';config.mkdir(parents=True,exist_ok=True)
+  (config/'Webots-R2025a.conf').write_text('[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n')
+  try:
+   server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+   env=dict(os.environ,WEBOTS_WEB_BROWSER=str(wrapper),WEBEEBLOCKS_CI_ARTIFACT_DIR=str(ART),LIBGL_ALWAYS_SOFTWARE='true',WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
+   log=NativeLogCapture(ART/'webots.log');log.__enter__()
+   proc=subprocess.Popen(['webots','--stdout','--stderr','--batch','--mode=realtime',str(project/'worlds/A.wbt')],cwd=project,stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
+   deadline=time.monotonic()+80
+   try:
+    while time.monotonic()<deadline and proc.poll() is None:
+     if DONE.wait(.2):break
+   finally:
+    result['complete']=DONE.is_set();result['before_stop']=proc.poll()
+    try:stop_groups([proc],via_launcher=(proc.poll() is None))
+    finally:result['exit']=proc.returncode;result['group']=owned_process_group_state(proc.pid)
+  except Exception as e:result['error']=repr(e)
+  finally:
+   if log:
+    try:log.__exit__(None,None,None);log.finish();result['stdout_eof']=True
+    except Exception as e:result['log_error']=repr(e)
+   if server:server.shutdown();server.server_close()
+   (ART/'events.json').write_text(json.dumps(EVENTS,indent=2));(ART/'result.json').write_text(json.dumps(result,indent=2))
+  logtext=(ART/'webots.log').read_text(errors='replace') if (ART/'webots.log').exists() else ''
+  starts=re.findall(r'^INERT_START ([AB]) ([0-9a-f]{32})\s*$',logtext,re.M)
+  switches=re.findall(r'^INERT_SWITCH ([AB]) ([0-9a-f]{32})\s*$',logtext,re.M)
+  expected=[(x['label'],x['instance']) for x in CONNECTED]
+  if (not result['complete'] or not result['stdout_eof'] or 'error' in result or len(expected)!=3 or starts!=expected or switches!=expected[:2] or result.get('exit')!=0 or result.get('group',{}).get('status')!='empty' or any(e['event'] in ('ERROR','UNEXPECTED_NATIVE_INSTANCE') for e in EVENTS)):
+   print('UNPROVEN inert window cycle; consult raw traces');return 1
+  require_no_terminal_crash(ART/'webots.log')
+  print('Observed inert A/B/A native loads and browser handshakes; page/storage persistence assessed separately');return 0
+if __name__=='__main__':sys.exit(main())
