@@ -1,0 +1,4 @@
+#VRML_SIM R2025a utf8
+WorldInfo { basicTimeStep 32 }
+Viewpoint { position 0 0 3 }
+Robot { name "Inert window witness" supervisor TRUE controller "probe" controllerArgs [ "H" ] window "probe" }

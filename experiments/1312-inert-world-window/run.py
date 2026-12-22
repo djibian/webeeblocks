@@ -49,7 +49,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   except (ValueError,AssertionError):self.send_error(400);return
   action={}
   with LOCK:
-   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message','bridge','document')};EVENTS.append(evt)
+   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message','bridge','document','destination')};EVENTS.append(evt)
    with (ART/'events-partial.jsonl').open('a') as f:f.write(json.dumps(evt)+'\n')
    if e['event']=='PAGE':
     if PRIMARY is None:PRIMARY=e.get('page')
@@ -63,7 +63,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     if isinstance(token,str) and re.fullmatch('[0-9a-f]{32}',token) and token not in [x['instance'] for x in CONNECTED]:
      index=len(CONNECTED)
      bridge=e.get('bridge')
-     if (index<3 and label==('A','B','A')[index] and e.get('page')==PRIMARY
+     if (index<3 and label==('H','B','A')[index] and e.get('page')==PRIMARY
          and isinstance(bridge,str) and bridge not in [x['bridge'] for x in CONNECTED]
          and (index==0 or (e.get('text')=='fictitious unsaved document' and SEEDED_DOC is not None and e.get('document')==SEEDED_DOC))):
       CONNECTED.append(evt)
@@ -95,7 +95,7 @@ def main():
    phase('OBSERVER_LISTENING')
    env=dict(os.environ,WEBOTS_WEB_BROWSER=str(wrapper),WEBEEBLOCKS_CI_ARTIFACT_DIR=str(ART),LIBGL_ALWAYS_SOFTWARE='true',WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
    log=NativeLogCapture(ART/'webots.log');log.__enter__()
-   proc=subprocess.Popen(['webots','--stdout','--stderr','--batch','--mode=realtime',str(project/'worlds/A.wbt')],cwd=project,stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
+   proc=subprocess.Popen(['webots','--stdout','--stderr','--batch','--mode=realtime',str(project/'worlds/H.wbt')],cwd=project,stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
    phase('WEBOTS_SPAWNED')
    deadline=time.monotonic()+80
    try:
@@ -113,10 +113,10 @@ def main():
    if server:server.shutdown();server.server_close()
    (ART/'events.json').write_text(json.dumps(EVENTS,indent=2));(ART/'result.json').write_text(json.dumps(result,indent=2))
   logtext=(ART/'webots.log').read_text(errors='replace') if (ART/'webots.log').exists() else ''
-  starts=re.findall(r'^INERT_START ([AB]) ([0-9a-f]{32})\s*$',logtext,re.M)
-  switches=re.findall(r'^INERT_SWITCH ([AB]) ([0-9a-f]{32})\s*$',logtext,re.M)
+  starts=re.findall(r'^INERT_START ([HAB]) ([0-9a-f]{32})\s*$',logtext,re.M)
+  switches=re.findall(r'^INERT_SWITCH ([HAB]) ([0-9a-f]{32}) ([AB])\s*$',logtext,re.M)
   expected=[(x['label'],x['instance']) for x in CONNECTED]
-  if (not result['complete'] or not result['stdout_eof'] or 'error' in result or len(expected)!=3 or starts!=expected or switches!=expected[:2] or result.get('exit')!=0 or result.get('group',{}).get('status')!='empty' or any(e['event'] in ('ERROR','UNEXPECTED_NATIVE_INSTANCE') for e in EVENTS)):
+  if (not result['complete'] or not result['stdout_eof'] or 'error' in result or len(expected)!=3 or starts!=expected or switches!=[(label,token,target) for (label,token),target in zip(expected[:2],('B','A'))] or result.get('exit')!=0 or result.get('group',{}).get('status')!='empty' or any(e['event'] in ('ERROR','UNEXPECTED_NATIVE_INSTANCE') for e in EVENTS)):
    print('UNPROVEN inert window cycle; consult raw traces');return 1
   require_no_terminal_crash(ART/'webots.log')
   if len({x['page'] for x in CONNECTED})!=1 or len({x['bridge'] for x in CONNECTED})!=3:
@@ -131,5 +131,23 @@ def main():
    print('UNPROVEN explicit retirement reached wire closure');return 1
   if not valid_seed(SEEDED_DOC) or not any(e['event']=='DOC_SAVED' and valid_final(e['document'],SEEDED_DOC) for e in EVENTS):
    print('UNPROVEN inert document/target continuity or explicit final save');return 1
-  print('Observed inert A/B/A-equivalent, one page, fresh bridges; real Blockly/project manager document and synthetic file target conserved. Explicit save refusal and recovery observed.');return 0
+  observed=[]
+  kinds={'SELECTION_CANCELLED','SELECTION_REFUSED','SELECTION_ACCEPTED','NEXT','PLANNED_RETIRE'}
+  for e in EVENTS:
+   if e['event'] in kinds:
+    if e.get('page')!=PRIMARY or e.get('document')!=SEEDED_DOC:
+     print('UNPROVEN same document during selector');return 1
+    observed.append((e['event'],e.get('instance'),e.get('bridge'),e.get('destination')))
+  required=[]
+  for item,target in zip(CONNECTED[:2],('B','A')):
+   i,b=item['instance'],item['bridge']
+   required.extend((kind,i,b,value) for kind,value in [('SELECTION_CANCELLED',None),('SELECTION_REFUSED',''),('SELECTION_REFUSED','UNKNOWN'),('SELECTION_ACCEPTED',target),('NEXT',target),('PLANNED_RETIRE',target)])
+  if observed!=required:
+   print('UNPROVEN selection/cancel/order');return 1
+  for i,item in enumerate(CONNECTED[:2]):
+   positions=[n for n,e in enumerate(EVENTS) if e['event'] in kinds and e.get('bridge')==item['bridge']]
+   closures=[n for n,e in enumerate(EVENTS) if e['event']=='WIRE_CLOSED' and e.get('bridge')==item['bridge']]
+   if len(positions)!=6 or len(closures)!=1 or not (EVENTS.index(item)<min(positions)<=max(positions)<closures[0]<EVENTS.index(CONNECTED[i+1])):
+    print('UNPROVEN selector between connected and wire retirement');return 1
+  print('Observed inert H/B/A selector with real DOM button handlers, cancelled/invalid choices inert, one page and synthetic document/target continuity.');return 0
 if __name__=='__main__':sys.exit(main())

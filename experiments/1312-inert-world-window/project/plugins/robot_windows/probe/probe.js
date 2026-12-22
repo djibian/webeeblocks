@@ -20,6 +20,32 @@ if(role.primary===true) {
   if(Date.now()>=deadline){fail('bounded reconnect expired');return;}
   clearTimeout(retry);retry=setTimeout(connect,500);
  }
+ async function chooseByDom(m,bridgeId){
+ const select=document.querySelector('#destination'),go=document.querySelector('#select'),cancel=document.querySelector('#cancel');
+ const context={instance:m[2],bridge:bridgeId,label:m[1]}, before=JSON.stringify(documentProbe.state());
+ let chosen=null,work=Promise.resolve();
+ const same=()=>{if(pending||JSON.stringify(documentProbe.state())!==before)throw Error('choice changed document or connection');};
+ const emit=(event,extra={})=>report(event,{...context,...extra});
+ const enqueue=fn=>{work=work.then(fn);};
+ select.disabled=go.disabled=cancel.disabled=false;select.value='';
+ go.onclick=()=>enqueue(async()=>{
+  same();const v=select.value;
+  if(!['A','B'].includes(v)||v===m[1]){await emit('SELECTION_REFUSED',{destination:v});return;}
+  if(chosen!==null)throw Error('duplicate selection');
+  chosen=v;await emit('SELECTION_ACCEPTED',{destination:v});
+ });
+ cancel.onclick=()=>enqueue(async()=>{same();select.value='';await emit('SELECTION_CANCELLED');});
+ try {
+  // Test driver only. A real user's click is NOT claimed; no actual file-picker permission.
+  select.value='B';cancel.click();await work;
+  if(select.value!==''||chosen!==null)throw Error('cancel did not clear');
+  go.click();await work;if(chosen!==null)throw Error('empty selected');
+  const bad=document.createElement('option');bad.value='UNKNOWN';bad.textContent='Unknown';select.appendChild(bad);select.value='UNKNOWN';go.click();await work;bad.remove();
+  if(chosen!==null)throw Error('unknown selected');
+  same();select.value=m[1]==='H'?'B':'A';go.click();await work;
+  if(!chosen)throw Error('no real selection event accepted');same();return chosen;
+ }finally{select.disabled=go.disabled=cancel.disabled=true;go.onclick=cancel.onclick=null;}
+ }
  function connect(){
   if(terminal)return;
   if(pending&&Date.now()>=deadline){fail('bounded reconnect expired');return;}
@@ -36,7 +62,7 @@ if(role.primary===true) {
   });
   bridge.receive=async value=>{
    if(current!==bridge||terminal)return;
-   const m=/^INERT ([AB]) ([0-9a-f]{32})$/.exec(String(value));if(!m||seen.has(m[2]))return;seen.add(m[2]);
+   const m=/^INERT ([HAB]) ([0-9a-f]{32})$/.exec(String(value));if(!m||seen.has(m[2]))return;seen.add(m[2]);
    try {
     if(seen.size>1)documentProbe.stable();
     const result=await report('CONNECTED',{label:m[1],instance:m[2],bridge:bridgeId});
@@ -44,10 +70,12 @@ if(role.primary===true) {
     pending=false;
     if(result.seed){await documentProbe.seed();doc.value='fictitious unsaved document';await report('DOC_SEEDED',{instance:m[2],bridge:bridgeId});await report('SEEDED',{instance:m[2],bridge:bridgeId});}
     if(result.next){
-     await report('NEXT',{instance:m[2],bridge:bridgeId});
+     const destination=await chooseByDom(m,bridgeId);
+     if(current!==bridge)throw Error('bridge changed during selection');
+     await report('NEXT',{instance:m[2],bridge:bridgeId,destination});
      pending=true;deadline=Date.now()+12000;
-     await report('PLANNED_RETIRE',{bridge:bridgeId,instance:m[2]});
-     bridge.send('NEXT '+m[2]);
+     await report('PLANNED_RETIRE',{bridge:bridgeId,instance:m[2],destination});
+     bridge.send('SELECT '+destination+' '+m[2]);
      bridge.endSession('PLANNED_TEST_TRANSITION');
     }else{terminal=true;clearInterval(ping);await documentProbe.finish();await report('DOC_SAVED',{instance:m[2],bridge:bridgeId});}
    }catch(e){fail(e);}
