@@ -1,4 +1,4 @@
-name: Experimental real catalogue welcome
+name: Experimental native neutral catalogue welcome
 on:
   push:
     branches: ['experiment/1312-real-catalog-home']
@@ -6,25 +6,44 @@ permissions:
   contents: read
 jobs:
   preview:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Observe actual browser DOM and screenshot
+      - name: Acquire existing pinned browser image
+        id: image
+        shell: bash
         run: |
-          set -eu
-          google-chrome --version
-          PAGE="file://$PWD/experiments/1312-real-catalog-home/index.html"
-          timeout 40s google-chrome --headless=new --disable-gpu --disable-dev-shm-usage --no-first-run --disable-background-networking --dump-dom "$PAGE?verify=1" > home-dom.html
-          grep -q '<body data-catalogue-verdict="PASS_8_ACTIVITIES_35_CHOICES_5_CATALOGUE_REFUSALS">' home-dom.html
-          timeout 40s google-chrome --headless=new --disable-gpu --disable-dev-shm-usage --no-first-run --disable-background-networking --window-size=960,720 --screenshot=home-preview.png "$PAGE"
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Observe actual neutral Robot Window through existing generic launcher
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          dir=ci-artifacts/1312-catalogue-native
+          mkdir -p "$dir"
+          container="catalogue-1312-${GITHUB_RUN_ID}"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          set +e
+          timeout -k 5s 110s docker run --rm --init --name "$container" --network none \
+            -v "${{ github.workspace }}:/workspace:ro" \
+            -v "${{ github.workspace }}/$dir:/artifacts" \
+            -w /tmp --entrypoint /bin/bash "$IMAGE" -lc '
+              set -euo pipefail
+              xvfb-run -a -e /artifacts/xvfb.log python3 -u /workspace/experiments/1312-real-catalog-home/run-native.py
+            ' 2>&1 | tee "$dir/docker-output.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$dir/docker-exit.txt"
+          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-catalog-home
-          path: |
-            home-dom.html
-            home-preview.png
+          name: real-catalog-home-native
+          path: ci-artifacts/1312-catalogue-native
           if-no-files-found: warn
