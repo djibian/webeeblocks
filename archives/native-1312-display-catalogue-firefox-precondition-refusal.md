@@ -1,0 +1,20 @@
+# #1312 — Firefox display-only precondition refusal
+
+[Experiment exact d09df1a2fdbd91434cd60ead5d30c5d6463bf3bc](https://github.com/djibian/webeeblocks/commit/d09df1a2fdbd91434cd60ead5d30c5d6463bf3bc) [run 51175697424 job 158056763361](https://github.com/djibian/webeeblocks/actions/runs/51175697424/job/158056763361) failed. Firefox 162.0 geckodriver 0.37.1 installed. Original ZIP 17597670342, 761 bytes SHA256 `3352ef967846a9c4f927141badb7141e2b4b4f8f5bd3bb5562d2d1f08215f521` 2/2 CRC. JSON UNPROVEN, phases empty, TimeoutError, no browser session or catalogue observation. Driver log shows 16.303s elapsed from process start to Marionette listening, beyond caller’s 15s request timeout. Runner terminated orphan Firefox. This is a precondition refusal in a standalone passive browser fixture. No attribution to actual product, no transfer of evidence or change of production timeouts.
+
+```base64
+UEsDBBQACAAIAFysll0AAAAAAAAAAAAAAAAbAAAAZGlzcGxheS1maXJlZm94LXJlc3VsdC5qc29u
+q+ZSUFAqLkksKS1WslJQCvULCPIPc/VT0gGJF2QkFqeCxKNjwfzUoqL8IpCykMzc1PzSElcQX0O9
+JDM3NUUhv7REXVOJqxYAUEsHCL9KF5ZIAAAAUgAAAFBLAwQUAAgACABbrJZdAAAAAAAAAAAAAAAA
+FwAAAGRpc3BsYXktZ2Vja29kcml2ZXIubG9ndVHbattAEH2WvmLQU2Jqy7rYsgV9KIqcBGzJyAlu
+G4JYeUfJUu2uGK1CyNcXW05CCX2ac+EMu2e8aBkto5kfeYv5zHrCwx/NSbwgWbfZKrfWojOohHoC
+rcDzo8l0Mp14cbiIFjPbe8/6YTi1pH6jXimkOB7msKHo1Sl/0FIyxWPY5L/LpPixuynSbV7cpcV3
+x3O+qmWWlwP+j7+7ub+7yvfZyXbcviO3EsqtBWGtXx1wxmPJSGiFxuCRPiPjDXbdESs9JpR6MFrS
+tWiO0DWydanvTCn121kWNF9Va8d+8JdR8Ag7pnilX2NImEoImcH7DiljEruWHfDiEnrVPTPCi2Sd
+Z2mZpfvt7dVlDOk2LTb2aDSCX7oHRgh0rkYoeH8bSM1x8tHsYh74gbX5+MZQ6ScHVKxqkH8GFlH4
+NfDPFVtNBoIwnAV2gYyfeHwWHq5XP73xYwwFKo6UaNnqThhNu/31GmomGuQgWdsed3GsWd8YqIlJ
+rPq6RvoGSgM39l9QSwcIYwxhj38BAABWAgAAUEsBAi0DFAAIAAgAXKyWXb9KF5ZIAAAAUgAAABsA
+AAAAAAAAAAAgAKSBAAAAAGRpc3BsYXktZmlyZWZveC1yZXN1bHQuanNvblBLAQItAxQACAAIAFus
+ll1jDGGPfwEAAFYCAAAXAAAAAAAAAAAAIACkgZEAAABkaXNwbGF5LWdlY2tvZHJpdmVyLmxvZ1BL
+BQYAAAAAAgACAI4AAABVAgAAAAA=
+```
