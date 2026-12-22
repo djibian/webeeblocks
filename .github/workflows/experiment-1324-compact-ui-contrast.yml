@@ -1,0 +1,40 @@
+name: Experiment 1324 compact UI upgrade contrast
+on:
+  push:
+    branches: [experiment/1324-compact-ui-contrast]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            sha: 002d9f4f15d6f351311511213dd7828ded3b6701
+          - label: candidate
+            sha: 6e8bc71cae96cd1d988dd29f1d94f3ca1c2e3f50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: experiment
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: subject
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact subject assets
+        working-directory: subject
+        run: bash ./tools/prepare_runtime_v2.sh
+      - name: Contrast exact compact UI on real runner Chrome
+        run: python3 experiment/experiments/1324-compact-ui-contrast/run.py subject artifacts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compact-ui-${{ matrix.label }}
+          path: artifacts
+          if-no-files-found: error
