@@ -484,8 +484,12 @@
       // In the fixed-scene Grand Prix, browser-native files are purely
       // documentary. Historical scene-changing profiles and the native WWI
       // file broker still require the existing Runtime handshake.
+      var initialCleanBytes = null;
       var browserTransport = null;
       if (WebeeBlocksActivities.PROJECT_DOCUMENT) {
+        // Capture the initial document before waiting for a file broker.
+        try { initialCleanBytes = WebeeBlocksProjectFiles.encodeProject(runtimeProfile, workspace, projectDependencies()); }
+        catch (_) { /* Unknown document is not a clean baseline. */ }
         phase = 'files';
         browserTransport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
       }
@@ -507,6 +511,11 @@
         // The singleton Grand Prix profile is selected by the host; a
         // document/template can never cause a native scene transaction.
         prepareProfile: WebeeBlocksActivities.PROJECT_DOCUMENT ? undefined : prepareProfileScene,
+        initialCleanBytes: initialCleanBytes,
+        confirmDiscard: WebeeBlocksActivities.PROJECT_DOCUMENT ? function() {
+          return typeof window.confirm === 'function' && window.confirm(
+            'Le projet contient des modifications non enregistrées. Continuer sans les enregistrer ?');
+        } : undefined,
         transport: transport
       }));
       window.WebeeBlocksProjectManager = manager;

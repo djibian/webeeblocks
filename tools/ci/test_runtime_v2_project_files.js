@@ -555,6 +555,126 @@ async function provePortableUiNeverFallsBack() {
   }
 }
 
+async function proveUnsavedReplacementProtection() {
+  const listeners={},elements={},releases=[],writes=[];
+  const live=new Blockly.Workspace();
+  const profile=activityProfile('progression-sequence-v1');
+  const oldHandle={name:'ancien.wbb'},newHandle={name:'nouveau.wbb'};
+  const cancel=()=>Object.assign(Error('annulé'),{name:'AbortError'});
+  let openMode='cancel',saveFailure=false,saveAsFailure=false,confirmCount=0,consent=false,manager,dialog;
+  const starter=ProjectFiles.createStarterText(profile.id);
+  const transport={nativeFileSystemAccess:true,mode:'browser-native',
+    async open(){if(openMode==='cancel')throw cancel();return {handle:newHandle,name:newHandle.name,text:openMode==='invalid'?'{broken':starter};},
+    async saveAs(name,text){if(saveAsFailure)throw cancel();writes.push({name,text,handle:oldHandle});return {handle:oldHandle,name};},
+    async save(handle,name,text){if(saveFailure)throw Object.assign(Error('refus'),{name:'NotAllowedError'});writes.push({handle,name,text});return {handle,name};},
+    async release(handle){releases.push(handle);}
+  };
+  function element(){return {dataset:{},style:{},handlers:{},children:[],open:false,textContent:'',
+    addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(){},appendChild(child){this.children.push(child);},remove(){},
+    showModal(){this.open=true;dialog=this;},close(){this.open=false;}};}
+  const document={body:element(),createElement:()=>element(),getElementById:key=>
+    (key==='activityVariant'?null:elements[key]||(elements[key]=element()))};
+  const context={window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){},
+      confirm(){confirmCount++;return consent;}},document,HTMLDialogElement:function(){},
+    workspace:live,runtimeProfile:profile,profileFieldOptions:{setProfile(){},applyWorkspace(){}},buildToolbox(){return {};},
+    runtimeRunning:false,runtimeOutcomePending:false,runtimeProjectPending:false,
+    runtimeTerminal:false,runtimeSafetyUnknown:false,updateRuntimeActions(){},
+    Blockly,WebeeBlocksActivityProfiles:Profiles,
+    WebeeBlocksActivities:{...Activities,PROJECT_DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksSemanticAst:SemanticAst,WebeeBlocksActivityContract:ActivityContract,
+    WebeeBlocksProjectFiles:{...ProjectFiles,createBrowserTransport:()=>transport,
+      createManager(options){manager=ProjectFiles.createManager(options);return manager;}},
+    CustomEvent:function(){},console:{error(){},warn(){}},Date};
+  const flush=async()=>{for(let i=0;i<60;i++)await Promise.resolve();};
+  const click=async key=>{elements[key].handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
+  const openChooser=async()=>{elements.projectActivity.handlers.click();await flush();assert(dialog.open);assert.strictEqual(context.runtimeProjectPending,true);};
+  const selectCurrent=async()=>{const list=dialog.children[2];const button=list.children.find(b=>b.textContent===profile.brief.title);assert(button);button.handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
+  const changeIncomplete=()=>{const t=live.newBlock('webeeblocks_v2_takeoff');setMotionNumber(t,'HEIGHT',.6);t.getInputTargetBlock('HEIGHT').setShadow(true);};
+  try {
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8'),context);
+    listeners.load();await flush();assert(manager);
+    await click('projectSaveAs');assert.strictEqual(writes.length,1);
+    const oldName=manager.currentName();
+    changeIncomplete();const dirty=manager.encodeCurrent();
+    assert.strictEqual(live.getBlocksByType('webeeblocks_v2_takeoff',false).length,1);
+    await click('projectOpen');
+    assert.strictEqual(confirmCount,0);assert.strictEqual(manager.encodeCurrent(),dirty);
+    openMode='invalid';await click('projectOpen');
+    assert.strictEqual(confirmCount,0);assert.strictEqual(manager.encodeCurrent(),dirty);
+    assert.strictEqual(releases.at(-1),newHandle);
+    openMode='valid';await click('projectOpen');
+    assert.strictEqual(confirmCount,1,'modified project must be protected before replacement');
+    assert.strictEqual(manager.encodeCurrent(),dirty);
+    assert.strictEqual(manager.currentName(),oldName);assert.strictEqual(releases.at(-1),newHandle);
+    assert(!releases.includes(oldHandle));assert.strictEqual(writes.length,1);
+    saveFailure=true;await click('projectSave');saveFailure=false;
+    saveAsFailure=true;await click('projectSaveAs');saveAsFailure=false;
+    await click('projectOpen');assert.strictEqual(confirmCount,2);
+    assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(writes.length,1);
+    await openChooser();dialog.children.at(-1).handlers.click();await flush();
+    assert.strictEqual(confirmCount,2);assert.strictEqual(context.runtimeProjectPending,false);
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);
+    assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
+    assert(!releases.includes(oldHandle));
+    context.runtimeProfile={...profile,runtime:{...profile.runtime,scene:'synthetic-variant'}};
+    assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
+    assert.strictEqual(confirmCount,3);
+    await click('projectSave');assert.strictEqual(writes.length,2);assert.strictEqual(writes[1].handle,oldHandle);
+    await click('projectOpen');assert.strictEqual(confirmCount,3);
+    assert.strictEqual(manager.currentName(),newHandle.name);assert(releases.includes(oldHandle));
+    assert.strictEqual(live.getAllBlocks(false).length,0);
+    changeIncomplete();consent=true;
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+    assert.strictEqual(live.getAllBlocks(false).length,0);assert.strictEqual(manager.hasCurrentTarget(),false);
+    assert(releases.includes(newHandle));assert.strictEqual(writes.length,2,'no implicit save');
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+  } finally {live.dispose();}
+}
+
+async function proveReplacementBaselineRaces() {
+ const profile=activityProfile('progression-sequence-v1');
+ const deps={Blockly,profiles:Profiles,activitiesDocument:Activities.DOCUMENT,portableActivitiesDocument:Activities.DOCUMENT,
+   blockCatalog:Activities.BLOCK_CATALOG,semanticAst:SemanticAst,activityContract:ActivityContract};
+ const starter=ProjectFiles.createStarterText(profile.id),live=new Blockly.Workspace();
+ const edit=()=>{const t=live.newBlock('webeeblocks_v2_takeoff');setMotionNumber(t,'HEIGHT',.6);t.getInputTargetBlock('HEIGHT').setShadow(true);};
+ function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};}
+ const old={kind:'wwi',reference:'old',name:'ancien.wbb'},next={kind:'wwi',reference:'next',name:'nouveau.wbb'};
+ let current=profile,consent=false,prompts=0,opened=old,saveGate=null,releaseGate=null,releaseEntered=null;
+ const releases=[],written=[];
+ const transport={nativeFileSystemAccess:true,
+   async open(){return {handle:opened,name:opened.name,text:starter};},
+   async saveAs(name,text){written.push(text);return {handle:old,name};},
+   async save(handle,name,text){written.push(text);if(saveGate)await saveGate.promise;return {handle:{...handle},name};},
+   async release(handle){releases.push(handle.reference);if(releaseGate){releaseEntered.resolve();await releaseGate.promise;}}
+ };
+ try {
+  const initialCleanBytes=ProjectFiles.encodeProject(profile,live,deps);
+  edit();
+  const manager=ProjectFiles.createManager({...deps,workspace:live,getProfile:()=>current,setProfile:p=>{current=p;},transport,
+    initialCleanBytes,confirmDiscard(){prompts++;return consent;}});
+  await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
+  assert.strictEqual(prompts,1);assert.strictEqual(live.getBlocksByType('webeeblocks_v2_takeoff',false).length,1);
+  await manager.saveAs('ancien.wbb');
+  const before=manager.encodeCurrent();saveGate=deferred();
+  const saving=manager.save();assert.strictEqual(written.at(-1),before);
+  live.clear();
+  saveGate.resolve();await saving;saveGate=null;
+  assert.notStrictEqual(manager.encodeCurrent(),before);
+  await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
+  assert.strictEqual(prompts,2);
+  opened={...old};await assert.rejects(manager.openIntoCurrentActivity(),ProjectFiles.isCancellation);
+  assert.strictEqual(prompts,3);assert.deepStrictEqual(releases,[]);
+  assert.strictEqual(manager.currentName(),'ancien.wbb');
+  consent=true;await manager.openIntoCurrentActivity();assert.strictEqual(prompts,4);assert.deepStrictEqual(releases,[]);
+  opened=next;releaseGate=deferred();releaseEntered=deferred();
+  const opening=manager.openIntoCurrentActivity();await releaseEntered.promise;
+  edit();const edited=manager.encodeCurrent();releaseGate.resolve();await opening;releaseGate=null;
+  consent=false;await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
+  assert.strictEqual(prompts,5);assert.strictEqual(manager.encodeCurrent(),edited);
+  assert.deepStrictEqual(releases,['old']);assert.strictEqual(manager.currentName(),'nouveau.wbb');
+ } finally {live.dispose();}
+}
+
 async function proveEmergencyDocumentRecovery() {
   // Match the exact VM import seam independently of Git checkout line endings.
   const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8').replace(/\r\n/g,'\n');
@@ -599,6 +719,7 @@ async function proveEmergencyDocumentRecovery() {
       vm.runInNewContext(source,context);
       listeners.load();
       for(let i=0;i<32;i++)await Promise.resolve();
+      const initialEncodes=encodes;
       const recover=element('projectRecover'),dialog=element('projectRecoveryDialog'),text=element('projectRecoveryText');
       if(mode==='browser-native'){
         robotWindow.transportClosed=true;
@@ -607,7 +728,7 @@ async function proveEmergencyDocumentRecovery() {
         assert.strictEqual(element('projectSaveAs').disabled,false);
         recover.handlers.click();
         assert.strictEqual(dialog.open,false);
-        assert.strictEqual(encodes+managerEncodes,0);
+        assert.strictEqual(encodes-initialEncodes+managerEncodes,0);
         continue;
       }
       if(mode==='broker-loss'){
@@ -637,7 +758,7 @@ async function proveEmergencyDocumentRecovery() {
       assert.strictEqual(dialog.open,true);
       assert.strictEqual(text.value,mode==='broker-loss'?foreignText:currentText);
       assert.strictEqual(text.selected,true);
-      assert.strictEqual(encodes,mode==='broker-loss'?0:1);
+      assert.strictEqual(encodes-initialEncodes,mode==='broker-loss'?0:1);
       assert.strictEqual(managerEncodes,mode==='broker-loss'?1:0);
       dialog.close();
       assert.strictEqual(text.value,'');
@@ -646,7 +767,7 @@ async function proveEmergencyDocumentRecovery() {
         recover.handlers.click();
         assert.strictEqual(dialog.open,false);
         assert.strictEqual(text.value,'');
-        assert.strictEqual(encodes,0,'portable recovery must not silently retag');
+        assert.strictEqual(encodes-initialEncodes,0,'portable recovery must not silently retag');
         assert.strictEqual(manager.hasCurrentTarget(),true);
       }
     } finally {live.dispose();}
@@ -1882,6 +2003,8 @@ process.exitCode = 1;
   await proveProjectStartupRace();
   await proveHistoricalVariantButton();
   await provePortableUiNeverFallsBack();
+  await proveUnsavedReplacementProtection();
+  await proveReplacementBaselineRaces();
   await proveSaveAsUiDiagnostics();
   await proveEmergencyDocumentRecovery();
   // D4 file diagnostics: exact source failures, not raw parser/host messages.

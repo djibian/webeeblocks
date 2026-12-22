@@ -11,9 +11,9 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 class StepNavigationHandler(QuietHandler):
     def do_GET(self):
         if self.path == '/plugins/' and self.headers.get('Upgrade', '').lower() == 'websocket':
-            # This positive UI smoke injects READY through RobotWindow.receive.
-            # Leave its real WWI connection pending until the browser exits,
-            # rather than racing the synthetic READY with an HTTP rejection.
+            # Standalone UI smokes observe the real product DOM without a
+            # native simulator. Leave their real WWI connection pending until
+            # the browser exits, rather than race an unrelated HTTP rejection.
             self.server.smoke_done.wait()
             return
         super().do_GET()
@@ -341,13 +341,19 @@ def main():
     if smoke_forced_shutdown: print('WARN: headless product HTML browser required forced shutdown after PASS marker.',file=sys.stderr)
     # Exercise the actual Blockly UI and CSS in Chromium at desktop and classroom sizes.
     compact_url_path='tools/ci/blockly_compact_ui_harness.html'
-    with socketserver.TCPServer(('127.0.0.1',0),QuietHandler) as server:
+    with http.server.ThreadingHTTPServer(('127.0.0.1',0),StepNavigationHandler) as server:
+        server.smoke_done = threading.Event()
         port=server.server_address[1]
         threading.Thread(target=server.serve_forever,daemon=True).start()
         url=f'http://127.0.0.1:{port}/{compact_url_path}'
-        proc=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--virtual-time-budget=45000','--dump-dom',url],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        compact_stdout,compact_stderr,compact_forced_shutdown=collect_browser_dom(proc,60)
-        server.shutdown()
+        try:
+            proc=subprocess.Popen([browser,'--headless=new','--disable-gpu','--no-sandbox',
+                '--disable-dev-shm-usage','--disable-background-networking',
+                '--virtual-time-budget=45000','--dump-dom',url],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            compact_stdout,compact_stderr,compact_forced_shutdown=collect_browser_dom(proc,60)
+        finally:
+            server.smoke_done.set()
+            server.shutdown()
     expected_compact='PASS compact instructions and punctual observations on two browser viewport sizes'
     compact_match=re.search(r'<pre id="result" data-status="PASS">([^<]+)</pre>',compact_stdout)
     if not compact_match or html.unescape(compact_match.group(1)).strip()!=expected_compact:
