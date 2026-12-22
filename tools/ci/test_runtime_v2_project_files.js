@@ -569,10 +569,10 @@ async function proveUnsavedReplacementProtection() {
     async save(handle,name,text){if(saveFailure)throw Object.assign(Error('refus'),{name:'NotAllowedError'});writes.push({handle,name,text});return {handle,name};},
     async release(handle){releases.push(handle);}
   };
-  function element(){return {dataset:{},style:{},handlers:{},children:[],open:false,textContent:'',
-    addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(){},appendChild(child){this.children.push(child);},remove(){},
+  function element(tag){return {tag,attributes:{},dataset:{},style:{},handlers:{},children:[],open:false,textContent:'',
+    addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(name,value){this.attributes[name]=value;},appendChild(child){this.children.push(child);},remove(){},
     showModal(){this.open=true;dialog=this;},close(){this.open=false;}};}
-  const document={body:element(),createElement:()=>element(),getElementById:key=>
+  const document={body:element(),createElement:tag=>element(tag),getElementById:key=>
     (key==='activityVariant'?null:elements[key]||(elements[key]=element()))};
   const context={window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){},
       confirm(){confirmCount++;return consent;}},document,HTMLDialogElement:function(){},
@@ -588,7 +588,25 @@ async function proveUnsavedReplacementProtection() {
   const flush=async()=>{for(let i=0;i<60;i++)await Promise.resolve();};
   const click=async key=>{elements[key].handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
   const openChooser=async()=>{elements.projectActivity.handlers.click();await flush();assert(dialog.open);assert.strictEqual(context.runtimeProjectPending,true);};
-  const selectCurrent=async()=>{const list=dialog.children[2];const button=list.children.find(b=>b.textContent===profile.brief.title);assert(button);button.handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
+  const choiceButtons=()=>{
+    assert.strictEqual(dialog.tag,'dialog');
+    assert.strictEqual(dialog.attributes['aria-labelledby'],dialog.children[0].id);
+    const list=dialog.children[2];
+    assert.strictEqual(list.tag,'ul');
+    assert.strictEqual(list.attributes.role,'list');
+    assert(list.children.length>0);
+    return list.children.map(item=>{
+      assert.strictEqual(item.tag,'li');
+      assert.strictEqual(item.children.length,1);
+      const b=item.children[0];
+      assert.strictEqual(b.tag,'button');
+      assert.strictEqual(b.type,'button');
+      assert(!('role' in b.attributes),'native button role must not be overridden');
+      assert(b.textContent);
+      return b;
+    });
+  };
+  const selectCurrent=async()=>{const button=choiceButtons().find(b=>b.textContent===profile.brief.title);assert(button);button.handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
   const changeIncomplete=()=>{const t=live.newBlock('webeeblocks_v2_takeoff');setMotionNumber(t,'HEIGHT',.6);t.getInputTargetBlock('HEIGHT').setShadow(true);};
   try {
     vm.runInNewContext(fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8'),context);
@@ -611,8 +629,10 @@ async function proveUnsavedReplacementProtection() {
     saveAsFailure=true;await click('projectSaveAs');saveAsFailure=false;
     await click('projectOpen');assert.strictEqual(confirmCount,2);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(writes.length,1);
-    await openChooser();dialog.children.at(-1).handlers.click();await flush();
+    await openChooser();choiceButtons();dialog.children.at(-1).handlers.click();await flush();
     assert.strictEqual(confirmCount,2);assert.strictEqual(context.runtimeProjectPending,false);
+    await openChooser();let prevented=false;dialog.handlers.cancel({preventDefault(){prevented=true;}});await flush();
+    assert(prevented);assert.strictEqual(confirmCount,2);assert.strictEqual(context.runtimeProjectPending,false);
     await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
     assert(!releases.includes(oldHandle));

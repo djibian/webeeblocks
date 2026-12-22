@@ -126,7 +126,16 @@ async function scenario(startProfileId, options={}){
 
     button.handlers.click();
     const list=dialog.children[2];
-    const choice=list.children.find(b=>b.textContent===profile.brief.title);
+    const optionButtons=list.children.map(item=>{
+      assert.equal(item.children.length,1,'each activity list item must contain exactly one button');
+      return item.children[0];
+    });
+    const expectedLabels=choices.map(id=>{
+      const published=localActivities.DOCUMENT.activities.find(p=>p.id===id);
+      return published.brief?.title||published.id;
+    });
+    assert.deepEqual(optionButtons.map(b=>b.textContent),expectedLabels,'chooser changed published activity order or labels');
+    const choice=optionButtons.find(b=>b.textContent===profile.brief.title);
     assert(choice,'chooser omitted the current published activity');
     choice.handlers.click();
     await flush();

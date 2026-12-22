@@ -347,18 +347,23 @@
       introduction.style.marginBottom = '14px';
       dialog.appendChild(introduction);
 
-      var list = document.createElement('div');
+      var list = document.createElement('ul');
       list.setAttribute('role', 'list');
       list.style.display = 'grid';
       list.style.gap = '7px';
+      list.style.margin = '0';
+      list.style.padding = '0';
+      list.style.listStyle = 'none';
       profiles.forEach(function(profile) {
+        var item = document.createElement('li');
         var button = document.createElement('button');
         button.type = 'button';
-        button.setAttribute('role', 'listitem');
         button.textContent = profile.brief && profile.brief.title ? profile.brief.title : profile.id;
         button.style.textAlign = 'left';
+        button.style.width = '100%';
         button.addEventListener('click', function() { finish(profile); });
-        list.appendChild(button);
+        item.appendChild(button);
+        list.appendChild(item);
       });
       dialog.appendChild(list);
 
