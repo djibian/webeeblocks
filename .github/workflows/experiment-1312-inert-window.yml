@@ -17,18 +17,36 @@ jobs:
           set -euo pipefail
           image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-      - name: Observe inert A to B to A
+      - name: Observe inert A to B to A with phase diagnostics
         shell: bash
         env:
           IMAGE: ${{ steps.image.outputs.image }}
         run: |
-          mkdir -p ci-artifacts/1312-inert
-          timeout -k 5s 110s docker run --rm --network none \
+          set -euo pipefail
+          dir=ci-artifacts/1312-inert
+          mkdir -p "$dir"
+          docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' "$IMAGE" | tee "$dir/image-entry.txt"
+          container="inert-1312-${GITHUB_RUN_ID}"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          set +e
+          timeout -k 5s 110s docker run --rm --init --name "$container" --network none \
             -v "${{ github.workspace }}:/workspace:ro" \
-            -v "${{ github.workspace }}/ci-artifacts/1312-inert:/artifacts" \
-            -w /tmp "$IMAGE" xvfb-run -a python3 /workspace/experiments/1312-inert-world-window/run.py
+            -v "${{ github.workspace }}/$dir:/artifacts" \
+            -w /tmp --entrypoint /bin/bash "$IMAGE" -lc '
+              set -euo pipefail
+              echo CONTAINER_SHELL_STARTED | tee /artifacts/container-start.txt
+              command -v xvfb-run
+              command -v python3
+              command -v webots
+              xvfb-run -a -e /artifacts/xvfb.log /bin/bash -c "echo XVFB_CHILD_STARTED | tee /artifacts/xvfb-start.txt; exec python3 -u /workspace/experiments/1312-inert-world-window/run.py"
+            ' 2>&1 | tee "$dir/docker-output.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$dir/docker-exit.txt"
+          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: inert-world-window-1312
           path: ci-artifacts/1312-inert
+          if-no-files-found: error

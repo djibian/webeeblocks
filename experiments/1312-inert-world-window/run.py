@@ -5,6 +5,10 @@ BASE=Path('/workspace')
 SRC=BASE/'experiments/1312-inert-world-window/project'
 ART=Path('/artifacts')
 ART.mkdir(exist_ok=True)
+def phase(name):
+ print(name,flush=True)
+ with (ART/'phase.log').open('a') as f:f.write(name+'\n')
+phase('PYTHON_STARTED')
 sys.path.insert(0,str(BASE/'tools/ci'))
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, owned_process_group_state, require_no_terminal_crash
 EVENTS=[]; CONNECTED=[]; LOCK=threading.Lock(); DONE=threading.Event()
@@ -29,6 +33,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   action={}
   with LOCK:
    evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message')};EVENTS.append(evt)
+   with (ART/'events-partial.jsonl').open('a') as f:f.write(json.dumps(evt)+'\n')
    if e['event']=='CONNECTED':
     label=e.get('label');token=e.get('instance')
     if isinstance(token,str) and re.fullmatch('[0-9a-f]{32}',token) and token not in [x['instance'] for x in CONNECTED]:
@@ -43,23 +48,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main():
  result={'preserveDocument':True,'complete':False,'stdout_eof':False};proc=None;server=None;log=None
  with tempfile.TemporaryDirectory(prefix='inert-1312-') as tmp:
-  project=Path(tmp)/'project';shutil.copytree(SRC,project)
+  project=Path(tmp)/'project';shutil.copytree(SRC,project);phase('PROJECT_COPIED')
   target=project/'plugins/robot_windows/blockly_v2/webots';target.parent.mkdir(parents=True)
-  shutil.copytree(BASE/'plugins/robot_windows/blockly_v2/webots',target)
+  shutil.copytree(BASE/'plugins/robot_windows/blockly_v2/webots',target);phase('BRIDGE_COPIED')
   wrapper=Path(tmp)/'browser.sh';shutil.copyfile(BASE/'tools/ci/webots_runtime_v2_browser.sh',wrapper);wrapper.chmod(0o755)
   config=Path.home()/'.config/Cyberbotics';config.mkdir(parents=True,exist_ok=True)
   (config/'Webots-R2025a.conf').write_text('[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n')
   try:
    server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+   phase('OBSERVER_LISTENING')
    env=dict(os.environ,WEBOTS_WEB_BROWSER=str(wrapper),WEBEEBLOCKS_CI_ARTIFACT_DIR=str(ART),LIBGL_ALWAYS_SOFTWARE='true',WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true')
    log=NativeLogCapture(ART/'webots.log');log.__enter__()
    proc=subprocess.Popen(['webots','--stdout','--stderr','--batch','--mode=realtime',str(project/'worlds/A.wbt')],cwd=project,stdout=log,stderr=subprocess.STDOUT,env=env,start_new_session=True)
+   phase('WEBOTS_SPAWNED')
    deadline=time.monotonic()+80
    try:
     while time.monotonic()<deadline and proc.poll() is None:
      if DONE.wait(.2):break
    finally:
-    result['complete']=DONE.is_set();result['before_stop']=proc.poll()
+    result['complete']=DONE.is_set();result['before_stop']=proc.poll();phase('OBSERVATION_ENDED')
     try:stop_groups([proc],via_launcher=(proc.poll() is None))
     finally:result['exit']=proc.returncode;result['group']=owned_process_group_state(proc.pid)
   except Exception as e:result['error']=repr(e)
