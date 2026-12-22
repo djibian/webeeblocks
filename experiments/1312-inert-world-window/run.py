@@ -13,6 +13,21 @@ sys.path.insert(0,str(BASE/'tools/ci'))
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, owned_process_group_state, require_no_terminal_crash
 EVENTS=[]; CONNECTED=[]; LOCK=threading.Lock(); DONE=threading.Event()
 PRIMARY=None
+SEEDED_DOC=None
+def valid_seed(d):
+ try:
+  if not (isinstance(d,dict) and d['id'] and d['workspaceId'] and d['blockId'] and d['version']=='13.2.1' and d['name']=='inert.wbb' and d['target'] is True and d['picks']==d['streams']==1 and d['releases']==d['denials']==0 and len(d['commits'])==1 and d['current']!=d['commits'][0]):return False
+  for text,value in ((d['commits'][0],10),(d['current'],11)):
+   w=json.loads(text)
+   if w['format']!='webeeblocks-project' or w['version']!=1 or w['activity']!={'id':'inert-document-v1','semantics':'webeeblocks-ast-v1'}:return False
+   blocks=w['workspace']['blocks']['blocks']
+   if len(blocks)!=1 or blocks[0]['type']!='math_number' or blocks[0]['id']!=d['blockId'] or blocks[0]['fields']['NUM'] not in (value,str(value)):return False
+  return True
+ except (KeyError,TypeError,ValueError,IndexError):return False
+def valid_final(d,seed):
+ if not isinstance(d,dict) or not valid_seed(seed):return False
+ expect=dict(seed,streams=2,denials=1,commits=[seed['commits'][0],seed['current']])
+ return d==expect
 class Handler(http.server.BaseHTTPRequestHandler):
  def allowed(self):
   origin=self.headers.get('Origin','')
@@ -26,7 +41,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if not self.allowed():self.send_error(403);return
   self.respond_headers(204)
  def do_POST(self):
-  global PRIMARY
+  global PRIMARY, SEEDED_DOC
   if self.path!='/event' or not self.allowed():self.send_error(403);return
   try:
    n=int(self.headers.get('Content-Length','0'));assert 0<n<8192
@@ -34,11 +49,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
   except (ValueError,AssertionError):self.send_error(400);return
   action={}
   with LOCK:
-   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message','bridge')};EVENTS.append(evt)
+   evt={k:e.get(k) for k in ('event','page','origin','tab','text','label','instance','message','bridge','document')};EVENTS.append(evt)
    with (ART/'events-partial.jsonl').open('a') as f:f.write(json.dumps(evt)+'\n')
    if e['event']=='PAGE':
     if PRIMARY is None:PRIMARY=e.get('page')
     action={'primary':e.get('page')==PRIMARY}
+   if e['event']=='DOC_SEEDED':
+    if SEEDED_DOC is None and len(CONNECTED)==1 and e.get('page')==PRIMARY and e.get('instance')==CONNECTED[0]['instance'] and e.get('bridge')==CONNECTED[0]['bridge'] and valid_seed(e.get('document')):
+     SEEDED_DOC=e['document']
+    else:EVENTS.append({'event':'ERROR','message':'invalid inert document seed'})
    if e['event']=='CONNECTED':
     label=e.get('label');token=e.get('instance')
     if isinstance(token,str) and re.fullmatch('[0-9a-f]{32}',token) and token not in [x['instance'] for x in CONNECTED]:
@@ -46,11 +65,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
      bridge=e.get('bridge')
      if (index<3 and label==('A','B','A')[index] and e.get('page')==PRIMARY
          and isinstance(bridge,str) and bridge not in [x['bridge'] for x in CONNECTED]
-         and (index==0 or e.get('text')=='fictitious unsaved document')):
+         and (index==0 or (e.get('text')=='fictitious unsaved document' and SEEDED_DOC is not None and e.get('document')==SEEDED_DOC))):
       CONNECTED.append(evt)
       action={'seed':index==0,'next':index<2}
-      if index==2:DONE.set()
      else:EVENTS.append({'event':'UNEXPECTED_NATIVE_INSTANCE','label':label,'instance':token,'page':e.get('page'),'bridge':bridge,'text':e.get('text')})
+   if e['event']=='DOC_SAVED':
+    if len(CONNECTED)==3 and e.get('page')==PRIMARY and e.get('instance')==CONNECTED[-1]['instance'] and e.get('bridge')==CONNECTED[-1]['bridge'] and valid_final(e.get('document'),SEEDED_DOC):DONE.set()
+    else:EVENTS.append({'event':'ERROR','message':'invalid final explicit document save'})
   self.respond_headers(200);self.wfile.write(json.dumps(action).encode())
 
 def main():
@@ -59,6 +80,13 @@ def main():
   project=Path(tmp)/'project';shutil.copytree(SRC,project);phase('PROJECT_COPIED')
   target=project/'plugins/robot_windows/blockly_v2/webots';target.parent.mkdir(parents=True)
   shutil.copytree(BASE/'plugins/robot_windows/blockly_v2/webots',target);phase('BRIDGE_COPIED')
+  vendor=project/'plugins/robot_windows/blockly_v2/vendor'
+  (vendor/'msg').mkdir(parents=True)
+  for name in ('blockly_compressed.js','blocks_compressed.js','msg/fr.js'):
+   shutil.copyfile(BASE/'plugins/robot_windows/blockly_v2/vendor'/name,vendor/name)
+  files=project/'plugins/robot_windows/blockly/webeeblocks/project_files.js';files.parent.mkdir(parents=True)
+  shutil.copyfile(BASE/'plugins/robot_windows/blockly/webeeblocks/project_files.js',files)
+  phase('DOCUMENT_ASSETS_COPIED')
   wrapper=Path(tmp)/'browser.sh';shutil.copyfile(BASE/'tools/ci/webots_runtime_v2_browser.sh',wrapper);wrapper.chmod(0o755)
   config=Path.home()/'.config/Cyberbotics';config.mkdir(parents=True,exist_ok=True)
   (config/'Webots-R2025a.conf').write_text('[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n')
@@ -101,5 +129,7 @@ def main():
    print('UNPROVEN one initial browser page; unexpected additional launch');return 1
   if any(e['event']=='PLANNED_RETIRE' and e['bridge'] not in {x['bridge'] for x in EVENTS if x['event']=='WIRE_CLOSED'} for e in EVENTS) or sum(e['event']=='PLANNED_RETIRE' for e in EVENTS)!=2:
    print('UNPROVEN explicit retirement reached wire closure');return 1
-  print('Observed inert A/B/A-equivalent on one initial browser page with three fresh native bridges; synthetic DOM text conserved.');return 0
+  if not valid_seed(SEEDED_DOC) or not any(e['event']=='DOC_SAVED' and valid_final(e['document'],SEEDED_DOC) for e in EVENTS):
+   print('UNPROVEN inert document/target continuity or explicit final save');return 1
+  print('Observed inert A/B/A-equivalent, one page, fresh bridges; real Blockly/project manager document and synthetic file target conserved. Explicit save refusal and recovery observed.');return 0
 if __name__=='__main__':sys.exit(main())
