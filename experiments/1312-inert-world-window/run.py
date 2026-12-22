@@ -19,11 +19,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
    u=urlsplit(origin)
    return u.scheme=='http' and u.hostname in ('localhost','127.0.0.1') and not u.username and not u.password
   except ValueError:return False
- def headers(self,n):
+ def respond_headers(self,n):
   self.send_response(n);self.send_header('Access-Control-Allow-Origin',self.headers['Origin']);self.send_header('Access-Control-Allow-Headers','Content-Type');self.send_header('Access-Control-Allow-Methods','POST, OPTIONS');self.send_header('Content-Type','application/json');self.end_headers()
  def do_OPTIONS(self):
   if not self.allowed():self.send_error(403);return
-  self.headers(204)
+  self.respond_headers(204)
  def do_POST(self):
   if self.path!='/event' or not self.allowed():self.send_error(403);return
   try:
@@ -43,7 +43,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
       action={'seed':index==0,'next':index<2}
       if index==2:DONE.set()
      else:EVENTS.append({'event':'UNEXPECTED_NATIVE_INSTANCE','label':label,'instance':token})
-  self.headers(200);self.wfile.write(json.dumps(action).encode())
+  self.respond_headers(200);self.wfile.write(json.dumps(action).encode())
 
 def main():
  result={'preserveDocument':True,'complete':False,'stdout_eof':False};proc=None;server=None;log=None
