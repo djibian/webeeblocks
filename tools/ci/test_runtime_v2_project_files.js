@@ -662,7 +662,8 @@ async function proveUnsavedReplacementProtection() {
     assert.strictEqual(elements.projectActivity.disabled,false);
     assert.strictEqual(confirmCount,2);assert.strictEqual(releases.length,retainedReleases);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);assert.strictEqual(writes.length,1);
-    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);assert.strictEqual(focusCalls,2,'selection and discard refusal do not restore via chooser cancellation');
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);
+    assert.strictEqual(focusCalls,3,'return lost focus after discard refusal');assert.strictEqual(document.activeElement,elements.projectActivity);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
     assert(!releases.includes(oldHandle));
     context.runtimeProfile={...profile,runtime:{...profile.runtime,scene:'synthetic-variant'}};
@@ -673,10 +674,18 @@ async function proveUnsavedReplacementProtection() {
     assert.strictEqual(manager.currentName(),newHandle.name);assert(releases.includes(oldHandle));
     assert.strictEqual(live.getAllBlocks(false).length,0);
     changeIncomplete();consent=true;
-    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);assert.strictEqual(focusCalls,2,'accepted replacement does not restore via chooser cancellation');
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+    assert.strictEqual(focusCalls,4,'return lost focus after accepted replacement');assert.strictEqual(document.activeElement,elements.projectActivity);
     assert.strictEqual(live.getAllBlocks(false).length,0);assert.strictEqual(manager.hasCurrentTarget(),false);
     assert(releases.includes(newHandle));assert.strictEqual(writes.length,2,'no implicit save');
     await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+    assert.strictEqual(focusCalls,5,'return lost focus after clean replacement');assert.strictEqual(document.activeElement,elements.projectActivity);
+    const clean=manager.encodeCurrent(), cleanReleases=releases.length;
+    focusAfterClose=elements.projectOpen;
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+    assert.strictEqual(focusCalls,5,'do not steal existing focus after selection');assert.strictEqual(document.activeElement,elements.projectOpen);
+    assert.strictEqual(manager.encodeCurrent(),clean);assert.strictEqual(manager.hasCurrentTarget(),false);
+    assert.strictEqual(releases.length,cleanReleases);assert.strictEqual(writes.length,2,'no implicit save');
   } finally {live.dispose();}
 }
 
