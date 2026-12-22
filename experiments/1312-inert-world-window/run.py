@@ -96,5 +96,10 @@ def main():
   opens={e['bridge'] for e in EVENTS if e['event']=='SOCKET_OPEN' and e['page']==PRIMARY}
   if not {x['bridge'] for x in CONNECTED}.issubset(opens):
    print('UNPROVEN socket opened for each fresh bridge');return 1
-  print('Observed inert A/B/A on one original page with three fresh native bridges; synthetic DOM text conserved. Secondary pages were witnesses only.');return 0
+  launches=(ART/'browser-launch.log').read_text().splitlines()
+  if sum(line.startswith('BROWSER_LAUNCHED') for line in launches)!=1 or any(e['event']=='SECONDARY_PAGE' for e in EVENTS) or sum(e['event']=='PAGE' for e in EVENTS)!=1:
+   print('UNPROVEN one initial browser page; unexpected additional launch');return 1
+  if any(e['event']=='PLANNED_RETIRE' and e['bridge'] not in {x['bridge'] for x in EVENTS if x['event']=='WIRE_CLOSED'} for e in EVENTS) or sum(e['event']=='PLANNED_RETIRE' for e in EVENTS)!=2:
+   print('UNPROVEN explicit retirement reached wire closure');return 1
+  print('Observed inert A/B/A-equivalent on one initial browser page with three fresh native bridges; synthetic DOM text conserved.');return 0
 if __name__=='__main__':sys.exit(main())

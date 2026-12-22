@@ -12,5 +12,5 @@ while s.step(int(s.getBasicTimeStep())) != -1:
     if msg=='PING': s.wwiSendText('INERT '+label+' '+instance)
     elif msg=='NEXT '+instance:
         print('INERT_SWITCH',label,instance,flush=True)
-        s.worldLoad(str(root/'worlds'/('B.wbt' if label=='A' else 'A.wbt')))
+        s.worldLoad(str(root/'worlds'/('B.wbt' if label=='A' else 'A-return.wbt')))
         break
