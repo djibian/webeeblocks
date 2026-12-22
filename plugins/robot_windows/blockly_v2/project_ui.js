@@ -420,10 +420,13 @@
         return next.runtime.scene;
       });
     });
-    document.getElementById('projectActivity').addEventListener('click', function() {
-      operation('activity', async function() {
+    var activityButton = document.getElementById('projectActivity');
+    activityButton.addEventListener('click', async function() {
+      var restoreFocus = document.activeElement === activityButton;
+      var cancelled = false;
+      await operation('activity', async function() {
         var profile = await chooseActivityProfile();
-        if (!profile) return null;
+        if (!profile) { cancelled = true; return null; }
         var starterName = profile.id + '.wbb';
         var starterText = WebeeBlocksProjectFiles.createStarterText(profile.id);
         var result = await manager.openTemplateText(starterName, starterText);
@@ -431,6 +434,11 @@
         markProjectChanged('Activité démarrée');
         return result;
       });
+      // The modal closes while its trigger is disabled. Restore the original
+      // keyboard focus only after the operation has unlocked it, and only if
+      // the browser did not already place focus on a useful element.
+      if (cancelled && restoreFocus && !activityButton.disabled &&
+          document.activeElement === document.body && document.hasFocus()) activityButton.focus();
     });
 
     // `manager.openTemplate()` remains the explicit external-template API used

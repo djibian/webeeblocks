@@ -563,6 +563,7 @@ async function proveUnsavedReplacementProtection() {
   const cancel=()=>Object.assign(Error('annulé'),{name:'AbortError'});
   let openMode='cancel',saveFailure=false,saveAsFailure=false,confirmCount=0,consent=false,manager,dialog;
   const starter=ProjectFiles.createStarterText(profile.id);
+  let windowFocused=true,focusAfterClose=null,focusCalls=0;
   const transport={nativeFileSystemAccess:true,mode:'browser-native',
     async open(){if(openMode==='cancel')throw cancel();return {handle:newHandle,name:newHandle.name,text:openMode==='invalid'?'{broken':starter};},
     async saveAs(name,text){if(saveAsFailure)throw cancel();writes.push({name,text,handle:oldHandle});return {handle:oldHandle,name};},
@@ -571,8 +572,9 @@ async function proveUnsavedReplacementProtection() {
   };
   function element(tag){return {tag,attributes:{},dataset:{},style:{},handlers:{},children:[],open:false,textContent:'',
     addEventListener(name,fn){this.handlers[name]=fn;},setAttribute(name,value){this.attributes[name]=value;},appendChild(child){this.children.push(child);},remove(){},
-    showModal(){this.open=true;dialog=this;},close(){this.open=false;}};}
-  const document={body:element(),createElement:tag=>element(tag),getElementById:key=>
+    showModal(){this.open=true;dialog=this;document.activeElement=this;},
+    close(){this.open=false;document.activeElement=focusAfterClose||document.body;}};}
+  const document={body:element('body'),activeElement:null,hasFocus:()=>windowFocused,createElement:tag=>element(tag),getElementById:key=>
     (key==='activityVariant'?null:elements[key]||(elements[key]=element()))};
   const context={window:{addEventListener:(name,fn)=>{listeners[name]=fn;},dispatchEvent(){},
       confirm(){confirmCount++;return consent;}},document,HTMLDialogElement:function(){},
@@ -587,7 +589,11 @@ async function proveUnsavedReplacementProtection() {
     CustomEvent:function(){},console:{error(){},warn(){}},Date};
   const flush=async()=>{for(let i=0;i<60;i++)await Promise.resolve();};
   const click=async key=>{elements[key].handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
-  const openChooser=async()=>{elements.projectActivity.handlers.click();await flush();assert(dialog.open);assert.strictEqual(context.runtimeProjectPending,true);};
+  const openChooser=async(focused=true)=>{
+    document.activeElement=focused?elements.projectActivity:document.body;
+    elements.projectActivity.handlers.click();await flush();
+    assert(dialog.open);assert.strictEqual(context.runtimeProjectPending,true);
+  };
   const choiceButtons=()=>{
     assert.strictEqual(dialog.tag,'dialog');
     assert.strictEqual(dialog.attributes['aria-labelledby'],dialog.children[0].id);
@@ -611,6 +617,12 @@ async function proveUnsavedReplacementProtection() {
   try {
     vm.runInNewContext(fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8'),context);
     listeners.load();await flush();assert(manager);
+    elements.projectActivity.focus=()=>{
+      assert.strictEqual(context.runtimeProjectPending,false,'restore only after project transaction');
+      assert.strictEqual(elements.projectActivity.disabled,false,'restore only to available trigger');
+      assert.strictEqual(elements.blocklyDiv.inert,false,'restore only once editor has unlocked');
+      focusCalls++;document.activeElement=elements.projectActivity;
+    };
     await click('projectSaveAs');assert.strictEqual(writes.length,1);
     const oldName=manager.currentName();
     changeIncomplete();const dirty=manager.encodeCurrent();
@@ -629,11 +641,28 @@ async function proveUnsavedReplacementProtection() {
     saveAsFailure=true;await click('projectSaveAs');saveAsFailure=false;
     await click('projectOpen');assert.strictEqual(confirmCount,2);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(writes.length,1);
+    const retainedReleases=releases.length;
     await openChooser();choiceButtons();dialog.children.at(-1).handlers.click();await flush();
     assert.strictEqual(confirmCount,2);assert.strictEqual(context.runtimeProjectPending,false);
+    assert.strictEqual(focusCalls,1,'return lost focus to original trigger after Cancel');assert.strictEqual(document.activeElement,elements.projectActivity);
     await openChooser();let prevented=false;dialog.handlers.cancel({preventDefault(){prevented=true;}});await flush();
     assert(prevented);assert.strictEqual(confirmCount,2);assert.strictEqual(context.runtimeProjectPending,false);
-    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);
+    assert.strictEqual(focusCalls,2,'return lost focus after native cancel event');assert.strictEqual(document.activeElement,elements.projectActivity);
+    focusAfterClose=elements.projectOpen;
+    await openChooser();dialog.children.at(-1).handlers.click();await flush();
+    assert.strictEqual(document.activeElement,elements.projectOpen);assert.strictEqual(focusCalls,2,'do not steal existing focus');focusAfterClose=null;
+    windowFocused=false;
+    await openChooser();dialog.children.at(-1).handlers.click();await flush();
+    assert.strictEqual(document.activeElement,document.body);assert.strictEqual(focusCalls,2,'do not steal focus from another window');windowFocused=true;
+    await openChooser(false);dialog.children.at(-1).handlers.click();await flush();
+    assert.strictEqual(document.activeElement,document.body);assert.strictEqual(focusCalls,2,'do not focus a trigger that did not have focus initially');
+    await openChooser();context.runtimeOutcomePending=true;dialog.children.at(-1).handlers.click();await flush();
+    assert.strictEqual(elements.projectActivity.disabled,true);assert.strictEqual(focusCalls,2,'do not focus a locked trigger');
+    context.runtimeOutcomePending=false;listeners['webeeblocks-runtime-v2-outcome-settled']();
+    assert.strictEqual(elements.projectActivity.disabled,false);
+    assert.strictEqual(confirmCount,2);assert.strictEqual(releases.length,retainedReleases);
+    assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);assert.strictEqual(writes.length,1);
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);assert.strictEqual(focusCalls,2,'selection and discard refusal do not restore via chooser cancellation');
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
     assert(!releases.includes(oldHandle));
     context.runtimeProfile={...profile,runtime:{...profile.runtime,scene:'synthetic-variant'}};
@@ -644,7 +673,7 @@ async function proveUnsavedReplacementProtection() {
     assert.strictEqual(manager.currentName(),newHandle.name);assert(releases.includes(oldHandle));
     assert.strictEqual(live.getAllBlocks(false).length,0);
     changeIncomplete();consent=true;
-    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
+    await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);assert.strictEqual(focusCalls,2,'accepted replacement does not restore via chooser cancellation');
     assert.strictEqual(live.getAllBlocks(false).length,0);assert.strictEqual(manager.hasCurrentTarget(),false);
     assert(releases.includes(newHandle));assert.strictEqual(writes.length,2,'no implicit save');
     await openChooser();await selectCurrent();assert.strictEqual(confirmCount,4);
