@@ -26,6 +26,7 @@ if(role.primary===true) {
   current=bridge;
   report('BRIDGE',{bridge:bridgeId}).catch(fail);
   bridge.socket.addEventListener('open',()=>report('SOCKET_OPEN',{bridge:bridgeId}).catch(fail));
+  bridge.socket.addEventListener('close',()=>report('WIRE_CLOSED',{bridge:bridgeId}).catch(fail));
   bridge.addCloseListener(()=>{
    if(current!==bridge)return;clearInterval(ping);current=null;
    report('SOCKET_CLOSED',{bridge:bridgeId}).catch(fail);
@@ -41,7 +42,10 @@ if(role.primary===true) {
     if(result.seed){doc.value='fictitious unsaved document';await report('SEEDED',{instance:m[2],bridge:bridgeId});}
     if(result.next){
      await report('NEXT',{instance:m[2],bridge:bridgeId});
-     pending=true;deadline=Date.now()+12000;bridge.send('NEXT '+m[2]);
+     pending=true;deadline=Date.now()+12000;
+     await report('PLANNED_RETIRE',{bridge:bridgeId,instance:m[2]});
+     bridge.send('NEXT '+m[2]);
+     bridge.endSession('PLANNED_TEST_TRANSITION');
     }else{terminal=true;clearInterval(ping);}
    }catch(e){fail(e);}
   };
