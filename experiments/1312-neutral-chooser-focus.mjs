@@ -19,54 +19,60 @@ const candidateSource=source.replace(oldBinding,fixedBinding);
 const candidateBlob=createHash('sha1').update('blob '+Buffer.byteLength(candidateSource)+'\0').update(candidateSource).digest('hex');
 assert.equal(candidateBlob,'d7acc7d82bce71cf7515ea33292fb995f1abb822');
 const exactBlob=candidateBlob;
-function fixture(fixed,handoff){return `<!doctype html><meta charset="utf-8"><title>Neutral document chooser focus</title>
-<button id="projectActivity">Démarrer une activité</button><button id="after">Après</button><div id="blocklyDiv" tabindex="0">Document fictif</div>
-<script>
-var runtimeProjectPending=false,supported=true,workspace={},manager=null,selected=0,diagnostics=0;
-function documentRuntimeLocked(){return false}
-function progressionProfiles(){return [{id:'inert-one',brief:{title:'Document fictif'}}]}
-function updateRuntimeActions(){}
-function isCancellation(){return false}
-function diagnostic(){diagnostics++}
-function fileState(){}
-var WebeeBlocksProjectFiles={createStarterText(){selected++;throw Error('selection unexpected')}};
-${render}\n${operation}\n${choose}\nvar handoffObserved=0;\n${handoff?'var originalOperation=operation;operation=async function(...args){const result=await originalOperation(...args);document.getElementById("after").focus();handoffObserved++;return result;};':''}\n${fixed?fixedBinding:oldBinding}
-renderButtons();
-var eventEvidence=[];
-for(const name of ['keydown','keyup','keypress','click','focusin','cancel','close'])document.addEventListener(name,e=>eventEvidence.push({type:e.type,key:e.key||null,tag:e.target.tagName,id:e.target.id,text:e.target.tagName==='BUTTON'?e.target.textContent:null,trusted:e.isTrusted}),true);
-</script>`}
-const server=http.createServer((req,res)=>{if(!['/candidate','/baseline','/candidate-handoff'].includes(req.url)){res.writeHead(404);res.end();return}res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(fixture(req.url!=='/baseline',req.url==='/candidate-handoff'))});
+const projectSource=await fs.readFile('plugins/robot_windows/blockly/webeeblocks/project_files.js','utf8');
+const projectBlob=createHash('sha1').update('blob '+Buffer.byteLength(projectSource)+'\0').update(projectSource).digest('hex');
+assert.equal(projectBlob,'9618d9c26e34e4fd580de3d3d060904370e62112');
+const consentStart=projectSource.indexOf('    function requireReplacementConsent()'),consentEnd=projectSource.indexOf('    function sameTarget(',consentStart);
+assert(consentStart>=0&&consentEnd>consentStart);const consent=projectSource.slice(consentStart,consentEnd);
+const callMarker='confirmDiscard: WebeeBlocksActivities.PROJECT_DOCUMENT ? ',callStart=candidateSource.indexOf(callMarker)+callMarker.length,callEnd=candidateSource.indexOf(' : undefined,\n        transport:',callStart);
+assert(callStart>=callMarker.length&&callEnd>callStart);const callback=candidateSource.slice(callStart,callEnd);
+function fixture(){return '<!doctype html><meta charset="utf-8"><title>Neutral document consent</title><button id="projectActivity">Démarrer une activité</button><button id="after">Après</button><div id="blocklyDiv" tabindex="0">Document fictif</div><script>\n'
++'var runtimeProjectPending=false,supported=true,workspace={},manager=null,selected=0,diagnostics=0,changed=0,writes=0;\n'
++'function documentRuntimeLocked(){return false} function progressionProfiles(){return [{id:"inert-one",brief:{title:"Choisir ce document"}}]} function updateRuntimeActions(){} function isCancellation(error){return error?.name==="AbortError"} function diagnostic(){diagnostics++} function fileState(){} function markProjectChanged(){changed++}\n'
++'var cleanBytes="Document initial"; function currentBytes(){return document.getElementById("blocklyDiv").textContent} var options={confirmDiscard:'+callback+'};\n'+consent
++'var WebeeBlocksProjectFiles={createStarterText(){selected++;return "Document de remplacement"}};manager={async openTemplateText(name,text){requireReplacementConsent();document.getElementById("blocklyDiv").textContent=text;cleanBytes=text;return {name}}};\n'
++render+'\n'+operation+'\n'+choose+'\n'+fixedBinding+'\nrenderButtons();\n'
++'var eventEvidence=[];for(const name of ["keydown","keyup","keypress","click","focusin","cancel","close"])document.addEventListener(name,e=>eventEvidence.push({type:e.type,key:e.key||null,tag:e.target.tagName,id:e.target.id,text:e.target.tagName==="BUTTON"?e.target.textContent:null,trusted:e.isTrusted}),true);\n</script>'}
+const server=http.createServer((req,res)=>{if(req.url!=='/document'){res.writeHead(404);res.end();return}res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(fixture())});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const driver=spawn('geckodriver',['--host','127.0.0.1','--port','0'],{stdio:['ignore','pipe','pipe']});
 let logs='',spawnError,sessionId,endpoint,capabilities,results=[],failure;
 for(const stream of [driver.stdout,driver.stderr])stream.on('data',d=>logs+=d);
 driver.on('error',e=>spawnError=e);
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-async function wd(method,route,body){const r=await fetch(endpoint+route,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});const j=await r.json();assert(r.ok&&!j.value?.error,JSON.stringify(j));return j.value;}
+async function wd(method,route,body){const r=await fetch(endpoint+route,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});const j=await r.json();if(!r.ok||j.value?.error){const e=Error(JSON.stringify(j));e.wdCode=j.value?.error;throw e;}return j.value;}
 const cmd=(method,route,body)=>wd(method,'/session/'+sessionId+route,body);
 const evalJS=script=>cmd('POST','/execute/sync',{script,args:[]});
-const state=()=>evalJS("return {url:location.pathname, focus:document.activeElement?.id||(document.activeElement?.tagName==='BUTTON'?document.activeElement.textContent.trim():document.activeElement?.tagName), hasFocus:document.hasFocus(), handoffObserved:globalThis.handoffObserved, dialog:!!document.getElementById('activityChooser')?.open,inside:!!document.getElementById('activityChooser')?.contains(document.activeElement),disabled:document.getElementById('projectActivity')?.disabled,inert:document.getElementById('blocklyDiv')?.inert,pending:globalThis.runtimeProjectPending,selected:globalThis.selected,diagnostics:globalThis.diagnostics,document:document.getElementById('blocklyDiv')?.textContent};");
+const state=()=>evalJS("return {url:location.pathname, focus:document.activeElement?.id||(document.activeElement?.tagName==='BUTTON'?document.activeElement.textContent.trim():document.activeElement?.tagName), hasFocus:document.hasFocus(), dialog:!!document.getElementById('activityChooser')?.open,inside:!!document.getElementById('activityChooser')?.contains(document.activeElement),disabled:document.getElementById('projectActivity')?.disabled,inert:document.getElementById('blocklyDiv')?.inert,pending:globalThis.runtimeProjectPending,selected:globalThis.selected,diagnostics:globalThis.diagnostics,changed:globalThis.changed,writes:globalThis.writes,document:document.getElementById('blocklyDiv')?.textContent};");
 async function until(pred,label){for(let i=0;i<100;i++){const s=await state();if(pred(s))return s;await pause(50)}throw Error(label+' '+JSON.stringify(await state()));}
 const keys={Tab:'\uE004',Enter:'\uE007',Escape:'\uE00C',Shift:'\uE008'};
 async function key(k,shift=false){const down=value=>({type:'keyDown',value}),up=value=>({type:'keyUp',value});const actions=[...(shift?[down(keys.Shift)]:[]),down(keys[k]),up(keys[k]),...(shift?[up(keys.Shift)]:[])];await cmd('POST','/actions',{actions:[{type:'key',id:'keyboard',actions}]});}
+async function alertText(){for(let i=0;i<50;i++){try{return await cmd('GET','/alert/text')}catch(e){if(e.wdCode!=='no such alert')throw e;await pause(100)}}throw Error('native confirmation not observed')}
 try{
  for(let i=0;i<100&&!endpoint;i++){if(spawnError||driver.exitCode!==null)throw Error('geckodriver unavailable: '+(spawnError||logs));const m=logs.match(/Listening on 127\.0\.0\.1:(\d+)/);if(m)endpoint='http://127.0.0.1:'+m[1];else await pause(100);}
  assert(endpoint,'geckodriver never became ready: '+logs);
- const session=await wd('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{args:['-headless']}}}});sessionId=session.sessionId;capabilities=session.capabilities;assert.equal(capabilities.browserName,'firefox');assert(capabilities.browserVersion);
- for(const [kind,cancelPath,handoff] of [['baseline','button',false],['baseline','escape',false],['candidate','button',false],['candidate','escape',false],['candidate','escape',true]]){
-  const row={kind,cancelPath,handoff};results.push(row);
-  const route='/'+kind+(handoff?'-handoff':'');
-  await cmd('POST','/url',{url:'http://127.0.0.1:'+server.address().port+route});
-  await until(s=>s.url===route&&!s.pending&&s.selected===0&&s.document==='Document fictif'&&s.hasFocus&&s.handoffObserved===0,'initial fixture');
+ const session=await wd('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox',unhandledPromptBehavior:'ignore','moz:firefoxOptions':{args:['-headless']}}}});sessionId=session.sessionId;capabilities=session.capabilities;assert.equal(capabilities.browserName,'firefox');assert(capabilities.browserVersion);assert.equal(capabilities.unhandledPromptBehavior,'ignore');
+ for(const decision of ['chooser-cancel','dismiss','accept']){
+  const row={decision};results.push(row);
+  await cmd('POST','/url',{url:'http://127.0.0.1:'+server.address().port+'/document'});
+  await until(s=>s.url==='/document'&&!s.pending&&s.selected===0&&s.document==='Document fictif'&&s.hasFocus,'initial fixture');
   await key('Tab');row.before=await until(s=>s.focus==='projectActivity','initial tab');
   await key('Enter');row.during=await until(s=>s.dialog&&s.inside&&s.pending,'dialog open');assert(row.during.inert&&row.during.disabled);
-  if(cancelPath==='button'){await key('Tab');await until(s=>s.focus==='Annuler','cancel tab');await key('Enter');}else await key('Escape');
-  row.after=await until(s=>!s.dialog&&!s.pending&&s.handoffObserved===(handoff?1:0),'dialog closed and handoff verified');
-  assert(!row.after.disabled&&!row.after.inert&&row.after.selected===0&&row.after.diagnostics===0&&row.after.document==='Document fictif'&&row.after.hasFocus);
+  if(decision==='chooser-cancel'){await key('Escape');}
+  else{
+   await until(s=>s.focus==='Choisir ce document','keyboard chooser starter');
+   try{await key('Enter')}catch(e){if(e.wdCode!=='unexpected alert open')throw e;}
+   row.prompt=await alertText();assert.equal(row.prompt,'Le projet contient des modifications non enregistrées. Continuer sans les enregistrer ?');
+   await cmd('POST','/alert/'+decision,{});
+  }
+  row.after=await until(s=>!s.dialog&&!s.pending,'dialog closed');
+  assert(!row.after.disabled&&!row.after.inert&&row.after.diagnostics===0&&row.after.writes===0&&row.after.hasFocus);
+  assert.equal(row.after.selected,decision==='chooser-cancel'?0:1);
+  assert.equal(row.after.document,decision==='accept'?'Document de remplacement':'Document fictif');
+  assert.equal(row.after.changed,decision==='accept'?1:0);
   await key('Tab');row.next=(await state()).focus;await key('Tab',true);row.back=(await state()).focus;
-  row.events=await evalJS('return globalThis.eventEvidence;');assert(row.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted));assert(row.events.some(e=>e.type==='keydown'&&e.key==='Tab'&&e.trusted));if(cancelPath==='escape')assert(row.events.some(e=>e.type==='keydown'&&e.key==='Escape'&&e.trusted));
-  if(kind==='candidate'&&!handoff){assert.equal(row.after.focus,'projectActivity');assert.equal(row.next,'after');assert.equal(row.back,'projectActivity');}
-  if(handoff){assert.equal(row.after.focus,'after');assert.equal(row.next,'blocklyDiv');assert.equal(row.back,'after');}
+  row.events=await evalJS('return globalThis.eventEvidence;');assert(row.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted));assert(row.events.some(e=>e.type==='keydown'&&e.key==='Tab'&&e.trusted));if(decision!=='chooser-cancel')assert(row.events.some(e=>e.type==='click'&&e.text==='Choisir ce document'&&e.trusted));
+  if(decision==='chooser-cancel'){assert.equal(row.after.focus,'projectActivity');assert.equal(row.next,'after');assert.equal(row.back,'projectActivity');}
  }
 }catch(e){failure=String(e);process.exitCode=1;console.error(e);if(sessionId){try{results.push({lastState:await state(),lastEvents:await evalJS('return globalThis.eventEvidence')});}catch{}}}
-finally{await fs.writeFile('neutral-focus-result.json',JSON.stringify({blob,candidateBlob,exactBlob,capabilities,results,failure:failure??null,logs,verdict:failure?'UNPROVEN_OR_REFUTED':'FIREFOX_CANDIDATE_PASS_BASELINE_OBSERVED'},null,2));if(sessionId)try{await cmd('DELETE','',undefined);}catch{}server.close();if(driver.exitCode===null)driver.kill();}
+finally{await fs.writeFile('neutral-focus-result.json',JSON.stringify({blob,candidateBlob,exactBlob,projectBlob,capabilities,results,failure:failure??null,logs,verdict:failure?'UNPROVEN_OR_REFUTED':'NATIVE_CONFIRM_DOCUMENT_OUTCOMES_OBSERVED'},null,2));if(sessionId)try{await cmd('DELETE','',undefined);}catch{}server.close();if(driver.exitCode===null)driver.kill();}
