@@ -1,0 +1,7 @@
+# #1312 — projection de présentation seule (expérimentation hors main)
+
+Le prototype de `733a01f3d104bc7d3b30677aa19b85fafef120b5` utilisait le catalogue exact du paquet scolaire (provenance et vérification dans [#1312](https://github.com/djibian/webeeblocks/issues/1312#issuecomment-7964578782)). Il livrait aussi au navigateur des identifiants internes qui ne sont pas nécessaires à l'affichage.
+
+Cette variante ne lie ni service, ni processus, ni scène, ni programme. Projection expérimentale à partir du bloc JSON de ce prototype exact : `{names: input.names, counts: input.counts}`. Le tableau d'intitulés et les nombres sont inchangés ; aucune valeur des 35 identifiants de la source ne figure dans cette page. La sélection est seulement un couple ordinal activité/parcours. Rien ne constitue une preuve d'admission ou de disponibilité réelle ; aucun lancement n'est possible.
+
+La validation de la forme du catalogue est purement une garde d'affichage : elle n'authentifie pas les données ni les autorisations. L'épreuve de navigateur vérifie 35 sélections ordinales, une réinitialisation de sélection périmée, cinq refus, et l'absence de champs secondaires dans chaque résultat de sélection. Le contrat de qualification du produit reste inchangé. Le contraste de lancement précédent demeure RED. Cette page ne doit pas être intégrée telle quelle ; elle établit une propriété de minimisation avant toute future composition avec un consommateur réel.

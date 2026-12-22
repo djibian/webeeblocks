@@ -1,0 +1,36 @@
+name: Experimental display-only catalogue welcome
+on:
+  push:
+    branches: ['experiment/1312-display-catalogue']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check passive input and real browser DOM
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json,re,pathlib
+          page=pathlib.Path('experiments/1312-display-catalogue/index.html').read_text(encoding='utf-8')
+          raw=json.loads(re.search(r'<script type="application/json" id="catalog">(.*?)</script>',page,re.S).group(1))
+          assert set(raw)=={'names','counts'}
+          assert len(raw['names'])==len(raw['counts'])==8 and sum(raw['counts'])==35
+          assert 'course_ids' not in page
+          print('PASS_DISPLAY_PROJECTION_ONLY')
+          PY
+          google-chrome --version
+          PAGE="file://$PWD/experiments/1312-display-catalogue/index.html"
+          timeout 40s google-chrome --headless=new --disable-gpu --disable-dev-shm-usage --no-first-run --disable-background-networking --dump-dom "$PAGE?verify=1" > home-dom.html
+          grep -q '<body data-catalogue-verdict="PASS_DISPLAY_ONLY_8_ACTIVITIES_35_ORDINALS_5_REFUSALS">' home-dom.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: display-catalogue-home
+          path: home-dom.html
+          if-no-files-found: warn

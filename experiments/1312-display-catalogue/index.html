@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accueil WebeeBlocks — prototype de choix</title>
+<style>
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;background:#f3f6f9;color:#142d44}
+body{margin:0}header{background:#17354e;color:#fff;padding:1rem 2rem}header strong{font-size:1.35rem}
+main{max-width:760px;margin:2.5rem auto;padding:0 1.25rem}
+.panel{background:white;border:1px solid #c8d2dd;border-radius:12px;padding:1.5rem;box-shadow:0 3px 14px #17354e11}
+h1{font-size:1.7rem;margin:0 0 .4rem}p{margin:.5rem 0 1.2rem}label{display:block;font-weight:650;margin-top:1rem}
+select{box-sizing:border-box;width:100%;margin-top:.35rem;padding:.65rem .8rem;font:inherit;border:1px solid #8398aa;border-radius:6px;color:inherit;background:#fff}
+select:focus-visible{outline:3px solid #226599;outline-offset:3px}select:disabled{background:#eef1f4}
+#status{background:#e8f1f8;padding:.9rem;border-radius:6px;margin-top:1.3rem;min-height:1.5rem}
+small{display:block;color:#4f6475;margin-top:1rem}footer{margin-top:1.1rem;color:#596c7a;font-size:.85rem}
+</style></head>
+<body><header><strong>WebeeBlocks</strong> · Accueil</header><main><section class="panel" aria-labelledby="titre"><h1 id="titre">Choisir une activité</h1>
+<p>Choisis une activité et un parcours depuis le même écran.</p>
+<label for="activity">Activité</label><select id="activity" disabled><option value="">Choisir une activité</option></select>
+<label for="variant">Parcours</label><select id="variant" disabled><option value="">Choisir un parcours</option></select>
+<div id="status" role="status" aria-live="polite">Chargement du catalogue…</div>
+<small>Prototype de l’accueil : le choix est affiché, aucune scène n’est chargée. Aucun projet n’est modifié.</small>
+</section><footer>Projection de présentation du catalogue scolaire — 8 activités, 35 parcours.</footer></main>
+<script type="application/json" id="catalog">{"names":["Parcourir un circuit","Franchir un H ouvert","Répéter un trajet","Observer pour adapter le déplacement","Mémoriser le virage","Discriminer un H ouvert","Mini Grand Prix","Grand Prix autonome"],"counts":[1,1,1,3,5,5,7,12]}</script>
+<script>
+'use strict';
+const act=document.getElementById('activity'), variant=document.getElementById('variant'), status=document.getElementById('status');
+function catalogue(raw){
+ if(!raw||typeof raw!=='object'||Object.keys(raw).sort().join(',')!=='counts,names'||!Array.isArray(raw.names)||!Array.isArray(raw.counts))throw Error('Catalogue absent ou non limité à la présentation');
+ if(raw.names.length!==8||raw.counts.length!==8||
+   raw.names.some(n=>typeof n!=='string'||!n.trim())||new Set(raw.names).size!==8||
+   raw.counts.some(n=>!Number.isInteger(n)||n<=0)||raw.counts.reduce((a,b)=>a+b,0)!==35)throw Error('Catalogue incohérent');
+ return raw.names.map((name,index)=>({name,count:raw.counts[index]}));
+}
+function option(label,value){const o=document.createElement('option');o.textContent=label;o.value=value;return o}
+let rows=[];
+function reset(raw){
+ act.replaceChildren(option('Choisir une activité',''));variant.replaceChildren(option('Choisir un parcours',''));act.disabled=true;variant.disabled=true;rows=[];status.textContent='Catalogue indisponible.';
+ try{rows=catalogue(raw)}catch{return false}
+ rows.forEach((row,i)=>act.append(option('A'+(i+1)+' — '+row.name,String(i+1))));
+ act.disabled=false;status.textContent='Choisis une activité.';return true;
+}
+function index(value,max){return /^(?:[1-9][0-9]*)$/.test(value)&&Number(value)<=max?Number(value)-1:-1}
+function selection(){const a=index(act.value,rows.length);if(a<0)return null;const v=index(variant.value,rows[a].count);return v<0?null:{activity:a+1,variant:v+1};}
+act.addEventListener('change',()=>{
+ variant.replaceChildren(option('Choisir un parcours',''));const a=index(act.value,rows.length);
+ variant.disabled=a<0;status.textContent=a<0?'Choisis une activité.':'Choisis un parcours.';
+ if(a>=0)for(let v=0;v<rows[a].count;v++)variant.append(option('Parcours '+(v+1),String(v+1)));
+});
+variant.addEventListener('change',()=>{const s=selection();status.textContent=s?'A'+s.activity+' — '+rows[s.activity-1].name+' · Parcours '+s.variant+' (choix de démonstration).':'Choisis un parcours.';});
+const raw=JSON.parse(document.getElementById('catalog').textContent);reset(raw);
+// Le mode de qualification ne déclenche aucune action externe : il vérifie uniquement la page et les choix ordinaux de présentation.
+if(new URLSearchParams(location.search).has('verify')){
+ let count=0;function check(x,m){if(!x)throw Error(m)}
+ try{
+  check(act.options.length===9&&variant.disabled&&selection()===null,'accueil neutre');
+  [1,1,1,3,5,5,7,12].forEach((n,i)=>{
+   act.value=String(i+1);act.dispatchEvent(new Event('change'));
+   check(variant.options.length===n+1&&!variant.disabled&&selection()===null,'variantes '+i);
+   check(act.options[i+1].textContent==='A'+(i+1)+' — '+raw.names[i],'intitulé '+i);
+   for(let j=0;j<n;j++){
+    variant.value=String(j+1);variant.dispatchEvent(new Event('change'));
+    const s=selection();check(s.activity===i+1&&s.variant===j+1&&Object.keys(s).sort().join(',')==='activity,variant','choix de présentation '+i+'/'+j);
+    check(status.textContent.includes('Parcours '+(j+1)),'statut');count++;
+   }
+  });
+  act.value='1';act.dispatchEvent(new Event('change'));check(selection()===null&&variant.options.length===2,'sélection périmée réinitialisée');
+  act.value='999';act.dispatchEvent(new Event('change'));check(variant.disabled&&selection()===null,'choix inconnu');
+  for(const bad of [null,{...raw,untrusted_extra:'refus'},{...raw,names:[raw.names[0],...raw.names.slice(0,-1)]},{...raw,counts:[2,...raw.counts.slice(1)]},{...raw,names:raw.names.slice(1)}]){
+   check(!reset(bad)&&act.disabled&&variant.disabled&&selection()===null,'refus catalogue invalide');
+  }
+  check(reset(raw)&&count===35,'inventaire complet');
+  document.body.dataset.catalogueVerdict='PASS_DISPLAY_ONLY_8_ACTIVITIES_35_ORDINALS_5_REFUSALS';
+ }catch(e){document.body.dataset.catalogueVerdict='FAIL';document.body.dataset.catalogueError=String(e)}
+}
+</script></body></html>
