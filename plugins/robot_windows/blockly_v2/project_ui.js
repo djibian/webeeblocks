@@ -423,10 +423,9 @@
     var activityButton = document.getElementById('projectActivity');
     activityButton.addEventListener('click', async function() {
       var restoreFocus = document.activeElement === activityButton;
-      var cancelled = false;
       await operation('activity', async function() {
         var profile = await chooseActivityProfile();
-        if (!profile) { cancelled = true; return null; }
+        if (!profile) return null;
         var starterName = profile.id + '.wbb';
         var starterText = WebeeBlocksProjectFiles.createStarterText(profile.id);
         var result = await manager.openTemplateText(starterName, starterText);
@@ -437,7 +436,7 @@
       // The modal closes while its trigger is disabled. Restore the original
       // keyboard focus only after the operation has unlocked it, and only if
       // the browser did not already place focus on a useful element.
-      if (cancelled && restoreFocus && !activityButton.disabled &&
+      if (restoreFocus && !activityButton.disabled &&
           document.activeElement === document.body && document.hasFocus()) activityButton.focus();
     });
 
