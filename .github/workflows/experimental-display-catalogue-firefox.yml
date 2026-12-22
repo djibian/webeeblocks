@@ -1,0 +1,29 @@
+name: Experimental display-only catalogue Firefox keyboard
+on:
+  push:
+    branches: ['experiment/1312-display-catalogue-firefox']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe Firefox keyboard on passive page
+        run: |
+          set -eu
+          test "$(git hash-object experiments/1312-display-catalogue/index.html)" = 5bf8667a742fee1ddccf87b5b912e538a16409b5
+          firefox --version
+          geckodriver --version
+          python3 experiments/1312-display-catalogue/firefox-keyboard.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firefox-display-catalogue
+          path: |
+            display-firefox-result.json
+            display-geckodriver.log
+          if-no-files-found: warn
