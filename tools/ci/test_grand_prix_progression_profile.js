@@ -24,6 +24,7 @@ function page(lesson = null, progression = Progression) {
     WebeeBlocksWwiBackend: function() {},
     Blockly: {inject() {}},
     document: {currentScript: {getAttribute(name) {
+      if (name === 'data-classroom-contexts') return null;
       assert.equal(name, 'data-progression-activity');
       return lesson;
     }}}
@@ -860,9 +861,59 @@ async function proveDocumentSessionSeparation() {
   console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
 }
 
+async function proveClassroomDocumentTransition() {
+  const entry = pages[1], next = pages[2];
+  const live = new Blockly.Workspace();
+  let active = entry.profile, consent = false, effects = 0;
+  const program = portableProgram(entry, 2);
+  const target = {};
+  const browser = {nativeFileSystemAccess:true, async open() {
+    return {name:'work.wbb', handle:target, text:program.text};
+  }};
+  const broker = {nativeFileSystemAccess:true};
+  const manager = Projects.createManager({...entry.options, workspace:live,
+    getProfile:()=>active, setProfile:p=>{active=p;}, confirmDiscard:()=>consent,
+    transport:browser});
+  try {
+    await manager.openIntoCurrentActivity();
+    // An unsaved modification that remains a valid serializable program.
+    const original=manager.encodeCurrent();
+    const block=live.getAllBlocks(false).find(b=>b.type==='webeeblocks_v2_takeoff').getInputTargetBlock('HEIGHT');
+    block.setFieldValue(.6,'NUM');
+    const changed=manager.encodeCurrent();
+    assert.notEqual(changed,original);
+    await assert.rejects(manager.changeClassroomActivity(next.profile,false,async()=>{
+      effects++;return browser;
+    }),/cancelled/);
+    assert.equal(effects,0);
+    consent=true;
+    await assert.rejects(manager.changeClassroomActivity(next.profile,false,async()=>{
+      effects++;throw new Error('native unavailable');
+    }),/native unavailable/);
+    assert.equal(active,entry.profile);
+    assert.equal(manager.encodeCurrent(),changed);
+    assert.equal(manager.currentName(),'work.wbb');
+    assert.equal(manager.hasCurrentTarget(),true);
+    consent=false;
+    const same=await manager.changeClassroomActivity(entry.profile,true,async()=>browser);
+    assert.equal(same.retainedTarget,true);
+    assert.equal(manager.encodeCurrent(),changed);
+    const fresh=await manager.changeClassroomActivity(entry.profile,true,async()=>broker);
+    assert.equal(fresh.retainedTarget,false);
+    assert.equal(manager.currentName(),'work.wbb');
+    assert.equal(manager.encodeCurrent(),changed);
+    consent=true;
+    await manager.changeClassroomActivity(next.profile,false,async()=>broker);
+    assert.equal(active.id,next.profile.id);
+    assert.equal(live.getAllBlocks(false).length,0);
+    assert.equal(manager.currentName(),null);
+  } finally {live.dispose();}
+  console.log('PASS classroom document transaction: cancel, failed admission, preserve variants, fresh broker and new activity');
+}
+
 // An unresolved Promise alone does not keep Node alive. Require suite completion.
 process.exitCode = 1;
-proveDocumentSessionSeparation().then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
+proveClassroomDocumentTransition().then(proveDocumentSessionSeparation).then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
   process.exitCode = 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

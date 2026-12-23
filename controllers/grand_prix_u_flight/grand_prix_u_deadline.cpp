@@ -11,6 +11,7 @@
 #include <thread>
 #include <charconv>
 #include <random>
+#include <filesystem>
 #ifdef WEBEEBLOCKS_GP_ROUTE_WINDOWS_CNG
 #ifndef _WIN32
 #error "Windows route CNG requires Windows"
@@ -779,6 +780,8 @@ extern "C" void gp_u_file_idle(int idle) {
 }
 extern "C" int gp_u_filter_raw(const char *message) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
+  static bool contextRetiring=false;
+  if(contextRetiring)return 0;
   if(routePauseMessage(message))return 0;
 #endif
   if(expired && begin>=0) {
@@ -804,6 +807,65 @@ extern "C" int gp_u_filter_raw(const char *message) {
     return 0;
   }
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
+  // Classroom world lifecycle only. No actuation, mission or evaluation state
+  // is changed here. The SAME fresh native idle admission as TAKEOFF is
+  // required, so a failed/unknown attempt must be reset normally first.
+  const std::string contextPrefix="GP_CONTEXT_V1 ";
+  if(message && !std::strncmp(message,contextPrefix.c_str(),contextPrefix.size())) {
+    static std::string contextEpoch;
+    const std::string request=message+contextPrefix.size();
+    const char *path=wb_robot_get_world_path();
+    const std::string world=path?path:"";
+    const auto slash=world.find_last_of("/\\");
+    const std::string basename=slash==world.npos?world:world.substr(slash+1);
+    // Explicit qualification worlds never opt into this lifecycle protocol.
+    if(basename.size()!=sizeof("webeeblocks-course-00.wbt")-1 ||
+       basename.compare(0,19,"webeeblocks-course-") ||
+       basename[19]<'0' || basename[19]>'3' || basename[20]<'0' || basename[20]>'9' ||
+       basename.substr(21)!=".wbt" || slash==world.npos)return 0;
+    unsigned long long current=0;long long now=0;
+    const bool ready=!contextRetiring && begin<0 && !expired && fileIdle &&
+      routePausePhase==RoutePausePhase::IDLE && routeFpsPendingNonce.empty() &&
+      currentAttempt(current) && current==routeAttempt &&
+      routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
+    const std::string get="GET nonce=";
+    if(request.rfind(get,0)==0 && routeFpsNonce(request.substr(get.size()))) {
+      if(!ready)return 0; // READ-only readiness may be polled, never a load.
+      if(contextEpoch.empty()) {
+        char token[33];if(!freshNativeToken(token))return 0;contextEpoch=token;
+      }
+      const std::string reply=contextPrefix+"CURRENT nonce="+request.substr(get.size())+
+        " course="+routeConfig+" epoch="+contextEpoch;
+      sendRouteText(reply.c_str());return 0;
+    }
+    const std::string load="LOAD index=";
+    if(request.rfind(load,0)!=0)return 0;
+    const auto n=request.find(" nonce=",load.size());
+    const auto e=n==request.npos?n:request.find(" epoch=",n+7);
+    if(n==request.npos || e==request.npos)return 0;
+    const std::string nonce=request.substr(n+7,e-n-7);
+    if(!routeFpsNonce(nonce))return 0;
+    int index=-1;
+    bool allowed=ready && !contextEpoch.empty() && request.substr(e+7)==contextEpoch &&
+      canonicalNumber(request.substr(load.size(),n-load.size()),index) && index>=0 && index<35;
+    std::string target;
+    if(allowed) {
+      char name[40];std::snprintf(name,sizeof(name),"webeeblocks-course-%02d.wbt",index);
+      target=world.substr(0,slash+1)+name;
+      std::error_code error;
+      allowed=std::filesystem::is_regular_file(std::filesystem::u8path(target),error) && !error;
+    }
+    const std::string reply=contextPrefix+(allowed?"SWITCHING nonce=":"REFUSED nonce=")+nonce;
+    sendRouteText(reply.c_str());
+    if(allowed) {
+      contextRetiring=true;
+      wb_supervisor_world_load(target.c_str());
+    }
+    return 0;
+  }
+  // Once a world load has been requested, no subsequent Runtime command may
+  // be processed by that retiring controller. Native retirement is the only
+  // way back to READY, never a retry in the old incarnation.
   // Dedicated graphical preference, never a Blockly/AST command. Native
   // grounding and flight-attempt state remain authoritative even if the
   // browser is modified or sends a stale request during TAKEOFF/STOP.

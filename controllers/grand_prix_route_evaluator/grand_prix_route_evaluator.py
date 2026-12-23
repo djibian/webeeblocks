@@ -11,6 +11,9 @@ from tools.grand_prix.evaluator_publisher_v2 import serve_native
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if args == ['--classroom-home']:
+        from tools.grand_prix.classroom_context import serve_home
+        return serve_home(Supervisor())
     if len(args) != 1:
         raise RuntimeError('evaluator requires one canonical host course identifier')
     serve_native(Supervisor(), args[0])

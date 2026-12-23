@@ -15,6 +15,11 @@ static BOOL WINAPI ignore_parent_interrupt(DWORD event) {
 
 int wmain(int argc, wchar_t **argv) {
     wchar_t root[LIMIT], python[LIMIT], script[LIMIT];
+    /* Explorer creates a console for this executable. Hide only a private
+       console in the no-argument pupil entry, never an inherited CLI. */
+    DWORD console_processes[2];
+    BOOL classroom = argc == 1 && GetConsoleProcessList(console_processes, 2) == 1;
+    if (classroom && GetConsoleWindow()) ShowWindow(GetConsoleWindow(), SW_HIDE);
     wchar_t *command = NULL;
     DWORD status = 1;
     DWORD length = GetModuleFileNameW(NULL, root, LIMIT);
@@ -67,7 +72,10 @@ failure:
     fwprintf(stderr, L"WebeeBlocks: invalid launcher path or command line.\n");
 done:
     free(command);
-    if (status != 0 && argc == 1) {
+    if (status != 0 && classroom) {
+        MessageBoxW(NULL, L"Démarrage interrompu. Consultez votre enseignant et le journal local WebeeBlocks.",
+                    L"WebeeBlocks", MB_OK | MB_ICONERROR);
+    } else if (status != 0 && argc == 1) {
         fwprintf(stderr, L"Demarrage refuse ou interrompu. Consultez votre enseignant. Entree pour fermer.\n");
         wchar_t ignored[8];
         (void)fgetws(ignored, 8, stdin);

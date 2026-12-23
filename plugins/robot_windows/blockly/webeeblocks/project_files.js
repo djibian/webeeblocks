@@ -592,6 +592,34 @@
       cleanBytes = typeof options.initialCleanBytes === 'string' ? options.initialCleanBytes : null;
     } else rememberCurrent();
     return {
+      async changeClassroomActivity(profile, keepDocument, transition) {
+        // Validate and obtain replacement consent BEFORE any native effect.
+        // Variant changes deliberately do not serialize/reload the workspace.
+        var validated = null;
+        if (!keepDocument) {
+          validated = validateProjectText(createStarterText(profile.id), profile, dependencies(), true);
+          requireReplacementConsent();
+        } else if (options.getProfile().id !== profile.id) {
+          fail('variant change would change the document activity');
+        }
+        var previousTransport = options.transport;
+        var nextTransport = await transition();
+        if (!nextTransport || !nextTransport.nativeFileSystemAccess)
+          fail('new context project transport unavailable');
+        // The native transition does not itself authorize a new file handle.
+        // Browser-native handles belong to the persistent document; WWI
+        // references belong exclusively to the retired native broker.
+        if (validated) {
+          applyValidated(validated);
+          rememberCurrent();
+          targetHandle = null;
+          targetName = null;
+        } else if (nextTransport !== previousTransport) {
+          targetHandle = null; // retain name as Save As suggestion only
+        }
+        options.transport = nextTransport;
+        return {name: targetName, retainedTarget: !!targetHandle};
+      },
       async openIntoCurrentActivity() {
         var opened = await options.transport.open();
         var handle = opened.handle || null;
@@ -684,7 +712,7 @@
       hasCurrentTarget: function() { return !!targetHandle && !!targetName; },
       isApplying: function() { return applying; },
       hasPortableImport: function() { return importedSourceProfile !== null; },
-      nativeFileSystemAccess: !!options.transport.nativeFileSystemAccess,
+      get nativeFileSystemAccess() { return !!options.transport.nativeFileSystemAccess; },
       encodeCurrent: currentBytes
     };
   }

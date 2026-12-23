@@ -784,14 +784,15 @@ function failRuntimeStartup(error) {
 }
 
 window.onload = async function() {
-  profileFieldOptions = WebeeBlocksActivityProfiles.createFieldOptionController(WebeeBlocksActivities.DOCUMENT, WebeeBlocksActivities.BLOCK_CATALOG, Blockly);
+  var classroom = window.WebeeBlocksClassroomContexts;
+  profileFieldOptions = WebeeBlocksActivityProfiles.createFieldOptionController(classroom ? WebeeBlocksActivities.PROJECT_DOCUMENT : WebeeBlocksActivities.DOCUMENT, WebeeBlocksActivities.BLOCK_CATALOG, Blockly);
   runtimeProfile = WebeeBlocksActivityProfiles.resolveById(WebeeBlocksActivities.DOCUMENT, typeof WebeeBlocksInitialActivityId === 'string' ? WebeeBlocksInitialActivityId : 'reactive-obstacle-v2', WebeeBlocksActivities.BLOCK_CATALOG);
   profileFieldOptions.setProfile(runtimeProfile, null);
-  document.getElementById('activityTitle').textContent = runtimeProfile.brief.title;
-  document.getElementById('activityGoal').textContent = runtimeProfile.brief.mission || runtimeProfile.brief.goal || '';
+  document.getElementById('activityTitle').textContent = classroom ? 'WebeeBlocks' : runtimeProfile.brief.title;
+  document.getElementById('activityGoal').textContent = classroom ? '' : (runtimeProfile.brief.mission || runtimeProfile.brief.goal || '');
   applySemanticBuiltinStyles();
   workspace = Blockly.inject('blocklyDiv', {
-    toolbox: buildToolbox(runtimeProfile), renderer: 'zelos', theme: WebeeBlocksStudentTheme, scrollbars: true,
+    toolbox: classroom ? {kind:'categoryToolbox',contents:[]} : buildToolbox(runtimeProfile), renderer: 'zelos', theme: WebeeBlocksStudentTheme, scrollbars: true,
     move: {scrollbars: true, drag: true, wheel: true},
     zoom: {controls: false, wheel: true, startScale: WEBEEBLOCKS_WORKSPACE_SCALE, maxScale: 1.40, minScale: 0.55, scaleSpeed: 1.10, pinch: true},
     // Media and RobotWindow belong to the same immutable script origin, not
@@ -815,6 +816,12 @@ window.onload = async function() {
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
     var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
+    if (classroom) {
+      setRuntimeStatus('INITIALISATION', 'Connexion à l’accueil Webots');
+      await classroom.boot(module.default);
+      setRuntimeStatus('ACCUEIL', 'Choisissez une activité');
+      return;
+    }
     robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT,
       documentSession: WebeeBlocksActivities.PROJECT_DOCUMENT ? WebeeBlocksWwiBackend.createDocumentSession() : null});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});

@@ -450,9 +450,9 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
     if include_a8:
         (output / "README-WINDOWS.md").write_text(
             "# WebeeBlocks — progression A1–A8 (qualification uniquement)\n\n"
-            "Lancer-Progression.exe : choisir explicitement A1 à A8, puis le parcours et le navigateur autorisé. "
+            "Lancer-Progression.exe : dans WebeeBlocks, cliquer sur Démarrer une activité, puis choisir A1 à A8 et le parcours. "
             "Les variantes A8 1 à 12 correspondent aux indices canoniques 0 à 11. "
-            "Enregistrer le .wbb avant de quitter, puis relancer l'activité voulue. "
+            "Enregistrer le .wbb avant de quitter. Une nouvelle activité demande confirmation si le document a été modifié. "
             "Ouvrir un projet ne sélectionne pas la scène. Le préflight de l'activité reste obligatoire.\n\n"
             "Même ZIP portable ou administré : extraire dans un dossier local autorisé ; "
             "si nécessaire l'administrateur déploie dans un emplacement protégé et autorise explicitement "

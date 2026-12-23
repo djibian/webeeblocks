@@ -29,8 +29,153 @@ if (lesson !== null) {
 }
 // Source contracts are available to portable file validation only. Native
 // execution, the toolbox and explicit activity selection keep a singleton.
-window.WebeeBlocksActivities={BLOCK_CATALOG:A.BLOCK_CATALOG,DOCUMENT:{version:1,activities:[selectedProfile]},PROJECT_DOCUMENT:{version:1,activities:[...lessons,profile]},getProfile:id=>{if(id!==selectedProfile.id)throw new Error('unknown variable Grand Prix activity');return JSON.parse(JSON.stringify(selectedProfile));}};
+window.WebeeBlocksActivities={BLOCK_CATALOG:A.BLOCK_CATALOG,DOCUMENT:{version:1,activities:[selectedProfile]},PROJECT_DOCUMENT:{version:1,activities:[...lessons,profile]},getProfile:id=>{const active=window.WebeeBlocksActivities.DOCUMENT.activities[0];if(id!==active.id)throw new Error('unknown variable Grand Prix activity');return JSON.parse(JSON.stringify(active));}};
 window.WebeeBlocksInitialActivityId=selectedProfile.id;
+// The host supplies only resources successfully prepared in this session.
+// This catalog does not authorize execution or establish a selected course.
+const rawClassroom = setupScript && setupScript.getAttribute('data-classroom-contexts');
+if (rawClassroom !== null && rawClassroom !== undefined) {
+  const counts = [1,1,1,3,5,5,7,12];
+  const choices = JSON.parse(rawClassroom);
+  const seen = new Set();
+  if (!Array.isArray(choices) || !choices.length || choices.some(function(c) {
+    if (!c || !Number.isInteger(c.activity) || c.activity < 1 || c.activity > 8 ||
+        !Number.isInteger(c.variant) || c.variant < 1 || c.variant > counts[c.activity-1] ||
+        c.index !== counts.slice(0,c.activity-1).reduce((a,b)=>a+b,0)+c.variant-1 ||
+        typeof c.course !== 'string' || !/^[A-Za-z0-9_-]+$/.test(c.course) || seen.has(c.index)) return true;
+    seen.add(c.index); return false;
+  })) throw new Error('Catalogue de contextes Grand Prix invalide');
+  const catalog=Object.freeze(choices.map(c=>Object.freeze(c)));
+  const context={catalog,choice:null,wire:null,identity:null,RobotWindow:null,backend:null};
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  function readReply(wire, nonce, kind, timeout, send) {
+    return new Promise(function(resolve,reject) {
+      let settled=false, timer=null;
+      const previous=wire.receive;
+      function finish(error,value) {
+        if(settled)return;settled=true;clearTimeout(timer);
+        if(wire.receive===receive)wire.receive=previous;
+        if(error)reject(error);else resolve(value);
+      }
+      function receive(value,robot) {
+        const match=typeof value==='string' && /^GP_CONTEXT_V1 (CURRENT|SWITCHING|REFUSED) nonce=([0-9a-f]{32})(?: course=([A-Za-z0-9_-]+) epoch=([0-9a-f]{32}))?$/.exec(value);
+        if(!match){previous.call(wire,value,robot);return;}
+        if(match[2]!==nonce || (match[1]!==kind && match[1]!=='REFUSED'))return;
+        if(match[1]==='CURRENT' && (!match[3] || !match[4]))return;
+        finish(null,{kind:match[1],course:match[3],epoch:match[4]});
+      }
+      wire.receive=receive;
+      timer=setTimeout(()=>finish(new Error('Réponse de contexte non confirmée')),timeout);
+      try{send();}catch(error){finish(error);}
+    });
+  }
+  async function current(wire, course, oldEpoch, end) {
+    while(Date.now()<end && !wire.transportClosed) {
+      const nonce=token();
+      let reply;
+      try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),
+        ()=>wire.send('GP_CONTEXT_V1 GET nonce='+nonce));}
+      catch(error){if(wire.transportClosed)throw error;continue;}
+      if(reply.kind!=='CURRENT' || reply.course!==course || reply.epoch===oldEpoch)
+        throw new Error('Identité du nouveau contexte non confirmée');
+      return reply;
+    }
+    throw new Error('Contexte natif indisponible');
+  }
+  context.profile=function(choice) {
+    if(!catalog.includes(choice))throw new Error('Parcours non proposé par cet hôte');
+    return choice.activity===8?profile:lessons[choice.activity-1];
+  };
+  context.canChoose=function() {
+    return !!(context.wire && !context.wire.transportClosed && context.identity &&
+      !window.runtimeSafetyUnknown && !window.runtimeTerminal && !window.runtimeRunning &&
+      !window.runtimeOutcomePending && !window.runtimeResetPending && !window.runtimeStopPending && !window.runtimeScenePending);
+  };
+  context.boot=async function(RobotWindow) {
+    context.RobotWindow=RobotWindow;
+    const wire=new RobotWindow({preserveDocument:true});
+    context.wire=wire;
+    wire.addCloseListener(function(){
+      if(context.wire!==wire || context.pending)return;
+      context.identity=null;
+      window.setRuntimeStatus('ERREUR','Accueil Webots interrompu');
+    });
+    try{context.identity=await current(wire,'home',null,Date.now()+35000);}
+    catch(error){context.wire=null;wire.endSession();throw error;}
+  };
+  context.change=async function(choice) {
+    context.profile(choice);
+    if(!context.canChoose())throw new Error('Simulation occupée ou non confirmée : réinitialisez-la si nécessaire');
+    if(context.choice===choice)return null;
+    const old=context.wire, oldEpoch=context.identity.epoch, nonce=token();
+    let reply;
+    context.pending=true;
+    // An ambiguous LOAD is never retried. Only a genuinely new context with
+    // the exact selected course may resolve that ambiguity positively.
+    try {reply=await readReply(old,nonce,'SWITCHING',5000,()=>old.send(
+      'GP_CONTEXT_V1 LOAD index='+choice.index+' nonce='+nonce+' epoch='+oldEpoch));}
+    catch (_) { /* A world load can retire its sender before the ACK arrives. */ }
+    if(reply && reply.kind==='REFUSED') {
+      context.pending=false;
+      throw new Error('Parcours refusé par le contexte natif');
+    }
+    context.wire=null; context.identity=null; context.backend=null;
+    window.robotWindow=null;window.runtimeBackend=null;
+    old.endSession();
+    context.pending=false;
+    window.setRuntimeStatus('INITIALISATION','Chargement du parcours choisi');
+    const end=Date.now()+45000;
+    // Native document ownership is per incarnation. A retry is only a fresh
+    // read-only discovery, never another world-load request.
+    while(Date.now()<end) {
+      const wire=new context.RobotWindow({preserveDocument:true,
+        documentSession:window.WebeeBlocksWwiBackend.createDocumentSession()});
+      const backend=new window.WebeeBlocksWwiBackend(wire,{timeoutMs:Math.min(35000,Math.max(1,end-Date.now())),
+        simulationDebug:true,simulationReset:true,simulationStop:true});
+      wire.receive=function(value){backend.handleMessage(value);};
+      try {
+        await backend.waitUntilReady();
+        const identity=await current(wire,choice.course,oldEpoch,end);
+        if(wire.transportClosed || !backend.ready)throw new Error('Nouvelle liaison interrompue');
+        context.wire=wire;context.backend=backend;context.identity=identity;
+        // Keep the new transport unpublished until the document transaction
+        // has succeeded. No old callbacks can publish new READY.
+        return {wire,backend,identity,choice};
+      } catch(error) {
+        const refused=wire.transportFailureCode==='DOCUMENT_IN_USE';
+        wire.endSession();
+        if(!refused)throw error;
+        await sleep(250);
+      }
+    }
+    throw new Error('Nouveau parcours non confirmé');
+  };
+  context.activate=function(admitted) {
+    if(!admitted || admitted.wire!==context.wire || admitted.backend!==context.backend ||
+       admitted.wire.transportClosed || !admitted.backend.ready || admitted.identity!==context.identity)
+      throw new Error('Contexte devenu indisponible avant activation');
+    window.robotWindow=admitted.wire;window.runtimeBackend=admitted.backend;
+    admitted.wire.receive=window.receiveMessage;
+    admitted.wire.addCloseListener(function(){
+      if(context.wire!==admitted.wire || context.pending)return;
+      context.identity=null;
+      window.runtimeSafetyUnknown=true;window.runtimeTerminal=true;
+      if(window.runtimeRunning && window.runtimeDebug)window.runtimeDebug.cancel();
+      window.setDebugControls(false);
+      window.setRuntimeFailure(new Error('Robot Window transport closed'));
+    });
+  };
+  context.abort=function() {
+    const wire=context.wire;context.pending=false;context.wire=null;context.identity=null;context.backend=null;
+    window.robotWindow=null;window.runtimeBackend=null;
+    if(wire)wire.endSession();
+    window.runtimeSafetyUnknown=true;window.runtimeTerminal=true;
+    window.setRuntimeStatus('ERREUR','Changement de parcours non confirmé. Le document est conservé. Prévenez votre enseignant.');
+  };
+  window.WebeeBlocksClassroomContexts=context;
+}
+
 
 // Route-only pedagogical native freeze. This script is loaded solely by the
 // simulated Grand Prix Robot Window; the real-Crazyflie UI never imports it.

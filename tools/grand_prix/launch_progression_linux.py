@@ -16,6 +16,7 @@ from tools.grand_prix.launch_linux import (
     webots_home,
 )
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
+from tools.grand_prix.classroom_context import stage_contexts, catalog_tag
 
 # Delivery never changes native admission. The selection belongs to the host.
 def selected_course(activity, variant):
@@ -168,11 +169,38 @@ def prepare_lesson_project(project, activity, variant=1):
     return world
 
 
+def prepare_classroom_project(project):
+    """Materialize the admitted worlds once; use the existing Robot Window."""
+    plugins = ROOT / 'plugins/robot_windows'
+    original = plugins / ROBOT_WINDOW
+    perspective = classroom_perspective(ROOT)
+    choices = []
+    for activity in active_progression_activities():
+        for variant in admitted_variants(activity):
+            course = selected_course(activity, variant)
+            index = sum(count for _, count in LESSON_MENU[:activity-1]) + variant - 1
+            choices.append((activity, variant, index, course.identifier, render_route(course), perspective))
+    worlds = project / 'worlds'
+    worlds.mkdir()
+    home, offered = stage_contexts(worlds, choices, perspective, auto_open_home=True)
+    (project / 'controllers').symlink_to(ROOT / 'controllers', target_is_directory=True)
+    windows = project / 'plugins/robot_windows'
+    selected = windows / ROBOT_WINDOW
+    selected.mkdir(parents=True)
+    for name in ('blockly', 'blockly_v2'):
+        (windows / name).symlink_to(plugins / name, target_is_directory=True)
+    for name in ('setup.js', 'fps_settings.js', 'fps_settings.css'):
+        (selected / name).symlink_to(original / name)
+    page = original / (ROBOT_WINDOW + '.html')
+    (selected / page.name).write_text(catalog_tag(page.read_text(encoding='utf-8'), offered), encoding='utf-8')
+    return home
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description='Prévisualisation enseignante Linux du Grand Prix pédagogique')
-    parser.add_argument('--activity', type=int, choices=active_progression_activities(), default=1,
-                        help='numéro d’activité (A1 par défaut)')
+    parser.add_argument('--activity', type=int, choices=active_progression_activities(), default=None,
+                        help='numéro d’activité (sinon accueil intégré)')
     parser.add_argument('--variant', type=int, default=1,
                         help='numéro de variante choisi par l’enseignant (1 par défaut)')
     parser.add_argument('--menu', action='store_true',
@@ -190,11 +218,12 @@ def main(argv=None):
         if not args.preflight_only and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
             raise RuntimeError('Session graphique Linux absente')
         with tempfile.TemporaryDirectory(prefix='webeeblocks-grand-prix-') as temporary:
-            world = prepare_lesson_project(Path(temporary), args.activity, args.variant)
+            world = (prepare_classroom_project(Path(temporary)) if args.activity is None and not args.preflight_only
+                     else prepare_lesson_project(Path(temporary), args.activity or 1, args.variant))
             home = webots_home(args.webots_home)
             env = prepare_route_native(home)
             if args.preflight_only:
-                print(f'Préflight A{args.activity} terminé. Aucun vol simulé exécuté.')
+                print(f'Préflight A{args.activity or 1} terminé. Aucun vol simulé exécuté.')
                 return 0
             return launch_graphical(home, world, env, mode='realtime').returncode
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -5,6 +5,8 @@
   var supported = false;
   var runtimeLocked = false;
   var brokerTransport = null;
+  var classroom = window.WebeeBlocksClassroomContexts;
+  var classroomBrowserTransport = null;
 
   function fileState(text, error) {
     var target = document.getElementById('projectFileState');
@@ -141,7 +143,7 @@
     var open = document.getElementById('projectOpen');
     var save = document.getElementById('projectSave');
     var saveAs = document.getElementById('projectSaveAs');
-    var editorReadOnly = documentRuntimeLocked();
+    var editorReadOnly = documentRuntimeLocked() || !!(classroom && !classroom.choice);
     var locked = runtimeProjectPending || !supported || editorReadOnly;
     var blocklyDiv = document.getElementById('blocklyDiv');
     // Blockly 13's native read-only mode blocks editing while keeping its scrollbars live.
@@ -154,8 +156,9 @@
       // Offer only published projects compatible with the current Webots
       // world. The strict validation in project_files.js remains authoritative.
       var compatible = progressionProfiles();
-      activity.disabled = locked || compatible.length === 0;
-      activity.title = compatible.length ? '' : 'Aucune activité publiée pour ce monde de simulation';
+      activity.disabled = classroom ? !manager || runtimeProjectPending || !classroom.canChoose() : locked || compatible.length === 0;
+      activity.title = classroom ? (classroom.canChoose() ? '' : 'Contexte indisponible ou simulation à réinitialiser') :
+        (compatible.length ? '' : 'Aucune activité publiée pour ce monde de simulation');
     }
     if (open) open.disabled = locked;
     if (saveAs) saveAs.disabled = locked;
@@ -191,7 +194,7 @@
   }
 
   async function operation(name, action) {
-    if (runtimeProjectPending || !supported || documentRuntimeLocked())
+    if (runtimeProjectPending || (!supported && !(classroom && name === 'activity' && manager && classroom.canChoose())) || documentRuntimeLocked())
       return null;
     runtimeProjectPending = true;
     updateRuntimeActions();
@@ -227,6 +230,7 @@
 
   function applyProfile(profile) {
     runtimeProfile = profile;
+    if (classroom) WebeeBlocksActivities.DOCUMENT.activities = [profile];
     document.getElementById('activityTitle').textContent = profile.brief.visible ? profile.brief.title : 'WebeeBlocks';
     document.getElementById('activityGoal').textContent = profile.brief.visible ? (profile.brief.mission || profile.brief.goal) : '';
     if (!profileFieldOptions) throw new Error('activity field-option controller unavailable');
@@ -315,8 +319,9 @@
     // existing handler; the broker consumes only its own prefixed responses and
     // forwards every other message unchanged.
     var runtimeReceive = directRobotWindow.receive;
+    var directBroker = brokerTransport;
     directRobotWindow.receive = function(value) {
-      if (brokerTransport && brokerTransport.handleMessage(value)) {
+      if (directBroker.handleMessage(value)) {
         window.dispatchEvent(new CustomEvent('webeeblocks-wwi', {detail: value}));
         return;
       }
@@ -324,14 +329,15 @@
     };
     if (directRobotWindow.preserveDocument)
       directRobotWindow.addCloseListener(function() {
+        if (classroom && directRobotWindow !== runtimeBackend?.robotWindow) return;
         supported = false;
         document.body.dataset.projectFileMode = 'unavailable';
         fileState('Session interrompue. Accès aux fichiers indisponible.', true);
         renderButtons();
       });
-    await brokerTransport.waitUntilReady();
-    window.WebeeBlocksProjectTransport = brokerTransport;
-    return brokerTransport;
+    await directBroker.waitUntilReady();
+    window.WebeeBlocksProjectTransport = directBroker;
+    return directBroker;
   }
 
   function markProjectChanged(detail) {
@@ -370,7 +376,7 @@
       }
 
       var profiles;
-      try { profiles = progressionProfiles(); }
+      try { profiles = classroom ? classroom.catalog : progressionProfiles(); }
       catch (error) { reject(error); return; }
       if (!profiles.length) {
         reject(new Error('aucune activité publiée pour ce monde de simulation'));
@@ -393,7 +399,8 @@
       dialog.appendChild(title);
 
       var introduction = document.createElement('p');
-      introduction.textContent = 'Choisis l’activité à commencer. Ton travail devra ensuite être enregistré avec Enregistrer sous.';
+      introduction.textContent = classroom ? 'Choisis une activité et son parcours. Un autre parcours de la même activité conserve ton programme.' :
+        'Choisis l’activité à commencer. Ton travail devra ensuite être enregistré avec Enregistrer sous.';
       introduction.style.marginBottom = '14px';
       dialog.appendChild(introduction);
 
@@ -404,7 +411,44 @@
       list.style.margin = '0';
       list.style.padding = '0';
       list.style.listStyle = 'none';
-      profiles.forEach(function(profile) {
+      if (classroom) {
+        var activityLabel = document.createElement('label');
+        activityLabel.textContent = 'Activité ';
+        var activitySelect = document.createElement('select');
+        activitySelect.id = 'classroomActivity';
+        activityLabel.appendChild(activitySelect);
+        list.appendChild(activityLabel);
+        var variantLabel = document.createElement('label');
+        variantLabel.textContent = 'Parcours ';
+        var variantSelect = document.createElement('select');
+        variantSelect.id = 'classroomVariant';
+        variantLabel.appendChild(variantSelect);
+        list.appendChild(variantLabel);
+        var selectButton = document.createElement('button');
+        selectButton.type = 'button'; selectButton.textContent = 'Démarrer';
+        function option(select, value, text) {
+          var item = document.createElement('option');item.value=String(value);item.textContent=text;select.appendChild(item);
+        }
+        var activities = new Set();
+        profiles.forEach(function(choice) {
+          if (activities.has(choice.activity)) return;
+          activities.add(choice.activity);
+          option(activitySelect, choice.activity, 'A'+choice.activity+' — '+classroom.profile(choice).brief.title);
+        });
+        if (classroom.choice) activitySelect.value = String(classroom.choice.activity);
+        function refresh() {
+          variantSelect.replaceChildren();
+          profiles.filter(c => c.activity === Number(activitySelect.value)).forEach(c => option(variantSelect,c.variant,String(c.variant)));
+          if (classroom.choice && classroom.choice.activity===Number(activitySelect.value)) variantSelect.value=String(classroom.choice.variant);
+          selectButton.disabled=!variantSelect.value;
+        }
+        activitySelect.addEventListener('change',refresh);refresh();
+        selectButton.addEventListener('click',function(){
+          var choice=profiles.find(c=>c.activity===Number(activitySelect.value)&&c.variant===Number(variantSelect.value));
+          if (choice) finish(choice);
+        });
+        list.appendChild(selectButton);
+      } else profiles.forEach(function(profile) {
         var item = document.createElement('li');
         var button = document.createElement('button');
         button.type = 'button';
@@ -475,6 +519,45 @@
       return documentReplacement(activityButton, 'activity', async function() {
         var profile = await chooseActivityProfile();
         // The modal awaits a pupil decision; the session or document lock can change meanwhile.
+        if (classroom) {
+          if (!profile || !classroom.canChoose() || documentRuntimeLocked()) return null;
+          if (profile === classroom.choice) return null;
+          var next = classroom.profile(profile);
+          var keep = !!(classroom.choice && classroom.choice.activity === profile.activity);
+          var previousWire = classroom.wire;
+          var admitted = null;
+          try {
+            var result = await manager.changeClassroomActivity(next, keep, async function() {
+              admitted = await classroom.change(profile);
+              if (!admitted) throw new Error('Choix de contexte non confirmé');
+              classroom.activate(admitted);
+              var transport = await createDirectTransport(admitted.wire, classroomBrowserTransport);
+              if (admitted.wire.transportClosed || !admitted.backend.ready)
+                throw new Error('Contexte interrompu avant ouverture documentaire');
+              if (classroomBrowserTransport.nativeFileSystemAccess) return classroomBrowserTransport;
+              return transport;
+            });
+            classroom.choice = profile;
+            supported = manager.nativeFileSystemAccess;
+            document.body.dataset.projectFileMode = classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
+            if (runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden=false;
+            setRuntimeStatus('PRÊT', 'A'+profile.activity+' — parcours '+profile.variant);
+            fileState(keep ? (result.retainedTarget ? 'Parcours changé — projet .wbb inchangé' :
+              'Parcours changé — projet conservé ; utilisez Enregistrer sous') :
+              'Activité : '+next.brief.title+' — utilisez Enregistrer sous pour votre travail', false);
+            if (!keep) markProjectChanged('Activité démarrée');
+            return result;
+          } catch (error) {
+            // Cancellation or explicitly refused LOAD leaves the old session
+            // untouched. Any other retired/uncertain session stays disabled.
+            if (classroom.wire !== previousWire || (previousWire && previousWire.transportClosed)) {
+              classroom.abort();
+              supported=false;
+              document.body.dataset.projectFileMode='unavailable';
+            }
+            throw error;
+          }
+        }
         if (!profile || !supported || documentRuntimeLocked()) return null;
         var starterName = profile.id + '.wbb';
         var starterText = WebeeBlocksProjectFiles.createStarterText(profile.id);
@@ -552,12 +635,14 @@
         browserTransport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
       }
       var directRobotWindow = null;
-      if (!browserTransport || !browserTransport.nativeFileSystemAccess) {
+      if (!classroom && (!browserTransport || !browserTransport.nativeFileSystemAccess)) {
         phase = 'simulation';
         directRobotWindow = await waitForSimulationReady();
       }
       phase = 'files';
-      var transport = await createDirectTransport(directRobotWindow, browserTransport);
+      classroomBrowserTransport = classroom ? browserTransport : null;
+      var transport = classroom ? {nativeFileSystemAccess:false,mode:"awaiting-activity"} :
+        await createDirectTransport(directRobotWindow, browserTransport);
       if (brokerTransport && directRobotWindow.transportClosed)
         throw new Error('Webots session ended during file discovery');
       phase = 'manager';
@@ -583,7 +668,7 @@
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
       }));
 
-      if (!supported) {
+      if (!supported && !classroom) {
         fileState('Aucun accès aux fichiers projet utilisable. Prévenez votre enseignant.', true);
         renderButtons();
         return;

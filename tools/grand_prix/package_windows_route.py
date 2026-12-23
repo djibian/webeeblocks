@@ -36,7 +36,7 @@ WEBOTS_SOURCE_SHA = "c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b"
 # Native evaluator entry point plus its transitive Python dependencies.
 # Includes lazy progression admission and the optional step-wall diagnostic.
 EVALUATOR_MODULES = (
-    "a7_retreat", "corridor_sweep_v2", "course_footprint_v2",
+    "a7_retreat", "classroom_context", "corridor_sweep_v2", "course_footprint_v2",
     "evaluator_live_data_v2", "evaluator_native_contacts_v2",
     "evaluator_native_kinematics_v2", "evaluator_observation_v2",
     "evaluator_publisher_v2", "evaluator_scene_identity_v2",
