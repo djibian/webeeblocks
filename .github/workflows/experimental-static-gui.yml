@@ -1,0 +1,55 @@
+name: Experimental standalone static GUI
+on:
+  push:
+    branches: ['experiment/static-gui-native-fixture']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [A, B]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Acquire existing pinned generic image
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Observe static GUI fixture
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          ARM: ${{ matrix.arm }}
+        run: |
+          set -euo pipefail
+          dir=ci-artifacts/static-gui-${ARM}
+          mkdir -p "$dir"
+          container="static-gui-${GITHUB_RUN_ID}-${ARM}"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          set +e
+          timeout -k 5s 170s docker run --rm --init --name "$container" --network none \
+            -v "${{ github.workspace }}/experiments/static-gui-native-fixture:/fixture:ro" \
+            -v "${{ github.workspace }}/$dir:/artifacts" \
+            -e "ARM=$ARM" -e "FIXTURE_NONCE=static-GUI-${GITHUB_RUN_ID}" \
+            -w /tmp --entrypoint /bin/bash "$IMAGE" -lc '
+              set -euo pipefail
+              xvfb-run -a -e /artifacts/xvfb.log python3 -u /fixture/run.py
+            ' 2>&1 | tee "$dir/docker-output.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$dir/docker-exit.txt"
+          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: static-gui-native-${{ matrix.arm }}
+          path: ci-artifacts/static-gui-${{ matrix.arm }}
+          if-no-files-found: warn
