@@ -474,7 +474,8 @@
     activityButton.addEventListener('click', function() {
       return documentReplacement(activityButton, 'activity', async function() {
         var profile = await chooseActivityProfile();
-        if (!profile) return null;
+        // The modal awaits a pupil decision; the session or document lock can change meanwhile.
+        if (!profile || !supported || documentRuntimeLocked()) return null;
         var starterName = profile.id + '.wbb';
         var starterText = WebeeBlocksProjectFiles.createStarterText(profile.id);
         var result = await manager.openTemplateText(starterName, starterText);

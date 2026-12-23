@@ -698,6 +698,15 @@ async function proveUnsavedReplacementProtection() {
     assert.strictEqual(elements.projectActivity.disabled,false);
     assert.strictEqual(confirmCount,2);assert.strictEqual(releases.length,retainedReleases);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);assert.strictEqual(writes.length,1);
+    // Admission may be revoked while the native modal waits for confirmation.
+    consent=true;await openChooser();context.runtimeOutcomePending=true;
+    await selectCurrent();
+    assert.strictEqual(confirmCount,2,'stale selection must not request discard consent');
+    assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
+    assert.strictEqual(releases.length,retainedReleases);assert.strictEqual(writes.length,1);
+    assert.strictEqual(elements.projectActivity.disabled,true);assert.strictEqual(focusCalls,2);
+    assert.strictEqual(context.runtimeProjectPending,false);
+    consent=false;context.runtimeOutcomePending=false;listeners['webeeblocks-runtime-v2-outcome-settled']();
     await openChooser();await selectCurrent();assert.strictEqual(confirmCount,3);
     assert.strictEqual(focusCalls,3,'return lost focus after discard refusal');assert.strictEqual(document.activeElement,elements.projectActivity);
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
