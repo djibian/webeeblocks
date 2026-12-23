@@ -1,0 +1,27 @@
+name: Experimental welcome and document composition
+on:
+  push:
+    branches: ['experiment/1312-catalogue-document-composition']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe catalogue and real document UI fragments in one passive browser
+        run: |
+          set -eu
+          firefox --version
+          geckodriver --version
+          node --check experiments/1312-display-catalogue/compose-document-catalogue.mjs
+          node experiments/1312-display-catalogue/compose-document-catalogue.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalogue-document-composition
+          path: catalogue-document-composition-result.json
+          if-no-files-found: warn
