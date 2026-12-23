@@ -563,9 +563,14 @@ async function proveUnsavedReplacementProtection() {
   const cancel=()=>Object.assign(Error('annulé'),{name:'AbortError'});
   let openMode='cancel',saveFailure=false,saveAsFailure=false,confirmCount=0,consent=false,manager,dialog;
   const starter=ProjectFiles.createStarterText(profile.id);
-  let windowFocused=true,focusAfterClose=null,focusCalls=0;
+  let windowFocused=true,focusAfterClose=null,focusCalls=0,openFocusCalls=0;
+  let simulateOpenFocus=false,openFocusAfter=null,lockDuringOpen=false;
   const transport={nativeFileSystemAccess:true,mode:'browser-native',
-    async open(){if(openMode==='cancel')throw cancel();return {handle:newHandle,name:newHandle.name,text:openMode==='invalid'?'{broken':starter};},
+    async open(){
+      if(simulateOpenFocus)document.activeElement=openFocusAfter||document.body;
+      if(lockDuringOpen)context.runtimeOutcomePending=true;
+      if(openMode==='cancel')throw cancel();
+      return {handle:newHandle,name:newHandle.name,text:openMode==='invalid'?'{broken':starter};},
     async saveAs(name,text){if(saveAsFailure)throw cancel();writes.push({name,text,handle:oldHandle});return {handle:oldHandle,name};},
     async save(handle,name,text){if(saveFailure)throw Object.assign(Error('refus'),{name:'NotAllowedError'});writes.push({handle,name,text});return {handle,name};},
     async release(handle){releases.push(handle);}
@@ -589,6 +594,19 @@ async function proveUnsavedReplacementProtection() {
     CustomEvent:function(){},console:{error(){},warn(){}},Date};
   const flush=async()=>{for(let i=0;i<60;i++)await Promise.resolve();};
   const click=async key=>{elements[key].handlers.click();await flush();assert.strictEqual(context.runtimeProjectPending,false);};
+  const focusedOpen=async({initial=true,after=null,active=true,lock=false,restored=true}={})=>{
+    const before=openFocusCalls;
+    document.activeElement=initial?elements.projectOpen:document.body;
+    simulateOpenFocus=true;openFocusAfter=after;windowFocused=active;lockDuringOpen=lock;
+    try {
+      await click('projectOpen');
+      assert.strictEqual(openFocusCalls,before+(restored?1:0),'Open restores only the originally focused available trigger after focus loss');
+      assert.strictEqual(document.activeElement,restored?elements.projectOpen:(after||document.body));
+    } finally {
+      simulateOpenFocus=false;openFocusAfter=null;windowFocused=true;lockDuringOpen=false;
+      context.runtimeOutcomePending=false;listeners['webeeblocks-runtime-v2-outcome-settled']();
+    }
+  };
   const openChooser=async(focused=true)=>{
     document.activeElement=focused?elements.projectActivity:document.body;
     elements.projectActivity.handlers.click();await flush();
@@ -623,16 +641,27 @@ async function proveUnsavedReplacementProtection() {
       assert.strictEqual(elements.blocklyDiv.inert,false,'restore only once editor has unlocked');
       focusCalls++;document.activeElement=elements.projectActivity;
     };
+    elements.projectOpen.focus=()=>{
+      assert.strictEqual(context.runtimeProjectPending,false,'restore Open only after project transaction');
+      assert.strictEqual(elements.projectOpen.disabled,false,'restore Open only to available trigger');
+      assert.strictEqual(elements.blocklyDiv.inert,false,'restore Open only once editor has unlocked');
+      openFocusCalls++;document.activeElement=elements.projectOpen;
+    };
     await click('projectSaveAs');assert.strictEqual(writes.length,1);
     const oldName=manager.currentName();
     changeIncomplete();const dirty=manager.encodeCurrent();
     assert.strictEqual(live.getBlocksByType('webeeblocks_v2_takeoff',false).length,1);
-    await click('projectOpen');
+    await focusedOpen();
     assert.strictEqual(confirmCount,0);assert.strictEqual(manager.encodeCurrent(),dirty);
-    openMode='invalid';await click('projectOpen');
+    await focusedOpen({initial:false,restored:false});
+    await focusedOpen({active:false,restored:false});
+    await focusedOpen({after:element('input'),restored:false});
+    await focusedOpen({lock:true,restored:false});
+    assert.strictEqual(confirmCount,0);assert.strictEqual(manager.encodeCurrent(),dirty);
+    openMode='invalid';await focusedOpen();
     assert.strictEqual(confirmCount,0);assert.strictEqual(manager.encodeCurrent(),dirty);
     assert.strictEqual(releases.at(-1),newHandle);
-    openMode='valid';await click('projectOpen');
+    openMode='valid';await focusedOpen();
     assert.strictEqual(confirmCount,1,'modified project must be protected before replacement');
     assert.strictEqual(manager.encodeCurrent(),dirty);
     assert.strictEqual(manager.currentName(),oldName);assert.strictEqual(releases.at(-1),newHandle);
@@ -670,7 +699,7 @@ async function proveUnsavedReplacementProtection() {
     assert.strictEqual(manager.encodeCurrent(),dirty);assert.strictEqual(manager.currentName(),oldName);
     assert.strictEqual(confirmCount,3);
     await click('projectSave');assert.strictEqual(writes.length,2);assert.strictEqual(writes[1].handle,oldHandle);
-    await click('projectOpen');assert.strictEqual(confirmCount,3);
+    await focusedOpen();assert.strictEqual(confirmCount,3);
     assert.strictEqual(manager.currentName(),newHandle.name);assert(releases.includes(oldHandle));
     assert.strictEqual(live.getAllBlocks(false).length,0);
     changeIncomplete();consent=true;
