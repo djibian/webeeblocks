@@ -76,10 +76,49 @@
     var button = document.getElementById('projectRecover');
     var dialog = document.getElementById('projectRecoveryDialog');
     var text = document.getElementById('projectRecoveryText');
+    var download = document.getElementById('projectRecoveryDownload');
     if (!button || !dialog || !text) return;
-    dialog.addEventListener('close', function() { text.value = ''; });
+    var recoveryUrl = null;
+    function releaseRecoveryDownload() {
+      if (!download) return;
+      download.hidden = true;
+      download.removeAttribute('href');
+      if (recoveryUrl !== null) {
+        var url = recoveryUrl;
+        recoveryUrl = null;
+        // A click may have handed the file asynchronously to the browser.
+        window.setTimeout(function() { window.URL.revokeObjectURL(url); }, 1000);
+      }
+    }
+    function offerRecoveryDownload() {
+      if (!download || !('download' in download) || !dialog.open || !text.value ||
+          typeof window.Blob !== 'function' || !window.URL ||
+          typeof window.URL.createObjectURL !== 'function' ||
+          typeof window.URL.revokeObjectURL !== 'function' ||
+          typeof window.setTimeout !== 'function') return;
+      try {
+        recoveryUrl = window.URL.createObjectURL(new window.Blob([text.value], {type:'application/octet-stream'}));
+        download.href = recoveryUrl;
+        download.hidden = false;
+      } catch (error) {
+        releaseRecoveryDownload(); // Text recovery remains available.
+      }
+    }
+    if (download) {
+      download.hidden = true;
+      download.addEventListener('click', function(event) {
+        if (!dialog.open || !text.value || recoveryUrl === null) event.preventDefault();
+      });
+    }
+    dialog.addEventListener('close', function() {
+      // A queued close may belong to a previous opening.
+      if (dialog.open) return;
+      text.value = '';
+      releaseRecoveryDownload();
+    });
     button.addEventListener('click', function() {
       if (!recoveryAvailable() || runtimeProjectPending || documentRuntimeLocked() || dialog.open) return;
+      releaseRecoveryDownload(); // Retire any prior opening before a queued close arrives.
       try {
         // A former portable Open must retain the manager's source-profile
         // validation. Never fall back to a different profile on its failure.
@@ -87,6 +126,7 @@
           WebeeBlocksProjectFiles.encodeProject(runtimeProfile, workspace, projectDependencies());
         dialog.showModal();
         text.select();
+        offerRecoveryDownload();
       } catch (error) {
         text.value = '';
         if (dialog.open) dialog.close();
