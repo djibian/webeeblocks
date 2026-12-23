@@ -1,0 +1,24 @@
+name: Experimental neutral document startup readiness
+on:
+  push:
+    branches: ['experiment/1312-document-startup-disabled']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          firefox --version
+          geckodriver --version
+          python3 experiments/1312-document-startup-disabled/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-document-startup-disabled
+          path: ci-artifacts/1312-document-startup-disabled
+          if-no-files-found: warn

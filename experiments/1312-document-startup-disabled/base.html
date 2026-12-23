@@ -1,0 +1,49 @@
+<!doctype html><meta charset=utf-8><button id="projectActivity" type="button">Démarrer une activité</button>
+<button id="projectOpen" type="button">Ouvrir</button>
+<button id="projectSave" type="button">Enregistrer</button>
+<button id="projectSaveAs" type="button">Enregistrer sous</button><pre id="result"></pre><script>
+var ids=["projectActivity","projectOpen","projectSave","projectSaveAs"],manager=null,supported=false,runtimeProjectPending=false,workspace=null;
+var lockedState=false;function documentRuntimeLocked(){return lockedState}
+function progressionProfiles(){return [{}]}
+function recoveryAvailable(){return false}
+  function renderButtons() {
+    var activity = document.getElementById('projectActivity');
+    var open = document.getElementById('projectOpen');
+    var save = document.getElementById('projectSave');
+    var saveAs = document.getElementById('projectSaveAs');
+    var editorReadOnly = documentRuntimeLocked();
+    var locked = runtimeProjectPending || !supported || editorReadOnly;
+    var blocklyDiv = document.getElementById('blocklyDiv');
+    // Blockly 13's native read-only mode blocks editing while keeping its scrollbars live.
+    // Project transactions still require a fully inert editor.
+    if (workspace && typeof workspace.setIsReadOnly === 'function' && typeof workspace.isReadOnly === 'function') {
+      if (workspace.isReadOnly() !== editorReadOnly) workspace.setIsReadOnly(editorReadOnly);
+      if (blocklyDiv) blocklyDiv.inert = runtimeProjectPending;
+    } else if (blocklyDiv) blocklyDiv.inert = runtimeProjectPending || editorReadOnly; // Fail closed.
+    if (activity) {
+      // Offer only published projects compatible with the current Webots
+      // world. The strict validation in project_files.js remains authoritative.
+      var compatible = progressionProfiles();
+      activity.disabled = locked || compatible.length === 0;
+      activity.title = compatible.length ? '' : 'Aucune activité publiée pour ce monde de simulation';
+    }
+    if (open) open.disabled = locked;
+    if (saveAs) saveAs.disabled = locked;
+    if (save) save.disabled = locked || !manager || !manager.hasCurrentTarget();
+    var recover = document.getElementById('projectRecover');
+    if (recover) {
+      recover.hidden = !recoveryAvailable();
+      recover.disabled = recover.hidden || runtimeProjectPending || editorReadOnly;
+    }
+
+  }
+var els=ids.map(id=>document.getElementById(id));
+var snap=()=>els.map(e=>({disabled:e.disabled,semantic:e.matches(':disabled')}));
+var clicks=0;els.forEach(e=>e.addEventListener('click',()=>clicks++));
+var before=snap();els.forEach(e=>e.click());var earlyClicks=clicks;
+renderButtons();var waiting=snap();
+supported=true;manager={hasCurrentTarget:()=>false};renderButtons();var ready=snap();
+els.forEach(e=>e.click());var readyClicks=clicks-earlyClicks;
+supported=false;renderButtons();var failed=snap();
+document.getElementById('result').textContent=JSON.stringify({before,earlyClicks,waiting,ready,readyClicks,failed});
+</script>
