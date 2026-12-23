@@ -184,7 +184,7 @@ def main():
         config=(Path('/root/.config') if os.getuid()==0 else home/'.config')/'Cyberbotics'
         config.mkdir(parents=True,exist_ok=True)
         conf=config/'Webots-R2025a.conf'
-        fixture_conf='[Internal]\nfirstLaunch=false\n[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n'
+        fixture_conf='[%General]\ntheme=webots_night.qss\ntelemetry=false\ncheckWebotsUpdateOnStartup=false\n[Internal]\nfirstLaunch=false\n[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n'
         conf.write_text(fixture_conf)
         (ART/'fixture-preferences.conf').write_text(fixture_conf)
         result['fixture_preferences_path']=str(conf)
