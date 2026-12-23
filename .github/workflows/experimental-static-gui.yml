@@ -1,4 +1,4 @@
-name: Experimental standalone static GUI persistent browser
+name: Experimental standalone native CSS resources
 on:
   push:
     branches: ['experiment/static-gui-native-fixture']
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [C]
+        arm: [D]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +32,12 @@ jobs:
           set -euo pipefail
           dir=ci-artifacts/static-gui-${ARM}
           mkdir -p "$dir"
+          assets=experiments/static-gui-native-fixture/assets
+          mkdir -p "$assets"
+          for name in main.css execution_observer.css project_files.css classroom_fixes.css; do
+            cp "plugins/robot_windows/blockly_v2/$name" "$assets/$name"
+          done
+          cp plugins/robot_windows/grand_prix_route_v2/fps_settings.css "$assets/fps_settings.css"
           container="static-gui-${GITHUB_RUN_ID}-${ARM}"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           set +e
