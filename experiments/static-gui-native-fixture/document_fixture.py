@@ -14,6 +14,7 @@ HTML = """<div id="editor" style="width:640px;height:340px"></div>
 const ws=Blockly.inject('editor',{});
 const n=ws.newBlock('math_number');
 n.initSvg(); n.render(); n.moveBy(40,40); n.setFieldValue('6','NUM');
+window.numericFieldRoot=()=>n.getField('NUM').getSvgRoot();
 window.docWitness=()=>({value:n.getFieldValue('NUM'),json:JSON.stringify(Blockly.serialization.workspaces.save(ws))});
 document.querySelector('#export').onclick=e=>{
  if(!e.isTrusted)throw Error('untrusted export');
@@ -80,8 +81,16 @@ def edit_and_snapshot(evidence, folder):
     try:
         initial=witness(cdp)
         assert str(initial['value'])=='6'
-        cdp.click('g.blocklyEditableText')
-        assert cdp.evaluate("document.activeElement?.classList.contains('blocklyHtmlInput')===true")
+        (folder.parent/'document-before-edit.json').write_text(json.dumps(initial,indent=2))
+        d=cdp.evaluate("""(()=>{const e=numericFieldRoot(); const a=[...document.querySelectorAll('#editor g.blocklyEditableField')];
+return {id:e?.id,tag:e?.tagName,cls:e?.getAttribute('class'),legacyCount:document.querySelectorAll('g.blocklyEditableText').length,
+candidates:a.map(x=>({id:x.id,cls:x.getAttribute('class'),text:x.textContent})),exact:a.length===1&&a[0]===e}})()""")
+        (folder.parent/'document-field-target.json').write_text(json.dumps(d,indent=2))
+        assert d['exact']
+        cdp.click('#editor g.blocklyEditableField')
+        focus=cdp.evaluate("({active:document.activeElement?.outerHTML,valid:document.activeElement?.classList.contains('blocklyHtmlInput')===true})")
+        (folder.parent/'document-field-focus.json').write_text(json.dumps(focus,indent=2))
+        assert focus['valid']
         cdp.send('Input.dispatchKeyEvent',dict(type='rawKeyDown',key='a',code='KeyA',windowsVirtualKeyCode=65,modifiers=2))
         cdp.send('Input.dispatchKeyEvent',dict(type='keyUp',key='a',code='KeyA',windowsVirtualKeyCode=65,modifiers=2))
         cdp.send('Input.insertText',dict(text='7'))
