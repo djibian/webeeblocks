@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -516,8 +517,14 @@ async function proveHistoricalVariantButton() {
   const gpPage=fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'),'utf8');
   assert.strictEqual(gpPage.includes('id="activityVariant"'),false);
-  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261223-document-recovery-close'),true,
-    'old cached project_ui.js URL is still in the Grand Prix page');
+  // Key the browser URL to the script itself, not another hand-maintained literal.
+  // CRLF checkout conversion does not change the canonical source revision.
+  const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8');
+  const revision=crypto.createHash('sha256').update(uiSource.replace(/\r\n/g,'\n'),'utf8').digest('hex');
+  const urls=[...gpPage.replace(/<!--[\s\S]*?-->/g,'').matchAll(/<script\b[^>]*\ssrc=(["'])([^"']+)\1[^>]*>/gi)]
+    .map(match=>match[2]).filter(url=>url.split(/[?#]/,1)[0]==='../blockly_v2/project_ui.js');
+  assert.deepStrictEqual(urls,[`../blockly_v2/project_ui.js?rev=${revision}`],
+    'project_ui.js URL must match its LF-normalized source SHA-256');
 }
 
 // A stale cached project manager must not fall back to scene-changing Open.
