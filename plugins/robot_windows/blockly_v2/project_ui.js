@@ -111,11 +111,14 @@
       });
     }
     dialog.addEventListener('close', function() {
+      // A queued close may belong to a previous opening.
+      if (dialog.open) return;
       text.value = '';
       releaseRecoveryDownload();
     });
     button.addEventListener('click', function() {
       if (!recoveryAvailable() || runtimeProjectPending || documentRuntimeLocked() || dialog.open) return;
+      releaseRecoveryDownload(); // Retire any prior opening before a queued close arrives.
       try {
         // A former portable Open must retain the manager's source-profile
         // validation. Never fall back to a different profile on its failure.

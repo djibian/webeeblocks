@@ -773,7 +773,8 @@ async function proveEmergencyDocumentRecovery() {
   for(const [mode,downloadMode] of ['initial-refusal','broker-loss','browser-native'].flatMap(mode=>
     ['available','missing','refused','unsupported-link'].map(downloadMode=>[mode,downloadMode]))){
     const listeners={},elements={},closeListeners=[];
-    const blobs=[],revoked=[],pendingRevocations=[];
+    const blobs=[],revoked=[],pendingRevocations=[],queuedDialogCloses=[];
+    let deferDialogClose=false;
     let urlAttempts=0;
     const live=buildWorkspace(.3,.6,true);
     const profile=activityProfile('progression-sequence-v1');
@@ -790,7 +791,9 @@ async function proveEmergencyDocumentRecovery() {
       addEventListener(name,fn){this.handlers[name]=fn;},select(){this.selected=true;},
       removeAttribute(name){delete this[name];},
       ...(id==='projectRecoveryDownload'&&downloadMode!=='unsupported-link'?{download:'WebeeBlocks-recuperation.wbb'}:{}),
-      showModal(){this.open=true;},close(){this.open=false;this.handlers.close();}});
+      showModal(){this.open=true;},close(){this.open=false;
+        if(deferDialogClose)queuedDialogCloses.push(this.handlers.close);
+        else this.handlers.close();}});
     const document={body:{dataset:{}},getElementById:id=>id==='activityVariant'?null:element(id)};
     const robotWindow={preserveDocument:true,transportClosed:false,send(){},receive(){},
       addCloseListener(fn){closeListeners.push(fn);}};
@@ -913,8 +916,39 @@ async function proveEmergencyDocumentRecovery() {
       assert.strictEqual(clickLink(),true);
       assert.strictEqual(revoked.length,0,'synchronous revoke may interrupt browser');
       assert.strictEqual(pendingRevocations.length,downloadMode==='available'?1:0);
-      pendingRevocations.forEach(fn=>fn());
+      pendingRevocations.splice(0).forEach(fn=>fn());
       assert.deepStrictEqual(revoked,downloadMode==='available'?['blob:recovery-1']:[]);
+      // Native close notification is asynchronous: a second opening can precede
+      // delivery of the first close. Keep the new text/URL and retire both old URLs.
+      if(downloadMode==='available'){
+        deferDialogClose=true;
+        recover.handlers.click();
+        const previousHref=link.href;
+        dialog.close();
+        assert.strictEqual(queuedDialogCloses.length,1);
+        assert.strictEqual(clickLink(),true,'closed dialog accepted retained link');
+        recover.handlers.click();
+        assert.strictEqual(dialog.open,true);
+        const nextHref=link.href;
+        assert.notStrictEqual(nextHref,previousHref);
+        assert.strictEqual(pendingRevocations.length,1,'previous opening URL not retired');
+        queuedDialogCloses.shift()();
+        assert.strictEqual(text.value,exactText,'stale close erased reopened recovery');
+        assert.strictEqual(link.href,nextHref,'stale close invalidated new recovery URL');
+        assert.strictEqual(link.hidden,false);
+        assert.strictEqual(clickLink(),false);
+        dialog.close();
+        queuedDialogCloses.shift()();
+        assert.strictEqual(text.value,'');
+        assert.strictEqual(link.hidden,true);
+        assert.strictEqual(link.href,undefined);
+        assert.strictEqual(pendingRevocations.length,2);
+        pendingRevocations.splice(0).forEach(fn=>fn());
+        assert.deepStrictEqual(revoked,['blob:recovery-1',previousHref,nextHref]);
+        assert.strictEqual(JSON.stringify(Blockly.serialization.workspaces.save(live)),docBefore);
+        assert.strictEqual(manager.hasCurrentTarget(),true);
+        deferDialogClose=false;
+      }
       if(mode==='broker-loss'){
         managerFailure=true;
         recover.handlers.click();
