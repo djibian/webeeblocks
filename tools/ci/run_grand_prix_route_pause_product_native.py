@@ -75,7 +75,7 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def install_official_assets_for_native_probe(home, folder):
+def install_official_assets_for_native_probe(home, folder, evidence_path=None):
     """Populate only missing official R2025a files in this disposable CI container.
 
     The pinned source, each size/SHA256/Git blob, and the exact localized
@@ -101,7 +101,7 @@ def install_official_assets_for_native_probe(home, folder):
     original.write_text(reconstructed)
     localized, projects = prepare_pinned_assets(
         folder / 'verified-official-assets', original,
-        OUT / 'verified-official-assets.json')
+        evidence_path or OUT / 'verified-official-assets.json')
     if localized.read_text() != canonical:
         raise RuntimeError('pinned official localization changed Grand Prix route scene')
     for source in projects.rglob('*'):

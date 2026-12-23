@@ -24,7 +24,6 @@ function page(lesson = null, progression = Progression) {
     WebeeBlocksWwiBackend: function() {},
     Blockly: {inject() {}},
     document: {currentScript: {getAttribute(name) {
-      if (name === 'data-classroom-contexts') return null;
       assert.equal(name, 'data-progression-activity');
       return lesson;
     }}}
@@ -913,7 +912,7 @@ async function proveClassroomDocumentTransition() {
 
 // An unresolved Promise alone does not keep Node alive. Require suite completion.
 process.exitCode = 1;
-proveClassroomDocumentTransition().then(proveDocumentSessionSeparation).then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
+require('./test_grand_prix_classroom_context')().then(proveClassroomDocumentTransition).then(proveDocumentSessionSeparation).then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
   process.exitCode = 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

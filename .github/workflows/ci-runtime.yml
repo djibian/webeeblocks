@@ -4,6 +4,7 @@ name: CI Runtime Suite
 # RESET_REPLAY_STRICT_RETIREMENT_V1
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
+# CLASSROOM_CONTEXT_NATIVE_V1
 # WWI_HTTP_DRAIN_V1
 # CLEAN_CHECKOUT_STRICT_RETIREMENT_V1
 # OBSERVABILITY_STRICT_RETIREMENT_V1
@@ -1109,6 +1110,31 @@ jobs:
           assert 'ERROR:' not in log, log[-2000:]
           print('PASS: real R2025a Robot Window explicit project round-trip/save/fail-closed; browser file API boundary=', boundary)
           PY
+
+      - name: Prove integrated classroom context and document transitions in R2025a
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Like the other exact-target witnesses, keep historical subjects on
+          # their own contract and never silently skip the witness on a PR.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if ! grep -Fxq '# CLASSROOM_CONTEXT_NATIVE_V1' <<< "$target_workflow"; then
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              echo "::error::Exact PR subject lacks classroom-context native contract"
+              exit 1
+            fi
+            exit 0
+          fi
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-project-files/classroom-context
+          docker run --rm --init \
+            -e GITHUB_ACTIONS=true \
+            -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
+            -v "$PWD:/workspace" -w /workspace "$browser_image" \
+            bash -lc 'chmod +x tools/ci/webots_runtime_v2_browser.sh
+              xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context/xvfb.log \
+                -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py'
+          python3 -c 'import json; from pathlib import Path; assert json.loads(Path("ci-artifacts/runtime-v2-project-files/classroom-context/result.json").read_text())["status"] == "NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE"'
 
       - name: Upload project-file diagnostics
         if: always()

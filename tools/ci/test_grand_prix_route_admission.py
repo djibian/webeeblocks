@@ -27,6 +27,7 @@ class VariableNativeAdmissionTests(unittest.TestCase):
             base = Path(tmp)
             (base / 'webots/plugins/robot_window').mkdir(parents=True)
             (base / 'webots/robot.h').write_text(
+                'extern "C" const char* wb_robot_get_world_path();\n'
                 'extern "C" double wb_robot_get_time();\n'
                 'extern "C" double wb_robot_get_basic_time_step();\n'
                 'extern "C" void wb_robot_wwi_send_text(const char*);\n'
@@ -50,6 +51,7 @@ extern "C" const char* wb_supervisor_field_get_mf_string(WbFieldRef,int);
 #define WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME 1
 extern "C" void wb_supervisor_simulation_set_mode(int);
 extern "C" int wb_supervisor_simulation_get_mode();
+extern "C" void wb_supervisor_world_load(const char*);
 ''')
             test = base / 'test.cpp'
             test.write_text(r'''#include <webots/supervisor.h>
@@ -64,6 +66,9 @@ extern "C" int wb_supervisor_simulation_get_mode();
 #include "grand_prix_u_hook.h"
 #include "document_session.h"
 std::string vehicle, request, evidence, config, reply, sample;
+std::string worldPath="fixed.wbt", loadedWorld;
+extern "C" const char* wb_robot_get_world_path(){return worldPath.c_str();}
+extern "C" void wb_supervisor_world_load(const char* path){assert(loadedWorld.empty());loadedWorld=path;}
 const std::string canonical="gp-route-v2-L2000-2500-3000-TGD-s17-H2";
 int argsCount=1; double now=2.112; bool present=true, description=true;
 // The WorldInfo.FPS fake mimics Webots' deferred write between actual steps.
@@ -198,7 +203,8 @@ void query(int expected){
  assert(reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 91 VALUE "+std::to_string(expected));
  assert(request==beforeRequest && evidence==beforeEvidence && sample==beforeSample);
 }
-int main(){
+int main(int argc,char** argv){
+ assert(argc==2);
   // Model admission at the normal broker seam, then test the real native
   // paused WWI pump with both production selectors and the same Session.
   const auto discover=wbb_document::session.receive((documentPrefix+"DISCOVER "+documentOwner).c_str());
@@ -785,6 +791,32 @@ int main(){
   assert(gp_u_filter_raw("GP_ROUTE_FPS_V1 GET nonce=invalid")==0);
   assert(reply.empty()); // Noncanonical nonce never grants an API operation.
  }
+ // Real compiled world lifecycle admission, in a controlled Supervisor fake.
+ // Execute the retiring case last: no subsequent Runtime command may run.
+ {
+  const std::string nonce(32,'d');
+  const std::string get="GP_CONTEXT_V1 GET nonce="+nonce;
+  fresh();ready();reply.clear();
+  assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // old fixed CLI
+  worldPath=std::string(argv[1])+"/webeeblocks-course-00.wbt";
+  assert(gp_u_filter_raw(get.c_str())==0);
+  const std::string prefix="GP_CONTEXT_V1 CURRENT nonce="+nonce+" course="+canonical+" epoch=";
+  assert(reply.rfind(prefix,0)==0 && reply.size()==prefix.size()+32);
+  const std::string epoch=reply.substr(prefix.size());
+  auto load=[&](int index,const std::string& token){
+    return gp_u_filter_raw(("GP_CONTEXT_V1 LOAD index="+std::to_string(index)+" nonce="+nonce+" epoch="+token).c_str());
+  };
+  const std::string refused="GP_CONTEXT_V1 REFUSED nonce="+nonce;
+  assert(load(1,std::string(32,'a'))==0 && reply==refused && loadedWorld.empty());
+  assert(load(35,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(load(2,epoch)==0 && reply==refused && loadedWorld.empty());
+  admit();assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  fresh();ready();assert(load(1,epoch)==0);
+  assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
+  assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");
+  reply.clear();assert(load(1,epoch)==0&&reply.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 TAKEOFF")==0&&reply.empty());
+ }
 }
 ''')
             binary = base / 'test'
@@ -795,7 +827,8 @@ int main(){
                 str(test), str(ROOT / 'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp'),
                 '-o', str(binary),
             ], check=True)
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+            (base / 'webeeblocks-course-01.wbt').touch()
+            result = subprocess.run([str(binary), str(base)], capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr)
             from tools.grand_prix.route_evaluator_wire_v2 import parse_flight_channel
             from tools.grand_prix.route_flight_observation_v2 import parse_flight_observation

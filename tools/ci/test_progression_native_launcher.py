@@ -199,6 +199,58 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 launcher.verify_package(root)
 
+    def test_default_entry_does_not_prompt_or_select_a_course(self):
+        fake_os = Mock(wraps=os)
+        fake_os.name = "nt"
+        course_manifest = {"course_ids": [str(i) for i in range(35)]}
+        with (patch.object(launcher, "os", fake_os),
+              patch.object(launcher, "verify_package", return_value=("a"*40, course_manifest)),
+              patch.object(launcher, "assert_controller_resolution"),
+              patch.object(launcher, "find_webots", return_value="webots"),
+              patch.object(launcher, "browser_arguments", return_value=["chrome"]) as browser,
+              patch.object(launcher, "launch") as launch,
+              patch.object(launcher.sys, "path", list(launcher.sys.path)),
+              patch("builtins.input", side_effect=AssertionError("pupil terminal prompt"))):
+            self.assertEqual(launcher.main([]), 0)
+            browser.assert_called_once_with("Chrome")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[1:],
+                             ("a"*40, None, None, 20, None, "webots", ["chrome"], course_manifest))
+
+    def test_integrated_session_stages_neutral_and_all_windows_contexts(self):
+        from tools.grand_prix.classroom_context import HOME, world_name
+        from tools.grand_prix.launch_progression_linux import selected_course, render_route
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "protos").mkdir()
+            worlds = [(selected_course(a, v), a, v) for a, count in enumerate(launcher.COUNTS, 1)
+                      for v in range(1, count+1)]
+            ids = [course.identifier for course, _, _ in worlds]
+            perspective = "Webots Project File version R2025a\nrobotWindow: Crazyflie WebeeBlocks\n"
+            def canonical(_, index, identifier):
+                self.assertEqual(identifier, ids[index])
+                # Windows canonical package localizes the render FPS anchor.
+                scene = render_route(worlds[index][0]).replace("basicTimeStep 8 randomSeed 1 ",
+                                                             "basicTimeStep 8 randomSeed 1 FPS 20 ")
+                self.assertEqual(scene.count(launcher.ANCHOR), 1)
+                return "unused", scene, perspective
+            with (patch.object(launcher, "session_base", return_value=root),
+                  patch.object(launcher, "canonical_world", side_effect=canonical),
+                  patch.object(launcher, "rewrite_html", return_value="<html></html>") as rewrite):
+                session = launcher.Session(root, None, None, 20, None, 12345, {"course_ids": ids})
+                try:
+                    self.assertEqual(session.world.name, HOME)
+                    offered = rewrite.call_args.args[4]
+                    self.assertEqual([x["course"] for x in offered], ids)
+                    self.assertEqual([x["index"] for x in offered], list(range(35)))
+                    self.assertEqual(len(list(session.world.parent.glob("*.wbt"))), 36)
+                    self.assertNotIn("robotWindow:", session.world.with_name("."+session.world.stem+".wbproj").read_text())
+                    for i in range(35):
+                        item = session.world.parent / world_name(i)
+                        self.assertEqual(item.read_text(), canonical(root, i, ids[i])[1])
+                finally:
+                    session.close()
+
     def test_native_launch_uses_exact_world_env_and_browser_handoff(self):
         # Like the former stub handoff, this is orchestration evidence only.
         # Neither the real native flight oracle nor the browser is simulated as PASS.

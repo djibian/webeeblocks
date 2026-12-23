@@ -1,0 +1,111 @@
+/* Native qualification only; appended to the host-generated temporary page.
+ * Use production UI buttons, modal handlers, WebSocket and actual controller.
+ * Only the browser's blocking confirm response is supplied by the test.
+ */
+(function(){
+'use strict';
+const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
+let seq=0;
+async function record(stage,value) {
+  await fetch(endpoint,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
+    body:JSON.stringify({schema:'gp-route-native-pause-browser-v1',seq:seq++,stage,
+      wall_ms:Math.round(performance.now()),value:value??null})});
+}
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(f,limit=60000) {
+  const end=Date.now()+limit;
+  while(Date.now()<end){if(f())return;await delay(100);}
+  throw Error('timeout '+(document.getElementById('runtimeDetail')||{}).textContent);
+}
+function requireThat(value,reason){if(!value)throw Error(reason);}
+const button=()=>document.getElementById('projectActivity');
+const ready=()=>!window.runtimeProjectPending && !button().disabled;
+function click(text) {
+  const dialog=document.getElementById('activityChooser');
+  const control=Array.from(dialog.querySelectorAll('button')).find(b=>b.textContent===text);
+  requireThat(control&&!control.disabled,'missing button '+text);control.click();
+}
+async function chooser(a,v) {
+  requireThat(ready(),'activity action unavailable');button().click();
+  await until(()=>document.getElementById('activityChooser')?.open,2000);
+  const aSelect=document.getElementById('classroomActivity');
+  const vSelect=document.getElementById('classroomVariant');
+  aSelect.value=String(a);aSelect.dispatchEvent(new Event('change'));
+  vSelect.value=String(v);
+  requireThat(Number(aSelect.value)===a && Number(vSelect.value)===v,'choice not offered');
+}
+const pristine=()=>window.WebeeBlocksClassroomContexts;
+const state=()=>document.body.dataset.runtimeState;
+function snapshot() {
+  const c=pristine();
+  return {course:c.identity?.course,epoch:c.identity?.epoch,
+    activity:c.choice?.activity??null,variant:c.choice?.variant??null,
+    state:state(),backendReady:!!window.runtimeBackend?.ready,
+    profile:window.runtimeProfile.id};
+}
+async function choose(a,v) {
+  await chooser(a,v);click('Démarrer');
+  await until(()=>ready()&&pristine().choice?.activity===a&&pristine().choice?.variant===v&&state()==='PRÊT');
+  const c=pristine();
+  requireThat(c.identity.course===c.choice.course && c.backend===window.runtimeBackend &&
+    c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
+}
+async function main() {
+  await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());
+  const c=pristine();
+  requireThat(state()==='ACCUEIL' && c.choice===null && c.identity.course==='home' &&
+    window.runtimeBackend===null && document.getElementById('submit').disabled,'not neutral');
+  const counts=Array.from({length:8},(_,i)=>c.catalog.filter(x=>x.activity===i+1).length);
+  requireThat(JSON.stringify(counts)==='[1,1,1,3,5,5,7,12]','catalogue does not represent all prepared alternatives');
+  const homeWire=c.wire, homeEpoch=c.identity.epoch;
+  await record('NEUTRAL',snapshot());
+  await chooser(4,1);click('Annuler');await until(ready,3000);
+  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice===null,'cancel produced native effect');
+  await record('CANCELLED',snapshot());
+  // A4-v3 is removed from the temporary project by the independent host after
+  // staging; the browser still offers it, so the real native resource check
+  // must refuse it rather than admit a nonexistent context.
+  await chooser(4,3);click('Démarrer');await until(ready,8000);
+  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice===null,'unavailable world changed context');
+  await record('UNAVAILABLE_REFUSED',snapshot());
+  await choose(4,1);
+  requireThat(homeWire.transportClosed && c.identity.epoch!==homeEpoch,'stale home connection');
+  const firstWire=c.wire, firstEpoch=c.identity.epoch;
+  await record('A4_V1',snapshot());
+  const ws=window.workspace;
+  const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
+  const land=ws.newBlock('webeeblocks_v2_land');
+  height.setFieldValue('0.4','NUM');
+  takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
+  takeoff.nextConnection.connect(land.previousConnection);
+  for(const block of [takeoff,height,land]){block.initSvg();block.render();}
+  const documentManager=window.WebeeBlocksProjectManager;
+  const edited=documentManager.encodeCurrent();
+  requireThat(edited.includes(takeoff.id),'program not serialized');
+  let consentCalls=0,consent=false;
+  const originalConfirm=window.confirm;
+  window.confirm=()=>{consentCalls++;return consent;};
+  try {
+    await chooser(1,1);click('Démarrer');await until(ready,5000);
+    requireThat(consentCalls===1&&c.wire===firstWire&&c.identity.epoch===firstEpoch&&
+      documentManager.encodeCurrent()===edited,'document discard refusal changed program/context');
+    await record('DIRTY_REFUSED',snapshot());
+    await choose(4,2);
+    requireThat(consentCalls===1&&firstWire.transportClosed&&c.identity.epoch!==firstEpoch&&
+      window.workspace===ws&&window.WebeeBlocksProjectManager===documentManager&&
+      documentManager.encodeCurrent()===edited,'variant change lost document or reused context');
+    const secondEpoch=c.identity.epoch, secondWire=c.wire;
+    await record('A4_V2_DOCUMENT_RETAINED',snapshot());
+    consent=true;await choose(1,1);
+    requireThat(consentCalls===2&&secondWire.transportClosed&&c.identity.epoch!==secondEpoch&&
+      ws.getAllBlocks(false).length===0,'new activity transaction not committed');
+    await record('A1',snapshot());
+    await choose(4,1);
+    requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&ws.getAllBlocks(false).length===0,
+      'return reused old incarnation or restored discarded document');
+    await record('A4_V1_RETURN',snapshot());
+  } finally {window.confirm=originalConfirm;}
+  await record('PASS',snapshot());
+}
+main().catch(async error=>{try{await record('FAIL',String(error.stack||error).slice(0,2000));}catch(_){}});
+})();

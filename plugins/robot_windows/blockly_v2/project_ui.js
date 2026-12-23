@@ -143,7 +143,8 @@
     var open = document.getElementById('projectOpen');
     var save = document.getElementById('projectSave');
     var saveAs = document.getElementById('projectSaveAs');
-    var editorReadOnly = documentRuntimeLocked() || !!(classroom && !classroom.choice);
+    var editorReadOnly = documentRuntimeLocked();
+    if (classroom && !classroom.choice) editorReadOnly = true;
     var locked = runtimeProjectPending || !supported || editorReadOnly;
     var blocklyDiv = document.getElementById('blocklyDiv');
     // Blockly 13's native read-only mode blocks editing while keeping its scrollbars live.
@@ -194,8 +195,12 @@
   }
 
   async function operation(name, action) {
-    if (runtimeProjectPending || (!supported && !(classroom && name === 'activity' && manager && classroom.canChoose())) || documentRuntimeLocked())
-      return null;
+    if (classroom && name === 'activity') {
+      if (runtimeProjectPending || documentRuntimeLocked() || !manager || !classroom.canChoose()) return null;
+    } else {
+      if (runtimeProjectPending || !supported || documentRuntimeLocked())
+        return null;
+    }
     runtimeProjectPending = true;
     updateRuntimeActions();
     renderButtons();

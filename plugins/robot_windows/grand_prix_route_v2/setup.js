@@ -33,7 +33,7 @@ window.WebeeBlocksActivities={BLOCK_CATALOG:A.BLOCK_CATALOG,DOCUMENT:{version:1,
 window.WebeeBlocksInitialActivityId=selectedProfile.id;
 // The host supplies only resources successfully prepared in this session.
 // This catalog does not authorize execution or establish a selected course.
-const rawClassroom = setupScript && setupScript.getAttribute('data-classroom-contexts');
+const rawClassroom = setupScript && setupScript.dataset && setupScript.dataset.classroomContexts;
 if (rawClassroom !== null && rawClassroom !== undefined) {
   const counts = [1,1,1,3,5,5,7,12];
   const choices = JSON.parse(rawClassroom);
@@ -42,12 +42,19 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     if (!c || !Number.isInteger(c.activity) || c.activity < 1 || c.activity > 8 ||
         !Number.isInteger(c.variant) || c.variant < 1 || c.variant > counts[c.activity-1] ||
         c.index !== counts.slice(0,c.activity-1).reduce((a,b)=>a+b,0)+c.variant-1 ||
+        (c.activity < 8 && lessons.length !== 7) ||
         typeof c.course !== 'string' || !/^[A-Za-z0-9_-]+$/.test(c.course) || seen.has(c.index)) return true;
     seen.add(c.index); return false;
   })) throw new Error('Catalogue de contextes Grand Prix invalide');
   const catalog=Object.freeze(choices.map(c=>Object.freeze(c)));
   const context={catalog,choice:null,wire:null,identity:null,RobotWindow:null,backend:null};
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  function beforeDeadline(promise,end) {
+    return new Promise(function(resolve,reject) {
+      const timer=setTimeout(()=>reject(new Error('Délai de reconnexion dépassé')),Math.max(1,end-Date.now()));
+      promise.then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});
+    });
+  }
   const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   function readReply(wire, nonce, kind, timeout, send) {
     return new Promise(function(resolve,reject) {
@@ -131,11 +138,11 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     while(Date.now()<end) {
       const wire=new context.RobotWindow({preserveDocument:true,
         documentSession:window.WebeeBlocksWwiBackend.createDocumentSession()});
-      const backend=new window.WebeeBlocksWwiBackend(wire,{timeoutMs:Math.min(35000,Math.max(1,end-Date.now())),
+      const backend=new window.WebeeBlocksWwiBackend(wire,{timeoutMs:35000,
         simulationDebug:true,simulationReset:true,simulationStop:true});
       wire.receive=function(value){backend.handleMessage(value);};
       try {
-        await backend.waitUntilReady();
+        await beforeDeadline(backend.waitUntilReady(),end);
         const identity=await current(wire,choice.course,oldEpoch,end);
         if(wire.transportClosed || !backend.ready)throw new Error('Nouvelle liaison interrompue');
         context.wire=wire;context.backend=backend;context.identity=identity;
@@ -143,9 +150,12 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
         // has succeeded. No old callbacks can publish new READY.
         return {wire,backend,identity,choice};
       } catch(error) {
-        const refused=wire.transportFailureCode==='DOCUMENT_IN_USE';
+        // A transport can close while Webots replaces its world. Retry only
+        // discovery before initial READY, never a LOAD or a published session.
+        const recoverable=!backend.connectedOnce &&
+          (wire.transportFailureCode==='DOCUMENT_IN_USE' || wire.transportFailureCode==='TRANSPORT_CLOSED');
         wire.endSession();
-        if(!refused)throw error;
+        if(!recoverable)throw error;
         await sleep(250);
       }
     }

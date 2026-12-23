@@ -201,7 +201,7 @@ def main(argv=None):
         description='Prévisualisation enseignante Linux du Grand Prix pédagogique')
     parser.add_argument('--activity', type=int, choices=active_progression_activities(), default=None,
                         help='numéro d’activité (sinon accueil intégré)')
-    parser.add_argument('--variant', type=int, default=1,
+    parser.add_argument('--variant', type=int, default=None,
                         help='numéro de variante choisi par l’enseignant (1 par défaut)')
     parser.add_argument('--menu', action='store_true',
                         help='choisir l’activité et la variante dans un menu graphique Linux')
@@ -210,6 +210,12 @@ def main(argv=None):
                         help='préparer le monde et le pilote sans ouvrir la simulation')
     args = parser.parse_args(argv)
     try:
+        # An explicit legacy variant still selects A1 by default; only the
+        # fully unspecified entry starts without a course.
+        if args.activity is None and args.variant is not None:
+            args.activity = 1
+        if args.variant is None:
+            args.variant = 1
         if args.menu:
             selection = choose_lesson()
             if selection is None:

@@ -1,0 +1,128 @@
+'use strict';
+// Exercise the production context consumer and actual Runtime backend against
+// discriminating simulated transports. This is not a native/GUI qualification.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const {webcrypto}=require('node:crypto');
+const root='../../plugins/robot_windows/blockly/webeeblocks/';
+const activities=require(root+'activities');
+const progression=require(root+'grand_prix_progression');
+const Backend=require(root+'wwi_backend');
+const source=fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8');
+const choices=[
+  {activity:2,variant:1,index:1,course:'gp-progression-v1-a2-v1'},
+  {activity:4,variant:2,index:4,course:'gp-progression-v1-a4-v2'}
+];
+
+function fixture(catalog=choices) {
+  let native={course:'home',epoch:'a'.repeat(32)}, serial=0;
+  let outcome='switch', earlyRetirement=false;
+  const loads=[], wires=[], states=[];
+  class Wire {
+    constructor(options) {
+      this.options=options;this.listeners=[];this.transportClosed=false;
+      this.preserveDocument=true;this.transportFailureCode=null;
+      wires.push(this);
+    }
+    receive() {}
+    addCloseListener(callback){this.listeners.push(callback);}
+    endSession(code='TRANSPORT_CLOSED'){
+      if(this.transportClosed)return;
+      this.transportClosed=true;this.transportFailureCode=code;
+      this.listeners.splice(0).forEach(f=>f());
+    }
+    send(raw){
+      assert(!this.transportClosed);
+      if(raw==='WEBEEBLOCKS_RUNTIME_V2 HELLO') {
+        assert(this.options.documentSession,'fresh claimed document transport required');
+        if(earlyRetirement){earlyRetirement=false;this.endSession();return;}
+        this.receive('WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
+        return;
+      }
+      const get=/^GP_CONTEXT_V1 GET nonce=([0-9a-f]{32})$/.exec(raw);
+      if(get){
+        this.receive('GP_CONTEXT_V1 CURRENT nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
+        return;
+      }
+      const load=/^GP_CONTEXT_V1 LOAD index=([0-9]+) nonce=([0-9a-f]{32}) epoch=([0-9a-f]{32})$/.exec(raw);
+      assert(load,'unexpected operation: '+raw);
+      assert.equal(load[3],native.epoch);
+      loads.push(Number(load[1]));
+      if(outcome==='refuse'){
+        this.receive('GP_CONTEXT_V1 REFUSED nonce='+load[2]);return;
+      }
+      const chosen=choices.find(c=>c.index===Number(load[1]));
+      this.receive('GP_CONTEXT_V1 SWITCHING nonce='+load[2]);
+      if(outcome!=='stale'){
+        native={course:outcome==='wrong'?'wrong-course':chosen.course,
+          epoch:(++serial).toString(16).padStart(32,'0')};
+      }
+    }
+  }
+  const context={
+    WebeeBlocksActivities:activities, WebeeBlocksGrandPrixProgression:progression,
+    WebeeBlocksWwiBackend:Backend,
+    WebeeBlocksActivityContract:{execute(){},preflightWorkspace(){},preflightAst(){},applyFieldBounds(){}},
+    WebeeBlocksRuntimeOutcome:{classify(){}}, Blockly:{inject(){}},
+    document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog)},getAttribute(){return null;}}},
+    crypto:webcrypto, Uint8Array, setTimeout, clearTimeout,
+    setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(){},
+  };
+  context.window=context;
+  vm.runInNewContext(source,context);
+  return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states,
+    outcome(v){outcome=v;}, retireBeforeReady(){earlyRetirement=true;}};
+}
+
+async function proveClassroomContext() {
+  assert.throws(()=>fixture([choices[0],choices[0]]),/Catalogue de contextes/);
+  const f=fixture(), c=f.lifecycle;
+  assert.equal(c.choice,null);
+  assert.equal(c.canChoose(),false);
+  await c.boot(f.Wire);
+  assert.equal(c.identity.course,'home');assert.equal(c.canChoose(),true);
+  const home=c.wire, epoch=c.identity.epoch;
+  f.outcome('refuse');
+  await assert.rejects(c.change(c.catalog[0]),/refusé/);
+  assert.equal(c.wire,home);assert.equal(c.identity.epoch,epoch);assert(!home.transportClosed);
+  f.context.runtimeRunning=true;
+  await assert.rejects(c.change(c.catalog[0]),/occupée/);
+  assert.deepEqual(f.loads,[1]);
+  f.context.runtimeRunning=false;
+  f.outcome('switch'); f.retireBeforeReady();
+  const admitted=await c.change(c.catalog[0]);
+  assert(home.transportClosed);
+  assert.equal(f.wires.length,3,'only fresh discovery retried after early close');
+  assert.equal(f.wires[1].transportClosed,true);
+  assert.equal(admitted.identity.course,choices[0].course);
+  assert.notEqual(admitted.identity.epoch,epoch);
+  assert.equal(admitted.backend.timeoutMs,35000,'runtime command budget unchanged');
+  assert.equal(admitted.backend.capabilities.simulationAdmission,true);
+  assert.equal(admitted.backend.routeTakeoffTimeoutMs,90000);
+  assert.equal(f.context.runtimeBackend,null,'admitted backend still unpublished');
+  c.activate(admitted);c.choice=c.catalog[0]; // UI commits after document transaction.
+  assert.equal(f.context.runtimeBackend,admitted.backend);
+  assert.equal(await c.change(c.catalog[0]),null);
+  assert.deepEqual(f.loads,[1,1]);
+  assert.equal(c.canChoose(),true);
+  f.outcome('wrong');
+  await assert.rejects(c.change(c.catalog[1]),/Identité.*non confirmée/);
+  assert.equal(f.context.runtimeBackend,null);
+  assert.equal(c.identity,null);
+  c.abort();
+  assert.equal(c.canChoose(),false);
+  assert.equal(f.context.runtimeSafetyUnknown,true);
+  assert.deepEqual(f.loads,[1,1,4],'no retry of native loading effect');
+
+  const stale=fixture();
+  await stale.lifecycle.boot(stale.Wire);stale.outcome('stale');
+  await assert.rejects(stale.lifecycle.change(stale.lifecycle.catalog[0]),/Identité.*non confirmée/);
+  assert.equal(stale.lifecycle.identity,null);
+  assert.deepEqual(stale.loads,[1]);
+  stale.lifecycle.abort();
+  console.log('PASS classroom context consumer: neutral, refusal, busy, fresh admission, early transport retirement, wrong/stale identity and no repeated LOAD');
+}
+
+module.exports=proveClassroomContext;
+if(require.main===module)proveClassroomContext().catch(error=>{console.error(error);process.exitCode=1;});
