@@ -1,0 +1,32 @@
+name: Experimental neutral actual document recovery roundtrip
+on:
+  push:
+    branches: ['experiment/1312-recovery-roundtrip']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing locked Blockly browser dependency
+        working-directory: plugins/robot_windows/blockly_v2
+        run: |
+          npm ci --ignore-scripts
+          node -e "if(require('./node_modules/blockly/package.json').version!=='13.2.1') process.exit(1)"
+      - name: Observe neutral real .wbb roundtrip
+        run: |
+          set -eu
+          firefox --version
+          geckodriver --version
+          python3 -m py_compile experiments/1312-recovery-roundtrip/run.py
+          python3 experiments/1312-recovery-roundtrip/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-document-recovery-roundtrip
+          path: ci-artifacts/1312-recovery-roundtrip
+          if-no-files-found: warn
