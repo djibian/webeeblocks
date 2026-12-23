@@ -517,6 +517,14 @@ async function proveHistoricalVariantButton() {
   const gpPage=fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'),'utf8');
   assert.strictEqual(gpPage.includes('id="activityVariant"'),false);
+  // Document buttons must be inert even before project_ui.js has loaded.
+  const markup=gpPage.replace(/<!--[\s\S]*?-->/g,'');
+  for(const id of ['projectActivity','projectOpen','projectSave','projectSaveAs']) {
+    const buttons=[...markup.matchAll(/<button\b[^>]*>/gi)].map(match=>match[0])
+      .filter(tag=>tag.includes('id="'+id+'"'));
+    assert.strictEqual(buttons.length,1,id+' must have exactly one initial button');
+    assert.match(buttons[0],/\sdisabled(?=\s|>)/,id+' must start disabled before file initialization');
+  }
   // Key the browser URL to the script itself, not another hand-maintained literal.
   // CRLF checkout conversion does not change the canonical source revision.
   const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8');
