@@ -2,13 +2,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-const source=await fs.readFile('plugins/robot_windows/blockly_v2/project_ui.js','utf8');
+const uiPath='plugins/robot_windows/blockly_v2/project_ui.js';
 const shaBlob=s=>createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0').update(s).digest('hex');
+assert.equal(shaBlob(await fs.readFile(uiPath,'utf8')),'b841859990728671d1d8c2c8346f62c572585e60');
+const contrast=spawnSync('git',['apply','--whitespace=error','-'],{input:"--- a/plugins/robot_windows/blockly_v2/project_ui.js\n+++ b/plugins/robot_windows/blockly_v2/project_ui.js\n@@ -175,6 +175,16 @@\n     }\n   }\n \n+  async function documentReplacement(button, name, action) {\n+    var restoreFocus = document.activeElement === button;\n+    await operation(name, action);\n+    // A modal can close while its trigger is disabled. Restore the original\n+    // keyboard focus only after the operation has unlocked it, and only if\n+    // the browser did not already place focus on a useful element.\n+    if (restoreFocus && !button.disabled &&\n+        document.activeElement === document.body && document.hasFocus()) button.focus();\n+  }\n+\n   function applyProfile(profile) {\n     runtimeProfile = profile;\n     document.getElementById('activityTitle').textContent = profile.brief.visible ? profile.brief.title : 'WebeeBlocks';\n@@ -421,9 +431,8 @@\n       });\n     });\n     var activityButton = document.getElementById('projectActivity');\n-    activityButton.addEventListener('click', async function() {\n-      var restoreFocus = document.activeElement === activityButton;\n-      await operation('activity', async function() {\n+    activityButton.addEventListener('click', function() {\n+      return documentReplacement(activityButton, 'activity', async function() {\n         var profile = await chooseActivityProfile();\n         if (!profile) return null;\n         var starterName = profile.id + '.wbb';\n@@ -433,18 +442,14 @@\n         markProjectChanged('Activité démarrée');\n         return result;\n       });\n-      // The modal closes while its trigger is disabled. Restore the original\n-      // keyboard focus only after the operation has unlocked it, and only if\n-      // the browser did not already place focus on a useful element.\n-      if (restoreFocus && !activityButton.disabled &&\n-          document.activeElement === document.body && document.hasFocus()) activityButton.focus();\n     });\n \n     // `manager.openTemplate()` remains the explicit external-template API used\n     // by compatibility/tests. The Start activity action above deliberately uses\n     // embedded starter bytes so it never opens the generic OS project picker.\n-    document.getElementById('projectOpen').addEventListener('click', function() {\n-      operation('open', async function() {\n+    var openButton = document.getElementById('projectOpen');\n+    openButton.addEventListener('click', function() {\n+      return documentReplacement(openButton, 'open', async function() {\n         if (typeof manager.openIntoCurrentActivity !== 'function')\n           throw new Error('Ouverture portable indisponible : vérifier la version du paquet');\n         var result = await manager.openIntoCurrentActivity();\n",encoding:'utf8'});
+assert.equal(contrast.status,0,contrast.stderr);
+const source=await fs.readFile(uiPath,'utf8');
 const blob=shaBlob(source);
-assert.equal(blob,'b841859990728671d1d8c2c8346f62c572585e60');
+assert.equal(blob,'ca9ecffa0472de79fb4bd3f69ce08d032f57b44d');
 const display=await fs.readFile('experiments/1312-display-catalogue/index.html','utf8');
 assert.equal(shaBlob(display),'5bf8667a742fee1ddccf87b5b912e538a16409b5');
 const projectSource=await fs.readFile('plugins/robot_windows/blockly/webeeblocks/project_files.js','utf8');
@@ -79,7 +83,7 @@ try{
   else{assert.equal(row.after.docBytes,row.after.dirtyBytes);assert.equal(row.after.target,'document.wbb');assert.equal(row.after.blocks,1);}
   assert.equal(row.after.changed,decision==='accept'||decision==='open-accept'?1:0,'actual private markProjectChanged clears breakpoints after accepted document replacement only');
   assert.equal(row.after.a,'8');assert.equal(row.after.v,'12');
-  if(!decision.startsWith('open-')){assert.equal(row.after.focus,'projectActivity');await key('Tab');assert.equal((await state()).focus,'projectOpen');await key('Tab',true);assert.equal((await state()).focus,'projectActivity');}
+  if(!decision.startsWith('open-')){assert.equal(row.after.focus,'projectActivity');await key('Tab');assert.equal((await state()).focus,'projectOpen');await key('Tab',true);assert.equal((await state()).focus,'projectActivity');}else{assert.equal(row.after.focus,'projectOpen','Open confirmation must retain the keyboard entry point when no other element has focus');await key('Tab');assert.equal((await state()).focus,'projectSaveAs');await key('Tab',true);assert.equal((await state()).focus,'projectOpen');}
   row.events=await evalJS('return globalThis.eventEvidence;');assert(row.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted));assert(row.events.some(e=>e.type==='keydown'&&e.key==='Tab'&&e.trusted));
  }
 }catch(e){failure=String(e);process.exitCode=1;console.error(e);if(sessionId){try{results.push({lastState:await state(),lastEvents:await evalJS('return globalThis.eventEvidence')});}catch{}}}
