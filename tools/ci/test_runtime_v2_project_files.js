@@ -516,7 +516,7 @@ async function proveHistoricalVariantButton() {
   const gpPage=fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html'),'utf8');
   assert.strictEqual(gpPage.includes('id="activityVariant"'),false);
-  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261213-document-recovery'),true,
+  assert.strictEqual(gpPage.includes('project_ui.js?rev=20261223-document-recovery-close'),true,
     'old cached project_ui.js URL is still in the Grand Prix page');
 }
 
