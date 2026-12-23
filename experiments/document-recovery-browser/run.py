@@ -37,7 +37,8 @@ const WebeeBlocksActivities={PROJECT_DOCUMENT:true};
 let runtimeProjectPending=false;
 const recoveryAvailable=()=>true,documentRuntimeLocked=()=>false;
 const faults=[];const diagnostic=(...a)=>faults.push(String(a)),fileState=(...a)=>faults.push(String(a));
-window.clicks=[];
+window.clicks=[];window.recoveryCloseEvents=0;
+document.getElementById('projectRecoveryDialog').addEventListener('close',()=>window.recoveryCloseEvents++);
 document.addEventListener('click',e=>{if(e.target.closest('#projectRecoveryDownload'))clicks.push(e.isTrusted)},true);
 window.docSnapshot=()=>{
  const d=document.getElementById('projectRecoveryDialog'),t=document.getElementById('projectRecoveryText'),a=document.getElementById('projectRecoveryDownload');
@@ -167,7 +168,13 @@ def run_case(chrome,url,mode,result):
             page.command('Page.bringToFront')
             page.click('#projectRecoveryDialog form button')
             retry(lambda:not page.eval('docSnapshot().open'))
+            result['first_closed_snapshot']=page.eval('docSnapshot()')
+            result['first_closed_event_count']=page.eval('recoveryCloseEvents')
+            # HTML dialog close notification is queued, not synchronous with removal of open.
+            retry(lambda:page.eval('recoveryCloseEvents===1'))
             after_close=page.eval('docSnapshot()')
+            result['close_event_count']=page.eval('recoveryCloseEvents')
+            assert result['close_event_count']==1
             assert after_close['hidden'] and after_close['href'] is None and not after_close['text'], ('close snapshot',after_close)
             assert after_close['target']==before['target'] and after_close['dirty']==before['dirty']
             result['after_close']=after_close
