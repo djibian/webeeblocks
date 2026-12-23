@@ -1,0 +1,28 @@
+name: Experimental neutral document recovery Firefox
+on:
+  push:
+    branches: ['experiment/document-recovery-firefox']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Neutral browser fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          firefox --version
+          geckodriver --version
+          python3 -m py_compile experiments/document-recovery-firefox/run.py
+          python3 experiments/document-recovery-firefox/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-document-recovery-firefox
+          path: ci-artifacts/document-recovery-firefox
+          if-no-files-found: warn
