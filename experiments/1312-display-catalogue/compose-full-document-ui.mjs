@@ -1,0 +1,105 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+const uiPath='plugins/robot_windows/blockly_v2/project_ui.js';
+const shaBlob=s=>createHash('sha1').update('blob '+Buffer.byteLength(s)+'\0').update(s).digest('hex');
+const source=await fs.readFile(uiPath,'utf8');
+const blob=shaBlob(source);
+assert.equal(blob,'ca9ecffa0472de79fb4bd3f69ce08d032f57b44d');
+const display=await fs.readFile('experiments/1312-display-catalogue/index.html','utf8');
+assert.equal(shaBlob(display),'5bf8667a742fee1ddccf87b5b912e538a16409b5');
+const projectSource=await fs.readFile('plugins/robot_windows/blockly/webeeblocks/project_files.js','utf8');
+const projectBlob=createHash('sha1').update('blob '+Buffer.byteLength(projectSource)+'\0').update(projectSource).digest('hex');
+assert.equal(projectBlob,'9618d9c26e34e4fd580de3d3d060904370e62112');
+const wwiSource=await fs.readFile('plugins/robot_windows/blockly/webeeblocks/project_file_wwi_transport.js','utf8');
+assert.equal(shaBlob(wwiSource),'f7d2b6fa79d4b9de77e46f7371cc39537d799d84');
+const blocklyRoot='plugins/robot_windows/blockly_v2/node_modules/blockly/';
+const root=await fs.mkdtemp(path.join(os.tmpdir(),'wbb-neutral-static-'));
+const welcomePath='/plugins/robot_windows/blockly_v2/welcome.html';
+const prefix='/plugins/robot_windows/blockly_v2/';
+const modulePrefix='/plugins/robot_windows/blockly/webeeblocks/';
+const assets=new Map([[prefix+'vendor/blockly_compressed.js',await fs.readFile(blocklyRoot+'blockly_compressed.js')],[prefix+'vendor/blocks_compressed.js',await fs.readFile(blocklyRoot+'blocks_compressed.js')],[prefix+'vendor/msg/fr.js',await fs.readFile(blocklyRoot+'msg/fr.js')],[modulePrefix+'project_files.js',projectSource],[prefix+'project_ui.js',source],[modulePrefix+'project_file_wwi_transport.js',wwiSource]]);
+function fixture(){
+ const documentPart='<section aria-label="Document numérique fictif"><h2 id="activityTitle"></h2><p id="activityGoal"></p><button id="projectActivity" disabled>Démarrer une activité</button><button id="projectOpen" disabled>Ouvrir</button><button id="projectSaveAs" disabled>Enregistrer sous</button><button id="projectSave" disabled>Enregistrer</button><div id="projectFileState" role="status"></div><div id="blocklyDiv" aria-label="Éditeur numérique neutre" style="height:320px;width:min(760px,95vw);background:#fff;border:1px solid #c8d2dd"></div></section><script src="vendor/blockly_compressed.js"></script><script src="vendor/blocks_compressed.js"></script><script src="vendor/msg/fr.js"></script><script src="../blockly/webeeblocks/project_files.js"></script><script>\n'
+ +'var runtimeProjectPending=false,neutralToolbox={kind:"flyoutToolbox",contents:[{kind:"block",type:"math_number"}]},workspace=Blockly.inject("blocklyDiv",{toolbox:neutralToolbox,renderer:"zelos",trashcan:false,sounds:false,media:"vendor/media/"}),manager=null,selected=0,diagnostics=0,changed=0,writes=0,ready=false,opens=0,saves=0,stored=null;\n'
+ +'var runtimeProfile={id:"progression-neutral-number-v1",world:"neutral-document",brief:{visible:true,title:"Choisir ce document",goal:"Nombre neutre"},parameterBounds:{math_number:{NUM:{min:0,max:100}}}}; var profileFieldOptions={setProfile(){},applyWorkspace(){}};function buildToolbox(){return neutralToolbox} function updateRuntimeActions(){} var runtimeDebug={clearBreakpoints(){changed++}};\n'
+ +'var block=workspace.newBlock("math_number");block.setFieldValue("1","NUM");block.initSvg();block.render();block.moveBy(36,36);var api=WebeeBlocksProjectFiles;var starter=api.createStarterText;api.createStarterText=function(id){selected++;return starter(id)};var WebeeBlocksActivities={DOCUMENT:{activities:[runtimeProfile]},PROJECT_DOCUMENT:{activities:[runtimeProfile]},BLOCK_CATALOG:{}};var WebeeBlocksActivityProfiles={resolveById(doc,id){if(id!==runtimeProfile.id)throw Error("unknown neutral profile");return runtimeProfile}};var WebeeBlocksSemanticAst={compileWorkspace(){return {semantics:api.SEMANTICS}}};var WebeeBlocksActivityContract={preflightWorkspace(p,w){if(w.getAllBlocks(false).some(b=>b.type!=="math_number"))throw Error("non-neutral block")},applyFieldBounds(){},preflightAst(){}};\n'
+ +"var wire=[],refs=new Set(),releaseRefs=[],closedListeners=[],preflightCount=0; var WEBEEBLOCKS_MAIN_SCRIPT_URL=location.origin+\"/plugins/robot_windows/blockly_v2/main.js\"; var runtimeBackend={waitUntilReady(){preflightCount++;return Promise.resolve()}}; var encode=v=>btoa(String.fromCharCode(...new TextEncoder().encode(v))),decode=v=>new TextDecoder().decode(Uint8Array.from(atob(v),c=>c.charCodeAt(0))); var robotWindow={transportClosed:false,preserveDocument:true,receive(){throw Error(\"unexpected non-document message\")},addCloseListener(fn){closedListeners.push(fn)},send(msg){if(this.transportClosed)throw Error(\"closed\");var parts=msg.split(\" \"),[prefix,kind,id,op,...args]=parts;if(prefix!==\"WEBEEBLOCKS_FILE_BROKER_V1\"||kind!==\"REQUEST\"||String(Number(id))!==id)throw Error(\"non-document request\");wire.push({id,op,args});var payload;if(op===\"CAPABILITIES\"&&args.length===0)payload=\"CAPABILITIES \"+JSON.stringify({protocol:1,operationsReady:true,sameFileSave:true,canonicalExtension:\".wbb\",referenceRelease:true});else if(op===\"SAVE_AS\"&&args.length===2){if(refs.size||decode(args[0])!==\"document.wbb\")throw Error(\"unexpected SaveAs\");refs.add(\"oldref\");stored=decode(args[1]);saves++;writes++;payload=\"SAVE_AS OK oldref \"+encode(\"document.wbb\")}else if(op===\"OPEN\"&&args.length===0){opens++;refs.add(\"newref\");payload=\"OPEN OK newref \"+encode(\"document.wbb\")+\" \"+encode(stored)}else if(op===\"RELEASE\"&&args.length===1){if(!refs.delete(args[0]))throw Error(\"unknown reference release\");releaseRefs.push(args[0]);payload=\"RELEASE OK\"}else if(op===\"SAVE\"&&args.length===2){if(!refs.has(args[0]))throw Error(\"stale reference\");stored=decode(args[1]);writes++;payload=\"SAVE OK \"+args[0]+\" \"+encode(\"document.wbb\")}else throw Error(\"unsupported document request \"+op);queueMicrotask(()=>this.receive(\"WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE \"+id+\" \"+payload))},close(){this.transportClosed=true;closedListeners.forEach(fn=>fn())}};\n"
+ +'var savedBytes=null,dirtyBytes=null;window.addEventListener("webeeblocks-project-file-diagnostic",()=>diagnostics++);window.addEventListener("webeeblocks-project-files-ready",()=>{manager=window.WebeeBlocksProjectManager;manager.saveAs("document.wbb").then(()=>{savedBytes=manager.encodeCurrent();block.setFieldValue("7","NUM");dirtyBytes=manager.encodeCurrent();ready=true;})});\n'
+ +'var eventEvidence=[];for(const name of ["keydown","keyup","keypress","click","focusin","cancel","close"])document.addEventListener(name,e=>eventEvidence.push({type:e.type,key:e.key||null,tag:e.target.tagName,id:e.target.id,text:e.target.tagName==="BUTTON"?e.target.textContent:null,trusted:e.isTrusted}),true);\n</script><script src="project_ui.js"></script>';return display.replace('</body>',documentPart+'</body>');
+}
+assets.set(welcomePath,fixture());
+for(const [p,data] of assets){const target=path.join(root,p.slice(1));await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,data);}
+const python="import ast, hashlib, sys, threading\nfrom contextlib import contextmanager\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom pathlib import Path\nfrom urllib.parse import unquote,urlsplit\nraw=Path(\"packaging/windows/progression_launcher.py\").read_bytes()\nassert hashlib.sha1(b\"blob \"+str(len(raw)).encode()+b\"\\0\"+raw).hexdigest()==\"a5aa0d0f7c78e020712bb1137ff7814ec5038fb3\"\nnames={\"refuse\",\"reparse\",\"within\",\"checked_file\",\"asset_server\"}\nselected=[n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name in names or isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id==\"MIME\" for t in n.targets)]\nassert len(selected)==6\nexec(compile(ast.Module(body=selected,type_ignores=[]),\"<exact generic methods>\",\"exec\"))\nwith asset_server(Path(sys.argv[1])) as port:\n print(port,flush=True)\n sys.stdin.read()\n";
+const server=spawn('python3',['-u','-c',python,root],{stdio:['pipe','pipe','pipe']});
+let serverLogs='',serverPort='',serverFailure;
+server.stderr.on('data',d=>serverLogs+=d);
+server.on('error',e=>serverFailure=e);
+let port;
+server.stdout.on('data',d=>{serverPort+=d;const m=serverPort.match(/^([0-9]+)\n/);if(m)port=Number(m[1]);});
+for(let i=0;i<100&&!port;i++){if(serverFailure||server.exitCode!==null)throw Error('existing static service unavailable: '+(serverFailure||serverLogs));await new Promise(r=>setTimeout(r,50));}
+assert(port,'existing static service did not become ready: '+serverLogs);
+const origin='http://127.0.0.1:'+port, staticProof=[];
+for(const [p,source] of assets){const url=origin+p+(p.endsWith('/project_file_wwi_transport.js')?'?rev=20261015-control-busy':'');const response=await fetch(url);assert.equal(response.status,200);assert.equal(response.headers.get('access-control-allow-origin'),'*');assert.match(response.headers.get('cache-control'),/no-store/);assert.equal(response.headers.get('content-type'),p.endsWith('.html')?'text/html; charset=utf-8':'application/javascript; charset=utf-8');const bytes=Buffer.from(await response.arrayBuffer());assert.deepEqual(bytes,Buffer.from(source));staticProof.push({path:p,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});}
+for(const [p,method,status] of [['/document','GET',404],['/project-ui.js','GET',404],['/private.json','GET',404],[prefix+'project_ui.js','POST',405],[prefix+'project_ui.js','PUT',501]]){const response=await fetch(origin+p,{method});assert.equal(response.status,status);staticProof.push({path:p,method,status});}
+const driver=spawn('geckodriver',['--host','127.0.0.1','--port','0'],{stdio:['ignore','pipe','pipe']});
+let logs='',spawnError,sessionId,endpoint,capabilities,results=[],failure;
+for(const stream of [driver.stdout,driver.stderr])stream.on('data',d=>logs+=d);
+driver.on('error',e=>spawnError=e);
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function wd(method,route,body){const r=await fetch(endpoint+route,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});const j=await r.json();if(!r.ok||j.value?.error){const e=Error(JSON.stringify(j));e.wdCode=j.value?.error;throw e;}return j.value;}
+const cmd=(method,route,body)=>wd(method,'/session/'+sessionId+route,body);
+const evalJS=script=>cmd('POST','/execute/sync',{script,args:[]});
+const state=()=>evalJS("return {a:document.getElementById('activity').value,v:document.getElementById('variant').value,url:location.pathname, focus:document.activeElement?.id||(document.activeElement?.tagName==='BUTTON'?document.activeElement.textContent.trim():document.activeElement?.tagName), hasFocus:document.hasFocus(), dialog:!!document.getElementById('activityChooser')?.open,inside:!!document.getElementById('activityChooser')?.contains(document.activeElement),disabled:document.getElementById('projectActivity')?.disabled,inert:document.getElementById('blocklyDiv')?.inert,pending:globalThis.runtimeProjectPending,selected:globalThis.selected,diagnostics:globalThis.diagnostics,mode:document.body.dataset.projectFileMode,pickerNative:typeof window.showOpenFilePicker==='function'&&typeof window.showSaveFilePicker==='function',wire:globalThis.wire,refs:[...globalThis.refs],releaseRefs:globalThis.releaseRefs,preflightCount:globalThis.preflightCount,disabledOpen:document.getElementById('projectOpen')?.disabled,disabledSave:document.getElementById('projectSave')?.disabled,fileState:document.getElementById('projectFileState')?.textContent,changed:globalThis.changed,writes:globalThis.writes,documentReady:globalThis.ready,docBytes:globalThis.ready?manager.encodeCurrent():null,dirtyBytes:globalThis.dirtyBytes,savedBytes:globalThis.savedBytes,target:globalThis.ready?manager.currentName():null,opens:globalThis.opens,saves:globalThis.saves,stored:globalThis.stored,blocks:globalThis.ready?workspace.getAllBlocks(false).length:null,editorVisible:!!document.querySelector('#blocklyDiv svg.blocklySvg'),visibleBlocks:globalThis.ready?workspace.getAllBlocks(false).filter(b=>{var el=b.getSvgRoot(),r=el?.getBoundingClientRect();return el?.isConnected&&r?.width>0&&r?.height>0}).length:null,renderedText:globalThis.ready?workspace.getAllBlocks(false).map(b=>b.getSvgRoot()?.textContent):null};");
+async function until(pred,label){for(let i=0;i<100;i++){const s=await state();if(pred(s))return s;await pause(50)}throw Error(label+' '+JSON.stringify(await state()));}
+const keys={Tab:'\uE004',Enter:'\uE007',Escape:'\uE00C',Shift:'\uE008',End:'\uE010'};
+async function key(k,shift=false){const down=value=>({type:'keyDown',value}),up=value=>({type:'keyUp',value});const actions=[...(shift?[down(keys.Shift)]:[]),down(keys[k]),up(keys[k]),...(shift?[up(keys.Shift)]:[])];await cmd('POST','/actions',{actions:[{type:'key',id:'keyboard',actions}]});}
+async function alertText(){for(let i=0;i<50;i++){try{return await cmd('GET','/alert/text')}catch(e){if(e.wdCode!=='no such alert')throw e;await pause(100)}}throw Error('native confirmation not observed')}
+try{
+ for(let i=0;i<100&&!endpoint;i++){if(spawnError||driver.exitCode!==null)throw Error('geckodriver unavailable: '+(spawnError||logs));const m=logs.match(/Listening on 127\.0\.0\.1:(\d+)/);if(m)endpoint='http://127.0.0.1:'+m[1];else await pause(100);}
+ assert(endpoint,'geckodriver never became ready: '+logs);
+ const session=await wd('POST','/session',{capabilities:{alwaysMatch:{browserName:'firefox',unhandledPromptBehavior:'ignore','moz:firefoxOptions':{args:['-headless']}}}});sessionId=session.sessionId;capabilities=session.capabilities;assert.equal(capabilities.browserName,'firefox');assert(capabilities.browserVersion);assert.equal(capabilities.unhandledPromptBehavior,'ignore');
+ for(const decision of ['chooser-cancel','dismiss','accept','open-dismiss','open-accept']){
+  const row={decision};results.push(row);
+  await cmd('POST','/url',{url:origin+welcomePath});
+  await until(s=>s.url===welcomePath&&!s.pending&&s.selected===0&&s.documentReady&&s.docBytes===s.dirtyBytes&&s.dirtyBytes!==s.savedBytes&&s.target==='document.wbb'&&s.hasFocus&&s.a===''&&s.v==='','initial fixture');
+  await key('Tab');assert.equal((await state()).focus,'activity');
+  await key('End');row.catalogueActivity=await until(s=>s.a==='8'&&s.v==='','activity choice');
+  await key('Tab');assert.equal((await state()).focus,'variant');
+  await key('End');row.catalogueVariant=await until(s=>s.a==='8'&&s.v==='12','variant choice');
+  assert.equal(row.catalogueVariant.docBytes,row.catalogueVariant.dirtyBytes);assert.equal(row.catalogueVariant.target,'document.wbb');assert.equal(row.catalogueVariant.selected,0);assert.equal(row.catalogueVariant.writes,1);assert.equal(row.catalogueVariant.opens,0);assert.equal(row.catalogueVariant.saves,1);assert.equal(row.catalogueVariant.changed,0);assert.equal(row.catalogueVariant.mode,'wwi-native');assert.equal(row.catalogueVariant.pickerNative,false);assert.equal(row.catalogueVariant.preflightCount,1);assert.deepEqual(row.catalogueVariant.wire.map(x=>x.op),['CAPABILITIES','SAVE_AS']);assert.deepEqual(row.catalogueVariant.refs,['oldref']);assert(row.catalogueVariant.editorVisible);assert.equal(row.catalogueVariant.visibleBlocks,1);assert(row.catalogueVariant.renderedText[0].includes('7'));if(decision==='chooser-cancel'){const png=Buffer.from(await cmd('GET','/screenshot'),'base64');assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');await fs.writeFile('welcome-editor-neutral.png',png);}
+  await key('Tab');row.before=await until(s=>s.focus==='projectActivity','document button');
+  if(decision.startsWith('open-')){
+   await key('Tab');assert.equal((await state()).focus,'projectOpen');
+   try{await key('Enter')}catch(e){if(e.wdCode!=='unexpected alert open')throw e;}
+   row.prompt=await alertText();assert.equal(row.prompt,'Le projet contient des modifications non enregistrées. Continuer sans les enregistrer ?');
+   await cmd('POST','/alert/'+decision.substring(5),{});
+  }else{
+   await key('Enter');row.during=await until(s=>s.dialog&&s.inside&&s.pending,'dialog open');assert(row.during.inert&&row.during.disabled);
+   if(decision==='chooser-cancel')await key('Escape');
+   else{
+    await until(s=>s.focus==='Choisir ce document','keyboard chooser starter');
+    try{await key('Enter')}catch(e){if(e.wdCode!=='unexpected alert open')throw e;}
+    row.prompt=await alertText();assert.equal(row.prompt,'Le projet contient des modifications non enregistrées. Continuer sans les enregistrer ?');
+    await cmd('POST','/alert/'+decision,{});
+   }
+  }
+  row.after=await until(s=>!s.dialog&&!s.pending,'document operation closed');
+  assert(!row.after.disabled&&!row.after.inert&&row.after.diagnostics===0&&row.after.writes===1&&row.after.hasFocus);
+  assert.equal(row.after.selected,decision==='dismiss'||decision==='accept'?1:0);
+  assert.equal(row.after.opens,decision.startsWith('open-')?1:0);assert.equal(row.after.saves,1);
+  assert.equal(row.after.stored,row.after.savedBytes);assert.deepEqual(row.after.releaseRefs,decision==='accept'||decision==='open-accept'?['oldref']:decision==='open-dismiss'?['newref']:[]);assert.deepEqual(row.after.refs,decision==='accept'?[]:decision==='open-accept'?['newref']:['oldref']);
+  if(decision==='accept'){assert.match(row.after.fileState,/^Activité : Choisir ce document/);assert.equal(row.after.blocks,0);assert.equal(row.after.target,null);assert.notEqual(row.after.docBytes,row.after.dirtyBytes);}
+  else if(decision==='open-accept'){assert.equal(row.after.fileState,'Projet : document.wbb');assert.equal(row.after.blocks,1);assert.equal(row.after.target,'document.wbb');assert.equal(row.after.docBytes,row.after.savedBytes);}
+  else{assert.equal(row.after.docBytes,row.after.dirtyBytes);assert.equal(row.after.target,'document.wbb');assert.equal(row.after.blocks,1);}
+  assert.equal(row.after.changed,decision==='accept'||decision==='open-accept'?1:0,'actual private markProjectChanged clears breakpoints after accepted document replacement only');
+  assert.equal(row.after.a,'8');assert.equal(row.after.v,'12');assert(row.after.editorVisible);assert.equal(row.after.visibleBlocks,row.after.blocks);if(row.after.blocks===1)assert(row.after.renderedText[0].includes(decision==='open-accept'?'1':'7'));
+  if(!decision.startsWith('open-')){assert.equal(row.after.focus,'projectActivity');await key('Tab');assert.equal((await state()).focus,'projectOpen');await key('Tab',true);assert.equal((await state()).focus,'projectActivity');}else{assert.equal(row.after.focus,'projectOpen','Open confirmation must retain the keyboard entry point when no other element has focus');await key('Tab');assert.equal((await state()).focus,'projectSaveAs');await key('Tab',true);assert.equal((await state()).focus,'projectOpen');}
+  if(decision==='open-accept'){await evalJS("workspace.getAllBlocks(false)[0].setFieldValue('9','NUM');return true");await key('Tab');await key('Tab');assert.equal((await state()).focus,'projectSave');await key('Enter');row.savedAgain=await until(s=>!s.pending&&s.writes===2,'explicit same-file Save');assert.equal(row.savedAgain.wire.at(-1).op,'SAVE');assert.equal(row.savedAgain.wire.at(-1).args[0],'newref');assert.equal(row.savedAgain.stored,row.savedAgain.docBytes);await evalJS("workspace.getAllBlocks(false)[0].setFieldValue('11','NUM');return true");const beforeClose=await state();await evalJS('robotWindow.close();return true');row.closed=await until(s=>s.mode==='unavailable'&&s.disabledOpen&&s.disabledSave,'closed document transport');assert.equal(row.closed.docBytes,beforeClose.docBytes);assert.equal(row.closed.stored,beforeClose.stored);assert.deepEqual(row.closed.wire,beforeClose.wire);assert.equal(row.closed.writes,2);}row.events=await evalJS('return globalThis.eventEvidence;');assert(row.events.some(e=>e.type==='keydown'&&e.key==='Enter'&&e.trusted));assert(row.events.some(e=>e.type==='keydown'&&e.key==='Tab'&&e.trusted));
+ }
+}catch(e){failure=String(e);process.exitCode=1;console.error(e);if(sessionId){try{results.push({lastState:await state(),lastEvents:await evalJS('return globalThis.eventEvidence')});}catch{}}}
+finally{await fs.writeFile('catalogue-full-document-ui-result.json',JSON.stringify({blob,displayBlob:shaBlob(display),projectBlob,wwiBlob:shaBlob(wwiSource),staticServerBlob:'a5aa0d0f7c78e020712bb1137ff7814ec5038fb3',staticProof,serverLogs,capabilities,results,failure:failure??null,logs,verdict:failure?'UNPROVEN_OR_REFUTED':'PASS_CATALOGUE_VISIBLE_FRENCH_EDITOR_WWI_EXISTING_ASSET_SERVER'},null,2));if(sessionId)try{await cmd('DELETE','',undefined);}catch{}server.stdin.end();if(driver.exitCode===null)driver.kill();await new Promise(resolve=>{if(server.exitCode!==null)resolve();else server.once('exit',resolve)});await fs.rm(root,{recursive:true,force:true});}

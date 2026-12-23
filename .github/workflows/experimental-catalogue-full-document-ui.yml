@@ -1,0 +1,34 @@
+name: Experimental welcome and complete document UI
+on:
+  push:
+    branches: ['experiment/1312-visible-editor-static-welcome']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing locked Blockly browser dependency
+        working-directory: plugins/robot_windows/blockly_v2
+        run: |
+          npm ci --ignore-scripts
+          node -e "if(require('./node_modules/blockly/package.json').version!=='13.2.1') process.exit(1)"
+      - name: Qualify complete document UI in neutral welcome
+        run: |
+          set -eu
+          firefox --version
+          geckodriver --version
+          node --check experiments/1312-display-catalogue/compose-full-document-ui.mjs
+          node experiments/1312-display-catalogue/compose-full-document-ui.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalogue-full-document-ui
+          path: |
+            catalogue-full-document-ui-result.json
+            welcome-editor-neutral.png
+          if-no-files-found: warn
