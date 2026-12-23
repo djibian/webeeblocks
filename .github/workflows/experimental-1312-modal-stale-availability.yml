@@ -1,0 +1,29 @@
+name: Experimental neutral chooser stale availability
+on:
+  push:
+    branches: ['experiment/1312-modal-stale-availability']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Real Firefox neutral chooser
+        shell: bash
+        run: |
+          set -euo pipefail
+          firefox --version
+          geckodriver --version
+          python3 -m py_compile experiments/1312-modal-stale-availability/run.py
+          python3 experiments/1312-modal-stale-availability/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-chooser-stale-availability
+          path: ci-artifacts/1312-modal-stale-availability
+          if-no-files-found: warn
