@@ -5,12 +5,15 @@ import json
 import os
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[2]
+# Also executed by the embedded interpreter with -I (isolated sys.path).
+sys.path.insert(0, str(ROOT))
 spec = importlib.util.spec_from_file_location(
     "progression_launcher", ROOT / "packaging/windows/progression_launcher.py")
 launcher = importlib.util.module_from_spec(spec)
