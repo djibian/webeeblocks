@@ -159,14 +159,16 @@ def run_case(chrome,url,mode,result):
             assert same and same['id']==initial['id']
             after=page.eval('docSnapshot()')
             result['after_click']=after
-            assert after==before
-            assert page.eval('clicks')==[True]
-            assert list(downloads.iterdir())==([] if mode=='deny' else [downloads/before['filename']])
+            result['after_click_trusted_events']=page.eval('clicks')
+            result['after_click_downloads']=[str(p.relative_to(downloads)) for p in downloads.iterdir()]
+            assert after==before, 'document snapshot changed'
+            assert result['after_click_trusted_events']==[True], ('trusted event count',result['after_click_trusted_events'])
+            assert result['after_click_downloads']==([] if mode=='deny' else [before['filename']]), ('unexpected downloads',result['after_click_downloads'])
             page.command('Page.bringToFront')
             page.click('#projectRecoveryDialog form button')
             retry(lambda:not page.eval('docSnapshot().open'))
             after_close=page.eval('docSnapshot()')
-            assert after_close['hidden'] and after_close['href'] is None and not after_close['text']
+            assert after_close['hidden'] and after_close['href'] is None and not after_close['text'], ('close snapshot',after_close)
             assert after_close['target']==before['target'] and after_close['dirty']==before['dirty']
             result['after_close']=after_close
             result['status']='PASS'
@@ -202,7 +204,7 @@ def main():
         for mode in ('allow','deny'):
             case={'status':'UNPROVEN'};result['cases'][mode]=case
             try:run_case(chrome,url,mode,case)
-            except Exception as e:case['error']=repr(e)
+            except Exception as e:case['error']=repr(e);case['traceback']=__import__('traceback').format_exc()
         if all(c['status']=='PASS' for c in result['cases'].values()):result['status']='PASS'
     except Exception as e:
         result['error']=repr(e)
