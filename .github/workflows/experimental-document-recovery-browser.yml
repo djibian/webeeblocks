@@ -1,0 +1,33 @@
+name: Experimental neutral document recovery browser
+on:
+  push:
+    branches: ['experiment/document-recovery-copy-browser']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned CDP client
+        shell: bash
+        run: |
+          set -euo pipefail
+          google-chrome --version
+          python3 -m venv "$RUNNER_TEMP/recovery-test-env"
+          "$RUNNER_TEMP/recovery-test-env/bin/python" -m pip install websocket-client==1.8.0
+          "$RUNNER_TEMP/recovery-test-env/bin/python" -c 'import websocket; print(websocket.__version__)'
+      - name: Neutral browser fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/recovery-test-env/bin/python" experiments/document-recovery-browser/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: neutral-document-recovery-browser
+          path: ci-artifacts/document-recovery-browser
+          if-no-files-found: warn
