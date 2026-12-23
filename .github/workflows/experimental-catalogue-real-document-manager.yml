@@ -1,0 +1,32 @@
+name: Experimental welcome and real document manager
+on:
+  push:
+    branches: ['experiment/1312-real-document-manager-composition']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing locked Blockly browser dependency
+        working-directory: plugins/robot_windows/blockly_v2
+        run: |
+          npm ci --ignore-scripts
+          node -e "if(require('./node_modules/blockly/package.json').version!=='13.2.1') process.exit(1)"
+      - name: Observe neutral real document manager with Firefox
+        run: |
+          set -eu
+          firefox --version
+          geckodriver --version
+          node --check experiments/1312-display-catalogue/compose-real-document-manager.mjs
+          node experiments/1312-display-catalogue/compose-real-document-manager.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalogue-real-document-manager
+          path: catalogue-real-document-manager-result.json
+          if-no-files-found: warn
