@@ -175,6 +175,16 @@
     }
   }
 
+  async function documentReplacement(button, name, action) {
+    var restoreFocus = document.activeElement === button;
+    await operation(name, action);
+    // A modal can close while its trigger is disabled. Restore the original
+    // keyboard focus only after the operation has unlocked it, and only if
+    // the browser did not already place focus on a useful element.
+    if (restoreFocus && !button.disabled &&
+        document.activeElement === document.body && document.hasFocus()) button.focus();
+  }
+
   function applyProfile(profile) {
     runtimeProfile = profile;
     document.getElementById('activityTitle').textContent = profile.brief.visible ? profile.brief.title : 'WebeeBlocks';
@@ -421,9 +431,8 @@
       });
     });
     var activityButton = document.getElementById('projectActivity');
-    activityButton.addEventListener('click', async function() {
-      var restoreFocus = document.activeElement === activityButton;
-      await operation('activity', async function() {
+    activityButton.addEventListener('click', function() {
+      return documentReplacement(activityButton, 'activity', async function() {
         var profile = await chooseActivityProfile();
         if (!profile) return null;
         var starterName = profile.id + '.wbb';
@@ -433,18 +442,14 @@
         markProjectChanged('Activité démarrée');
         return result;
       });
-      // The modal closes while its trigger is disabled. Restore the original
-      // keyboard focus only after the operation has unlocked it, and only if
-      // the browser did not already place focus on a useful element.
-      if (restoreFocus && !activityButton.disabled &&
-          document.activeElement === document.body && document.hasFocus()) activityButton.focus();
     });
 
     // `manager.openTemplate()` remains the explicit external-template API used
     // by compatibility/tests. The Start activity action above deliberately uses
     // embedded starter bytes so it never opens the generic OS project picker.
-    document.getElementById('projectOpen').addEventListener('click', function() {
-      operation('open', async function() {
+    var openButton = document.getElementById('projectOpen');
+    openButton.addEventListener('click', function() {
+      return documentReplacement(openButton, 'open', async function() {
         if (typeof manager.openIntoCurrentActivity !== 'function')
           throw new Error('Ouverture portable indisponible : vérifier la version du paquet');
         var result = await manager.openIntoCurrentActivity();
