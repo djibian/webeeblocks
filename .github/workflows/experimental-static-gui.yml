@@ -1,4 +1,4 @@
-name: Experimental standalone native CSS resources
+name: Experimental stock numeric document recovery
 on:
   push:
     branches: ['experiment/static-gui-native-fixture']
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [D]
+        arm: [E]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,7 +21,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="$(python3 tools/ci/prepare_webots_browser.py chrome)"
+          image="$(python3 tools/ci/prepare_webots_browser.py chrome-websocket)"
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Observe static GUI fixture
         shell: bash
@@ -32,16 +32,18 @@ jobs:
           set -euo pipefail
           dir=ci-artifacts/static-gui-${ARM}
           mkdir -p "$dir"
+          vendor=plugins/robot_windows/blockly_v2
+          npm ci --ignore-scripts --prefix "$vendor"
+          node -e "if(require('./$vendor/node_modules/blockly/package.json').version !== '13.2.1') process.exit(1)"
           assets=experiments/static-gui-native-fixture/assets
           mkdir -p "$assets"
-          for name in main.css execution_observer.css project_files.css classroom_fixes.css; do
-            cp "plugins/robot_windows/blockly_v2/$name" "$assets/$name"
-          done
-          cp plugins/robot_windows/grand_prix_route_v2/fps_settings.css "$assets/fps_settings.css"
+          cp "$vendor/node_modules/blockly/blockly_compressed.js" "$assets/"
+          cp "$vendor/node_modules/blockly/blocks_compressed.js" "$assets/"
+          cp "$vendor/node_modules/blockly/msg/en.js" "$assets/en.js"
           container="static-gui-${GITHUB_RUN_ID}-${ARM}"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           set +e
-          timeout -k 5s 170s docker run --rm --init --name "$container" --network none \
+          timeout -k 5s 210s docker run --rm --init --name "$container" --network none \
             -v "${{ github.workspace }}/experiments/static-gui-native-fixture:/fixture:ro" \
             -v "${{ github.workspace }}/$dir:/artifacts" \
             -e "ARM=$ARM" -e "FIXTURE_NONCE=static-GUI-${GITHUB_RUN_ID}" \

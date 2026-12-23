@@ -10,6 +10,8 @@ import shutil
 import subprocess as S
 import tempfile
 import time
+import urllib.request
+import document_fixture as doc
 
 ART = Path('/artifacts')
 ARM = os.environ.get('ARM', '')
@@ -20,19 +22,9 @@ Viewpoint { position 0 0 3 }
 Robot { name "StaticFixture" controller "<generic>" window "static" }
 """
 PROJECT = 'Webots Project File version R2025a\n'
-# Exact current-main stylesheet references, no runtime source or executable UI.
-STYLES = [
-    ('../blockly_v2/main.css','main.css','dde11f7eec0b14dc0788abe24f03f56d20fe4937'),
-    ('../blockly_v2/execution_observer.css','execution_observer.css','d76baa9b4c442bbec81a1f1a3bda591d0fc23833'),
-    ('../blockly_v2/project_files.css?rev=20261212-document-status','project_files.css','7f11d432a97ef0e4346475a03ef042d040a686cb'),
-    ('../blockly_v2/classroom_fixes.css','classroom_fixes.css','c0d521db61964c096086626d5e2ecc80e63c0568'),
-    ('fps_settings.css','fps_settings.css','613a58c6d8dfe99519c482c0d0d1a88a8f0a1c8d')
-]
-PAGE = ('<!doctype html><meta charset=utf-8><title>Static fixture</title>'
-        + ''.join('<link rel="stylesheet" href="'+x[0]+'">' for x in STYLES)
-        + '<p>' + NONCE + '</p>\n').encode()
+PAGE = ('<!doctype html><meta charset=utf-8><title>Static fixture</title><p>' + NONCE + '</p>\n'+doc.HTML).encode()
 BROWSER = """#!/usr/bin/env python3
-import hashlib, json, pathlib, subprocess, sys, urllib.parse, urllib.request
+import json, os, pathlib, sys, tempfile, urllib.parse, urllib.request
 out=pathlib.Path('/artifacts')
 url=sys.argv[1] if len(sys.argv)==2 else ''
 with (out/'browser-requests.jsonl').open('a') as f:
@@ -43,34 +35,20 @@ if p.scheme!='http' or p.hostname not in ['127.0.0.1','localhost'] or not p.port
 with urllib.request.urlopen(url,timeout=8) as r:
     if r.geturl()!=url: raise RuntimeError('redirect')
     (out/'static-response.html').write_bytes(r.read())
-assets=json.loads((out/'asset-manifest.json').read_text())
-observations=[]
-for asset in assets:
-    href=asset['href']; resolved=urllib.parse.urljoin(url,href)
-    u=urllib.parse.urlsplit(resolved)
-    observation={'href':href,'resolved':resolved,'expected_sha256':asset['sha256']}
-    try:
-        if (u.scheme,u.hostname,u.port)!=(p.scheme,p.hostname,p.port): raise RuntimeError('origin changed')
-        with urllib.request.urlopen(resolved,timeout=8) as r:
-            if r.geturl()!=resolved: raise RuntimeError('redirect')
-            data=r.read()
-            (out/('response-'+asset['name'])).write_bytes(data)
-            observation.update({'status':r.status,'content_type':r.headers.get_content_type(),
-                               'observed_sha256':hashlib.sha256(data).hexdigest(),
-                               'exact':hashlib.sha256(data).hexdigest()==asset['sha256']})
-    except Exception as exc:
-        observation['error']=repr(exc)
-    observations.append(observation)
-(out/'asset-http.json').write_text(json.dumps(observations,indent=2))
+profile=tempfile.mkdtemp(prefix='static-gui-chrome-')
+pathlib.Path(profile,'Default').mkdir()
+pathlib.Path(profile,'Default','Preferences').write_text(json.dumps({'download':{'default_directory':'/artifacts/doc-download','prompt_for_download':False,'directory_upgrade':True}}))
+stat=pathlib.Path('/proc/self/stat').read_text()
+starttime=int(stat[stat.rindex(')')+2:].split()[19])
+tmp=out/'browser-id.tmp'
+tmp.write_text(json.dumps({'pid':os.getpid(),'starttime':starttime,'profile':profile,'url':url}))
+tmp.replace(out/'browser-id.json')
 with (out/'browser.log').open('ab') as log:
-    p=subprocess.run(['/usr/bin/google-chrome','--headless=new','--no-sandbox',
-        '--disable-gpu','--disable-dev-shm-usage','--disable-background-networking',
-        '--no-first-run','--no-default-browser-check','--dump-dom',url],
-        stdout=subprocess.PIPE, stderr=log, timeout=25)
-if p.returncode!=0: raise SystemExit(p.returncode)
-tmp=out/'rendered.tmp'
-tmp.write_bytes(p.stdout)
-tmp.rename(out/'rendered.html')
+    os.dup2(log.fileno(),1); os.dup2(log.fileno(),2)
+    binary='/usr/bin/google-chrome'
+    os.execv(binary,[binary,'--user-data-dir='+profile,'--remote-debugging-port=0',
+        '--remote-debugging-address=127.0.0.1','--no-sandbox','--disable-dev-shm-usage',
+        '--disable-background-networking','--no-first-run','--no-default-browser-check',url])
 """
 
 def write_json(name, data):
@@ -177,6 +155,49 @@ def native_close(wid):
     finally:
         lib.XCloseDisplay(d)
 
+def browser_evidence(witness):
+    """Observe only the isolated, explicitly launched browser identity."""
+    result={'verified':False,'identity_present':False}
+    record=ART/'browser-id.json'
+    if not record.exists(): return result
+    try:
+        info=json.loads(record.read_text())
+        result['launch']=info
+        row=proc_table().get(info['pid'])
+        if not row or row['starttime']!=info['starttime']: return result
+        result['identity_present']=True
+        result['process']=row
+        witness.seen.add(identity(row))
+        if Path(row['exe']).name not in {'chrome','google-chrome','chromium'}:
+            return result
+        profile=Path(info['profile'])
+        if profile.parent!=Path('/tmp') or not profile.name.startswith('static-gui-chrome-'):
+            raise RuntimeError('unexpected isolated profile')
+        port=int((profile/'DevToolsActivePort').read_text().splitlines()[0])
+        if not 1024<=port<=65535: raise RuntimeError('unexpected local devtools port')
+        local='http://127.0.0.1:'+str(port)+'/json/list'
+        with urllib.request.urlopen(local,timeout=2) as response:
+            if response.geturl()!=local: raise RuntimeError('unexpected redirect')
+            pages=[p for p in json.load(response) if p.get('type')=='page']
+        result['pages']=[{'id':p.get('id'),'url':p.get('url'),'title':p.get('title')} for p in pages]
+        tree=cmd('xwininfo','-root','-children')
+        windows=[]
+        for wid in re.findall(r'^\s+(0x[0-9a-fA-F]+)\s',tree,re.M):
+            props=cmd('xprop','-id',wid,'_NET_WM_PID','WM_PROTOCOLS','WM_NAME')
+            pid=re.search(r'^_NET_WM_PID\(CARDINAL\) = (\d+)$',props,re.M)
+            prot=re.search(r'^WM_PROTOCOLS\(ATOM\): protocols\s+(.*)$',props,re.M)
+            title=re.search(r'^WM_NAME\([^)]*\) = "([^"\n]*)"$',props,re.M)
+            if not pid or int(pid[1])!=row['pid'] or not prot or 'WM_DELETE_WINDOW' not in re.split(r',\s*',prot[1]):
+                continue
+            if 'Map State: IsViewable' in cmd('xwininfo','-id',wid):
+                windows.append({'window':wid,'props':props,'page_title':bool(title and 'Static fixture' in title[1])})
+        result['windows']=windows
+        result['verified']=(len(pages)==1 and pages[0].get('url')==info['url'] and pages[0].get('title')=='Static fixture'
+                            and len(windows)==1 and windows[0]['page_title'])
+    except Exception as exc:
+        result['error']=repr(exc)
+    return result
+
 def page_evidence():
     path=ART/'browser-requests.jsonl'
     requests=[json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -189,10 +210,10 @@ def page_evidence():
 def main():
     ART.mkdir(exist_ok=True)
     result={'arm':ARM,'status':'UNPROVEN','close_sent':False,
-            'scope':'static page and five exact current stylesheet paths, no product scripts'}
+            'scope':'numeric document in stock Blockly; no generator, runtime or product'}
     proc=None; witness=None
     try:
-        if ARM!='D' or not re.fullmatch(r'[a-zA-Z0-9_-]+',NONCE):
+        if ARM!='E' or not re.fullmatch(r'[a-zA-Z0-9_-]+',NONCE):
             raise RuntimeError('invalid arm/nonce')
         for binary in ['webots','google-chrome','xprop','xwininfo']:
             if not shutil.which(binary): raise RuntimeError('missing '+binary)
@@ -203,19 +224,16 @@ def main():
         world=project/'worlds/Static.wbt';world.parent.mkdir(parents=True)
         world.write_text(WORLD)
         perspective=world.parent/'.Static.wbproj'
-        perspective.write_text(PROJECT+('robotWindow: StaticFixture\n' if ARM=='D' else ''))
+        perspective.write_text(PROJECT+('robotWindow: StaticFixture\n' if ARM=='E' else ''))
         page=project/'plugins/robot_windows/static/static.html'
         page.parent.mkdir(parents=True);page.write_bytes(PAGE)
-        assets=[]
-        for href,name,blob in STYLES:
+        (ART/'doc-download').mkdir()
+        assets={}
+        for name in ('blockly_compressed.js','blocks_compressed.js','en.js'):
             data=(Path('/fixture/assets')/name).read_bytes()
-            git_blob=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
-            if git_blob!=blob: raise RuntimeError('input Git blob mismatch: '+name)
-            dest=(page.parent/'../blockly_v2'/name) if href.startswith('../') else page.parent/name
-            dest.parent.mkdir(parents=True,exist_ok=True)
-            dest.write_bytes(data)
-            assets.append({'href':href,'name':name,'git_blob':blob,'sha256':hashlib.sha256(data).hexdigest()})
-        write_json('asset-manifest.json',assets)
+            (page.parent/name).write_bytes(data)
+            assets[name]=hashlib.sha256(data).hexdigest()
+        result['stock_blockly_13_2_1_sha256']=assets
         wrapper=base/'browser';wrapper.write_text(BROWSER);wrapper.chmod(0o755)
         home=base/'home';home.mkdir()
         if os.getuid()==0 and not Path('/.dockerenv').exists():
@@ -264,32 +282,52 @@ def main():
         current=(candidates[0]['window'],identity(candidates[0]['owner']))
         if current!=last or time.monotonic()-stable_since<30:
             raise RuntimeError('close target not stable for observation interval')
+        browser_before=browser_evidence(witness)
+        result['browser_before_close']=browser_before
+        page_before=page_evidence()
+        result['page_before_close']=page_before
+        write_json('before-close.json',result)
+        if not browser_before['verified'] or not page_before['exact_resource'] or len(page_before['requests'])!=1:
+            raise RuntimeError('no unique verified persistent browser and static resource; no close attempted')
+        result['document_before']=doc.edit_and_snapshot(browser_before,ART/'doc-download')
+        write_json('before-close.json',result)
+        # Ordinary client close, not a simulator or process-control command.
         native_close(candidates[0]['window'])
         result['close_sent']=True
         deadline=time.monotonic()+30
-        after=[]
-        while time.monotonic()<deadline:
-            rc=proc.poll()
-            after=witness.sample()
-            if rc is not None and not after: break
+        while time.monotonic()<deadline and proc.poll() is None:
+            witness.sample()
             time.sleep(.25)
         result['natural_exit_code']=proc.poll()
-        result['remaining_before_cleanup']=after
-        result['page_after_close']=page_evidence()
-        natural=(result['natural_exit_code']==0 and not after)
-        page_obs=result['page_before_close']
-        page_match=(not result['page_after_close']['requests'] if ARM=='A' else
-                    len(page_obs['requests'])==1 and page_obs['exact_resource'] and page_obs['rendered_nonce'])
-        http=ART/'asset-http.json'
-        results=json.loads(http.read_text()) if http.exists() else []
-        result['asset_http']=results
-        assets_match=(len(results)==len(STYLES) and all(x.get('status')==200 and x.get('content_type')=='text/css' and x.get('exact') for x in results))
-        if natural and page_match and assets_match:
-            result['status']='OBSERVED_STATIC_STYLESHEET_CLOSURE'
-        elif not natural:
-            result['reason']='ordinary close not proved; remaining process state recorded'
+        result['remaining_after_webots']=witness.sample()
+        result['browser_after_webots']=browser_evidence(witness)
+        # Seal observation before any separate browser close request.
+        time.sleep(2)
+        result['browser_after_webots_second']=browser_evidence(witness)
+        result['remaining_after_webots_second']=witness.sample()
+        write_json('after-webots-before-browser-close.json',result)
+        if result['natural_exit_code']!=0:
+            raise RuntimeError('ordinary Webots close not established')
+        b=result['browser_after_webots_second']
+        if b['verified'] and result['browser_after_webots']['verified']:
+            result['document_after']=doc.export_after_close(browser_before,b,result['document_before'],ART/'doc-download')
+            write_json('document-recovery-before-browser-close.json',result)
+            result['status']='OBSERVED_LOCAL_DOCUMENT_RECOVERY'
+            result['browser_close_status']='UNPROVEN'
+            native_close(b['windows'][0]['window'])
+            result['browser_close_sent']=True
+            deadline=time.monotonic()+25
+            while time.monotonic()<deadline:
+                rows=witness.sample()
+                if not rows: break
+                time.sleep(.25)
+            result['browser_after_own_close']=browser_evidence(witness)
+            result['remaining_after_browser_close']=witness.sample()
+            result['browser_close_status']='OBSERVED_RETIRED' if not result['browser_after_own_close']['identity_present'] and not result['remaining_after_browser_close'] else 'UNPROVEN'
+        elif not b['identity_present'] and not result['browser_after_webots']['identity_present'] and not result['remaining_after_webots_second']:
+            result['reason']='browser retired before explicit export; recovery not established'
         else:
-            result['reason']='presentation or five exact stylesheet observations did not meet expectation'
+            result['reason']='browser persistence or retirement not identified; no separate close attempted'
     except Exception as exc:
         result['error']=repr(exc)
     finally:
