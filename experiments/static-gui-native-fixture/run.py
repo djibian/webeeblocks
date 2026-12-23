@@ -104,9 +104,11 @@ def target(rows):
             if 'WM_DELETE_WINDOW' not in re.split(r',\s*',prot[1]): continue
             info=cmd('xwininfo','-id',wid)
         except (S.SubprocessError, OSError):
-            continue
+            return [],tree # ambiguous window observation; retry
         if 'Map State: IsViewable' in info:
-            found.append({'window':wid,'owner':by_pid[int(pid[1])],'props':props})
+            title=re.search(r'^WM_NAME\([^)]*\) = "([^"\n]*)"$',props,re.M)
+            world_title=bool(title and re.search(r'(?<![A-Za-z0-9_.-])Static\.wbt(?![A-Za-z0-9_.-])',title[1]))
+            found.append({'window':wid,'owner':by_pid[int(pid[1])],'props':props,'world_title':world_title})
     return found,tree
 
 class ClientData(C.Union):
@@ -176,9 +178,16 @@ def main():
         page=project/'plugins/robot_windows/static/static.html'
         page.parent.mkdir(parents=True);page.write_bytes(PAGE)
         wrapper=base/'browser';wrapper.write_text(BROWSER);wrapper.chmod(0o755)
-        home=base/'home';config=home/'.config/Cyberbotics';config.mkdir(parents=True)
-        (config/'Webots-R2025a.conf').write_text(
-            '[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n')
+        home=base/'home';home.mkdir()
+        if os.getuid()==0 and not Path('/.dockerenv').exists():
+            raise RuntimeError('root preferences allowed only inside disposable Docker fixture')
+        config=(Path('/root/.config') if os.getuid()==0 else home/'.config')/'Cyberbotics'
+        config.mkdir(parents=True,exist_ok=True)
+        conf=config/'Webots-R2025a.conf'
+        fixture_conf='[Internal]\nfirstLaunch=false\n[RobotWindow]\nbrowser='+str(wrapper)+'\nnewBrowserWindow=false\n'
+        conf.write_text(fixture_conf)
+        (ART/'fixture-preferences.conf').write_text(fixture_conf)
+        result['fixture_preferences_path']=str(conf)
         env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/'.config'),
                  WEBOTS_WEB_BROWSER=str(wrapper),LIBGL_ALWAYS_SOFTWARE='true')
         (ART/'fixture.wbt').write_text(WORLD)
@@ -197,7 +206,7 @@ def main():
         while time.monotonic()<deadline and proc.poll() is None:
             rows=witness.sample()
             candidates,tree=target(rows)
-            key=(candidates[0]['window'],identity(candidates[0]['owner'])) if len(candidates)==1 else None
+            key=(candidates[0]['window'],identity(candidates[0]['owner'])) if len(candidates)==1 and candidates[0]['world_title'] else None
             if key!=last:
                 stable_since=time.monotonic() if key else None
                 last=key
@@ -211,8 +220,8 @@ def main():
         result['candidates_before_close']=candidates
         (ART/'x11-tree-before-close.txt').write_text(tree)
         write_json('before-close.json',result)
-        if proc.poll() is not None or len(candidates)!=1 or stable_since is None:
-            raise RuntimeError('no unique live, stable close target')
+        if proc.poll() is not None or len(candidates)!=1 or not candidates[0]['world_title'] or stable_since is None:
+            raise RuntimeError('no unique live, stable loaded Static.wbt window; no close attempted')
         current=(candidates[0]['window'],identity(candidates[0]['owner']))
         if current!=last or time.monotonic()-stable_since<30:
             raise RuntimeError('close target not stable for observation interval')
