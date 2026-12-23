@@ -1,4 +1,4 @@
-name: Experimental standalone static GUI
+name: Experimental standalone static GUI persistent browser
 on:
   push:
     branches: ['experiment/static-gui-native-fixture']
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [A, B]
+        arm: [C]
     steps:
       - uses: actions/checkout@v4
         with:
