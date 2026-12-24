@@ -120,8 +120,33 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   context.storageKey='webeeblocks-classroom-'+sessionId;
   const ownerKey=context.storageKey+'-owner';
   const courseKey=context.storageKey+'-course';
+  const tabPrefix=context.storageKey+':';
+  async function tabDigest(purpose,storedSeed,tabSeed) {
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(tabPrefix+purpose+':'+storedSeed+':'+tabSeed));
+    return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  }
   async function tabKey() {
-    if(!window.navigator?.locks || !window.sessionStorage)throw new Error('Récupération de session indisponible');
+    if(!window.navigator?.locks || !window.sessionStorage || !crypto.subtle)throw new Error('Récupération de session indisponible');
+    const prior=window.sessionStorage.getItem(ownerKey);
+    const foreign=()=>Object.assign(new Error('Cette page ne possède pas la session WebeeBlocks'),{code:'DOCUMENT_IN_USE'});
+    // Neither carrier alone is confidential: window.open can copy storage,
+    // and window.name can survive navigation outside this origin. Only the
+    // original tab has both independently generated halves after a reload.
+    // A binding digest rejects copied storage before reading its document.
+    let storedSeed,tabSeed;
+    if(prior!==null) {
+      const name=window.name;
+      if(typeof name!=='string' || !name.startsWith(tabPrefix))throw foreign();
+      tabSeed=name.slice(tabPrefix.length);
+      let binding;
+      try {binding=JSON.parse(prior);}catch(_){throw foreign();}
+      storedSeed=binding?.seed;
+      if(!/^[0-9a-f]{64}$/.test(tabSeed) || !/^[0-9a-f]{64}$/.test(storedSeed||'') ||
+         await tabDigest('binding',storedSeed,tabSeed)!==binding.binding)throw foreign();
+    } else {
+      if(window.sessionStorage.getItem(courseKey)!==null || window.sessionStorage.getItem(context.storageKey+'-draft')!==null)throw foreign();
+      storedSeed=token()+token();tabSeed=token()+token();
+    }
     const acquired=await new Promise((resolve,reject)=>{
       window.navigator.locks.request(ownerKey,{ifAvailable:true},lock=>{
         resolve(!!lock);
@@ -129,10 +154,12 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
       }).catch(reject);
     });
     if(!acquired)throw Object.assign(new Error('Cette session est déjà ouverte'),{code:'DOCUMENT_IN_USE'});
-    const prior=window.sessionStorage.getItem(ownerKey);
-    context.recoveryKey=/^[0-9a-f]{64}$/.test(prior||'')?prior:token()+token();
-    window.sessionStorage.setItem(ownerKey,context.recoveryKey);
-    return prior===context.recoveryKey;
+    if(prior===null) {
+      window.name=tabPrefix+tabSeed;
+      window.sessionStorage.setItem(ownerKey,JSON.stringify({seed:storedSeed,binding:await tabDigest('binding',storedSeed,tabSeed)}));
+    }
+    context.recoveryKey=await tabDigest('native',storedSeed,tabSeed);
+    return prior!==null;
   }
   async function admit(course,oldEpoch,end,recovering) {
     while(Date.now()<end) {

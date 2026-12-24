@@ -15,7 +15,7 @@ const choices=[
   {activity:4,variant:2,index:4,course:'gp-progression-v1-a4-v2'}
 ];
 
-function fixture(catalog=choices, initialCourse='home') {
+function fixture(catalog=choices, initialCourse='home', tab={}) {
   let native={course:initialCourse,epoch:'a'.repeat(32)}, serial=0;
   let outcome='switch', earlyRetirement=false;
   const loads=[], wires=[], states=[], discovers=[];
@@ -67,8 +67,9 @@ function fixture(catalog=choices, initialCourse='home') {
       }
     }
   }
-  const store=new Map();
+  const store=tab.store || new Map();
   const context={
+    name:tab.name || '',
     sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)},
     navigator:{locks:{request:(key,options,callback)=>{callback({});return Promise.resolve();}}},
     WebeeBlocksActivities:activities, WebeeBlocksGrandPrixProgression:progression,
@@ -76,12 +77,12 @@ function fixture(catalog=choices, initialCourse='home') {
     WebeeBlocksActivityContract:{execute(){},preflightWorkspace(){},preflightAst(){},applyFieldBounds(){}},
     WebeeBlocksRuntimeOutcome:{classify(){}}, Blockly:{inject(){}},
     document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog),classroomSession:'a'.repeat(32)},getAttribute(){return null;}}},
-    crypto:webcrypto, Uint8Array, setTimeout, clearTimeout,
+    crypto:webcrypto, Uint8Array, TextEncoder, setTimeout, clearTimeout,
     setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(){},
   };
   context.window=context;
   vm.runInNewContext(source,context);
-  return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states, discovers,
+  return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states, discovers,store,
     outcome(v){outcome=v;}, retireBeforeReady(){earlyRetirement=true;}};
 }
 
@@ -92,6 +93,24 @@ async function proveClassroomContext() {
   assert.equal(c.canChoose(),false);
   await c.boot(f.Wire);
   assert.equal(c.identity.course,'home');assert.equal(c.canChoose(),true);
+  // sessionStorage is copied by window.open; an expired Web Lock alone must
+  // not grant that copy the original native recovery credential.
+  const name=f.context.name, key=c.recoveryKey;
+  assert(name.startsWith(c.storageKey+':'));
+  assert(!Array.from(f.store.values()).some(value=>value.includes(key) || value.includes(name.split(':').at(-1))),
+    'clonable storage contains a native recovery credential or its seed');
+  const genuine=fixture(choices,'home',{store:new Map(f.store),name});
+  await genuine.lifecycle.boot(genuine.Wire);
+  assert.equal(genuine.lifecycle.recoveryKey,key,'real tab reload must retain its recovery key');
+  const cloned=fixture(choices,'home',{store:new Map(f.store),name:''});
+  await assert.rejects(cloned.lifecycle.boot(cloned.Wire),e=>e.code==='DOCUMENT_IN_USE');
+  assert.equal(cloned.wires.length,0,'copied tab must be refused before native discovery');
+  assert.equal(cloned.lifecycle.recoveryKey,undefined);
+  assert.deepEqual(cloned.store,f.store,'refusal must not erase the stored work');
+  const nameOnly=fixture(choices,choices[0].course,{name});
+  await assert.rejects(nameOnly.lifecycle.boot(nameOnly.Wire),e=>e.code==='CLASSROOM_RESTART_REQUIRED');
+  assert.notEqual(nameOnly.lifecycle.recoveryKey,key,'browsing-context name alone must not reveal the original key');
+  assert.deepEqual(nameOnly.loads,[]);
   const home=c.wire, epoch=c.identity.epoch;
   f.outcome('refuse');
   await assert.rejects(c.change(c.catalog[0]),error=>error.code==='CLASSROOM_CHOICE_REFUSED' && /refusé/.test(error.message));
@@ -146,13 +165,13 @@ async function proveClassroomContext() {
   assert.equal(reloaded.context.WebeeBlocksRuntimeOutcome.classify({code:'CLASSROOM_RESTART_REQUIRED'}).state,'ERREUR');
   // Exercise the real document codec: a prior key never becomes a DATA
   // credential; only a fresh challenge and tagged HELLO complete recovery.
-  const key='c'.repeat(64), old='1'.repeat(32), fresh='2'.repeat(32), prefix='WEBEEBLOCKS_DOCUMENT_V1 ';
-  const session=Backend.createDocumentSession(key,true), sent=[];
+  const recoveryKey='c'.repeat(64), old='1'.repeat(32), fresh='2'.repeat(32), prefix='WEBEEBLOCKS_DOCUMENT_V1 ';
+  const session=Backend.createDocumentSession(recoveryKey,true), sent=[];
   const discover=session.encode('WEBEEBLOCKS_RUNTIME_V2 HELLO'), token=discover.split(' ').pop();
   session.decode(prefix+'REFUSED '+old+' '+token,x=>sent.push(x));
-  assert.deepEqual(sent,[prefix+'RECOVER '+old+' '+key+' '+token,discover]);
+  assert.deepEqual(sent,[prefix+'RECOVER '+old+' '+recoveryKey+' '+token,discover]);
   session.decode(prefix+'CHALLENGE '+fresh+' '+token,x=>sent.push(x));
-  assert.equal(sent.at(-1),prefix+'CLAIM '+fresh+' '+token+' '+key);
+  assert.equal(sent.at(-1),prefix+'CLAIM '+fresh+' '+token+' '+recoveryKey);
   assert.equal(session.recovered(),false);
   assert.equal(session.decode(prefix+'DATA '+old+' '+token+' WEBEEBLOCKS_RUNTIME_V2 READY HELLO',()=>{}),null);
   assert.equal(session.decode(prefix+'DATA '+fresh+' '+token+' WEBEEBLOCKS_RUNTIME_V2 READY HELLO',()=>{}),'WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
