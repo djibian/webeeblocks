@@ -60,6 +60,21 @@ async function choose(a,v) {
   requireThat(c.identity.course===c.choice.course && c.backend===window.runtimeBackend &&
     c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
 }
+// Logical retirement alone does not establish that the real browser released
+// its connections. Observe the actual native WebSocket state, without
+// intercepting messages, retaining a transport in product code or forcing close.
+async function socketRetirement(retired, active) {
+  requireThat(new Set([...retired,active]).size===retired.length+1 &&
+    [...retired,active].every(w=>w.socket instanceof WebSocket),
+    'distinct native WebSocket objects required');
+  await until(()=>retired.every(w=>w.socket.readyState===WebSocket.CLOSED),8000);
+  const rows=retired.map(w=>({state:w.socket.readyState,closed:w.transportClosed,
+    queued:w.pendingMsgs.length,listeners:w.closeListeners.length}));
+  requireThat(rows.every(w=>w.closed&&w.queued===0&&w.listeners===0) &&
+    active.socket.readyState===WebSocket.OPEN&&!active.transportClosed,
+    'retired WebSocket retained pending work or current transport unavailable');
+  return {retired:rows,active:active.socket.readyState};
+}
 function buildProgram(ws) {
   const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
   const land=ws.newBlock('webeeblocks_v2_land');
@@ -130,7 +145,8 @@ async function qtFileRebind(c) {
     newBroker.robotWindow.transportClosed&&c.identity.epoch!==intermediateEpoch&&c.identity.epoch!==firstEpoch,
     'second native retirement did not preserve the document / revoke target');
   await record('QT_FILE_REBIND',{...snapshot(),firstEpoch,intermediateEpoch,initial,edited,
-    userAgent:navigator.userAgent,mode:document.body.dataset.projectFileMode});
+    userAgent:navigator.userAgent,mode:document.body.dataset.projectFileMode,
+    sockets:await socketRetirement([oldBroker.robotWindow,newBroker.robotWindow],c.wire)});
 }
 async function chromeTarget(c) {
   const key=c.storageKey+'-target';
@@ -198,7 +214,8 @@ async function main() {
         'world retirement changed the valid Chrome target');
       await record('FREE_AFTER_INTERRUPTION',{...snapshot(),requested:c.requestedChoice.course,
         bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
-        target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed});
+        target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed,
+        sockets:await socketRetirement([oldWire],c.wire)});
       await record('PASS',snapshot());
       sessionStorage.removeItem(reloadKey);
       sessionStorage.removeItem(reloadKey+'-document');
@@ -245,7 +262,7 @@ async function main() {
     await record('RELOAD_RECOVERED',{...snapshot(),previousEpoch:previous.epoch,
       bytes:manager.encodeCurrent(),name:manager.currentName(),staleAccepted,
       documentEpoch,previousDocumentEpoch:previous.stale.split(' ')[2],
-      target:manager.hasCurrentTarget(),chromeRecovered});
+      target:manager.hasCurrentTarget(),chromeRecovered,sockets:await socketRetirement([raw],c.wire)});
     // Interrupt precisely after the real UI persists the requested course
     // and before the browser emits LOAD. Do not fabricate a native response.
     const wire=c.wire, originalSend=wire.send.bind(wire);
@@ -371,7 +388,8 @@ async function main() {
     requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&c.identity.epoch!==thirdEpoch&&c.identity.epoch!==freeEpoch&&freeWire.transportClosed&&
       consentCalls===0&&documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,
       'return reused old incarnation or lost modified document');
-    await record('A4_V1_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent()});
+    await record('A4_V1_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent(),
+      sockets:await socketRetirement([homeWire,firstWire,secondWire,thirdWire,freeWire],c.wire)});
   } finally {window.confirm=originalConfirm;}
   await explicitNew(c);
   if(qtFiles)await qtFileRebind(c);
@@ -392,7 +410,8 @@ async function main() {
   requireThat(foreign.transportFailureCode==='DOCUMENT_IN_USE' && !foreignBackend.ready &&
     c.wire===owner&&c.identity.epoch===ownerEpoch&&c.backend.ready&&ready(),
     'foreign document acquired or modified the owner');
-  await record('FOREIGN_DOCUMENT_REFUSED',{...snapshot(),foreignDocument:foreign.transportFailureCode});
+  await record('FOREIGN_DOCUMENT_REFUSED',{...snapshot(),foreignDocument:foreign.transportFailureCode,
+    sockets:await socketRetirement([foreign],c.wire)});
   const manager=window.WebeeBlocksProjectManager;
   if(!ws.getAllBlocks(false).length)buildProgram(ws);
   let chromeInitial=null;

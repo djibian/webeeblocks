@@ -99,7 +99,26 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
         'Contexte disponible : A4' not in recovered.get('detail','') or
         returned.get('state') != 'PRÊT' or returned.get('oldWireClosed') is not True):
         raise RuntimeError('interrupted LOAD did not recover exact request, real context and document')
-    result = {'journal_sha256': digest, 'worlds': dict(expected)}
+    # Browser-native socket closure is stronger than the logical transportClosed
+    # flags. The rows are only the enumerated retired connections, not an OS
+    # resource census or a garbage-collection measurement.
+    socket_counts = {'A4_V1_RETURN': 5, 'FOREIGN_DOCUMENT_REFUSED': 1,
+                     'RELOAD_RECOVERED': 1, 'FREE_AFTER_INTERRUPTION': 1}
+    if qt_files is not None:
+        socket_counts['QT_FILE_REBIND'] = 2
+    for stage, count in socket_counts.items():
+        sockets = values[stage].get('sockets')
+        if (type(sockets) is not dict or type(sockets.get('active')) is not int or
+                sockets['active'] != 1 or type(sockets.get('retired')) is not list or
+                len(sockets['retired']) != count or any(
+                    type(row) is not dict or type(row.get('state')) is not int or
+                    row['state'] != 3 or row.get('closed') is not True or
+                    type(row.get('queued')) is not int or row['queued'] != 0 or
+                    type(row.get('listeners')) is not int or row['listeners'] != 0
+                    for row in sockets['retired'])):
+            raise RuntimeError('actual native WebSocket retirement unproven: ' + stage)
+    result = {'journal_sha256': digest, 'worlds': dict(expected),
+              'observed_retired_websockets': sum(socket_counts.values())}
     if qt_files is not None:
         files = values['QT_FILE_REBIND']
         if (files.get('mode') != 'wwi' or 'Firefox/155.0' not in files.get('userAgent','') or
