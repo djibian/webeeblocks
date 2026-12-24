@@ -21,7 +21,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
                 ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
-    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1), ('PASS', a4v1)])
+    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
+                     ('INTERRUPTED_LOAD', a4v1), ('INTERRUPTED_RELOAD_RECOVERED', a4v1),
+                     ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER), ('PASS', FREE_FLIGHT_IDENTIFIER)])
     if [e['stage'] for e in events] != [stage for stage, _ in expected]:
         raise RuntimeError('missing or duplicated real browser transitions')
     values = {e['stage']:e['value'] for e in events}
@@ -45,7 +47,11 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             epochs['A4_V1_RETURN'] != epochs['NEW_DOCUMENT_REFUSED'] or
             epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
             epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] != epochs[final] or
-            epochs['PASS'] != epochs['RELOAD_RECOVERED']):
+            epochs['INTERRUPTED_LOAD'] != epochs['RELOAD_RECOVERED'] or
+            epochs['INTERRUPTED_RELOAD_RECOVERED'] != epochs['INTERRUPTED_LOAD'] or
+            epochs['FREE_AFTER_INTERRUPTION'] is None or
+            epochs['FREE_AFTER_INTERRUPTION'] in incarnations | {epochs[final]} or
+            epochs['PASS'] != epochs['FREE_AFTER_INTERRUPTION']):
         raise RuntimeError('wrong native incarnation change or refusal')
     flight=values['FREE_FLIGHT_COMPLETED']
     free_bytes=flight.get('bytes')
@@ -76,6 +82,18 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
         len(restored.get('documentEpoch',''))!=32 or len(restored.get('previousDocumentEpoch',''))!=32 or
         restored['documentEpoch']==restored['previousDocumentEpoch']):
         raise RuntimeError('browser reload did not preserve the edited work and revoke its old document')
+    interrupted, recovered, returned = (values[s] for s in (
+        'INTERRUPTED_LOAD', 'INTERRUPTED_RELOAD_RECOVERED', 'FREE_AFTER_INTERRUPTION'))
+    if (interrupted.get('withheld') is not True or
+        any(value.get('requested') != FREE_FLIGHT_IDENTIFIER or
+            value.get('bytes') != restored['bytes'] or value.get('name') != restored['name'] or
+            'clean' not in value or value['clean'] != interrupted['clean']
+            for value in (interrupted, recovered, returned)) or
+        recovered.get('state') != 'PRÊT' or recovered.get('running') is not False or
+        'Contexte demandé non confirmé : Vol libre' not in recovered.get('detail','') or
+        'Contexte disponible : A4' not in recovered.get('detail','') or
+        returned.get('state') != 'PRÊT' or returned.get('oldWireClosed') is not True):
+        raise RuntimeError('interrupted LOAD did not recover exact request, real context and document')
     result = {'journal_sha256': digest, 'worlds': dict(expected)}
     if qt_files is not None:
         files = values['QT_FILE_REBIND']
@@ -91,7 +109,11 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             if data != files[field].encode('utf-8'):
                 raise RuntimeError('actual native Qt file differs from browser document: ' + name)
             hashes[name] = hashlib.sha256(data).hexdigest()
-        if not restored.get('target') or restored.get('name')!='reload.wbb':
+        if epochs['FREE_AFTER_INTERRUPTION'] == files.get('intermediateEpoch'):
+            raise RuntimeError('retired intermediate Qt incarnation reused')
+        if (not restored.get('target') or restored.get('name')!='reload.wbb' or
+            interrupted.get('target') is not True or recovered.get('target') is not True or
+            returned.get('target') is not False):
             raise RuntimeError('native broker target not retained')
         recovered=(qt_files/'reload.wbb').read_bytes()
         if recovered!=restored['bytes'].encode('utf-8'):

@@ -12,7 +12,7 @@ import secrets
 from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 
 FREE_INDEX = 35
-SETUP_TAG = '<script src="setup.js?rev=20261224-free-flight"></script>'
+SETUP_TAG = '<script src="setup.js?rev=20261224-context-recovery"></script>'
 
 
 def world_name(index):

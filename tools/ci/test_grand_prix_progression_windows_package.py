@@ -196,7 +196,7 @@ def verify(root, include_a8=False):
         raise ValueError("Windows teacher acceptance guide missing or incorrect")
     html = (window / "grand_prix_route_v2.html").read_text(encoding="utf-8")
     profile_tag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
-    revision = "20261224-free-flight"
+    revision = "20261224-context-recovery"
     if not include_a8 and '<script src="setup.js?rev=20261126-portable-open"></script>' in html:
         revision = "20261126-portable-open"
     setup_tag = f'<script src="setup.js?rev={revision}"></script>'

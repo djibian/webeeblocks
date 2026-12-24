@@ -18,8 +18,8 @@ const choices=[
 
 function fixture(catalog=choices, initialCourse=free.course, tab={}) {
   let native={course:initialCourse,epoch:'a'.repeat(32)}, serial=0;
-  let outcome='switch', earlyRetirement=false;
-  const loads=[], wires=[], states=[], discovers=[];
+  let outcome='switch', earlyRetirement=false, nativeReady=true;
+  const loads=[], wires=[], states=[], discovers=[], resets=[], queries=[];
   class Wire {
     constructor(options) {
       this.options=options;this.listeners=[];this.transportClosed=false;
@@ -42,9 +42,17 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
         this.receive('WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
         return;
       }
+      const reset=/^WEBEEBLOCKS_RUNTIME_V2 REQUEST ([0-9]+) RESET$/.exec(raw);
+      if(reset){
+        resets.push(Number(reset[1]));nativeReady=false;
+        this.receive('WEBEEBLOCKS_RUNTIME_V2 RESPONSE '+reset[1]+' OK');
+        return;
+      }
       const get=/^GP_CONTEXT_V1 GET nonce=([0-9a-f]{32})$/.exec(raw);
       if(get){
         assert(this.options.documentSession,'context query must use native document authority');
+        queries.push(get[1]);
+        if(!nativeReady)return;
         this.receive('GP_CONTEXT_V1 CURRENT nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
         return;
       }
@@ -74,11 +82,12 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
     WebeeBlocksRuntimeOutcome:{classify(){}, async evaluateMission(){return {status:'achieved',state:'MISSION RÉUSSIE',detail:'Mission accomplie'};}, async readMissionFailure(){return {status:'not-achieved',state:'MISSION NON RÉUSSIE',detail:'Mission non accomplie — Sortie de piste'};}}, Blockly:{inject(){}},
     document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog),classroomSession:'a'.repeat(32)},getAttribute(){return null;}}},
     crypto:webcrypto, Uint8Array, TextEncoder, setTimeout, clearTimeout,
-    setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(){},
+    setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(value){context.runtimeBackend.handleMessage(value);},
   };
   context.window=context;
   vm.runInNewContext(source,context);
   return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states, discovers,store,
+    resets,queries, ready(v){nativeReady=v;}, changeEpoch(){native.epoch='b'.repeat(32);},
     outcome(v){outcome=v;}, retireBeforeReady(){earlyRetirement=true;}};
 }
 
@@ -91,6 +100,26 @@ async function proveClassroomContext() {
   assert.equal(c.canChoose(),false);
   const start=await c.boot(f.Wire);c.activate(start);c.choice=start.choice;
   assert.equal(c.identity.course,free.course);assert.equal(c.choice.activity,0);assert.equal(c.canChoose(),true);
+  // The physical RESET ACK precedes the fresh evaluator READY challenge.
+  // The actual backend must not resolve the reset in that interval.
+  const beforeQueries=f.queries.length;
+  let resetSettled=false;
+  const reset=c.backend.resetSimulation().then(()=>{resetSettled=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.resets.length,1);
+  assert.equal(resetSettled,false,'classroom RESET resolved before native context readiness');
+  assert.equal(f.queries.length,beforeQueries+1,'read-only context confirmation not started');
+  f.ready(true);
+  await reset;
+  assert.equal(resetSettled,true);
+  assert.equal(f.resets.length,1,'no RESET replay');
+  assert.equal(c.identity.epoch,start.identity.epoch);
+  const bad=fixture();const badStart=await bad.lifecycle.boot(bad.Wire);bad.lifecycle.activate(badStart);bad.lifecycle.choice=badStart.choice;
+  const invalidReset=bad.lifecycle.backend.resetSimulation();
+  await new Promise(resolve=>setImmediate(resolve));
+  bad.changeEpoch();bad.ready(true);
+  await assert.rejects(invalidReset,/Identité.*non confirmée/);
+  assert.equal(bad.resets.length,1);
   assert.equal(c.profile(c.choice).brief.title,'Vol libre');
   assert.equal(c.profile(c.choice).id,'progression-grand-prix-route-v2');
   assert.equal((await f.context.WebeeBlocksRuntimeOutcome.evaluateMission()).state,'TERMINÉ');
@@ -104,6 +133,39 @@ async function proveClassroomContext() {
   const genuine=fixture(choices,free.course,{store:new Map(f.store),name});
   await genuine.lifecycle.boot(genuine.Wire);
   assert.equal(genuine.lifecycle.recoveryKey,key,'real tab reload must retain its recovery key');
+  // The actual document dies after recording B and before LOAD reaches
+  // the native process. The recoverable healthy native context is still A.
+  const interruptedStore=new Map(f.store);
+  const requestKey=c.storageKey+'-course';
+  interruptedStore.set(requestKey,choices[1].course);
+  const interrupted=fixture(choices,free.course,{store:interruptedStore,name});
+  const retained=await interrupted.lifecycle.boot(interrupted.Wire);
+  interrupted.lifecycle.activate(retained);interrupted.lifecycle.choice=retained.choice;
+  assert.equal(interrupted.lifecycle.identity.course,free.course);
+  assert.equal(interrupted.lifecycle.requestedChoice.course,choices[1].course);
+  assert.equal(retained.choice.course,free.course,'actual admission must not pretend to be the requested B');
+  assert.equal(interruptedStore.get(requestKey),choices[1].course,'unfulfilled request must survive reload');
+  assert.deepEqual(interrupted.loads,[],'recovery must not replay interrupted LOAD');
+  assert.equal(interrupted.lifecycle.canChoose(),true,'healthy native context must allow explicit return to Vol libre');
+  assert.equal(await interrupted.lifecycle.change(interrupted.lifecycle.choice),null);
+  assert.equal(interrupted.lifecycle.requestedChoice,interrupted.lifecycle.choice);
+  assert.equal(interruptedStore.get(requestKey),free.course);
+  assert.deepEqual(interrupted.loads,[],'acknowledging the actual Vol libre must not LOAD again');
+  const otherStore=new Map(f.store);
+  otherStore.set(requestKey,choices[1].course);
+  const other=fixture(choices,choices[0].course,{store:otherStore,name});
+  const otherAdmitted=await other.lifecycle.boot(other.Wire);
+  other.lifecycle.activate(otherAdmitted);other.lifecycle.choice=otherAdmitted.choice;
+  assert.equal(other.lifecycle.choice.course,choices[0].course);
+  assert.equal(other.lifecycle.requestedChoice.course,choices[1].course);
+  assert.deepEqual(other.loads,[]);
+  const recoveredFree=await other.lifecycle.change(other.lifecycle.catalog[2]);
+  assert.equal(recoveredFree.identity.course,free.course);
+  assert.notEqual(recoveredFree.identity.epoch,otherAdmitted.identity.epoch);
+  assert.deepEqual(other.loads,[35],'explicit free-flight selection must use exactly one ordinary native LOAD');
+  const unknown=fixture(choices,'unknown-course',{store:new Map(f.store),name});
+  await assert.rejects(unknown.lifecycle.boot(unknown.Wire),/Identité.*non confirmée/);
+  assert.equal(unknown.lifecycle.identity,null,'unknown world cannot be admitted by recovery');
   const cloned=fixture(choices,free.course,{store:new Map(f.store),name:''});
   await assert.rejects(cloned.lifecycle.boot(cloned.Wire),e=>e.code==='DOCUMENT_IN_USE');
   assert.equal(cloned.wires.length,0,'copied tab must be refused before native discovery');

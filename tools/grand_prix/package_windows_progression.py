@@ -277,7 +277,7 @@ def progression_launcher(launcher):
   if ($lesson -cnotmatch '^[1-7]$') {
     throw 'Activité pédagogique absente ou invalide.'
   }
-  $tag = '<script src="setup.js?rev=20261224-free-flight"></script>'
+  $tag = '<script src="setup.js?rev=20261224-context-recovery"></script>'
   if ([regex]::Matches($html, [regex]::Escape($tag)).Count -ne 1) {
     throw 'Entrée Blockly pédagogique non conforme.'
   }
@@ -286,7 +286,7 @@ def progression_launcher(launcher):
       $html.IndexOf($profileTag) -gt $html.IndexOf($tag)) {
     throw 'Catalogue de profils Grand Prix absent ou duplique.'
   }
-  $replacement = '<script src="setup.js?rev=20261224-free-flight" data-progression-activity="' + $lesson + '"></script>'
+  $replacement = '<script src="setup.js?rev=20261224-context-recovery" data-progression-activity="' + $lesson + '"></script>'
   $html = $html.Replace($tag, $replacement)
 """
     text = replace_once(text, anchor, anchor + insertion)

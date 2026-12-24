@@ -84,14 +84,18 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
       try{send();}catch(error){finish(error);}
     });
   }
-  async function current(wire, course, oldEpoch, end) {
+  async function current(wire, course, oldEpoch, end, recovering) {
     while(Date.now()<end && !wire.transportClosed) {
       const nonce=token();
       let reply;
       try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),()=>
         wire.send('GP_CONTEXT_V1 GET nonce='+nonce));}
       catch(error){if(wire.transportClosed)throw error;continue;}
-      if(reply.kind!=='CURRENT' || reply.course!==course || reply.epoch===oldEpoch)
+      // Recovery can observe a different but catalogued READY context:
+      // LOAD might not have reached native code before document destruction.
+      // Never extend this exception to an ordinary world transition.
+      if(reply.kind!=='CURRENT' || !catalog.some(c=>c.course===reply.course) ||
+        (!recovering && reply.course!==course) || reply.epoch===oldEpoch)
         throw new Error('Identité du nouveau contexte non confirmée');
       return reply;
     }
@@ -164,10 +168,23 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
       wire.receive=function(value){backend.handleMessage(value);};
       try {
         await beforeDeadline(backend.waitUntilReady(),end);
-        const identity=await current(wire,course,recovering?null:oldEpoch,end);
+        const identity=await current(wire,course,recovering?null:oldEpoch,end,recovering);
         if(wire.transportClosed || !backend.ready)throw new Error('Nouvelle liaison interrompue');
+        // Physical RESET ACK precedes independent evaluator READY. Keep the
+        // existing UI RESET guard until the same native context re-attests
+        // availability. Poll GET only, within the original RESET budget.
+        const reset=backend.resetSimulation.bind(backend);
+        backend.resetSimulation=async function() {
+          const end=Date.now()+backend.timeoutMs;
+          const result=await reset();
+          const confirmed=await current(wire,identity.course,null,end,false);
+          if(confirmed.epoch!==identity.epoch || context.wire!==wire ||
+             context.identity!==identity || wire.transportClosed || !backend.ready)
+            throw new Error('Identité du contexte après réinitialisation non confirmée');
+          return result;
+        };
         context.wire=wire;context.backend=backend;context.identity=identity;
-        return {wire,backend,identity,choice:catalog.find(c=>c.course===course)};
+        return {wire,backend,identity,choice:catalog.find(c=>c.course===identity.course)};
       } catch(error) {
         const recoverable=!recovering && oldEpoch!==null && !backend.connectedOnce &&
           (wire.transportFailureCode==='DOCUMENT_IN_USE' || wire.transportFailureCode==='TRANSPORT_CLOSED');
@@ -196,7 +213,15 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   context.change=async function(choice) {
     context.profile(choice);
     if(!context.canChoose())throw new Error('Simulation occupée ou non confirmée : réinitialisez-la si nécessaire');
-    if(context.choice===choice)return null;
+    if(context.choice===choice) {
+      // The pupil explicitly acknowledges the actually recovered context;
+      // replace the unfulfilled request without reloading the same world.
+      if(context.requestedChoice!==choice) {
+        window.sessionStorage.setItem(courseKey,choice.course);
+        context.requestedChoice=choice;
+      }
+      return null;
+    }
     const old=context.wire, oldEpoch=context.identity.epoch, nonce=token();
     let reply;
     context.pending=true;

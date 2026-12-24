@@ -34,7 +34,7 @@ class ProgressionLaunchTests(unittest.TestCase):
                 else:
                     self.assertEqual(page.count(f'data-progression-activity="{activity}"'), 1)
                 self.assertEqual(page.count(f'<script src="../{launcher.PROFILES}"></script>'), 1)
-                self.assertLess(page.index(launcher.PROFILES), page.index('src="setup.js?rev=20261224-free-flight"'))
+                self.assertLess(page.index(launcher.PROFILES), page.index('src="setup.js?rev=20261224-context-recovery"'))
                 self.assertTrue((windows / launcher.PROFILES).is_file())
                 # The selected student page must keep the existing shared
                 # edit, native execution, failure, stop/reset and file controls.

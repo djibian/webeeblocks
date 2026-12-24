@@ -48,7 +48,13 @@ function snapshot() {
 }
 async function choose(a,v) {
   await chooser(a,v);click('Démarrer');
-  await until(()=>ready()&&pristine().choice?.activity===a&&pristine().choice?.variant===v&&state()==='PRÊT');
+  try {await until(()=>ready()&&pristine().choice?.activity===a&&pristine().choice?.variant===v&&state()==='PRÊT');}
+  catch(error) {
+    throw Error(String(error)+' choice '+a+'/'+v+' '+JSON.stringify({...snapshot(),
+      requested:pristine().requestedChoice?.course, pending:pristine().pending,
+      projectPending:window.runtimeProjectPending, canChoose:pristine().canChoose(),
+      fileStatus:document.getElementById('projectFileState').textContent}));
+  }
   const c=pristine();
   requireThat(c.identity.course===c.choice.course && c.backend===window.runtimeBackend &&
     c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
@@ -130,6 +136,35 @@ async function main() {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
     await until(()=>window.WebeeBlocksProjectManager && state()==='PRÊT' && ready());
     const c=pristine(), manager=window.WebeeBlocksProjectManager;
+    if(previous.interrupted) {
+      const fileName=manager.currentName(), detail=document.getElementById('runtimeDetail').textContent;
+      requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&
+        c.requestedChoice?.activity===0 && c.wire.documentSession.recovered() &&
+        !window.runtimeRunning && !window.runtimeOutcomePending &&
+        manager.encodeCurrent()===previous.bytes && fileName===previous.name &&
+        manager.sessionDraft().clean===previous.clean &&
+        detail.includes('Contexte demandé non confirmé : Vol libre') &&
+        detail.includes('Contexte disponible : A4'),
+        'interrupted LOAD reload did not preserve request, actual native context and document');
+      if(qtFiles)requireThat(manager.hasCurrentTarget(),'interrupted LOAD revoked same-broker Qt authorization');
+      await record('INTERRUPTED_RELOAD_RECOVERED',{...snapshot(),requested:c.requestedChoice.course,
+        bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
+        detail,target:manager.hasCurrentTarget(),running:window.runtimeRunning});
+      const oldWire=c.wire;
+      await choose(0,1);
+      requireThat(oldWire.transportClosed && c.identity.epoch!==previous.epoch &&
+        manager.encodeCurrent()===previous.bytes && manager.currentName()===fileName &&
+        manager.sessionDraft().clean===previous.clean && c.requestedChoice===c.choice,
+        'explicit return to free flight after interrupted LOAD failed or changed document');
+      if(qtFiles)requireThat(!manager.hasCurrentTarget(),'old broker reference survived real retirement');
+      await record('FREE_AFTER_INTERRUPTION',{...snapshot(),requested:c.requestedChoice.course,
+        bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
+        target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed});
+      await record('PASS',snapshot());
+      sessionStorage.removeItem(reloadKey);
+      sessionStorage.removeItem(reloadKey+'-document');
+      return;
+    }
     requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&
       c.backend.ready && c.wire.documentSession.recovered() && !window.runtimeRunning &&
       manager.encodeCurrent()===previous.bytes && manager.currentName()===previous.name,
@@ -159,9 +194,29 @@ async function main() {
       bytes:manager.encodeCurrent(),name:manager.currentName(),staleAccepted,
       documentEpoch,previousDocumentEpoch:previous.stale.split(' ')[2],
       target:manager.hasCurrentTarget()});
-    await record('PASS',snapshot());
-    sessionStorage.removeItem(reloadKey);
-    sessionStorage.removeItem(reloadKey+'-document');
+    // Interrupt precisely after the real UI persists the requested course
+    // and before the browser emits LOAD. Do not fabricate a native response.
+    const wire=c.wire, originalSend=wire.send.bind(wire);
+    let withheld=false;
+    wire.send=function(message) {
+      if(/^GP_CONTEXT_V1 LOAD index=35 nonce=[0-9a-f]{32} epoch=[0-9a-f]{32}$/.test(message)){
+        requireThat(!withheld && c.requestedChoice.activity===0 &&
+          sessionStorage.getItem(c.storageKey+'-course')===c.requestedChoice.course,
+          'LOAD interruption was not after persisted intent');
+        withheld=true;return;
+      }
+      return originalSend(message);
+    };
+    await chooser(0,1);click('Démarrer');
+    await until(()=>withheld,3000);
+    const interrupted={interrupted:true,course:c.identity.course,epoch:c.identity.epoch,
+      bytes:manager.encodeCurrent(),name:manager.currentName(),clean:manager.sessionDraft().clean};
+    await record('INTERRUPTED_LOAD',{...snapshot(),requested:c.requestedChoice.course,
+      bytes:interrupted.bytes,name:interrupted.name,clean:interrupted.clean,
+      target:manager.hasCurrentTarget(),withheld});
+    sessionStorage.setItem(reloadKey+'-document',JSON.stringify(interrupted));
+    sessionStorage.setItem(reloadKey,String(seq));
+    window.location.reload();
     return;
   }
   await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());

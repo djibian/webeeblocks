@@ -9,6 +9,10 @@
   var classroomBrowserTransport = null;
   var draftEnabled=false;
 
+  function classroomChoiceLabel(choice) {
+    return choice.activity===0?'Vol libre':'A'+choice.activity+' — parcours '+choice.variant;
+  }
+
   function fileState(text, error) {
     var target = document.getElementById('projectFileState');
     if (target) {
@@ -562,7 +566,13 @@
           var next = classroom.profile(profile);
           // Selecting the admitted context does not replace the document
           // and cannot cause an additional native LOAD.
-          if (profile === classroom.choice) return null;
+          if (profile === classroom.choice) {
+            if (classroom.requestedChoice !== profile) {
+              await classroom.change(profile);
+              setRuntimeStatus('PRÊT',classroomChoiceLabel(profile));
+            }
+            return null;
+          }
           var initialize = !classroom.editorReady;
           var previousWire = classroom.wire;
           var admitted = null;
@@ -587,7 +597,7 @@
             document.body.dataset.projectFileMode = !supported ? 'unavailable' :
               classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
             if (runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden=false;
-            setRuntimeStatus('PRÊT', profile.activity===0?'Vol libre':'A'+profile.activity+' — parcours '+profile.variant);
+            setRuntimeStatus('PRÊT', classroomChoiceLabel(profile));
             fileState(!supported ? 'Programme conservé — accès aux fichiers indisponible.' :
               result.name && !result.retainedTarget ? 'Programme conservé — utilisez Enregistrer sous pour autoriser à nouveau le fichier.' :
               'Contexte changé — programme inchangé.', !supported);
@@ -767,7 +777,10 @@
 
       if(classroom && admitted && !admitted.wire.transportClosed) {
         if(runtimeBackend.capabilities.simulationDebug===true)document.getElementById('debugPanel').hidden=false;
-        setRuntimeStatus('PRÊT',admitted.choice.activity===0?'Vol libre':'A'+admitted.choice.activity+' — parcours '+admitted.choice.variant);
+        setRuntimeStatus('PRÊT', classroom.requestedChoice!==admitted.choice ?
+          'Contexte demandé non confirmé : '+classroomChoiceLabel(classroom.requestedChoice)+
+            '. Contexte disponible : '+classroomChoiceLabel(admitted.choice) :
+          classroomChoiceLabel(admitted.choice));
       }
       fileState(recovered ? (manager.currentName()?'Programme récupéré : '+manager.currentName():'Programme récupéré') :
         classroom && !admitted ? 'Simulation indisponible. Le travail récupérable est conservé.' :

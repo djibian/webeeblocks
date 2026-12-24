@@ -243,7 +243,7 @@ def assert_controller_resolution(root):
 def rewrite_html(root, activity, token, port, offered=None):
     path = checked_file(root, PLUGIN / HTML)
     html = path.read_bytes().decode("utf-8")
-    tag = '<script src="setup.js?rev=20261224-free-flight"></script>'
+    tag = '<script src="setup.js?rev=20261224-context-recovery"></script>'
     profile = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
     if html.count(tag) != 1 or html.count(profile) != 1 or html.index(profile) > html.index(tag):
         refuse("Catalogue de profils ou entrée Blockly non conforme.")
