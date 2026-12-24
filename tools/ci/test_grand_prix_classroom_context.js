@@ -97,6 +97,12 @@ async function proveClassroomContext() {
   await assert.rejects(c.change(c.catalog[0]),/occupée/);
   assert.deepEqual(f.loads,[1]);
   f.context.runtimeRunning=false;
+  c.pending=true;
+  assert.equal(c.canChoose(),false,'pending transition must prevent another selection');
+  await assert.rejects(c.change(c.catalog[0]),/occupée/);
+  assert.deepEqual(f.loads,[1],'pending transition must not emit another LOAD');
+  c.pending=false;
+  assert.equal(c.canChoose(),true);
   f.outcome('switch'); f.retireBeforeReady();
   const admitted=await c.change(c.catalog[0]);
   assert(home.transportClosed);
