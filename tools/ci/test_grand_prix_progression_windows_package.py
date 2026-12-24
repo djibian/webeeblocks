@@ -196,7 +196,10 @@ def verify(root, include_a8=False):
         raise ValueError("Windows teacher acceptance guide missing or incorrect")
     html = (window / "grand_prix_route_v2.html").read_text(encoding="utf-8")
     profile_tag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
-    setup_tag = '<script src="setup.js?rev=20261126-portable-open"></script>'
+    revision = "20261224-free-flight"
+    if not include_a8 and '<script src="setup.js?rev=20261126-portable-open"></script>' in html:
+        revision = "20261126-portable-open"
+    setup_tag = f'<script src="setup.js?rev={revision}"></script>'
     if (html.count(setup_tag) != 1 or html.count(profile_tag) != 1 or
             html.index(profile_tag) > html.index(setup_tag) or
             'data-progression-activity' in html):
@@ -235,7 +238,7 @@ def verify(root, include_a8=False):
         script = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
         for contract in (
                 "^(?:[0-9]|1[0-9]|2[0-2])$", "data-progression-activity",
-                'setup.js?rev=20261126-portable-open', "grand_prix_progression.js", "Association activité/parcours incohérente.",
+                f'setup.js?rev={revision}', "grand_prix_progression.js", "Association activité/parcours incohérente.",
                 "WEBEEBLOCKS_GP_ACTIVITY", "GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK",
                 "RequestedFps -lt 1", "RequestedFps -gt 60"):
             if contract not in script:

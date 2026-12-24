@@ -58,7 +58,7 @@ def active_progression_activities():
 
 
 ROBOT_WINDOW = 'grand_prix_route_v2'
-SETUP_TAG = '<script src="setup.js?rev=20261126-portable-open"></script>'
+SETUP_TAG = '<script src="setup.js?rev=20261224-free-flight"></script>'
 PROFILES = 'blockly/webeeblocks/grand_prix_progression.js'
 
 # Only the teacher-facing selection menu duplicates these presentation labels.
