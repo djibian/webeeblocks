@@ -1113,8 +1113,6 @@ jobs:
 
       - name: Prove integrated classroom context and document transitions in R2025a
         shell: bash
-        env:
-          CLASSROOM_BROWSER_IMAGE: ${{ steps.project-files-harness.outputs.classroom_browser_image }}
         run: |
           set -euo pipefail
           # Like the other exact-target witnesses, keep historical subjects on
@@ -1127,14 +1125,7 @@ jobs:
             fi
             exit 0
           fi
-          browser_image="$CLASSROOM_BROWSER_IMAGE"
-          if [ -z "$browser_image" ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
-          fi
-          if ! [[ "$browser_image" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::Exact subject lacks the shared locked classroom browser image"
-            exit 1
-          fi
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
           mkdir -p ci-artifacts/runtime-v2-project-files/classroom-context
           docker run --rm --init \
             -e GITHUB_ACTIONS=true \

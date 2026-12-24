@@ -79,8 +79,16 @@ def main():
                 env[key] = str(dest)
             if args.firefox:
                 env['WEBEEBLOCKS_FIREFOX_PROFILE'] = str(folder / 'firefox-profile')
-            subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(browser)],
-                           cwd=ROOT, env=env, check=True, timeout=12)
+                # Same private container configuration as the existing real
+                # Firefox project-files witness; no PyQt5 profile required.
+                env.pop('XDG_CONFIG_HOME', None)
+                settings = Path.home() / '.config/Cyberbotics/Webots-R2025a.conf'
+                settings.parent.mkdir(parents=True, exist_ok=True)
+                settings.write_text(f'[RobotWindow]\nbrowser={browser}\nnewBrowserWindow=false\n',
+                                    encoding='utf-8')
+            else:
+                subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(browser)],
+                               cwd=ROOT, env=env, check=True, timeout=12)
             capture = NativeLogCapture(out / 'webots.log')
             driver = None
             driver_log = None

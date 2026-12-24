@@ -128,7 +128,7 @@ def prepare_firefox(root: Path) -> Path:
     return firefox
 
 
-def run_scenario(browser_image: str, classroom_image: str | None = None) -> None:
+def run_scenario(browser_image: str) -> None:
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", browser_image):
         raise ValueError("Expected exact prepared browser image ID")
     ARTIFACT.mkdir(parents=True, exist_ok=True)
@@ -165,31 +165,27 @@ def run_scenario(browser_image: str, classroom_image: str | None = None) -> None
             ], check=True)
         finally:
             HTML.write_bytes(original)
-        if classroom_image is not None:
-            if not re.fullmatch(r"sha256:[0-9a-f]{64}", classroom_image):
-                raise ValueError("Expected exact prepared classroom browser image ID")
-            # Original Firefox preparation has verified all locked asset bytes
-            # into this cache; the new isolated container re-verifies them. No
-            # second Firefox install/download, and no network in the witness.
-            cache = Path(os.environ["WEBEEBLOCKS_OUTCOME_ASSET_CACHE"]).resolve(strict=True)
-            relative = cache.relative_to(ROOT)
-            output = ROOT / "ci-artifacts/runtime-v2-project-files/classroom-context-firefox"
-            output.mkdir(parents=True, exist_ok=True)
-            subprocess.run([
-                "docker", "run", "--rm", "--init", "--network", "none",
-                "-e", "GITHUB_ACTIONS=true",
-                "-e", f"WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/{relative.as_posix()}",
-                "-e", "WEBEEBLOCKS_FIREFOX_BIN=/tmp/firefox/firefox",
-                "-v", f"{ROOT}:/workspace", "-v", f"{firefox}:/wbb-input/firefox:ro",
-                "-w", "/workspace", classroom_image, "bash", "-lc",
-                'set -euo pipefail; cp -a /wbb-input/firefox /tmp/firefox; '
-                'chmod +x tools/ci/webots_runtime_v2_firefox.sh; '
-                'xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context-firefox/xvfb.log '
-                '-s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py --firefox',
-            ], check=True)
-            result = json.loads((output / "result.json").read_text(encoding="utf-8"))
-            if result.get("status") != "FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE":
-                raise RuntimeError("actual Firefox context/Qt file evidence missing")
+        # Reuse the exact same prepared image, verified Firefox archive and
+        # complete asset tree. No second profile, download or network. The
+        # native probe re-verifies every asset against the immutable lock.
+        output = ROOT / "ci-artifacts/runtime-v2-project-files/classroom-context-firefox"
+        output.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "docker", "run", "--rm", "--init", "--network", "none",
+            "-e", "GITHUB_ACTIONS=true",
+            "-e", "WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/wbb-input/assets",
+            "-e", "WEBEEBLOCKS_FIREFOX_BIN=/tmp/firefox/firefox",
+            "-v", f"{ROOT}:/workspace", "-v", f"{firefox}:/wbb-input/firefox:ro",
+            "-v", f"{projects.parent}:/wbb-input/assets:ro",
+            "-w", "/workspace", browser_image, "bash", "-lc",
+            'set -euo pipefail; cp -a /wbb-input/firefox /tmp/firefox; '
+            'chmod +x tools/ci/webots_runtime_v2_firefox.sh; '
+            'xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context-firefox/xvfb.log '
+            '-s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py --firefox',
+        ], check=True)
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        if result.get("status") != "FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE":
+            raise RuntimeError("actual Firefox context/Qt file evidence missing")
 
 
 def verify_saved_project(project_path: Path, expected_ast: dict) -> None:
@@ -282,14 +278,13 @@ def validate() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-image", required=True)
-    parser.add_argument("--classroom-browser-image")
     args = parser.parse_args()
     subprocess.run([
         sys.executable,
         str(ROOT / "tools/ci/firefox_project_dialog_driver.py"),
         "--self-test",
     ], check=True)
-    run_scenario(args.browser_image, args.classroom_browser_image)
+    run_scenario(args.browser_image)
     validate()
     return 0
 
