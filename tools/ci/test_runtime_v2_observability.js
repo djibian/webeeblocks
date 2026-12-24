@@ -538,7 +538,7 @@ async function proveResetFromPausedDebugger() {
     return {promise,resolve,reject};
   }
   const nativeStop=deferred(),nativeReset=deferred(),interpreterWait=deferred();
-  const calls=[],errors=[];
+  const calls=[],errors=[],resetEvents=[];
   const mockDebug={
     enabled:true,waiter:{},begin(){this.enabled=true;this.waiter={};return {};},
     cancel() {calls.push('cancel-debugger');this.waiter=null;
@@ -552,7 +552,13 @@ async function proveResetFromPausedDebugger() {
     Blockly:{Theme:{defineTheme(){return{};}},Themes:{Classic:{}},Events:{UI:'ui',BLOCK_MOVE:'move'},Blocks:{},
       serialization:{workspaces:{save(){return {blocks:['unchanged']};}}}},
     document:{currentScript:null,getElementById:el,body:{dataset:{}},createElement(){return{};}},
-    window:{dispatchEvent(){},addEventListener(){}},
+    window:{dispatchEvent(event){
+      // Project actions recompute synchronously on the runtime status event;
+      // inspect the guard at that instant, not only after RESET returns.
+      if ((event.type==='webeeblocks-runtime-v2' && event.detail.state==='PRÊT') ||
+          event.type==='webeeblocks-runtime-v2-reset')
+        resetEvents.push({type:event.type,pending:context.runtimeResetPending,terminal:context.runtimeTerminal});
+    },addEventListener(){}},
     CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
     WebeeBlocksRuntimeOutcome:{
       classify(e){return {state:'ARRÊTÉ',detail:String(e&&e.code||''),machineCode:e&&e.code};},
@@ -599,6 +605,8 @@ async function proveResetFromPausedDebugger() {
   assert(calls.includes('native-RESET'),
     'native STOP ACK + settled interpreter must permit RESET');
   assert.equal(context.runtimeRunning,false);
+  assert.equal(context.runtimeResetPending,true,'RESET must retain its guard until native ACK');
+  assert.deepEqual(resetEvents,[],'no ready/reset event before native ACK');
   nativeReset.resolve();
   await reset;
   await execution;
@@ -606,6 +614,10 @@ async function proveResetFromPausedDebugger() {
   assert.equal(context.runtimeTerminal,false,'RESET did not return simulation to ready state');
   assert.equal(context.runtimeStopRequested,false,'RESET retained stopped latch');
   assert.equal(el('runtimeState').textContent,'PRÊT');
+  assert.deepEqual(resetEvents,[
+    {type:'webeeblocks-runtime-v2',pending:false,terminal:false},
+    {type:'webeeblocks-runtime-v2-reset',pending:false,terminal:false}
+  ],'ready/reset must be published only once the reset guard has been released');
   assert(errors.length>=1 && errors.every(error=>error.code==='USER_STOPPED'),
     'STOP must produce only recognized interruptions, never a fake completed flight');
 

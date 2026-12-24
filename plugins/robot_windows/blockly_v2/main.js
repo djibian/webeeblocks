@@ -618,16 +618,19 @@ async function resetTerminalSimulation() {
     renderVariables(null);
     if (runtimeDebug) runtimeDebug.finish();
     document.getElementById('debugState').textContent = 'Observation inactive';
-    setRuntimeStatus('PRÊT', 'Simulation réinitialisée');
-    window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-reset', {detail: {workspacePreserved: true}}));
   } catch (error) {
     runtimeTerminal = true;
     setRuntimeFailure(error);
+    return;
   } finally {
     runtimeResetPending = false;
     setDebugControls(false);
     updateRuntimeActions();
   }
+  // The synchronous status listeners recompute project/context actions.
+  // Publish READY only after the native reset and its local guard are settled.
+  setRuntimeStatus('PRÊT', 'Simulation réinitialisée');
+  window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-reset', {detail: {workspacePreserved: true}}));
 }
 
 async function runProgram() {
