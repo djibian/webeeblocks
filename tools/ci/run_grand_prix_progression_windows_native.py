@@ -28,7 +28,8 @@ from tools.ci.test_grand_prix_progression_windows_package import verify
 from types import SimpleNamespace
 from tools.ci.pause_trace_journal import trace_server
 from tools.ci.classroom_context_evidence import verify_context_journal
-from tools.grand_prix.classroom_context import HOME, world_name
+from tools.grand_prix.classroom_context import FREE_INDEX, world_name
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.ci.run_grand_prix_route_windows_native import (
     run_one, probe_windows_entropy, probe_split_resolution, installed_controller_processes,
 )
@@ -240,20 +241,20 @@ class ClassroomPageProbe:
         if (not re.fullmatch(r"[0-9a-f]{12}", token) or
                 body.count(f'<meta name="webeeblocks-session" content="{token}">') != 1 or
                 'data-progression-activity=' in body):
-            raise RuntimeError("Default launcher did not produce the neutral session page")
+            raise RuntimeError("Default launcher did not produce the free-flight session page")
         catalogue = re.findall(r'data-classroom-contexts="([^"]+)"', body)
         if len(catalogue) != 1:
             raise RuntimeError("Actual staged classroom catalogue absent")
         entries = json.loads(html_lib.unescape(catalogue[0]))
-        if ([entry['index'] for entry in entries] != list(range(35)) or
-                [entry['course'] for entry in entries] != self.course_ids):
+        if ([entry['index'] for entry in entries] != list(range(36)) or
+                [entry['course'] for entry in entries] != self.course_ids + [FREE_FLIGHT_IDENTIFIER]):
             raise RuntimeError("Actual Windows staged catalogue differs from verified package")
         worlds = session / "worlds"
-        if {p.name for p in worlds.glob("*.wbt")} != {HOME, *(world_name(i) for i in range(35))}:
+        if {p.name for p in worlds.glob("*.wbt")} != {world_name(i) for i in range(36)}:
             raise RuntimeError("Actual default Windows staging missing worlds")
-        home = (worlds / HOME).read_text(encoding="utf-8")
-        if '"--classroom-home"' not in home or 'grand_prix_route_flight' in home:
-            raise RuntimeError("Default startup imposed a flight context")
+        home = (worlds / world_name(FREE_INDEX)).read_text(encoding="utf-8")
+        if home.count(f'controllerArgs [ "{FREE_FLIGHT_IDENTIFIER}" ]') != 2 or 'controller "grand_prix_route_flight"' not in home:
+            raise RuntimeError("Default startup missing canonical free-flight context")
         missing = worlds / world_name(5)
         if self.course_ids[5] not in missing.read_text(encoding="utf-8"):
             raise RuntimeError("Wrong disposable resource for unavailable-choice stimulus")

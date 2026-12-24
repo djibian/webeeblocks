@@ -5,6 +5,7 @@ attested native incarnation, not merely the choice displayed by the catalogue.
 """
 import hashlib
 import json
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 
 from tools.ci.pause_trace_journal import read_events, require_terminal_event
 
@@ -12,9 +13,11 @@ from tools.ci.pause_trace_journal import read_events, require_terminal_event
 def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     events, digest = read_events(journal)
     require_terminal_event(events, 'PASS')
-    expected = [('NEUTRAL', 'home'), ('CANCELLED', 'home'), ('UNAVAILABLE_REFUSED', 'home'),
+    expected = [('FREE_READY', FREE_FLIGHT_IDENTIFIER), ('CANCELLED', FREE_FLIGHT_IDENTIFIER),
+                ('UNAVAILABLE_REFUSED', FREE_FLIGHT_IDENTIFIER), ('FREE_FLIGHT_COMPLETED', FREE_FLIGHT_IDENTIFIER),
+                ('FREE_RESET', FREE_FLIGHT_IDENTIFIER),
                 ('A4_V1', a4v1), ('A4_DIRTY', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
-                ('A1', a1), ('A4_V1_RETURN', a4v1),
+                ('A1', a1), ('FREE_RETURN', FREE_FLIGHT_IDENTIFIER), ('A4_V1_RETURN', a4v1),
                 ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
@@ -24,16 +27,18 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     values = {e['stage']:e['value'] for e in events}
     for stage, identifier in expected:
         value = values[stage]
-        if value['course'] != identifier or value['backendReady'] != (identifier not in ('home', None)):
+        if value['course'] != identifier or value['backendReady'] is not True:
             raise RuntimeError('wrong native observation ' + stage + ': ' + str(value))
     if not values['UNAVAILABLE_REFUSED'].get('userMessage','').startswith('Parcours non démarré :'):
         raise RuntimeError('missing pupil-facing native choice refusal')
     epochs = {stage: value['epoch'] for stage, value in values.items()}
-    incarnations = {epochs[s] for s in ('NEUTRAL', 'A4_V1', 'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN')}
+    incarnations = {epochs[s] for s in ('FREE_READY', 'A4_V1', 'A4_V2_DOCUMENT_RETAINED', 'A1', 'FREE_RETURN', 'A4_V1_RETURN')}
     final = 'A4_V1_RETURN' if qt_files is None else 'QT_FILE_REBIND'
-    if (len(incarnations) != 5 or None in incarnations or
-            epochs['NEUTRAL'] != epochs['CANCELLED'] or
-            epochs['NEUTRAL'] != epochs['UNAVAILABLE_REFUSED'] or
+    if (len(incarnations) != 6 or None in incarnations or
+            epochs['FREE_READY'] != epochs['CANCELLED'] or
+            epochs['FREE_READY'] != epochs['UNAVAILABLE_REFUSED'] or
+            epochs['FREE_READY'] != epochs['FREE_FLIGHT_COMPLETED'] or
+            epochs['FREE_READY'] != epochs['FREE_RESET'] or
             epochs['A4_V1'] != epochs['A4_DIRTY'] or
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_RETAINED'] or
             epochs['A4_V1_RETURN'] != epochs['NEW_DOCUMENT_CREATED'] or
@@ -42,11 +47,19 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] != epochs[final] or
             epochs['PASS'] != epochs['RELOAD_RECOVERED']):
         raise RuntimeError('wrong native incarnation change or refusal')
+    flight=values['FREE_FLIGHT_COMPLETED']
+    free_bytes=flight.get('bytes')
+    if (values['FREE_READY']['state']!='PRÊT' or flight.get('state')!='TERMINÉ'
+            or flight.get('transitionBlocked') is not True or flight.get('completionDetail')!='Programme exécuté — drone posé' or not free_bytes
+            or not json.loads(free_bytes)['workspace']['blocks']['blocks']
+            or values['FREE_RESET']['state']!='PRÊT'
+            or values['FREE_RESET'].get('bytes')!=free_bytes or values['A4_V1'].get('bytes')!=free_bytes):
+        raise RuntimeError('free flight did not complete/reset safely or preserve the pupil program')
     document = values['A4_DIRTY'].get('bytes')
-    if (not document or json.loads(document)['activity']['id'] != 'progression-grand-prix-a4-v1' or
+    if (not document or json.loads(document)['activity']['id'] != 'progression-grand-prix-route-v2' or
             not json.loads(document)['workspace']['blocks']['blocks'] or
             any(values[stage].get('bytes') != document for stage in (
-                'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN',
+                'A4_V2_DOCUMENT_RETAINED', 'A1', 'FREE_RETURN', 'A4_V1_RETURN',
                 'SAME_CONTEXT_RETAINED', 'NEW_DOCUMENT_REFUSED')) or
             values['A1'].get('incompatibleRefused') is not True or
             values['SAME_CONTEXT_RETAINED'].get('consentCalls') != 0 or
@@ -68,7 +81,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
         files = values['QT_FILE_REBIND']
         if (files.get('mode') != 'wwi' or 'Firefox/155.0' not in files.get('userAgent','') or
                 files.get('firstEpoch') != epochs['A4_V1_RETURN'] or
-                len(incarnations | {files.get('intermediateEpoch'), epochs[final]}) != 7 or
+                len(incarnations | {files.get('intermediateEpoch'), epochs[final]}) != 8 or
                 None in {files.get('intermediateEpoch'), epochs[final]} or
                 files.get('initial') == files.get('edited')):
             raise RuntimeError('new native Qt broker/epoch/document reauthorization not observed')

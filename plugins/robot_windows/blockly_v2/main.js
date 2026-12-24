@@ -821,8 +821,7 @@ window.onload = async function() {
     if (classroom) {
       setRuntimeStatus('INITIALISATION', 'Connexion à Webots');
       classroom.bootPromise=modulePromise.then(module=>classroom.boot(module.default));
-      var admitted=await classroom.bootPromise;
-      if(!admitted)setRuntimeStatus('ACCUEIL','Choisissez une activité');
+      await classroom.bootPromise;
       return; // A recovered flight backend is published only after document restoration.
     }
     var module=await modulePromise;

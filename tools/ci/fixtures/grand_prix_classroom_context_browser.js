@@ -166,30 +166,64 @@ async function main() {
   }
   await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());
   const c=pristine();
-  requireThat(state()==='ACCUEIL' && c.choice===null && c.identity.course==='home' &&
-    window.runtimeBackend===null && document.getElementById('submit').disabled,'not neutral');
+  requireThat(state()==='PRÊT' && c.choice?.activity===0 && c.identity.course==='gp-free-flight-v1' &&
+    window.runtimeBackend===c.backend && c.backend.ready && document.getElementById('activityTitle').textContent==='Vol libre',
+    'startup did not admit canonical free-flight context');
   const counts=Array.from({length:8},(_,i)=>c.catalog.filter(x=>x.activity===i+1).length);
   requireThat(JSON.stringify(counts)==='[1,1,1,3,5,5,7,12]','catalogue does not represent all prepared alternatives');
   const homeWire=c.wire, homeEpoch=c.identity.epoch;
-  await record('NEUTRAL',snapshot());
+  requireThat(c.catalog.length===36&&c.catalog.filter(x=>x.activity===0).length===1,'missing or duplicated free flight');
+  await record('FREE_READY',snapshot());
   await chooser(4,1);click('Annuler');await until(ready,3000);
-  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice===null,'cancel produced native effect');
+  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice?.activity===0,'cancel produced native effect');
   await record('CANCELLED',snapshot());
   // A4-v3 is removed from the temporary project by the independent host after
   // staging; the browser still offers it, so the real native resource check
   // must refuse it rather than admit a nonexistent context.
   await chooser(4,3);click('Démarrer');await until(ready,8000);
-  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice===null,'unavailable world changed context');
+  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice?.activity===0,'unavailable world changed context');
   const refusal=document.getElementById('projectFileState');
   requireThat(refusal.dataset.error==='true'&&refusal.textContent.includes('Parcours non démarré'),
     'native refusal did not produce explicit pupil-facing context feedback');
   await record('UNAVAILABLE_REFUSED',{...snapshot(),userMessage:refusal.textContent});
+  // Refute stale epoch and out-of-range requests through the actual owner wire;
+  // the retired home-only Python dispatcher is no longer involved.
+  async function refused(index, epoch, nonce) {
+    const previous=c.wire.receive;
+    let reply=null;
+    c.wire.receive=function(message,robot) {
+      if(message.includes(nonce) && message.startsWith('GP_CONTEXT_V1 '))reply=message;
+      else previous.call(c.wire,message,robot);
+    };
+    try {
+      c.wire.send('GP_CONTEXT_V1 LOAD index='+index+' nonce='+nonce+' epoch='+epoch);
+      await until(()=>reply!==null,5000);
+      requireThat(reply==='GP_CONTEXT_V1 REFUSED nonce='+nonce,'invalid native context request not refused');
+    } finally {c.wire.receive=previous;}
+  }
+  await refused(35,homeEpoch==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32),'c'.repeat(32));
+  await refused(36,homeEpoch,'d'.repeat(32));
+  const ws=window.workspace;
+  const {takeoff}=buildProgram(ws);
+  const documentManager=window.WebeeBlocksProjectManager;
+  const freeBytes=documentManager.encodeCurrent();
+  requireThat(!document.getElementById('submit').disabled,'free-flight program unavailable');
+  document.getElementById('submit').click();
+  await until(()=>window.runtimeRunning,5000);
+  requireThat(button().disabled&&!c.canChoose(),'context change was possible during free-flight execution');
+  await until(()=>!window.runtimeRunning&&!window.runtimeOutcomePending&&state()==='TERMINÉ',90000);
+  requireThat(c.wire===homeWire&&documentManager.encodeCurrent()===freeBytes&&button().disabled&&
+    document.getElementById('runtimeDetail').textContent.includes('drone posé'),'free-flight completion not confirmed');
+  await record('FREE_FLIGHT_COMPLETED',{...snapshot(),bytes:freeBytes,transitionBlocked:true,completionDetail:document.getElementById('runtimeDetail').textContent});
+  document.getElementById('resetSimulation').click();
+  await until(()=>ready()&&state()==='PRÊT',45000);
+  requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&documentManager.encodeCurrent()===freeBytes,'RESET did not preserve free-flight document');
+  await record('FREE_RESET',{...snapshot(),bytes:freeBytes});
   await choose(4,1);
   requireThat(homeWire.transportClosed && c.identity.epoch!==homeEpoch,'stale home connection');
   const firstWire=c.wire, firstEpoch=c.identity.epoch;
-  await record('A4_V1',snapshot());
-  const ws=window.workspace;
-  const {takeoff}=buildProgram(ws);
+  requireThat(documentManager.encodeCurrent()===freeBytes,'free-flight program lost crossing into A4');
+  await record('A4_V1',{...snapshot(),bytes:freeBytes});
   // A4's lateral movement is not admitted by A1. The source contract
   // remains A4, the simulation execution contract must become A1.
   const land=takeoff.getNextBlock(), lateral=ws.newBlock('webeeblocks_v2_move'), distance=ws.newBlock('math_number');
@@ -197,7 +231,6 @@ async function main() {
   distance.setFieldValue('0.2','NUM');lateral.getInput('DISTANCE').connection.connect(distance.outputConnection);
   takeoff.nextConnection.connect(lateral.previousConnection);lateral.nextConnection.connect(land.previousConnection);
   for(const block of [lateral,distance]){block.initSvg();block.render();}
-  const documentManager=window.WebeeBlocksProjectManager;
   const edited=documentManager.encodeCurrent(), clean=documentManager.sessionDraft().clean;
   requireThat(edited.includes(takeoff.id)&&edited!==clean,'program not serialized or not dirty');
   let consentCalls=0;
@@ -222,8 +255,13 @@ async function main() {
     requireThat(rejected,'new context failed to reject incompatible lateral program');
     await record('A1',{...snapshot(),bytes:documentManager.encodeCurrent(),incompatibleRefused:rejected});
     const thirdEpoch=c.identity.epoch, thirdWire=c.wire;
+    await choose(0,1);
+    requireThat(c.identity.epoch!==homeEpoch&&c.identity.epoch!==thirdEpoch&&thirdWire.transportClosed&&
+      documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,'return to Vol libre lost document or reused epoch');
+    const freeEpoch=c.identity.epoch, freeWire=c.wire;
+    await record('FREE_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent()});
     await choose(4,1);
-    requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&c.identity.epoch!==thirdEpoch&&thirdWire.transportClosed&&
+    requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&c.identity.epoch!==thirdEpoch&&c.identity.epoch!==freeEpoch&&freeWire.transportClosed&&
       consentCalls===0&&documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,
       'return reused old incarnation or lost modified document');
     await record('A4_V1_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent()});

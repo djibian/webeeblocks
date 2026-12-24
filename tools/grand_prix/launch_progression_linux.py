@@ -16,7 +16,9 @@ from tools.grand_prix.launch_linux import (
     webots_home,
 )
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
-from tools.grand_prix.classroom_context import stage_contexts, catalog_tag
+from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts, catalog_tag
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+from tools.grand_prix.course_active_world_v2 import free_flight_world
 
 # Delivery never changes native admission. The selection belongs to the host.
 def selected_course(activity, variant):
@@ -182,7 +184,8 @@ def prepare_classroom_project(project):
             choices.append((activity, variant, index, course.identifier, render_route(course), perspective))
     worlds = project / 'worlds'
     worlds.mkdir()
-    home, offered = stage_contexts(worlds, choices, perspective, auto_open_home=True)
+    choices.append((0, 1, FREE_INDEX, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective))
+    home, offered = stage_contexts(worlds, choices, auto_open_free=True)
     (project / 'controllers').symlink_to(ROOT / 'controllers', target_is_directory=True)
     windows = project / 'plugins/robot_windows'
     selected = windows / ROBOT_WINDOW

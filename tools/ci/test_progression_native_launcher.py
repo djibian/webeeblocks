@@ -188,7 +188,7 @@ class LauncherTests(unittest.TestCase):
             (root / "SOURCE_SHA").write_text(source, encoding="utf-8")
             (root / "COURSES.json").write_text(json.dumps(dict(profile="progression-grand-prix-a1-a8-v1",
                 variant_counts=list(launcher.COUNTS), course_ids=list(map(str, range(35))),
-                physics_step_ms=8, fps_default=20)), encoding="utf-8")
+                physics_step_ms=8, fps_default=20, free_flight_id="gp-free-flight-v1")), encoding="utf-8")
             (root / "COMPOSITION.json").write_text(json.dumps(dict(source_sha=source, webots="R2025a",
                 delivery="progression-a1-a8", scene_policy="classroom-static-v1")), encoding="utf-8")
             manifest = "".join(f"{launcher.sha256(p)}  {p.name}\n" for p in sorted(root.iterdir()))
@@ -220,35 +220,37 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(launch.call_args.args[1:],
                              ("a"*40, None, None, 20, None, "webots", ["chrome"], course_manifest))
 
-    def test_integrated_session_stages_neutral_and_all_windows_contexts(self):
-        from tools.grand_prix.classroom_context import HOME, world_name
+    def test_integrated_session_stages_free_flight_and_all_windows_contexts(self):
+        from tools.grand_prix.classroom_context import FREE_INDEX, world_name
+        from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+        from tools.grand_prix.package_windows_route import windows_free_flight_world
         from tools.grand_prix.launch_progression_linux import selected_course, render_route
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "protos").mkdir()
             worlds = [(selected_course(a, v), a, v) for a, count in enumerate(launcher.COUNTS, 1)
                       for v in range(1, count+1)]
-            ids = [course.identifier for course, _, _ in worlds]
+            ids = [course.identifier for course, _, _ in worlds] + [FREE_FLIGHT_IDENTIFIER]
             perspective = "Webots Project File version R2025a\nrobotWindow: Crazyflie WebeeBlocks\n"
             def canonical(_, index, identifier):
                 self.assertEqual(identifier, ids[index])
                 # Windows canonical package localizes the render FPS anchor.
-                scene = render_route(worlds[index][0]).replace("basicTimeStep 8 randomSeed 1 ",
+                scene = windows_free_flight_world(20) if index == FREE_INDEX else render_route(worlds[index][0]).replace("basicTimeStep 8 randomSeed 1 ",
                                                              "basicTimeStep 8 randomSeed 1 FPS 20 ")
                 self.assertEqual(scene.count(launcher.ANCHOR), 1)
                 return "unused", scene, perspective
             with (patch.object(launcher, "session_base", return_value=root),
                   patch.object(launcher, "canonical_world", side_effect=canonical),
                   patch.object(launcher, "rewrite_html", return_value="<html></html>") as rewrite):
-                session = launcher.Session(root, None, None, 20, None, 12345, {"course_ids": ids})
+                session = launcher.Session(root, None, None, 20, None, 12345, {"course_ids": ids[:-1], "free_flight_id": FREE_FLIGHT_IDENTIFIER})
                 try:
-                    self.assertEqual(session.world.name, HOME)
+                    self.assertEqual(session.world.name, world_name(FREE_INDEX))
                     offered = rewrite.call_args.args[4]
                     self.assertEqual([x["course"] for x in offered], ids)
-                    self.assertEqual([x["index"] for x in offered], list(range(35)))
+                    self.assertEqual([x["index"] for x in offered], list(range(36)))
                     self.assertEqual(len(list(session.world.parent.glob("*.wbt"))), 36)
                     self.assertNotIn("robotWindow:", session.world.with_name("."+session.world.stem+".wbproj").read_text())
-                    for i in range(35):
+                    for i in range(36):
                         item = session.world.parent / world_name(i)
                         self.assertEqual(item.read_text(), canonical(root, i, ids[i])[1])
                 finally:

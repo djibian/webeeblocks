@@ -266,7 +266,7 @@
     runtimeProfile = profile;
     if (classroom) WebeeBlocksActivities.DOCUMENT.activities = [profile];
     document.getElementById('activityTitle').textContent = profile.brief.visible ? profile.brief.title : 'WebeeBlocks';
-    document.getElementById('activityGoal').textContent = profile.brief.visible ? (profile.brief.mission || profile.brief.goal) : '';
+    document.getElementById('activityGoal').textContent = profile.brief.visible ? (profile.brief.mission || profile.brief.goal || '') : '';
     if (!profileFieldOptions) throw new Error('activity field-option controller unavailable');
     profileFieldOptions.setProfile(profile, workspace);
     if (workspace && typeof workspace.updateToolbox === 'function') workspace.updateToolbox(buildToolbox(profile));
@@ -470,13 +470,14 @@
         profiles.forEach(function(choice) {
           if (activities.has(choice.activity)) return;
           activities.add(choice.activity);
-          option(activitySelect, choice.activity, 'A'+choice.activity+' — '+classroom.profile(choice).brief.title);
+          option(activitySelect, choice.activity, choice.activity===0?'Vol libre':'A'+choice.activity+' — '+classroom.profile(choice).brief.title);
         });
         if (classroom.choice) activitySelect.value = String(classroom.choice.activity);
         function refresh() {
           variantSelect.replaceChildren();
           profiles.filter(c => c.activity === Number(activitySelect.value)).forEach(c => option(variantSelect,c.variant,String(c.variant)));
           if (classroom.choice && classroom.choice.activity===Number(activitySelect.value)) variantSelect.value=String(classroom.choice.variant);
+          variantLabel.hidden=Number(activitySelect.value)===0;
           selectButton.disabled=!variantSelect.value;
         }
         activitySelect.addEventListener('change',refresh);refresh();
@@ -586,7 +587,7 @@
             document.body.dataset.projectFileMode = !supported ? 'unavailable' :
               classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
             if (runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden=false;
-            setRuntimeStatus('PRÊT', 'A'+profile.activity+' — parcours '+profile.variant);
+            setRuntimeStatus('PRÊT', profile.activity===0?'Vol libre':'A'+profile.activity+' — parcours '+profile.variant);
             fileState(!supported ? 'Programme conservé — accès aux fichiers indisponible.' :
               result.name && !result.retainedTarget ? 'Programme conservé — utilisez Enregistrer sous pour autoriser à nouveau le fichier.' :
               'Contexte changé — programme inchangé.', !supported);
@@ -766,10 +767,10 @@
 
       if(classroom && admitted && !admitted.wire.transportClosed) {
         if(runtimeBackend.capabilities.simulationDebug===true)document.getElementById('debugPanel').hidden=false;
-        setRuntimeStatus('PRÊT','A'+admitted.choice.activity+' — parcours '+admitted.choice.variant);
+        setRuntimeStatus('PRÊT',admitted.choice.activity===0?'Vol libre':'A'+admitted.choice.activity+' — parcours '+admitted.choice.variant);
       }
       fileState(recovered ? (manager.currentName()?'Programme récupéré : '+manager.currentName():'Programme récupéré') :
-        classroom && !admitted ? 'Choisissez une activité pour ouvrir ou enregistrer un projet .wbb.' :
+        classroom && !admitted ? 'Simulation indisponible. Le travail récupérable est conservé.' :
         'Aucun fichier projet sélectionné', false);
       bindProjectButtons();
       renderButtons();

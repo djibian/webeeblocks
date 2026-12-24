@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real R2025a + browser observation of #1312, without executing any flight.
+"""Real R2025a + browser observation of #1312, including one real free-flight pupil program.
 Uses the actual Linux classroom staging, production entry page and controllers;
 only a temporary browser stimulus and one missing staged resource are test-only.
 Run inside the existing disposable native-pause Chrome/Qt CI environment.

@@ -115,6 +115,9 @@ def verify_package(root):
         refuse("Provenance du paquet invalide.")
     composition = json.loads(checked_file(root, "COMPOSITION.json").read_text(encoding="utf-8"))
     courses = json.loads(checked_file(root, "COURSES.json").read_text(encoding="utf-8"))
+    # Literal identity at the isolated launcher boundary, before any package
+    # Python modules are imported. The package verifier binds it to the source.
+    free_id = "gp-free-flight-v1"
     if (composition.get("source_sha") != source or composition.get("webots") != "R2025a"
             or composition.get("delivery") != "progression-a1-a8"
             or composition.get("scene_policy") != "classroom-static-v1"
@@ -122,7 +125,9 @@ def verify_package(root):
             or courses.get("variant_counts") != list(COUNTS)
             or courses.get("physics_step_ms") != 8 or courses.get("fps_default") != 20
             or len(courses.get("course_ids", [])) != 35
-            or len(set(courses["course_ids"])) != 35):
+            or len(set(courses["course_ids"])) != 35
+            or courses.get("free_flight_id") != free_id
+            or free_id in courses["course_ids"]):
         refuse("Profil du paquet invalide.")
     return source, courses
 
@@ -349,19 +354,21 @@ class Session:
             (self.path / PLUGIN).mkdir(parents=True)
             self.html = self.path / PLUGIN / HTML
             if courses is not None:
-                from tools.grand_prix.classroom_context import stage_contexts
+                from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts
                 choices = []
+                indexed = []
                 for a, count in enumerate(COUNTS, 1):
                     for v in range(1, count + 1):
                         i = selection(a, v, fps)
-                        identifier = courses["course_ids"][i]
-                        _, text, perspective = canonical_world(root, i, identifier)
-                        adjusted = text.replace(ANCHOR, ANCHOR.replace(" FPS 20 ", f" FPS {fps} "))
-                        if adjusted.count(f"FPS {fps} ") != 1:
-                            refuse("Modification FPS strictement bornée non vérifiée.")
-                        choices.append((a, v, i, identifier, adjusted, perspective))
-                self.world, offered = stage_contexts(self.path / "worlds", choices,
-                    choices[0][-1], auto_open_home=False)
+                        indexed.append((a, v, i, courses["course_ids"][i]))
+                indexed.append((0, 1, FREE_INDEX, courses["free_flight_id"]))
+                for a, v, i, identifier in indexed:
+                    _, text, perspective = canonical_world(root, i, identifier)
+                    adjusted = text.replace(ANCHOR, ANCHOR.replace(" FPS 20 ", f" FPS {fps} "))
+                    if adjusted.count(f"FPS {fps} ") != 1:
+                        refuse("Modification FPS strictement bornée non vérifiée.")
+                    choices.append((a, v, i, identifier, adjusted, perspective))
+                self.world, offered = stage_contexts(self.path / "worlds", choices, auto_open_free=False)
                 self.html.write_bytes(rewrite_html(root, None, self.token, port, offered).encode("utf-8"))
                 return
             self.html.write_bytes(rewrite_html(root, activity, self.token, port).encode("utf-8"))

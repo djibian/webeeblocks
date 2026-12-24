@@ -60,7 +60,7 @@ std::string classroomWorld() {
   if(name.size()!=sizeof("webeeblocks-course-00.wbt")-1 ||
      name.compare(0,19,"webeeblocks-course-") ||
      name[19]<'0' || name[19]>'3' || name[20]<'0' || name[20]>'9' ||
-     (name[19]=='3' && name[20]>'4') || name.substr(21)!=".wbt")return {};
+     (name[19]=='3' && name[20]>'5') || name.substr(21)!=".wbt")return {};
   return world;
 }
 unsigned long long routeAttempt=0;
@@ -875,7 +875,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
     if(!routeFpsNonce(nonce))return 0;
     int index=-1;
     bool allowed=ready && !contextEpoch.empty() && request.substr(e+7)==contextEpoch &&
-      canonicalNumber(request.substr(load.size(),n-load.size()),index) && index>=0 && index<35;
+      canonicalNumber(request.substr(load.size(),n-load.size()),index) && index>=0 && index<=35;
     std::string target;
     if(allowed) {
       char name[40];std::snprintf(name,sizeof(name),"webeeblocks-course-%02d.wbt",index);

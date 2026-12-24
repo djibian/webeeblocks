@@ -10,12 +10,13 @@ const activities=require(root+'activities');
 const progression=require(root+'grand_prix_progression');
 const Backend=require(root+'wwi_backend');
 const source=fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8');
+const free={activity:0,variant:1,index:35,course:'gp-free-flight-v1'};
 const choices=[
   {activity:2,variant:1,index:1,course:'gp-progression-v1-a2-v1'},
-  {activity:4,variant:2,index:4,course:'gp-progression-v1-a4-v2'}
+  {activity:4,variant:2,index:4,course:'gp-progression-v1-a4-v2'},free
 ];
 
-function fixture(catalog=choices, initialCourse='home', tab={}) {
+function fixture(catalog=choices, initialCourse=free.course, tab={}) {
   let native={course:initialCourse,epoch:'a'.repeat(32)}, serial=0;
   let outcome='switch', earlyRetirement=false;
   const loads=[], wires=[], states=[], discovers=[];
@@ -36,19 +37,14 @@ function fixture(catalog=choices, initialCourse='home', tab={}) {
       assert(!this.transportClosed);
       if(raw==='WEBEEBLOCKS_RUNTIME_V2 HELLO') {
         assert(this.options.documentSession,'fresh claimed document transport required');
+        if(initialCourse!==free.course && !tab.store && serial===0){this.endSession('DOCUMENT_IN_USE');return;}
         if(earlyRetirement){earlyRetirement=false;this.endSession();return;}
         this.receive('WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
         return;
       }
-      const probe=/^WEBEEBLOCKS_DOCUMENT_V1 DISCOVER ([0-9a-f]{64})$/.exec(raw);
-      if(probe){
-        discovers.push(probe[1]);
-        if(native.course!=='home')this.receive('WEBEEBLOCKS_DOCUMENT_V1 REFUSED '+native.epoch+' '+probe[1]);
-        return;
-      }
       const get=/^GP_CONTEXT_V1 GET nonce=([0-9a-f]{32})$/.exec(raw);
       if(get){
-        if(native.course!=='home' && !this.options.documentSession)return; // selected pilot requires owner framing
+        assert(this.options.documentSession,'context query must use native document authority');
         this.receive('GP_CONTEXT_V1 CURRENT nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
         return;
       }
@@ -75,7 +71,7 @@ function fixture(catalog=choices, initialCourse='home', tab={}) {
     WebeeBlocksActivities:activities, WebeeBlocksGrandPrixProgression:progression,
     WebeeBlocksWwiBackend:Backend,
     WebeeBlocksActivityContract:{execute(){},preflightWorkspace(){},preflightAst(){},applyFieldBounds(){}},
-    WebeeBlocksRuntimeOutcome:{classify(){}}, Blockly:{inject(){}},
+    WebeeBlocksRuntimeOutcome:{classify(){}, async evaluateMission(){return {status:'achieved',state:'MISSION RÉUSSIE',detail:'Mission accomplie'};}, async readMissionFailure(){return {status:'not-achieved',state:'MISSION NON RÉUSSIE',detail:'Mission non accomplie — Sortie de piste'};}}, Blockly:{inject(){}},
     document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog),classroomSession:'a'.repeat(32)},getAttribute(){return null;}}},
     crypto:webcrypto, Uint8Array, TextEncoder, setTimeout, clearTimeout,
     setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(){},
@@ -87,34 +83,41 @@ function fixture(catalog=choices, initialCourse='home', tab={}) {
 }
 
 async function proveClassroomContext() {
-  assert.throws(()=>fixture([choices[0],choices[0]]),/Catalogue de contextes/);
+  assert.throws(()=>fixture([choices[0],choices[0],free]),/Catalogue de contextes/);
+  assert.throws(()=>fixture([choices[0]]),/Catalogue de contextes/);
+  assert.throws(()=>fixture([choices[0],{...free,index:34}]),/Catalogue de contextes/);
   const f=fixture(), c=f.lifecycle;
   assert.equal(c.choice,null);
   assert.equal(c.canChoose(),false);
-  await c.boot(f.Wire);
-  assert.equal(c.identity.course,'home');assert.equal(c.canChoose(),true);
+  const start=await c.boot(f.Wire);c.activate(start);c.choice=start.choice;
+  assert.equal(c.identity.course,free.course);assert.equal(c.choice.activity,0);assert.equal(c.canChoose(),true);
+  assert.equal(c.profile(c.choice).brief.title,'Vol libre');
+  assert.equal(c.profile(c.choice).id,'progression-grand-prix-route-v2');
+  assert.equal((await f.context.WebeeBlocksRuntimeOutcome.evaluateMission()).state,'TERMINÉ');
+  assert.match((await f.context.WebeeBlocksRuntimeOutcome.readMissionFailure()).detail,/Limite du terrain/);
   // sessionStorage is copied by window.open; an expired Web Lock alone must
   // not grant that copy the original native recovery credential.
   const name=f.context.name, key=c.recoveryKey;
   assert(name.startsWith(c.storageKey+':'));
   assert(!Array.from(f.store.values()).some(value=>value.includes(key) || value.includes(name.split(':').at(-1))),
     'clonable storage contains a native recovery credential or its seed');
-  const genuine=fixture(choices,'home',{store:new Map(f.store),name});
+  const genuine=fixture(choices,free.course,{store:new Map(f.store),name});
   await genuine.lifecycle.boot(genuine.Wire);
   assert.equal(genuine.lifecycle.recoveryKey,key,'real tab reload must retain its recovery key');
-  const cloned=fixture(choices,'home',{store:new Map(f.store),name:''});
+  const cloned=fixture(choices,free.course,{store:new Map(f.store),name:''});
   await assert.rejects(cloned.lifecycle.boot(cloned.Wire),e=>e.code==='DOCUMENT_IN_USE');
   assert.equal(cloned.wires.length,0,'copied tab must be refused before native discovery');
   assert.equal(cloned.lifecycle.recoveryKey,undefined);
   assert.deepEqual(cloned.store,f.store,'refusal must not erase the stored work');
   const nameOnly=fixture(choices,choices[0].course,{name});
-  await assert.rejects(nameOnly.lifecycle.boot(nameOnly.Wire),e=>e.code==='CLASSROOM_RESTART_REQUIRED');
+  await assert.rejects(nameOnly.lifecycle.boot(nameOnly.Wire),e=>e.code==='DOCUMENT_IN_USE');
   assert.notEqual(nameOnly.lifecycle.recoveryKey,key,'browsing-context name alone must not reveal the original key');
   assert.deepEqual(nameOnly.loads,[]);
   const home=c.wire, epoch=c.identity.epoch;
   f.outcome('refuse');
   await assert.rejects(c.change(c.catalog[0]),error=>error.code==='CLASSROOM_CHOICE_REFUSED' && /refusé/.test(error.message));
   assert.equal(c.wire,home);assert.equal(c.identity.epoch,epoch);assert(!home.transportClosed);
+  assert.equal(c.requestedChoice,c.choice,'explicit refusal retains admitted request');
   f.context.runtimeRunning=true;
   await assert.rejects(c.change(c.catalog[0]),/occupée/);
   assert.deepEqual(f.loads,[1]);
@@ -138,31 +141,36 @@ async function proveClassroomContext() {
   assert.equal(f.context.runtimeBackend,null,'admitted backend still unpublished');
   c.activate(admitted);c.choice=c.catalog[0]; // UI commits after document transaction.
   assert.equal(f.context.runtimeBackend,admitted.backend);
+  assert.equal((await f.context.WebeeBlocksRuntimeOutcome.evaluateMission()).state,'MISSION RÉUSSIE');
   assert.equal(await c.change(c.catalog[0]),null);
   assert.deepEqual(f.loads,[1,1]);
   assert.equal(c.canChoose(),true);
+  const returned=await c.change(c.catalog[2]);c.activate(returned);c.choice=returned.choice;
+  assert.equal(c.identity.course,free.course);assert.notEqual(c.identity.epoch,epoch);
+  assert.deepEqual(f.loads,[1,1,35]);
   f.outcome('wrong');
   await assert.rejects(c.change(c.catalog[1]),/Identité.*non confirmée/);
   assert.equal(f.context.runtimeBackend,null);
   assert.equal(c.identity,null);
+  assert.equal(c.requestedChoice,c.catalog[1],'unconfirmed request remains distinguishable from prior choice');
+  assert.equal(c.choice,c.catalog[2]);
   c.abort();
   assert.equal(c.canChoose(),false);
   assert.equal(f.context.runtimeSafetyUnknown,true);
-  assert.deepEqual(f.loads,[1,1,4],'no retry of native loading effect');
+  assert.deepEqual(f.loads,[1,1,35,4],'no retry of native loading effect');
 
   const stale=fixture();
-  await stale.lifecycle.boot(stale.Wire);stale.outcome('stale');
+  const staleStart=await stale.lifecycle.boot(stale.Wire);stale.lifecycle.activate(staleStart);stale.lifecycle.choice=staleStart.choice;stale.outcome('stale');
   await assert.rejects(stale.lifecycle.change(stale.lifecycle.catalog[0]),/Identité.*non confirmée/);
   assert.equal(stale.lifecycle.identity,null);
   assert.deepEqual(stale.loads,[1]);
   stale.lifecycle.abort();
   const reloaded=fixture(choices,choices[0].course);
-  await assert.rejects(reloaded.lifecycle.boot(reloaded.Wire),error=>error.code==='CLASSROOM_RESTART_REQUIRED');
+  await assert.rejects(reloaded.lifecycle.boot(reloaded.Wire),error=>error.code==='DOCUMENT_IN_USE');
   assert.equal(reloaded.lifecycle.wire,null);assert.equal(reloaded.lifecycle.identity,null);
   assert.equal(reloaded.lifecycle.canChoose(),false);assert.equal(reloaded.wires[0].transportClosed,true);
-  assert.equal(reloaded.wires.length,1);assert.equal(reloaded.discovers.length,1);
+  assert.equal(reloaded.wires.length,1);assert.equal(reloaded.discovers.length,0);
   assert.deepEqual(reloaded.loads,[],'new page never requests a world load or claims the old document');
-  assert.equal(reloaded.context.WebeeBlocksRuntimeOutcome.classify({code:'CLASSROOM_RESTART_REQUIRED'}).state,'ERREUR');
   // Exercise the real document codec: a prior key never becomes a DATA
   // credential; only a fresh challenge and tagged HELLO complete recovery.
   const recoveryKey='c'.repeat(64), old='1'.repeat(32), fresh='2'.repeat(32), prefix='WEBEEBLOCKS_DOCUMENT_V1 ';
@@ -177,7 +185,7 @@ async function proveClassroomContext() {
   assert.equal(session.decode(prefix+'DATA '+fresh+' '+token+' WEBEEBLOCKS_RUNTIME_V2 READY HELLO',()=>{}),'WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
   assert.equal(session.recovered(),true);
   assert.equal(session.encode('STOP'),prefix+'DATA '+fresh+' '+token+' STOP');
-  console.log('PASS classroom context consumer: neutral, refusal, busy, fresh admission, early transport retirement, wrong/stale identity and no repeated LOAD');
+  console.log('PASS classroom context consumer: free flight, refusal, busy, fresh admission, early transport retirement, wrong/stale identity and no repeated LOAD');
 }
 
 module.exports=proveClassroomContext;

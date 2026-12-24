@@ -37,17 +37,24 @@ const rawClassroom = setupScript && setupScript.dataset && setupScript.dataset.c
 if (rawClassroom !== null && rawClassroom !== undefined) {
   const counts = [1,1,1,3,5,5,7,12];
   const choices = JSON.parse(rawClassroom);
-  const seen = new Set();
+  const freeId='gp-free-flight-v1';
+  const freeProfile=Object.assign({},profile,{brief:{visible:true,title:'Vol libre',mission:'Programme et pilote ton drone sur un terrain libre.'},
+    pedagogy:{objective:'Expérimenter les commandes du drone sans mission imposée.'}});
+  const seen = new Set(), identifiers = new Set();
   if (!Array.isArray(choices) || !choices.length || choices.some(function(c) {
-    if (!c || !Number.isInteger(c.activity) || c.activity < 1 || c.activity > 8 ||
-        !Number.isInteger(c.variant) || c.variant < 1 || c.variant > counts[c.activity-1] ||
+    if (!c || !Number.isInteger(c.activity) || c.activity < 0 || c.activity > 8 ||
+        !Number.isInteger(c.variant) || typeof c.course !== 'string' ||
+        !/^[A-Za-z0-9_-]+$/.test(c.course) || seen.has(c.index) || identifiers.has(c.course)) return true;
+    if (c.activity===0) {
+      if(c.index!==35 || c.variant!==1 || c.course!==freeId)return true;
+    } else if (c.variant < 1 || c.variant > counts[c.activity-1] ||
         c.index !== counts.slice(0,c.activity-1).reduce((a,b)=>a+b,0)+c.variant-1 ||
-        (c.activity < 8 && lessons.length !== 7) ||
-        typeof c.course !== 'string' || !/^[A-Za-z0-9_-]+$/.test(c.course) || seen.has(c.index)) return true;
-    seen.add(c.index); return false;
-  })) throw new Error('Catalogue de contextes Grand Prix invalide');
+        (c.activity < 8 && lessons.length !== 7) || c.course===freeId) return true;
+    seen.add(c.index);identifiers.add(c.course);return false;
+  }) || !seen.has(35)) throw new Error('Catalogue de contextes Grand Prix invalide');
   const catalog=Object.freeze(choices.map(c=>Object.freeze(c)));
-  const context={catalog,choice:null,wire:null,identity:null,RobotWindow:null,backend:null};
+  const freeChoice=catalog.find(c=>c.activity===0);
+  const context={catalog,choice:null,requestedChoice:null,wire:null,identity:null,RobotWindow:null,backend:null};
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   function beforeDeadline(promise,end) {
     return new Promise(function(resolve,reject) {
@@ -56,7 +63,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     });
   }
   const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-  function readReply(wire, nonce, kind, timeout, send, documentProbe) {
+  function readReply(wire, nonce, kind, timeout, send) {
     return new Promise(function(resolve,reject) {
       let settled=false, timer=null;
       const previous=wire.receive;
@@ -66,16 +73,6 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
         if(error)reject(error);else resolve(value);
       }
       function receive(value,robot) {
-        // On first page load, a native document challenge/refusal proves
-        // that this is already a flight context, not the neutral home.
-        // DISCOVER is read-only: never claim or reuse its previous owner.
-        if(documentProbe && typeof value==='string') {
-          const doc=/^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED) [0-9a-f]{32} ([0-9a-f]{64})$/.exec(value);
-          if(doc && doc[2]===documentProbe) {
-            finish(Object.assign(new Error('Simulation déjà ouverte'),{code:'CLASSROOM_RESTART_REQUIRED'}));
-            return;
-          }
-        }
         const match=typeof value==='string' && /^GP_CONTEXT_V1 (CURRENT|SWITCHING|REFUSED) nonce=([0-9a-f]{32})(?: course=([A-Za-z0-9_-]+) epoch=([0-9a-f]{32}))?$/.exec(value);
         if(!match){previous.call(wire,value,robot);return;}
         if(match[2]!==nonce || (match[1]!==kind && match[1]!=='REFUSED'))return;
@@ -91,12 +88,9 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     while(Date.now()<end && !wire.transportClosed) {
       const nonce=token();
       let reply;
-      const documentProbe=course==='home'?token()+token():null;
-      try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),()=>{
-        wire.send('GP_CONTEXT_V1 GET nonce='+nonce);
-        if(documentProbe)wire.send('WEBEEBLOCKS_DOCUMENT_V1 DISCOVER '+documentProbe);
-      },documentProbe);}
-      catch(error){if(wire.transportClosed || error.code==='CLASSROOM_RESTART_REQUIRED')throw error;continue;}
+      try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),()=>
+        wire.send('GP_CONTEXT_V1 GET nonce='+nonce));}
+      catch(error){if(wire.transportClosed)throw error;continue;}
       if(reply.kind!=='CURRENT' || reply.course!==course || reply.epoch===oldEpoch)
         throw new Error('Identité du nouveau contexte non confirmée');
       return reply;
@@ -105,7 +99,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   }
   context.profile=function(choice) {
     if(!catalog.includes(choice))throw new Error('Parcours non proposé par cet hôte');
-    return choice.activity===8?profile:lessons[choice.activity-1];
+    return choice.activity===0?freeProfile:choice.activity===8?profile:lessons[choice.activity-1];
   };
   context.canChoose=function() {
     return !!(!context.pending && context.wire && !context.wire.transportClosed && context.identity &&
@@ -175,10 +169,15 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
         context.wire=wire;context.backend=backend;context.identity=identity;
         return {wire,backend,identity,choice:catalog.find(c=>c.course===course)};
       } catch(error) {
-        const recoverable=!recovering && !backend.connectedOnce &&
+        const recoverable=!recovering && oldEpoch!==null && !backend.connectedOnce &&
           (wire.transportFailureCode==='DOCUMENT_IN_USE' || wire.transportFailureCode==='TRANSPORT_CLOSED');
+        const failure=wire.transportFailureCode;
         wire.endSession();
-        if(!recoverable)throw error;
+        if(!recoverable) {
+          if(failure==='DOCUMENT_IN_USE')
+            throw Object.assign(new Error('Cette session est déjà utilisée par un autre document'),{code:failure});
+          throw error;
+        }
         await sleep(250);
       }
     }
@@ -187,20 +186,12 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   context.boot=async function(RobotWindow) {
     context.RobotWindow=RobotWindow;
     const recover=await tabKey();
-    const course=window.sessionStorage.getItem(courseKey);
-    if(recover && course && catalog.some(c=>c.course===course)) {
-      return admit(course,null,Date.now()+35000,true);
-    }
-    const wire=new RobotWindow({preserveDocument:true});
-    context.wire=wire;
-    wire.addCloseListener(function(){
-      if(context.wire!==wire || context.pending)return;
-      context.identity=null;
-      window.setRuntimeStatus('ERREUR','Accueil Webots interrompu');
-    });
-    try{context.identity=await current(wire,'home',null,Date.now()+35000);}
-    catch(error){context.wire=null;wire.endSession();throw error;}
-    return null;
+    const stored=window.sessionStorage.getItem(courseKey);
+    const requested=recover?catalog.find(c=>c.course===stored):freeChoice;
+    if(!requested)throw new Error('Contexte demandé indisponible');
+    context.requestedChoice=requested;
+    if(!recover)window.sessionStorage.setItem(courseKey,requested.course);
+    return admit(requested.course,null,Date.now()+35000,recover);
   };
   context.change=async function(choice) {
     context.profile(choice);
@@ -210,6 +201,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     let reply;
     context.pending=true;
     const priorCourse=window.sessionStorage.getItem(courseKey);
+    context.requestedChoice=choice;
     window.sessionStorage.setItem(courseKey,choice.course);
     // An ambiguous LOAD is never retried. Only a genuinely new context with
     // the exact selected course may resolve that ambiguity positively.
@@ -219,6 +211,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     if(reply && reply.kind==='REFUSED') {
       if(priorCourse===null)window.sessionStorage.removeItem(courseKey);
       else window.sessionStorage.setItem(courseKey,priorCourse);
+      context.requestedChoice=catalog.find(c=>c.course===priorCourse)||null;
       context.pending=false;
       throw Object.assign(new Error('Parcours refusé par le contexte natif'),{code:'CLASSROOM_CHOICE_REFUSED'});
     }
@@ -405,11 +398,22 @@ window.WebeeBlocksWwiBackend=function(robotWindow,options){
 // Preserve the session factory on the decorated route constructor.
 window.WebeeBlocksWwiBackend.createDocumentSession=OriginalBackend.createDocumentSession;
 const originalOutcome=window.WebeeBlocksRuntimeOutcome;
+function describeOutcome(outcome) {
+  const context=window.WebeeBlocksClassroomContexts;
+  if(!outcome || context?.choice?.activity!==0)return outcome;
+  if(outcome.status==='achieved')
+    return Object.assign({},outcome,{state:'TERMINÉ',detail:'Programme exécuté — drone posé'});
+  if(outcome.status==='interrupted')
+    return Object.assign({},outcome,{state:'ARRÊTÉ',detail:'Vol interrompu'});
+  if(outcome.status==='not-achieved')
+    return Object.assign({},outcome,{state:'ARRÊTÉ',detail:outcome.detail.replace('Mission non accomplie','Fin sûre du vol non confirmée').replace('Sortie de piste','Limite du terrain dépassée').replace('Atterrissage non validé : vérifie le centrage et le bon damier','Atterrissage stable non confirmé')});
+  return outcome;
+}
 window.WebeeBlocksRuntimeOutcome=Object.assign({},originalOutcome,{
+ async evaluateMission(...args){return describeOutcome(await originalOutcome.evaluateMission(...args));},
+ async readMissionFailure(...args){return describeOutcome(await originalOutcome.readMissionFailure(...args));},
  classify(error){
-  if(error&&error.code==='CLASSROOM_RESTART_REQUIRED')return {state:'ERREUR',
-    detail:'Cette page ne peut pas reprendre une simulation déjà ouverte. Prévenez votre enseignant pour relancer WebeeBlocks.',machineCode:error.code};
-  return error&&error.code==='TIME_LIMIT'?{state:'ARRÊTÉ',detail:'Vol interrompu — résultat de mission non confirmé',machineCode:'TIME_LIMIT'}:originalOutcome.classify(error);
+  return error&&error.code==='TIME_LIMIT'?{state:'ARRÊTÉ',detail:window.WebeeBlocksClassroomContexts?.choice?.activity===0?'Vol interrompu — fin du vol non confirmée':'Vol interrompu — résultat de mission non confirmé',machineCode:'TIME_LIMIT'}:originalOutcome.classify(error);
  }
 });
 // This isolated profile makes a real unexpected GUI error observable on the

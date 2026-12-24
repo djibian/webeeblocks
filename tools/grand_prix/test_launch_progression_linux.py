@@ -301,59 +301,46 @@ class ProgressionLaunchTests(unittest.TestCase):
                     launcher.prepare_lesson_project(project, *selection)
             self.assertEqual(list(project.iterdir()), [])
 
-    def test_integrated_start_stages_all_admitted_contexts_and_no_selected_course(self):
+    def test_integrated_start_stages_free_flight_and_all_admitted_contexts(self):
         import html
         import json
         import re
-        from tools.grand_prix.classroom_context import HOME, world_name
+        from tools.grand_prix.classroom_context import FREE_INDEX, world_name
+        from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+        from tools.grand_prix.course_active_world_v2 import free_flight_world
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             home = launcher.prepare_classroom_project(project)
-            self.assertEqual(home.name, HOME)
-            self.assertIn('--classroom-home', home.read_text())
-            self.assertNotIn('grand_prix_u_flight', home.read_text())
+            self.assertEqual(home.name, world_name(FREE_INDEX))
+            self.assertEqual(home.read_text(), free_flight_world())
             self.assertIn('robotWindow:', home.with_name('.'+home.stem+'.wbproj').read_text())
             page = project / 'plugins/robot_windows' / launcher.ROBOT_WINDOW / (launcher.ROBOT_WINDOW+'.html')
             offered = json.loads(html.unescape(re.search(r'data-classroom-contexts="([^"]+)"', page.read_text())[1]))
             expected = [(a, v) for a in launcher.active_progression_activities()
                         for v in launcher.admitted_variants(a)]
             self.assertEqual(len(expected), 35)
-            self.assertEqual([(o['activity'], o['variant']) for o in offered], expected)
+            self.assertEqual([(o['activity'], o['variant']) for o in offered], expected + [(0, 1)])
+            self.assertEqual(offered[-1], dict(activity=0, variant=1, index=FREE_INDEX, course=FREE_FLIGHT_IDENTIFIER))
             self.assertEqual(len(list(home.parent.glob('*.wbt'))), 36)
-            for item in offered:
+            for item in offered[:-1]:
                 course = launcher.selected_course(item['activity'], item['variant'])
                 world = home.parent / world_name(item['index'])
                 self.assertEqual(item['course'], course.identifier)
                 self.assertEqual(world.read_text(), launcher.render_route(course))
                 self.assertNotIn('robotWindow:', world.with_name('.'+world.stem+'.wbproj').read_text())
 
-    def test_neutral_dispatch_checks_epoch_and_staged_resource_before_loading_once(self):
-        from tools.grand_prix.classroom_context import HOME, world_name, serve_home
-        from unittest.mock import Mock, patch
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            home = root / HOME
-            home.touch()
-            target = root / world_name(4)
-            target.touch()
-            epoch, nonce = 'a'*32, 'b'*32
-            robot = Mock()
-            robot.getWorldPath.return_value = str(home)
-            robot.step.return_value = 0
-            robot.wwiReceiveText.side_effect = [
-                'GP_CONTEXT_V1 GET nonce='+nonce,
-                'GP_CONTEXT_V1 LOAD index=4 nonce='+nonce+' epoch='+'c'*32,
-                'GP_CONTEXT_V1 LOAD index=5 nonce='+nonce+' epoch='+epoch,
-                'GP_CONTEXT_V1 LOAD index=35 nonce='+nonce+' epoch='+epoch,
-                'GP_CONTEXT_V1 LOAD index=4 nonce='+nonce+' epoch='+epoch,
-            ]
-            with patch('tools.grand_prix.classroom_context.secrets.token_hex', return_value=epoch):
-                serve_home(robot)
-            robot.worldLoad.assert_called_once_with(str(target))
-            self.assertEqual([call.args[0] for call in robot.wwiSendText.call_args_list],
-                             ['GP_CONTEXT_V1 CURRENT nonce='+nonce+' course=home epoch='+epoch,
-                              *(['GP_CONTEXT_V1 REFUSED nonce='+nonce]*3),
-                              'GP_CONTEXT_V1 SWITCHING nonce='+nonce])
+    def test_integrated_staging_refuses_missing_or_misidentified_free_flight(self):
+        from tools.grand_prix.classroom_context import stage_contexts, FREE_INDEX, world_name
+        from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+        from tools.grand_prix.course_active_world_v2 import free_flight_world
+        perspective = launcher.classroom_perspective(launcher.ROOT)
+        for choices in ([], [(1, 1, FREE_INDEX, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective)],
+                        [(0, 1, 0, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective)],
+                        [(0, 1, FREE_INDEX, 'unknown', free_flight_world(), perspective)]):
+            with tempfile.TemporaryDirectory() as temp, self.assertRaises(ValueError):
+                stage_contexts(Path(temp), choices, auto_open_free=False)
+        with self.assertRaises(ValueError):
+            world_name(FREE_INDEX + 1)
 
     def test_normal_entry_point_opens_and_retires_its_project(self):
         launched = []
