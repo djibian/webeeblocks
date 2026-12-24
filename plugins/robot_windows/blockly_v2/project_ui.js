@@ -710,7 +710,7 @@
           // Qt references survive ONLY proven rotation of the same native
           // broker. A new process or unavailable broker can never inherit them.
           manager.restoreSessionDraft(JSON.parse(raw),admitted?runtimeProfile:null,
-            !!(admitted && admitted.wire.documentSession?.recovered() && transport.mode==='wwi'));
+            !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport));
           recovered=true;
         }
         draftEnabled=true;
@@ -720,7 +720,7 @@
         classroom.editorReady=!!admitted || recovered;
       }
       supported = manager.nativeFileSystemAccess;
-      document.body.dataset.projectFileMode = supported ? transport.mode || 'native' : (classroom && !recovered ? 'awaiting-activity' : 'unavailable');
+      document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport.mode || 'native') : (classroom && !recovered ? 'awaiting-activity' : 'unavailable');
       window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
       }));
