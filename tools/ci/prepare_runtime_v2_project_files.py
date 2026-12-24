@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main() -> None:
     image = prepare("chrome")
+    classroom_image = prepare("chrome-qt")
     subprocess.run(
         [sys.executable, str(ROOT / "tools/ci/run_runtime_v2_firefox_project_files.py"),
-         "--browser-image", image],
+         "--browser-image", image, "--classroom-browser-image", classroom_image],
         check=True,
     )
     runpy.run_path(
@@ -28,6 +29,7 @@ def main() -> None:
     if output:
         with open(output, "a", encoding="utf-8") as stream:
             print(f"browser_image={image}", file=stream)
+            print(f"classroom_browser_image={classroom_image}", file=stream)
 
 
 if __name__ == "__main__":

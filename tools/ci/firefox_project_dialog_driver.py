@@ -328,6 +328,7 @@ def main():
     parser.add_argument('--root')
     parser.add_argument('--timeout', type=float, default=75.0)
     parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--classroom-context', action='store_true')
     args = parser.parse_args()
     if args.self_test:
         return run_self_test()
@@ -335,6 +336,22 @@ def main():
         parser.error('--root is required unless --self-test is used')
     root = Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
+    if args.classroom_context:
+        targets = [(root / name).resolve() for name in ('first.wbb','second.wbb')]
+        if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists() for path in targets):
+            raise RuntimeError('classroom test paths must be fresh lowercase ASCII without underscore')
+        driver = XDriver()
+        run_x11_self_test(driver)
+        overall = time.monotonic() + args.timeout
+        for index, (title, path) in enumerate((('Enregistrer le projet WebeeBlocks', targets[0]),
+                ('Enregistrer le projet WebeeBlocks', targets[1]),
+                ('Ouvrir un projet WebeeBlocks', targets[1])), 1):
+            window = wait_window(driver, title, overall)
+            driver.accept_path(window, str(path))
+            wait_closed(driver, title, window, overall)
+            print(f'CLASSROOM_DIALOG_STEP_OK {index} {title}', flush=True)
+        print('FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE', flush=True)
+        return 0
     roundtrip_path = (root / 'roundtrip.wbb').resolve()
     malformed_path = (root / 'malformed.wbb').resolve()
     unsupported_path = (root / 'unsupported.wbb').resolve()

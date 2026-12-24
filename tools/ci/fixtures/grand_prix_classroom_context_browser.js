@@ -5,6 +5,7 @@
 (function(){
 'use strict';
 const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
+const qtFiles='__QT_FILES__'==='yes';
 const reloadKey='wbb-classroom-probe-reload-__TRACE_PORT__';
 const reloadSequence=sessionStorage.getItem(reloadKey);
 let seq=reloadSequence===null?0:Number(reloadSequence);
@@ -52,6 +53,51 @@ async function choose(a,v) {
   requireThat(c.identity.course===c.choice.course && c.backend===window.runtimeBackend &&
     c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
 }
+async function qtFileRebind(c) {
+  requireThat(/Firefox\/155\.0\b/.test(navigator.userAgent)&&
+    typeof window.showOpenFilePicker!=='function'&&typeof window.showSaveFilePicker!=='function'&&
+    document.body.dataset.projectFileMode==='wwi'&&window.WebeeBlocksProjectTransport,
+    'real Firefox/Qt file transport not observed');
+  const manager=window.WebeeBlocksProjectManager, ws=window.workspace;
+  const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
+  const land=ws.newBlock('webeeblocks_v2_land');
+  height.setFieldValue('0.4','NUM');takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
+  takeoff.nextConnection.connect(land.previousConnection);
+  for(const block of [takeoff,height,land]){block.initSvg();block.render();}
+  async function fileAction(id) {
+    const control=document.getElementById(id);
+    requireThat(!control.disabled,'file action not available: '+id);control.click();
+    requireThat(window.runtimeProjectPending,'file operation did not start: '+id);
+    await until(()=>!window.runtimeProjectPending,35000);
+  }
+  const initial=manager.encodeCurrent(), firstEpoch=c.identity.epoch;
+  const oldBroker=window.WebeeBlocksProjectTransport;
+  await fileAction('projectSaveAs');
+  requireThat(manager.hasCurrentTarget()&&manager.currentName()==='first.wbb'&&
+    !document.getElementById('projectSave').disabled,'first native Save As did not adopt target');
+  height.setFieldValue('0.5','NUM');const edited=manager.encodeCurrent();
+  requireThat(edited!==initial,'missing unsaved modification');
+  await choose(4,2);
+  const intermediateEpoch=c.identity.epoch, newBroker=window.WebeeBlocksProjectTransport;
+  requireThat(intermediateEpoch!==firstEpoch && newBroker!==oldBroker && oldBroker.robotWindow.transportClosed &&
+    manager.currentName()==='first.wbb'&&!manager.hasCurrentTarget()&&document.getElementById('projectSave').disabled&&
+    manager.encodeCurrent()===edited,'retired Qt target reused or document lost');
+  await fileAction('projectSaveAs');
+  requireThat(manager.hasCurrentTarget()&&manager.currentName()==='second.wbb'&&
+    !document.getElementById('projectSave').disabled,'fresh Qt Save As did not adopt target');
+  height.setFieldValue('0.6','NUM');
+  requireThat(manager.encodeCurrent()!==edited,'Open stimulus did not edit current program');
+  const confirm=window.confirm;let consent=0;window.confirm=()=>{consent++;return true;};
+  try {await fileAction('projectOpen');}finally{window.confirm=confirm;}
+  requireThat(consent===1&&manager.hasCurrentTarget()&&manager.currentName()==='second.wbb'&&
+    manager.encodeCurrent()===edited,'real Qt Open did not restore the new saved document');
+  await choose(4,1);
+  requireThat(manager.encodeCurrent()===edited&&!manager.hasCurrentTarget()&&manager.currentName()==='second.wbb'&&
+    newBroker.robotWindow.transportClosed&&c.identity.epoch!==intermediateEpoch&&c.identity.epoch!==firstEpoch,
+    'second native retirement did not preserve the document / revoke target');
+  await record('QT_FILE_REBIND',{...snapshot(),firstEpoch,intermediateEpoch,initial,edited,
+    userAgent:navigator.userAgent,mode:document.body.dataset.projectFileMode});
+}
 async function main() {
   if(reloadSequence!==null) {
     // An actual browser reload creates a different document. It must not
@@ -84,7 +130,10 @@ async function main() {
   // must refuse it rather than admit a nonexistent context.
   await chooser(4,3);click('Démarrer');await until(ready,8000);
   requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&c.choice===null,'unavailable world changed context');
-  await record('UNAVAILABLE_REFUSED',snapshot());
+  const refusal=document.getElementById('projectFileState');
+  requireThat(refusal.dataset.error==='true'&&refusal.textContent.includes('Parcours non démarré'),
+    'native refusal did not produce explicit pupil-facing context feedback');
+  await record('UNAVAILABLE_REFUSED',{...snapshot(),userMessage:refusal.textContent});
   await choose(4,1);
   requireThat(homeWire.transportClosed && c.identity.epoch!==homeEpoch,'stale home connection');
   const firstWire=c.wire, firstEpoch=c.identity.epoch;
@@ -122,6 +171,7 @@ async function main() {
       'return reused old incarnation or restored discarded document');
     await record('A4_V1_RETURN',snapshot());
   } finally {window.confirm=originalConfirm;}
+  if(qtFiles)await qtFileRebind(c);
   // Reload/new page is a new document, not a licence to reuse the old
   // native owner. Probe through the real broker (no CLAIM reuse, no flight).
   const owner=c.wire, ownerEpoch=c.identity.epoch;

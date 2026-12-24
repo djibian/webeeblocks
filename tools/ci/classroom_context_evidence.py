@@ -3,31 +3,58 @@
 The host supplies canonical course IDs; the page must report the actually
 attested native incarnation, not merely the choice displayed by the catalogue.
 """
+import hashlib
+
 from tools.ci.pause_trace_journal import read_events, require_terminal_event
 
-STAGES = ['NEUTRAL', 'CANCELLED', 'UNAVAILABLE_REFUSED', 'A4_V1', 'DIRTY_REFUSED',
-          'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN', 'FOREIGN_DOCUMENT_REFUSED', 'RELOAD_REFUSED', 'PASS']
 
-
-def verify_context_journal(journal, *, a1, a4v1, a4v2):
+def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     events, digest = read_events(journal)
     require_terminal_event(events, 'PASS')
-    if [e['stage'] for e in events] != STAGES:
+    expected = [('NEUTRAL', 'home'), ('CANCELLED', 'home'), ('UNAVAILABLE_REFUSED', 'home'),
+                ('A4_V1', a4v1), ('DIRTY_REFUSED', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
+                ('A1', a1), ('A4_V1_RETURN', a4v1)]
+    if qt_files is not None:
+        expected.append(('QT_FILE_REBIND', a4v1))
+    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_REFUSED', None), ('PASS', None)])
+    if [e['stage'] for e in events] != [stage for stage, _ in expected]:
         raise RuntimeError('missing or duplicated real browser transitions')
-    expected = {0: 'home', 1: 'home', 2: 'home', 3: a4v1, 4: a4v1, 5: a4v2,
-                6: a1, 7: a4v1, 8: a4v1, 9: None, 10: None}
-    for i, identifier in expected.items():
-        value = events[i]['value']
-        if value['course'] != identifier or value['backendReady'] != (3 <= i <= 8):
-            raise RuntimeError('wrong native observation ' + str(events[i]))
-    epochs = [e['value']['epoch'] for e in events]
-    if (len({epochs[i] for i in (0, 3, 5, 6, 7)}) != 5 or
-            epochs[0] != epochs[1] or epochs[0] != epochs[2] or
-            epochs[3] != epochs[4] or epochs[7] != epochs[8] or epochs[9] is not None or epochs[10] is not None):
+    values = {e['stage']:e['value'] for e in events}
+    for stage, identifier in expected:
+        value = values[stage]
+        if value['course'] != identifier or value['backendReady'] != (identifier not in ('home', None)):
+            raise RuntimeError('wrong native observation ' + stage + ': ' + str(value))
+    if not values['UNAVAILABLE_REFUSED'].get('userMessage','').startswith('Parcours non démarré :'):
+        raise RuntimeError('missing pupil-facing native choice refusal')
+    epochs = {stage: value['epoch'] for stage, value in values.items()}
+    incarnations = {epochs[s] for s in ('NEUTRAL', 'A4_V1', 'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN')}
+    final = 'A4_V1_RETURN' if qt_files is None else 'QT_FILE_REBIND'
+    if (len(incarnations) != 5 or None in incarnations or
+            epochs['NEUTRAL'] != epochs['CANCELLED'] or
+            epochs['NEUTRAL'] != epochs['UNAVAILABLE_REFUSED'] or
+            epochs['A4_V1'] != epochs['DIRTY_REFUSED'] or
+            epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
+            epochs['RELOAD_REFUSED'] is not None or epochs['PASS'] is not None):
         raise RuntimeError('wrong native incarnation change or refusal')
-    if events[8]['value'].get('foreignDocument') != 'DOCUMENT_IN_USE':
+    if values['FOREIGN_DOCUMENT_REFUSED'].get('foreignDocument') != 'DOCUMENT_IN_USE':
         raise RuntimeError('exclusive native document refusal not observed')
-    if any(events[i]['value']['state'] != 'ERREUR' or events[i]['value']['activity'] is not None
-           for i in (9,10)):
+    if any(values[stage]['state'] != 'ERREUR' or values[stage]['activity'] is not None
+           for stage in ('RELOAD_REFUSED','PASS')):
         raise RuntimeError('browser reload acquired a context or did not fail closed')
-    return {'journal_sha256': digest, 'worlds': expected}
+    result = {'journal_sha256': digest, 'worlds': dict(expected)}
+    if qt_files is not None:
+        files = values['QT_FILE_REBIND']
+        if (files.get('mode') != 'wwi' or 'Firefox/155.0' not in files.get('userAgent','') or
+                files.get('firstEpoch') != epochs['A4_V1_RETURN'] or
+                len(incarnations | {files.get('intermediateEpoch'), epochs[final]}) != 7 or
+                None in {files.get('intermediateEpoch'), epochs[final]} or
+                files.get('initial') == files.get('edited')):
+            raise RuntimeError('new native Qt broker/epoch/document reauthorization not observed')
+        hashes = {}
+        for name, field in (('first.wbb','initial'), ('second.wbb','edited')):
+            data = (qt_files / name).read_bytes()
+            if data != files[field].encode('utf-8'):
+                raise RuntimeError('actual native Qt file differs from browser document: ' + name)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+        result['actual_qt_file_sha256'] = hashes
+    return result

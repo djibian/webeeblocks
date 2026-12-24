@@ -208,7 +208,9 @@
     catch (error) {
       if (!isCancellation(error)) {
         diagnostic(name, error);
-        var detail = typeof WebeeBlocksProjectFiles.classifyFailure === 'function' ?
+        var detail = classroom && name === 'activity' && error && error.code === 'CLASSROOM_CHOICE_REFUSED' ?
+          'Parcours non démarré : indisponible ou simulation occupée. Choisissez un autre parcours ou prévenez votre enseignant.' :
+          typeof WebeeBlocksProjectFiles.classifyFailure === 'function' ?
           WebeeBlocksProjectFiles.classifyFailure(name, error) :
           (name === 'variant' ? 'Impossible de changer de parcours' :
             ((name === 'open' || name === 'activity') ? 'Impossible d’ouvrir ce projet' : 'Impossible d’enregistrer ce projet')) +

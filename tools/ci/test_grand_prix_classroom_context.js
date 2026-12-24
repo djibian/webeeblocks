@@ -91,7 +91,7 @@ async function proveClassroomContext() {
   assert.equal(c.identity.course,'home');assert.equal(c.canChoose(),true);
   const home=c.wire, epoch=c.identity.epoch;
   f.outcome('refuse');
-  await assert.rejects(c.change(c.catalog[0]),/refusé/);
+  await assert.rejects(c.change(c.catalog[0]),error=>error.code==='CLASSROOM_CHOICE_REFUSED' && /refusé/.test(error.message));
   assert.equal(c.wire,home);assert.equal(c.identity.epoch,epoch);assert(!home.transportClosed);
   f.context.runtimeRunning=true;
   await assert.rejects(c.change(c.catalog[0]),/occupée/);

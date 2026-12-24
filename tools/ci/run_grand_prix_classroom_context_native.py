@@ -4,6 +4,7 @@ Uses the actual Linux classroom staging, production entry page and controllers;
 only a temporary browser stimulus and one missing staged resource are test-only.
 Run inside the existing disposable native-pause Chrome/Qt CI environment.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -31,22 +32,28 @@ FIXTURE = ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js'
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--firefox', action='store_true')
+    args = parser.parse_args()
+    out = OUT.with_name('classroom-context-firefox') if args.firefox else OUT
+    browser = ROOT / 'tools/ci/webots_runtime_v2_firefox.sh' if args.firefox else BROWSER
+    launch_log = 'firefox-launch.log' if args.firefox else 'browser-launch.log'
     home = webots_home(None)
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
-    OUT.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', 'browser-launch.log'):
-        (OUT / name).unlink(missing_ok=True)
-    server, journal = trace_server(OUT / 'browser-events.jsonl')
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'dialog-driver.log'):
+        (out / name).unlink(missing_ok=True)
+    server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
     process = None
     try:
         with tempfile.TemporaryDirectory(prefix='wbb-context-native-') as name:
             folder = Path(name)
             # Reuse the pinned asset acquisition and the ordinary product build.
-            install_official_assets_for_native_probe(home, folder, OUT / 'verified-official-assets.json')
+            install_official_assets_for_native_probe(home, folder, out / 'verified-official-assets.json')
             env = prepare_route_native(home)
-            env.update(WEBEEBLOCKS_CI_ARTIFACT_DIR=str(OUT),
+            env.update(WEBEEBLOCKS_CI_ARTIFACT_DIR=str(out),
                        WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE='true',
                        LIBGL_ALWAYS_SOFTWARE='true')
             project = folder / 'project'
@@ -62,7 +69,7 @@ def main():
             body = html.read_text()
             if body.count('</body>') != 1:
                 raise RuntimeError('unexpected production entry page')
-            stimulus = FIXTURE.read_text().replace('__TRACE_PORT__', str(server.server_port))
+            stimulus = FIXTURE.read_text().replace('__TRACE_PORT__', str(server.server_port)).replace('__QT_FILES__', 'yes' if args.firefox else 'no')
             (html.parent / 'classroom_context_probe.js').write_text(stimulus)
             html.write_text(body.replace('</body>', '<script src="classroom_context_probe.js"></script></body>'))
             for key, part in (('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
@@ -70,10 +77,19 @@ def main():
                 dest = folder / part
                 dest.mkdir(mode=0o700)
                 env[key] = str(dest)
-            subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(BROWSER)],
+            if args.firefox:
+                env['WEBEEBLOCKS_FIREFOX_PROFILE'] = str(folder / 'firefox-profile')
+            subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(browser)],
                            cwd=ROOT, env=env, check=True, timeout=12)
-            capture = NativeLogCapture(OUT / 'webots.log')
+            capture = NativeLogCapture(out / 'webots.log')
+            driver = None
+            driver_log = None
             try:
+                if args.firefox:
+                    driver_log = (out / 'dialog-driver.log').open('wb')
+                    driver = subprocess.Popen([sys.executable, str(ROOT / 'tools/ci/firefox_project_dialog_driver.py'),
+                        '--classroom-context', '--root', str(out), '--timeout', '280'],
+                        env=env, stdout=driver_log, stderr=subprocess.STDOUT)
                 with capture:
                     process = subprocess.Popen(
                         [str(home / 'webots'), '--stdout', '--stderr', '--minimize',
@@ -84,6 +100,8 @@ def main():
                     while time.monotonic() < deadline:
                         if process.poll() is not None:
                             raise RuntimeError('native classroom ended early')
+                        if driver is not None and driver.poll() not in (None, 0):
+                            raise RuntimeError('native Firefox Qt dialog driver failed')
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
@@ -93,30 +111,44 @@ def main():
                         time.sleep(.2)
                     else:
                         raise RuntimeError('native classroom end-to-end timeout')
+                if driver is not None and (driver.wait(timeout=5) != 0 or
+                        'FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
+                    raise RuntimeError('native Qt dialog plan not completed')
             finally:
-                if process is not None:
-                    try:
-                        stop_groups([process], via_launcher=terminal)
-                        require_no_fatal_exit_statuses([process])
-                    finally:
-                        capture.finish()
+                try:
+                    if driver is not None and driver.poll() is None:
+                        driver.terminate()
+                        try: driver.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            driver.kill(); driver.wait()
+                finally:
+                    if driver_log is not None: driver_log.close()
+                    if process is not None:
+                        try:
+                            stop_groups([process], via_launcher=terminal)
+                            require_no_fatal_exit_statuses([process])
+                        finally:
+                            capture.finish()
             if not terminal or process is None or process.returncode != 0:
                 raise RuntimeError('native classroom terminal/retirement proof missing')
     finally:
         server.seal()
-    require_no_terminal_crash(OUT / 'webots.log')
+    require_no_terminal_crash(out / 'webots.log')
     evidence = verify_context_journal(journal, a1=selected_course(1,1).identifier,
-        a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier)
-    launches = (OUT / 'browser-launch.log').read_text().splitlines()
+        a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier,
+        qt_files=out if args.firefox else None)
+    launches = (out / launch_log).read_text().splitlines()
     if len(launches) != 1 or 'grand_prix_route_v2' not in launches[0]:
         raise RuntimeError('single automatic Robot Window opening not attested')
-    (OUT / 'result.json').write_text(json.dumps({
-        'status': 'NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE',
+    status = ('FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE' if args.firefox
+              else 'NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE')
+    (out / 'result.json').write_text(json.dumps({
+        'status': status,
         **evidence,
-        'webots_log_sha256': hashlib.sha256((OUT / 'webots.log').read_bytes()).hexdigest(),
+        'webots_log_sha256': hashlib.sha256((out / 'webots.log').read_bytes()).hexdigest(),
         'browser_launch_count': len(launches),
     }, indent=2) + '\n')
-    print('NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE', flush=True)
+    print(status, flush=True)
 
 
 if __name__ == '__main__':

@@ -138,7 +138,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     catch (_) { /* A world load can retire its sender before the ACK arrives. */ }
     if(reply && reply.kind==='REFUSED') {
       context.pending=false;
-      throw new Error('Parcours refusé par le contexte natif');
+      throw Object.assign(new Error('Parcours refusé par le contexte natif'),{code:'CLASSROOM_CHOICE_REFUSED'});
     }
     context.wire=null; context.identity=null; context.backend=null;
     window.robotWindow=null;window.runtimeBackend=null;
