@@ -273,6 +273,15 @@ def wait_chrome_window(driver, matches_title, label, deadline):
     raise RuntimeError(f'timed out waiting for Chrome {label}; observed={previous}')
 
 
+def chrome_save_dialog_title(title):
+    # Chrome's File System Access save picker can use the write-access warning
+    # as its native chooser title instead of the generic toolkit Save title.
+    # This title only selects the window: the actual external .wbb bytes and
+    # granted FileSystemFileHandle are mandatory independent exit witnesses.
+    return title.casefold() in ('save file', 'save as',
+                                'warning: this site can see edits you make')
+
+
 def chrome_session_target(root, timeout):
     """One trusted keyboard activation and one genuine Chrome Save picker."""
     target = (root / 'chrome-reload.wbb').resolve()
@@ -289,7 +298,7 @@ def chrome_session_target(root, timeout):
     driver.key(0xff0d, False)
     driver.x.XSync(driver.display, 0)
     print('CHROME_TRUSTED_INPUT '+json.dumps(titles), flush=True)
-    window, titles = wait_chrome_window(driver, lambda title: title.casefold() in ('save file','save as'),
+    window, titles = wait_chrome_window(driver, chrome_save_dialog_title,
         'native Save dialog', min(deadline, time.monotonic()+20))
     driver.accept_path(window, str(target))
     while time.monotonic() < deadline:
@@ -339,6 +348,11 @@ def prepare_invalid_projects(roundtrip: Path, malformed: Path, unsupported: Path
 
 
 def run_self_test():
+    assert chrome_save_dialog_title('Warning: this site can see edits you make')
+    assert chrome_save_dialog_title('Save File')
+    assert chrome_save_dialog_title('Save As')
+    assert not chrome_save_dialog_title('Warning')
+    assert not chrome_save_dialog_title('Check for updates')
     window = 0x20001B
     assert classify_window_probe_error(None, window) is False
     assert classify_window_probe_error((X_BAD_WINDOW, window, 20, 0), window) is True
