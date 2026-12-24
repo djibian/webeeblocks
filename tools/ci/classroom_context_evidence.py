@@ -25,7 +25,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
         expected.append(('QT_FILE_REBIND', a4v1))
     expected.append(('FOREIGN_DOCUMENT_REFUSED', a4v1))
     if chrome_files is not None:
-        expected.append(('CHROME_FILE_INITIAL', a4v1))
+        expected.extend([('CHROME_PICKER_READY', a4v1), ('CHROME_FILE_INITIAL', a4v1)])
     expected.extend([('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
                      ('INTERRUPTED_LOAD', a4v1), ('INTERRUPTED_RELOAD_RECOVERED', a4v1),
                      ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER), ('PASS', FREE_FLIGHT_IDENTIFIER)])
@@ -126,9 +126,12 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
         hashes['reload.wbb']=hashlib.sha256(recovered).hexdigest()
         result['actual_qt_file_sha256'] = hashes
     if chrome_files is not None:
+        picker = values['CHROME_PICKER_READY']
         initial = values['CHROME_FILE_INITIAL']
         native = restored.get('chromeRecovered') or {}
-        if (initial.get('trusted') is not True or 'Chrome/' not in initial.get('userAgent','') or
+        if (picker.get('focused') is not True or picker.get('title') != 'WebeeBlocks Native File Probe' or
+            picker.get('userAgent') != initial.get('userAgent') or picker['epoch'] != epochs[final] or
+            initial.get('trusted') is not True or 'Chrome/' not in initial.get('userAgent','') or
             'HeadlessChrome/' in initial.get('userAgent','') or initial['epoch'] != epochs[final] or
             initial.get('name') != 'chrome-reload.wbb' or initial.get('permission') != 'granted' or
             not initial.get('binding') or initial.get('bytes') != initial.get('fileBytes') or

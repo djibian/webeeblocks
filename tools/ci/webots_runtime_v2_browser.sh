@@ -9,7 +9,8 @@ mode=(--headless=new)
 # The integrated file witness requires a real OS picker and trusted input.
 # Leave all other browser witnesses on their existing headless treatment.
 if [[ "${WEBEEBLOCKS_CI_CHROME_FILE_PICKER:-}" == 1 ]]; then
-  mode=(--lang=en-US)
+  mode=(--lang=en-US --ozone-platform=x11)
+  printf 'graphical X11 Chrome; DISPLAY=%s\n' "${DISPLAY:-missing}" >> "$artifact_dir/chrome-file-picker-mode.log"
 fi
 exec /usr/bin/google-chrome \
   "${mode[@]}" \

@@ -151,6 +151,10 @@ async function chromeSaveAs(c,manager) {
   requireThat(!control.disabled,'Chrome Save As unavailable');
   control.focus();
   document.title='WebeeBlocks Native File Probe'; // X11 host sends real Enter to this focused control.
+  await record('CHROME_PICKER_READY',{...snapshot(),title:document.title,
+    userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
+  requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
+    'Chrome graphical picker stimulus not ready: '+navigator.userAgent);
   await until(()=>window.runtimeProjectPending,30000);
   await until(()=>!window.runtimeProjectPending,35000);
   requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-reload.wbb',

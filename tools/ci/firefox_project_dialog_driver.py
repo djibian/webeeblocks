@@ -63,6 +63,10 @@ class XDriver:
         self.bind(self.x, "XQueryTree", integer, pointer, window, C.POINTER(window), C.POINTER(window), C.POINTER(C.POINTER(window)), C.POINTER(C.c_uint))
         self.bind(self.x, "XGetWindowAttributes", integer, pointer, window, C.POINTER(Attributes))
         self.bind(self.x, "XFetchName", integer, pointer, window, C.POINTER(C.c_char_p))
+        self.bind(self.x, "XInternAtom", window, pointer, C.c_char_p, integer)
+        self.bind(self.x, "XGetWindowProperty", integer, pointer, window, window, C.c_long, C.c_long,
+                  integer, window, C.POINTER(window), C.POINTER(integer), C.POINTER(window),
+                  C.POINTER(window), C.POINTER(pointer))
         self.bind(self.x, "XFree", integer, pointer)
         self.bind(self.x, "XSetInputFocus", integer, pointer, window, integer, window)
         self.bind(self.x, "XSync", integer, pointer, integer)
@@ -174,6 +178,37 @@ class XDriver:
                     return window
         return None
 
+    def text_property(self, window, name):
+        """Modern Chrome publishes UTF-8 titles via EWMH, not just WM_NAME."""
+        atom = self.x.XInternAtom(self.display, name.encode('ascii'), 1)
+        if not atom:
+            return None
+        actual_type, count, remaining = C.c_ulong(), C.c_ulong(), C.c_ulong()
+        fmt, data = C.c_int(), C.c_void_p()
+        try:
+            status = self._volatile_window_query(window, lambda: self.x.XGetWindowProperty(
+                self.display, window, atom, 0, 4096, 0, 0, C.byref(actual_type), C.byref(fmt),
+                C.byref(count), C.byref(remaining), C.byref(data)))
+            if status is None or status != 0 or fmt.value != 8 or remaining.value or not data:
+                return None
+            return C.string_at(data, count.value).decode('utf-8', errors='replace').rstrip('\0')
+        finally:
+            if data:
+                self.x.XFree(data)
+
+    def mapped_titles(self):
+        records = []
+        for window in self.windows():
+            attributes = Attributes()
+            got = self._volatile_window_query(window, lambda: self.x.XGetWindowAttributes(
+                self.display, window, C.byref(attributes)))
+            if not got or attributes.map_state != 2 or attributes.width < 200 or attributes.height < 100:
+                continue
+            titles = tuple(dict.fromkeys(t for name in ('_NET_WM_NAME', 'WM_NAME')
+                if (t := self.text_property(window, name))))
+            records.append((window, titles, self.text_property(window, 'WM_CLASS')))
+        return records
+
     def key(self, keysym, down):
         code = self.x.XKeysymToKeycode(self.display, keysym)
         if not code or not self.xt.XTestFakeKeyEvent(self.display, code, 1 if down else 0, 0):
@@ -221,14 +256,21 @@ def wait_window(driver, title, deadline):
     raise RuntimeError(f"timed out waiting for dialog: {title}")
 
 
-def wait_one_window(driver, titles, deadline):
+def wait_chrome_window(driver, matches_title, label, deadline):
+    previous = None
     while time.monotonic() < deadline:
-        for title in titles:
-            window = driver.mapped_window(title)
-            if window:
-                return title, window
+        records = driver.mapped_titles()
+        if records != previous:
+            print('CHROME_X11_WINDOWS '+json.dumps(records), flush=True)
+            previous = records
+        matches = [(window, titles) for window, titles, _ in records
+                   if any(matches_title(title) for title in titles)]
+        if len(matches) > 1:
+            raise RuntimeError(f'ambiguous Chrome {label}: {matches}')
+        if matches:
+            return matches[0]
         time.sleep(0.05)
-    raise RuntimeError(f"timed out waiting for window: {titles}; observed={driver.window_titles()}")
+    raise RuntimeError(f'timed out waiting for Chrome {label}; observed={previous}')
 
 
 def chrome_session_target(root, timeout):
@@ -240,16 +282,22 @@ def chrome_session_target(root, timeout):
         raise RuntimeError('Chrome test paths must be fresh lowercase ASCII without underscore')
     driver = XDriver()
     deadline = time.monotonic() + timeout
-    title, window = wait_one_window(driver, ('WebeeBlocks Native File Probe - Google Chrome',
-                                              'WebeeBlocks Native File Probe'), deadline)
+    window, titles = wait_chrome_window(driver, lambda title: title.startswith('WebeeBlocks Native File Probe'),
+        'prepared browser', min(deadline, time.monotonic()+12))
     driver.focus(window)
     driver.key(0xff0d, True)
     driver.key(0xff0d, False)
     driver.x.XSync(driver.display, 0)
-    print('CHROME_TRUSTED_INPUT '+title, flush=True)
-    title, window = wait_one_window(driver, ('Save File','Save file','Save As','Save as'), deadline)
+    print('CHROME_TRUSTED_INPUT '+json.dumps(titles), flush=True)
+    window, titles = wait_chrome_window(driver, lambda title: title.casefold() in ('save file','save as'),
+        'native Save dialog', min(deadline, time.monotonic()+20))
     driver.accept_path(window, str(target))
-    wait_closed(driver, title, window, deadline)
+    while time.monotonic() < deadline:
+        if all(record[0] != window for record in driver.mapped_titles()):
+            break
+        time.sleep(.05)
+    else:
+        raise RuntimeError(f'actual Chrome Save dialog did not close: {titles}')
     while time.monotonic() < deadline:
         try:
             data = target.read_bytes()
@@ -373,9 +421,33 @@ def run_x11_self_test(driver):
     else:
         raise AssertionError("non-BadWindow X error was suppressed by scoped probe")
 
+    # An EWMH-only title is a real observable X11 case. The legacy WM_NAME
+    # probe must not silently stand in for the Chrome window discovery.
+    pointer, window, integer = C.c_void_p, C.c_ulong, C.c_int
+    driver.bind(driver.x, 'XChangeProperty', integer, pointer, window, window, window,
+                integer, integer, C.c_char_p, integer)
+    driver.bind(driver.x, 'XMapWindow', integer, pointer, window)
+    modern = driver.x.XCreateSimpleWindow(driver.display, driver.root, 0, 0, 240, 160, 0, 0, 0)
+    title = 'WebeeBlocks EWMH — témoin'
+    try:
+        atom = driver.x.XInternAtom(driver.display, b'_NET_WM_NAME', 0)
+        utf8 = driver.x.XInternAtom(driver.display, b'UTF8_STRING', 0)
+        data = title.encode('utf-8')
+        driver.x.XChangeProperty(driver.display, modern, atom, utf8, 8, 0, data, len(data))
+        driver.x.XMapWindow(driver.display, modern)
+        driver.x.XSync(driver.display, 0)
+        if driver.mapped_window(title) is not None or not any(
+                record[0] == modern and title in record[1] for record in driver.mapped_titles()):
+            raise AssertionError('EWMH-only mapped title not distinguished from WM_NAME')
+    finally:
+        driver.x.XDestroyWindow(driver.display, modern)
+        driver.x.XSync(driver.display, 0)
+    if driver.text_property(modern, '_NET_WM_NAME') is not None:
+        raise AssertionError('destroyed EWMH window not classified as stale')
+
     print(
         "PASS: real scoped Xlib probe consumes exact stale BadWindow, restores handler, "
-        "and surfaces other X errors.",
+        "and surfaces other X errors; EWMH-only Unicode title discovered.",
         flush=True,
     )
 

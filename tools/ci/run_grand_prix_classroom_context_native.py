@@ -42,7 +42,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log'):
         (out / name).unlink(missing_ok=True)
     server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
@@ -101,10 +101,12 @@ def main():
             driver_log = None
             try:
                 driver_log = (out / 'dialog-driver.log').open('wb')
-                driver = subprocess.Popen([sys.executable, str(ROOT / 'tools/ci/firefox_project_dialog_driver.py'),
-                    '--classroom-context' if args.firefox else '--chrome-session-target',
-                    '--root', str(out), '--timeout', '280'],
-                    env=env, stdout=driver_log, stderr=subprocess.STDOUT)
+                def start_driver(mode, timeout):
+                    return subprocess.Popen([sys.executable, str(ROOT / 'tools/ci/firefox_project_dialog_driver.py'),
+                        mode, '--root', str(out), '--timeout', str(timeout)],
+                        env=env, stdout=driver_log, stderr=subprocess.STDOUT)
+                if args.firefox:
+                    driver = start_driver('--classroom-context', 280)
                 with capture:
                     process = subprocess.Popen(
                         [str(home / 'webots'), '--stdout', '--stderr', '--minimize',
@@ -120,6 +122,8 @@ def main():
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
+                        if not args.firefox and driver is None and any(e['stage'] == 'CHROME_PICKER_READY' for e in events):
+                            driver = start_driver('--chrome-session-target', 50)
                         if events and events[-1]['stage'] == 'PASS':
                             terminal = True
                             break
@@ -127,7 +131,7 @@ def main():
                     else:
                         raise RuntimeError('native classroom end-to-end timeout')
                 marker = 'FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE' if args.firefox else 'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE'
-                if driver is not None and (driver.wait(timeout=5) != 0 or marker not in (out / 'dialog-driver.log').read_text()):
+                if driver is None or driver.wait(timeout=5) != 0 or marker not in (out / 'dialog-driver.log').read_text():
                     raise RuntimeError('native project dialog plan not completed')
             finally:
                 try:
