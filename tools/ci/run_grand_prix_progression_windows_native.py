@@ -8,6 +8,7 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import hashlib
+import html as html_lib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler
@@ -24,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.ci.test_grand_prix_progression_windows_package import verify
 from types import SimpleNamespace
+from tools.ci.pause_trace_journal import trace_server
+from tools.ci.classroom_context_evidence import verify_context_journal
+from tools.grand_prix.classroom_context import HOME, world_name
 from tools.ci.run_grand_prix_route_windows_native import (
     run_one, probe_windows_entropy, probe_split_resolution, installed_controller_processes,
 )
@@ -100,6 +105,7 @@ def restricted_public_startup(package, home, folder):
                 winreg.SetValueEx(key, "theme", 0, winreg.REG_SZ, "webots_classic.qss")
             winreg.SetValueEx(key, "telemetry", 0, winreg.REG_SZ, "false")
             _restricted_public_case(package, home, folder/"prepared-profile")
+            _restricted_public_case(package, home, folder/"integrated-classroom", classroom=True)
         finally:
             # Restore just the three preferences affected by this experiment;
             # never reset the registry tree or modify machine policy.
@@ -154,7 +160,134 @@ def observe_public_chrome(runtime_pid, browser, local, folder):
     return argv[5]
 
 
-def _restricted_public_case(package, home, folder, *, expect_welcome=False):
+def observe_public_session(process, package, home, folder, browser, local):
+    census = _windows_process_snapshot(process.pid)
+    (folder/"public-process-tree.json").write_text(json.dumps(census, indent=2)+"\n")
+    if not census.get("available") or not census.get("root_present"):
+        raise RuntimeError("Independent public process observation unavailable")
+    rows = census["owned"]
+    if any(row["pid"] != process.pid and row["name"].lower() in
+           ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe")
+           for row in rows):
+        raise RuntimeError("Unexpected shell below the Restricted fixture parent")
+    def unique_child(parent, name):
+        found = [row for row in rows if row["parent"] == parent
+                 and row["name"].lower() == name]
+        if len(found) != 1:
+            raise RuntimeError("Public launch process chain not established: " + name)
+        return found[0]["pid"]
+    entry_pid = unique_child(process.pid, "lancer-progression.exe")
+    runtime_pid = unique_child(entry_pid, "webeeblocks-gp-python.exe")
+    wrapper_pid = unique_child(runtime_pid, "webots.exe")
+    # Existing independent oracle checks the official
+    # engine and both permanent executable paths, including
+    # the evaluator bootstrap command. The held test root
+    # remains live during these observations.
+    installed_controller_processes(
+        SimpleNamespace(pid=wrapper_pid, poll=process.poll),
+        package, folder/"public-controller-processes.json",
+        wrapper_home=home)
+    uri = observe_public_chrome(runtime_pid, browser, local, folder)
+    parsed = urlsplit(uri)
+    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
+            or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
+            or parsed.query != "name=Crazyflie%20WebeeBlocks"):
+        raise RuntimeError("Unexpected ordinary browser handoff URL")
+    return uri
+
+
+class ClassroomPageProbe:
+    """Instrument only the disposable *generated session*, never the package.
+
+    The watcher is armed before launching the genuine public EXE. A complete
+    catalogue and all 36 worlds must already exist before the test removes
+    one staged copy and inserts the browser stimulus. An early browser fetch
+    cannot produce a false PASS: the required real-page journal would be
+    missing. The observed HTTP page is checked again after the last choice.
+    """
+    def __init__(self, local, folder, course_ids):
+        self.local, self.folder, self.course_ids = local, folder, course_ids
+        self.server, self.journal = trace_server(folder / "browser-events.jsonl")
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.error = None
+        self.body = None
+        self.token = None
+        self.thread.start()
+
+    def _watch(self):
+        try:
+            while not self.stop.is_set():
+                sessions = list((self.local / "WebeeBlocks/Sessions-R2025a").glob("._gp_route_session_*"))
+                if len(sessions) > 1:
+                    raise RuntimeError("Multiple classroom sessions produced by one default launch")
+                if sessions:
+                    session = sessions[0]
+                    page = session / "plugins/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
+                    try:
+                        body = page.read_bytes().decode("utf-8")
+                    except (FileNotFoundError, UnicodeDecodeError, PermissionError):
+                        body = ""
+                    if body.count("</body>") == 1:
+                        self._inject(session, page, body)
+                        return
+                self.stop.wait(.025)
+        except BaseException as error:
+            self.error = error
+
+    def _inject(self, session, page, body):
+        token = session.name.rsplit("_", 1)[-1]
+        if (not re.fullmatch(r"[0-9a-f]{12}", token) or
+                body.count(f'<meta name="webeeblocks-session" content="{token}">') != 1 or
+                'data-progression-activity=' in body):
+            raise RuntimeError("Default launcher did not produce the neutral session page")
+        catalogue = re.findall(r'data-classroom-contexts="([^"]+)"', body)
+        if len(catalogue) != 1:
+            raise RuntimeError("Actual staged classroom catalogue absent")
+        entries = json.loads(html_lib.unescape(catalogue[0]))
+        if ([entry['index'] for entry in entries] != list(range(35)) or
+                [entry['course'] for entry in entries] != self.course_ids):
+            raise RuntimeError("Actual Windows staged catalogue differs from verified package")
+        worlds = session / "worlds"
+        if {p.name for p in worlds.glob("*.wbt")} != {HOME, *(world_name(i) for i in range(35))}:
+            raise RuntimeError("Actual default Windows staging missing worlds")
+        home = (worlds / HOME).read_text(encoding="utf-8")
+        if '"--classroom-home"' not in home or 'grand_prix_route_flight' in home:
+            raise RuntimeError("Default startup imposed a flight context")
+        missing = worlds / world_name(5)
+        if self.course_ids[5] not in missing.read_text(encoding="utf-8"):
+            raise RuntimeError("Wrong disposable resource for unavailable-choice stimulus")
+        # Same stimulus as Linux: remove one staged resource, never its package
+        # original, then inject only test JavaScript in the session HTML.
+        fixture = (ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js').read_text(encoding="utf-8")
+        stimulus = fixture.replace('__TRACE_PORT__', str(self.server.server_port))
+        if '</script>' in stimulus.lower():
+            raise RuntimeError("Unexpected inline script boundary")
+        body_with_probe = body.replace('</body>', '<script>'+stimulus+'</script></body>')
+        missing.unlink()
+        pending = page.with_suffix('.probe.tmp')
+        pending.write_bytes(body_with_probe.encode('utf-8'))
+        pending.replace(page)
+        (self.folder / 'original-session.html').write_bytes(body.encode('utf-8'))
+        (self.folder / 'instrumented-session.html').write_bytes(body_with_probe.encode('utf-8'))
+        self.token, self.body = token, body_with_probe
+
+    def snapshot(self):
+        if self.error is not None:
+            raise RuntimeError("Actual session instrumentation failed") from self.error
+        return self.server.snapshot()
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=5)
+        try:
+            if self.thread.is_alive():
+                raise RuntimeError("Classroom session watcher not retired")
+        finally:
+            self.server.seal()
+
+
+def _restricted_public_case(package, home, folder, *, expect_welcome=False, classroom=False):
     """Real public launcher, real Webots and installed Chrome.
 
     Do not replace ProgramFiles or the browser executable: the previous stub
@@ -214,20 +347,53 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False):
                    "if (-not (Test-Path -LiteralPath $env:WBB_CI_BROWSER_EXE -PathType Leaf)) "
                    "{ throw 'Installed Chrome absent in Restricted parent' }; "
                    "Write-Output 'PUBLIC_ENTRY_INVOKING'; "
-                   "& $env:WBB_CI_ENTRY -Activite 1 -Variante 1 -Navigateur Chrome "
+                   "& $env:WBB_CI_ENTRY " + ("" if classroom else "-Activite 1 -Variante 1 -Navigateur Chrome ") +
                    "-WebotsHome $env:WBB_CI_WEBOTS_HOME; exit $LASTEXITCODE")
         args = [str(ps51),
                 "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command]
         source_sha = (package / "SOURCE_SHA").read_text().strip()
         opener = build_opener(ProxyHandler({}))
+        probe = None
+        if classroom:
+            if expect_welcome:
+                raise RuntimeError("Classroom witness requires the prepared disposable Webots profile")
+            course_ids = json.loads((package / 'COURSES.json').read_text(encoding='utf-8'))['course_ids']
+            probe = ClassroomPageProbe(local, folder, course_ids)
         try:
             with captured_engine(args, package, env, folder/"launcher.stdout.log",
                                  folder/"launcher.stderr.log") as process:
-                deadline = time.monotonic() + 100
+                deadline = time.monotonic() + (300 if classroom else 100)
                 next_windows = 0.0
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Restricted public launch exited before native startup observation")
+                    if classroom:
+                        events = probe.snapshot()
+                        if any(event['stage'] == 'FAIL' for event in events):
+                            raise RuntimeError('Windows classroom browser qualification failed: ' + str(events[-1]))
+                        if events and events[-1]['stage'] == 'PASS':
+                            if probe.body is None:
+                                raise RuntimeError('Windows browser journal without actual staged session')
+                            uri = observe_public_session(process, package, home, folder, browser, local)
+                            with opener.open(uri, timeout=5) as response:
+                                actual_page = response.read().decode('utf-8')
+                            if actual_page != probe.body:
+                                raise RuntimeError('Actual final Robot Window differs from instrumented session')
+                            journals = list((local / "WebeeBlocks/Startup-R2025a").glob("startup-*.json"))
+                            if len(journals) != 1 or journals[0].stem != 'startup-' + probe.token:
+                                raise RuntimeError('Default public launcher session token not observed')
+                            journal = json.loads(journals[0].read_text(encoding='utf-8'))
+                            if (journal.get('source_sha') != source_sha or journal.get('course_index') is not None or
+                                    journal.get('fps') != 20):
+                                raise RuntimeError('Default public launcher imposed a native course')
+                            stdout = (folder/'launcher.stdout.log').read_bytes()
+                            if (b'EFFECTIVE_RESTRICTED' not in stdout or b'PUBLIC_ENTRY_INVOKING' not in stdout):
+                                raise RuntimeError('Effective Restricted/entry invocation witness absent')
+                            (folder/'startup.json').write_text(json.dumps(journal, indent=2)+'\n')
+                            (folder/'browser-url.txt').write_text(uri+'\n')
+                            break
+                        time.sleep(.1)
+                        continue
                     if time.monotonic() >= next_windows:
                         observation = engine_windows(process.pid)
                         (folder/"engine-windows.json").write_text(json.dumps(observation, indent=2)+"\n")
@@ -274,40 +440,9 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False):
                             # Independent observation of the actual public chain,
                             # not merely the launcher's own journal. PS5.1 is
                             # the fixture parent only; no shell below that parent.
-                            census = _windows_process_snapshot(process.pid)
-                            (folder/"public-process-tree.json").write_text(json.dumps(census, indent=2)+"\n")
-                            if not census.get("available") or not census.get("root_present"):
-                                raise RuntimeError("Independent public process observation unavailable")
-                            rows = census["owned"]
-                            if any(row["pid"] != process.pid and row["name"].lower() in
-                                   ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe")
-                                   for row in rows):
-                                raise RuntimeError("Unexpected shell below the Restricted fixture parent")
-                            def unique_child(parent, name):
-                                found = [row for row in rows if row["parent"] == parent
-                                         and row["name"].lower() == name]
-                                if len(found) != 1:
-                                    raise RuntimeError("Public launch process chain not established: " + name)
-                                return found[0]["pid"]
-                            entry_pid = unique_child(process.pid, "lancer-progression.exe")
-                            runtime_pid = unique_child(entry_pid, "webeeblocks-gp-python.exe")
-                            wrapper_pid = unique_child(runtime_pid, "webots.exe")
-                            # Existing independent oracle checks the official
-                            # engine and both permanent executable paths, including
-                            # the evaluator bootstrap command. The held test root
-                            # remains live during these observations.
-                            installed_controller_processes(
-                                SimpleNamespace(pid=wrapper_pid, poll=process.poll),
-                                package, folder/"public-controller-processes.json",
-                                wrapper_home=home)
                             if sample.get("browser_process_created") is not True:
                                 raise RuntimeError("Browser launch not observed by product")
-                            uri = observe_public_chrome(runtime_pid, browser, local, folder)
-                            parsed = urlsplit(uri)
-                            if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
-                                    or parsed.path != "/robot_windows/grand_prix_route_v2/grand_prix_route_v2.html"
-                                    or parsed.query != "name=Crazyflie%20WebeeBlocks"):
-                                raise RuntimeError("Unexpected ordinary browser handoff URL")
+                            uri = observe_public_session(process, package, home, folder, browser, local)
                             with opener.open(uri, timeout=5) as response:
                                 html = response.read().decode("utf-8")
                             token = journals[0].stem.removeprefix("startup-")
@@ -331,6 +466,8 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False):
                     raise RuntimeError("No exact Restricted first-run dialog evidence" if expect_welcome else
                                        "No exact Restricted ordinary launch evidence")
         finally:
+            if probe is not None:
+                probe.close()
             # Preserve the actual failing observation before the temporary
             # profile/session is deleted by fixture cleanup. No pupil data
             # exist in this isolated CI-only fixture.
@@ -343,8 +480,17 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False):
                     log = session / name
                     if log.is_file():
                         shutil.copyfile(log, observations / (session.name.removeprefix(".") + "-" + name + ".log"))
-    print("GP_RESTRICTED_FIRST_RUN_DIALOG_OBSERVED" if expect_welcome else
-          "GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser GUI/teacher PASS)", flush=True)
+    if classroom:
+        evidence = verify_context_journal(probe.journal, a1=course_ids[0], a4v1=course_ids[3], a4v2=course_ids[4])
+        (folder/'result.json').write_text(json.dumps({
+            'status': 'WINDOWS_NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE',
+            'source_sha': source_sha, **evidence, 'restricted': True,
+            'cleanup': 'owned CI Job, not normal GUI closure',
+        }, indent=2)+'\n', encoding='utf-8')
+        print('WINDOWS_NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE', flush=True)
+    else:
+        print("GP_RESTRICTED_FIRST_RUN_DIALOG_OBSERVED" if expect_welcome else
+              "GP_RESTRICTED_PUBLIC_NATIVE_STARTUP_PASS (not browser GUI/teacher PASS)", flush=True)
 
 
 def protected_install_probe(package, home, output, index):
@@ -488,10 +634,13 @@ def main():
                 "teacher_windows": "UNPROVEN"
             }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         protected_install_probe(package, home, output, indices[0])
-        print(f"GP_PROGRESSION_WINDOWS_NATIVE_SMOKE_PASS {smoke}; GUI=UNPROVEN")
+        print(f"GP_PROGRESSION_WINDOWS_NATIVE_SMOKE_PASS {smoke}; school GUI acceptance=UNPROVEN")
     finally:
         (output / "status.json").write_text(json.dumps({
             "tested": len(runs), "required": len(indices), "gui": "UNPROVEN",
+            "classroom_context": "PASS_NOT_SCHOOL_ACCEPTANCE" if
+                (output / "protected-install/restricted-public-startup/integrated-classroom/result.json").is_file()
+                else "UNPROVEN",
             "teacher_windows": "UNPROVEN"
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 

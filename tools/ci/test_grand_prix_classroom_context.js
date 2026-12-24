@@ -15,10 +15,10 @@ const choices=[
   {activity:4,variant:2,index:4,course:'gp-progression-v1-a4-v2'}
 ];
 
-function fixture(catalog=choices) {
-  let native={course:'home',epoch:'a'.repeat(32)}, serial=0;
+function fixture(catalog=choices, initialCourse='home') {
+  let native={course:initialCourse,epoch:'a'.repeat(32)}, serial=0;
   let outcome='switch', earlyRetirement=false;
-  const loads=[], wires=[], states=[];
+  const loads=[], wires=[], states=[], discovers=[];
   class Wire {
     constructor(options) {
       this.options=options;this.listeners=[];this.transportClosed=false;
@@ -40,8 +40,15 @@ function fixture(catalog=choices) {
         this.receive('WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
         return;
       }
+      const probe=/^WEBEEBLOCKS_DOCUMENT_V1 DISCOVER ([0-9a-f]{64})$/.exec(raw);
+      if(probe){
+        discovers.push(probe[1]);
+        if(native.course!=='home')this.receive('WEBEEBLOCKS_DOCUMENT_V1 REFUSED '+native.epoch+' '+probe[1]);
+        return;
+      }
       const get=/^GP_CONTEXT_V1 GET nonce=([0-9a-f]{32})$/.exec(raw);
       if(get){
+        if(native.course!=='home' && !this.options.documentSession)return; // selected pilot requires owner framing
         this.receive('GP_CONTEXT_V1 CURRENT nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
         return;
       }
@@ -71,7 +78,7 @@ function fixture(catalog=choices) {
   };
   context.window=context;
   vm.runInNewContext(source,context);
-  return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states,
+  return {context, lifecycle:context.WebeeBlocksClassroomContexts, Wire, loads, wires, states, discovers,
     outcome(v){outcome=v;}, retireBeforeReady(){earlyRetirement=true;}};
 }
 
@@ -121,6 +128,13 @@ async function proveClassroomContext() {
   assert.equal(stale.lifecycle.identity,null);
   assert.deepEqual(stale.loads,[1]);
   stale.lifecycle.abort();
+  const reloaded=fixture(choices,choices[0].course);
+  await assert.rejects(reloaded.lifecycle.boot(reloaded.Wire),error=>error.code==='CLASSROOM_RESTART_REQUIRED');
+  assert.equal(reloaded.lifecycle.wire,null);assert.equal(reloaded.lifecycle.identity,null);
+  assert.equal(reloaded.lifecycle.canChoose(),false);assert.equal(reloaded.wires[0].transportClosed,true);
+  assert.equal(reloaded.wires.length,1);assert.equal(reloaded.discovers.length,1);
+  assert.deepEqual(reloaded.loads,[],'new page never requests a world load or claims the old document');
+  assert.equal(reloaded.context.WebeeBlocksRuntimeOutcome.classify({code:'CLASSROOM_RESTART_REQUIRED'}).state,'ERREUR');
   console.log('PASS classroom context consumer: neutral, refusal, busy, fresh admission, early transport retirement, wrong/stale identity and no repeated LOAD');
 }
 

@@ -679,7 +679,8 @@
         return;
       }
 
-      fileState('Aucun fichier projet sélectionné', false);
+      fileState(classroom ? 'Choisissez une activité pour ouvrir ou enregistrer un projet .wbb.' :
+        'Aucun fichier projet sélectionné', false);
       bindProjectButtons();
       renderButtons();
     })().catch(function(error) {

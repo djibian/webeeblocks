@@ -5,7 +5,9 @@
 (function(){
 'use strict';
 const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
-let seq=0;
+const reloadKey='wbb-classroom-probe-reload-__TRACE_PORT__';
+const reloadSequence=sessionStorage.getItem(reloadKey);
+let seq=reloadSequence===null?0:Number(reloadSequence);
 async function record(stage,value) {
   await fetch(endpoint,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
     body:JSON.stringify({schema:'gp-route-native-pause-browser-v1',seq:seq++,stage,
@@ -38,7 +40,7 @@ const pristine=()=>window.WebeeBlocksClassroomContexts;
 const state=()=>document.body.dataset.runtimeState;
 function snapshot() {
   const c=pristine();
-  return {course:c.identity?.course,epoch:c.identity?.epoch,
+  return {course:c.identity?.course??null,epoch:c.identity?.epoch??null,
     activity:c.choice?.activity??null,variant:c.choice?.variant??null,
     state:state(),backendReady:!!window.runtimeBackend?.ready,
     profile:window.runtimeProfile.id};
@@ -51,6 +53,21 @@ async function choose(a,v) {
     c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
 }
 async function main() {
+  if(reloadSequence!==null) {
+    // An actual browser reload creates a different document. It must not
+    // resume the former owner's native control or silently load a new world.
+    await until(()=>window.WebeeBlocksProjectManager && state()==='ERREUR');
+    const c=pristine();
+    requireThat(c.choice===null&&c.identity===null&&c.wire===null&&window.runtimeBackend===null&&
+      !c.canChoose()&&button().disabled&&document.getElementById('submit').disabled&&
+      document.getElementById('projectOpen').disabled&&document.getElementById('projectSaveAs').disabled&&
+      document.getElementById('runtimeDetail').textContent.includes('simulation déjà ouverte'),
+      'reload did not fail closed with the existing exclusive document policy');
+    await record('RELOAD_REFUSED',snapshot());
+    await record('PASS',snapshot());
+    sessionStorage.removeItem(reloadKey);
+    return;
+  }
   await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());
   const c=pristine();
   requireThat(state()==='ACCUEIL' && c.choice===null && c.identity.course==='home' &&
@@ -105,7 +122,26 @@ async function main() {
       'return reused old incarnation or restored discarded document');
     await record('A4_V1_RETURN',snapshot());
   } finally {window.confirm=originalConfirm;}
-  await record('PASS',snapshot());
+  // Reload/new page is a new document, not a licence to reuse the old
+  // native owner. Probe through the real broker (no CLAIM reuse, no flight).
+  const owner=c.wire, ownerEpoch=c.identity.epoch;
+  const foreign=new c.RobotWindow({preserveDocument:true,
+    documentSession:window.WebeeBlocksWwiBackend.createDocumentSession()});
+  const foreignBackend=new window.WebeeBlocksWwiBackend(foreign,{timeoutMs:35000,
+    simulationDebug:true,simulationReset:true,simulationStop:true});
+  foreign.receive=value=>foreignBackend.handleMessage(value);
+  try { await foreignBackend.waitUntilReady(); }
+  catch (error) {
+    requireThat(foreign.transportClosed && foreign.transportFailureCode==='DOCUMENT_IN_USE' &&
+      !foreignBackend.ready,'foreign document was not explicitly refused: '+error);
+  }
+  finally {foreign.endSession();}
+  requireThat(foreign.transportFailureCode==='DOCUMENT_IN_USE' && !foreignBackend.ready &&
+    c.wire===owner&&c.identity.epoch===ownerEpoch&&c.backend.ready&&ready(),
+    'foreign document acquired or modified the owner');
+  await record('FOREIGN_DOCUMENT_REFUSED',{...snapshot(),foreignDocument:foreign.transportFailureCode});
+  sessionStorage.setItem(reloadKey,String(seq));
+  window.location.reload();
 }
 main().catch(async error=>{try{await record('FAIL',String(error.stack||error).slice(0,2000));}catch(_){}});
 })();

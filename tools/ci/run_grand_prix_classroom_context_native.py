@@ -22,13 +22,12 @@ from tools.grand_prix.launch_linux import prepare_route_native, webots_home
 from run_grand_prix_route_pause_product_native import (
     QT_SETTINGS, BROWSER, unused_local_port, install_official_assets_for_native_probe,
 )
-from pause_trace_journal import trace_server, read_events, require_terminal_event
+from pause_trace_journal import trace_server
+from tools.ci.classroom_context_evidence import verify_context_journal
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, require_no_fatal_exit_statuses, require_no_terminal_crash
 
 OUT = ROOT / 'ci-artifacts/runtime-v2-project-files/classroom-context'
 FIXTURE = ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js'
-STAGES = ['NEUTRAL', 'CANCELLED', 'UNAVAILABLE_REFUSED', 'A4_V1', 'DIRTY_REFUSED',
-          'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN', 'PASS']
 
 
 def main():
@@ -106,29 +105,16 @@ def main():
     finally:
         server.seal()
     require_no_terminal_crash(OUT / 'webots.log')
-    events, journal_sha = read_events(journal)
-    require_terminal_event(events, 'PASS')
-    if [e['stage'] for e in events] != STAGES:
-        raise RuntimeError('missing or duplicated real browser transitions')
+    evidence = verify_context_journal(journal, a1=selected_course(1,1).identifier,
+        a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier)
     launches = (OUT / 'browser-launch.log').read_text().splitlines()
     if len(launches) != 1 or 'grand_prix_route_v2' not in launches[0]:
         raise RuntimeError('single automatic Robot Window opening not attested')
-    expected = {0: 'home', 1: 'home', 2: 'home', 3: selected_course(4,1).identifier,
-                4: selected_course(4,1).identifier, 5: selected_course(4,2).identifier,
-                6: selected_course(1,1).identifier, 7: selected_course(4,1).identifier,
-                8: selected_course(4,1).identifier}
-    for i, identifier in expected.items():
-        value = events[i]['value']
-        if value['course'] != identifier or value['backendReady'] != (i >= 3):
-            raise RuntimeError('wrong native observation ' + str(events[i]))
-    if len({events[i]['value']['epoch'] for i in (0, 3, 5, 6, 7)}) != 5:
-        raise RuntimeError('world transition reused native incarnation')
     (OUT / 'result.json').write_text(json.dumps({
         'status': 'NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE',
-        'journal_sha256': journal_sha,
+        **evidence,
         'webots_log_sha256': hashlib.sha256((OUT / 'webots.log').read_bytes()).hexdigest(),
         'browser_launch_count': len(launches),
-        'worlds': expected,
     }, indent=2) + '\n')
     print('NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE', flush=True)
 

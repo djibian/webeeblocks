@@ -56,7 +56,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     });
   }
   const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-  function readReply(wire, nonce, kind, timeout, send) {
+  function readReply(wire, nonce, kind, timeout, send, documentProbe) {
     return new Promise(function(resolve,reject) {
       let settled=false, timer=null;
       const previous=wire.receive;
@@ -66,6 +66,16 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
         if(error)reject(error);else resolve(value);
       }
       function receive(value,robot) {
+        // On first page load, a native document challenge/refusal proves
+        // that this is already a flight context, not the neutral home.
+        // DISCOVER is read-only: never claim or reuse its previous owner.
+        if(documentProbe && typeof value==='string') {
+          const doc=/^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED) [0-9a-f]{32} ([0-9a-f]{64})$/.exec(value);
+          if(doc && doc[2]===documentProbe) {
+            finish(Object.assign(new Error('Simulation déjà ouverte'),{code:'CLASSROOM_RESTART_REQUIRED'}));
+            return;
+          }
+        }
         const match=typeof value==='string' && /^GP_CONTEXT_V1 (CURRENT|SWITCHING|REFUSED) nonce=([0-9a-f]{32})(?: course=([A-Za-z0-9_-]+) epoch=([0-9a-f]{32}))?$/.exec(value);
         if(!match){previous.call(wire,value,robot);return;}
         if(match[2]!==nonce || (match[1]!==kind && match[1]!=='REFUSED'))return;
@@ -81,9 +91,12 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     while(Date.now()<end && !wire.transportClosed) {
       const nonce=token();
       let reply;
-      try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),
-        ()=>wire.send('GP_CONTEXT_V1 GET nonce='+nonce));}
-      catch(error){if(wire.transportClosed)throw error;continue;}
+      const documentProbe=course==='home'?token()+token():null;
+      try {reply=await readReply(wire,nonce,'CURRENT',Math.min(800,Math.max(1,end-Date.now())),()=>{
+        wire.send('GP_CONTEXT_V1 GET nonce='+nonce);
+        if(documentProbe)wire.send('WEBEEBLOCKS_DOCUMENT_V1 DISCOVER '+documentProbe);
+      },documentProbe);}
+      catch(error){if(wire.transportClosed || error.code==='CLASSROOM_RESTART_REQUIRED')throw error;continue;}
       if(reply.kind!=='CURRENT' || reply.course!==course || reply.epoch===oldEpoch)
         throw new Error('Identité du nouveau contexte non confirmée');
       return reply;
@@ -338,7 +351,11 @@ window.WebeeBlocksWwiBackend=function(robotWindow,options){
 window.WebeeBlocksWwiBackend.createDocumentSession=OriginalBackend.createDocumentSession;
 const originalOutcome=window.WebeeBlocksRuntimeOutcome;
 window.WebeeBlocksRuntimeOutcome=Object.assign({},originalOutcome,{
- classify(error){return error&&error.code==='TIME_LIMIT'?{state:'ARRÊTÉ',detail:'Vol interrompu — résultat de mission non confirmé',machineCode:'TIME_LIMIT'}:originalOutcome.classify(error);}
+ classify(error){
+  if(error&&error.code==='CLASSROOM_RESTART_REQUIRED')return {state:'ERREUR',
+    detail:'Cette page ne peut pas reprendre une simulation déjà ouverte. Prévenez votre enseignant pour relancer WebeeBlocks.',machineCode:error.code};
+  return error&&error.code==='TIME_LIMIT'?{state:'ARRÊTÉ',detail:'Vol interrompu — résultat de mission non confirmé',machineCode:'TIME_LIMIT'}:originalOutcome.classify(error);
+ }
 });
 // This isolated profile makes a real unexpected GUI error observable on the
 // existing debug row. Runtime/mission verdicts and the generic pupil status
