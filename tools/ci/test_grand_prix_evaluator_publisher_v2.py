@@ -866,6 +866,12 @@ int main(){
         # API-shaped record only. The native runner additionally requires the
         # original C guard's LAND/ACK/RESET stdout and exact generated sources.
         check_native(good)
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        free = dict(good, configuration=FREE_FLIGHT.identifier)
+        check_native(free, free_flight=True)
+        with self.assertRaises(RuntimeError): check_native(free)
+        with self.assertRaises(RuntimeError): check_native(good, free_flight=True)
+        with self.assertRaises(RuntimeError): check_native(dict(free, fresh_epoch=False), free_flight=True)
         for mutation in ('no-acks', 'land-before-failure', 'old-epoch', 'old-window', 'not-airborne',
                          'bad-clock', 'no-second-takeoff', 'stale-second-start', 'second-ack-in-future',
                          'second-not-airborne'):
