@@ -490,11 +490,12 @@
     // raw Blockly state so incomplete edits (even temporarily unsaveable ones)
     // survive reload. A restored file name is only a Save As suggestion.
     function sessionDraft() {
+      var reference=targetHandle && targetHandle.kind==='wwi' ? targetHandle.reference : null;
       return {version:1, profile:options.getProfile().id,
         source:importedSourceProfile && importedSourceProfile.id,
         workspace:options.Blockly.serialization.workspaces.save(options.workspace),
-        name:targetName, clean:cleanBytes,
-        reference:targetHandle && targetHandle.kind==='wwi' ? targetHandle.reference : null};
+        name:targetName, clean:cleanBytes, reference:reference,
+        brokerEpoch:reference ? options.transport.brokerEpoch || null : null};
     }
     function restoreDraft(draft, activeProfile) {
       if (!draft || draft.version!==1 || !isObject(draft.workspace))
@@ -633,8 +634,10 @@
       sessionDraft: sessionDraft,
       restoreSessionDraft(draft, activeProfile, recoveredNativeBroker) {
         restoreDraft(draft,activeProfile);
-        targetHandle=recoveredNativeBroker && typeof draft.reference==='string' &&
-          /^[A-Za-z0-9_-]{1,128}$/.test(draft.reference) ? {kind:'wwi',reference:draft.reference} : null;
+        targetHandle=recoveredNativeBroker && typeof draft.brokerEpoch==='string' &&
+          /^[0-9a-f]{32}$/.test(draft.brokerEpoch) && options.transport.brokerEpoch===draft.brokerEpoch &&
+          typeof draft.reference==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(draft.reference) ?
+          {kind:'wwi',reference:draft.reference} : null;
         targetName=typeof draft.name==='string' && draft.name.trim()?preserveSelectedName(draft.name):null;
         cleanBytes=typeof draft.clean==='string'?draft.clean:null;
       },

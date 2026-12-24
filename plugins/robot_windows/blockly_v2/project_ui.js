@@ -194,13 +194,9 @@
     if(!classroom || !draftEnabled || !manager || manager.isApplying())return;
     try {
       var draft=manager.sessionDraft();
-      draft.brokerEpoch=classroom.identity?.epoch || null;
+      // The manager owns the target's broker identity even when the WWI
+      // connection has already closed or a different context is being admitted.
       var previous=JSON.parse(window.sessionStorage.getItem(classroom.storageKey+'-draft')||'null');
-      // A transition may already have admitted a new world before its file
-      // transaction retires the old target. Never stamp that old reference
-      // with the new broker identity in a queued Blockly/pagehide event.
-      if(runtimeProjectPending && draft.reference && previous?.reference===draft.reference)
-        draft.brokerEpoch=previous.brokerEpoch;
       if(!classroom.identity && !manager.hasCurrentTarget() && draft.name) {
         // A failed admission establishes nothing about the previous broker.
         // Preserve the unconfirmed reference but never expose it to Save.
@@ -351,6 +347,9 @@
     // forwards every other message unchanged.
     var runtimeReceive = directRobotWindow.receive;
     var directBroker = brokerTransport;
+    // Bind once to the incarnation that issued this transport. Closing its
+    // socket or admitting a different world cannot relabel a file reference.
+    if (classroom) Object.defineProperty(directBroker, 'brokerEpoch', {value:classroom.identity?.epoch || null});
     directRobotWindow.receive = function(value) {
       if (directBroker.handleMessage(value)) {
         window.dispatchEvent(new CustomEvent('webeeblocks-wwi', {detail: value}));
@@ -728,8 +727,7 @@
           // broker. A new process or unavailable broker can never inherit them.
           var draft=JSON.parse(raw);
           manager.restoreSessionDraft(draft,admitted?runtimeProfile:null,
-            !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport &&
-               draft.brokerEpoch===admitted.identity.epoch));
+            !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport));
           recovered=true;
         }
         draftEnabled=true;

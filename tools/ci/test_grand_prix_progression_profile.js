@@ -891,11 +891,26 @@ async function proveClassroomDocumentTransition() {
       assert.equal(restored.currentName(),'work.wbb');
       assert.equal(restored.hasCurrentTarget(),false,'browser handle not falsely restored');
       await assert.rejects(restored.openTemplateText(entry.profile.id+'.wbb',Projects.createStarterText(entry.profile.id)),/cancelled/);
-      const wwi={...draft,reference:'native-reference'};
-      restored.restoreSessionDraft(wwi,entry.profile,false);
-      assert.equal(restored.hasCurrentTarget(),false,'unconfirmed broker never inherits target');
+      const epoch='1'.repeat(32), otherEpoch='2'.repeat(32);
+      const wwi={...draft,reference:'native-reference',brokerEpoch:epoch};
       restored.restoreSessionDraft(wwi,entry.profile,true);
-      assert.equal(restored.hasCurrentTarget(),true,'confirmed retained native broker can keep reference');
+      assert.equal(restored.hasCurrentTarget(),false,'browser transport never inherits native target');
+      const native=Projects.createManager({...entry.options,workspace:recoveredWorkspace,
+        getProfile:()=>recoveredProfile,setProfile:p=>{recoveredProfile=p;},confirmDiscard:()=>false,
+        transport:{nativeFileSystemAccess:true,brokerEpoch:epoch}});
+      native.restoreSessionDraft(wwi,entry.profile,false);
+      assert.equal(native.hasCurrentTarget(),false,'unconfirmed broker never inherits target');
+      native.restoreSessionDraft({...wwi,brokerEpoch:otherEpoch},entry.profile,true);
+      assert.equal(native.hasCurrentTarget(),false,'different native incarnation never inherits target');
+      native.restoreSessionDraft(wwi,entry.profile,true);
+      assert.equal(native.hasCurrentTarget(),true,'confirmed retained native broker can keep reference');
+      assert.equal(native.sessionDraft().brokerEpoch,epoch);
+      await native.changeClassroomActivity(entry.profile,true,async()=>{
+        assert.equal(native.sessionDraft().brokerEpoch,epoch,'pending admission cannot relabel target');
+        return {nativeFileSystemAccess:true,brokerEpoch:otherEpoch};
+      });
+      assert.equal(native.sessionDraft().reference,null,'retired broker reference is not inherited');
+      assert.equal(native.sessionDraft().brokerEpoch,null);
     } finally {recoveredWorkspace.dispose();}
 
     await assert.rejects(manager.changeClassroomActivity(next.profile,false,async()=>{

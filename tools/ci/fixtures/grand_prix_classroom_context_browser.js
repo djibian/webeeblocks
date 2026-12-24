@@ -140,7 +140,9 @@ async function main() {
     requireThat(!staleAccepted,'retired document could still query native context');
     if(qtFiles) {
       requireThat(manager.hasCurrentTarget()&&!document.getElementById('projectSave').disabled,
-        'same native broker lost its legitimately retained reference');
+        'same native broker lost its legitimately retained reference: '+JSON.stringify({
+          target:manager.hasCurrentTarget(), saveDisabled:document.getElementById('projectSave').disabled,
+          mode:document.body.dataset.projectFileMode, epochMatches:manager.sessionDraft().brokerEpoch===c.identity.epoch}));
       // Same-file Save must not open another dialog or change the program.
       document.getElementById('projectSave').click();
       await until(()=>!window.runtimeProjectPending,5000);
@@ -243,10 +245,14 @@ async function main() {
   const probe='d'.repeat(32);
   const stale=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+probe);
   await record('RELOAD_DIRTY',{...snapshot(),bytes,name:manager.currentName(),target:manager.hasCurrentTarget()});
+  if(qtFiles) {
+    const draft=manager.sessionDraft();
+    requireThat(!!draft.reference && draft.brokerEpoch===c.identity.epoch,'pre-reload target lacks native broker binding');
+  }
   sessionStorage.setItem(reloadKey+'-document',JSON.stringify({course:c.identity.course,epoch:c.identity.epoch,
     bytes,name:manager.currentName(),probe,stale}));
   sessionStorage.setItem(reloadKey,String(seq));
   window.location.reload();
 }
-main().catch(async error=>{try{await record('FAIL',String(error.stack||error).slice(0,2000));}catch(_){}});
+main().catch(async error=>{try{await record('FAIL',(String(error)+'\n'+String(error.stack||'')).slice(0,2000));}catch(_){}});
 })();
