@@ -108,7 +108,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     return choice.activity===8?profile:lessons[choice.activity-1];
   };
   context.canChoose=function() {
-    return !!(context.wire && !context.wire.transportClosed && context.identity &&
+    return !!(!context.pending && context.wire && !context.wire.transportClosed && context.identity &&
       !window.runtimeSafetyUnknown && !window.runtimeTerminal && !window.runtimeRunning &&
       !window.runtimeOutcomePending && !window.runtimeResetPending && !window.runtimeStopPending && !window.runtimeScenePending);
   };
