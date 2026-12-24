@@ -1136,6 +1136,84 @@ async function exerciseBrowserBoundary() {
   assert(!ProjectFiles.createBrowserTransport.toString().includes("createElement('input')"), 'input upload fallback must not exist');
 }
 
+async function exerciseBrowserSessionTarget() {
+  // Model only the browser's history/permission boundary. Handles with the
+  // same basename intentionally refer to different external files.
+  class FileHandle {
+    constructor() { this.name='same.wbb'; this.bytes=''; this.writes=0; this.allowed=true; }
+    async createWritable() {
+      if (!this.allowed) throw Object.assign(new Error('permission withdrawn'),{name:'NotAllowedError'});
+      const handle=this;
+      let staged;
+      return {async write(text){staged=text;},async close(){handle.bytes=staged;handle.writes++;},async abort(){}};
+    }
+  }
+  const first=new FileHandle(), second=new FileHandle();
+  let selected=first, replacements=0, pickers=0, failClone=false;
+  const history={state:{unrelated:'kept'},replaceState(state){
+    if(failClone)throw new Error('structured clone refused');
+    this.state=state;replacements++;
+  }};
+  const browser={history,crypto,FileSystemFileHandle:FileHandle,
+    async showOpenFilePicker(){throw new Error('unexpected Open');},
+    async showSaveFilePicker(){pickers++;return selected;}};
+  const transport=()=>ProjectFiles.createBrowserTransport(browser,{});
+  const key='classroom-test-target';
+  const profile=activityProfile('reactive-obstacle-v2');
+  const live=buildWorkspace(.3), revived=new Blockly.Workspace();
+  const manager=managerFor(live,{value:profile},transport());
+  const restore=(draft,binding=key)=>{
+    const restored=managerFor(revived,{value:profile},transport());
+    restored.restoreSessionDraft(draft,profile,false,binding);
+    return restored;
+  };
+  try {
+    await manager.saveAs('same.wbb');
+    const saved=first.bytes, draft=manager.sessionDraft(key);
+    assert(draft.browserTarget && !JSON.stringify(draft).includes('handle'));
+    assert.equal(history.state.unrelated,'kept');
+    assert.equal(replacements,1);
+    for(let i=0;i<200;i++)assert.equal(manager.sessionDraft(key).browserTarget,draft.browserTarget);
+    assert.equal(replacements,1,'workspace events must not rewrite history');
+    const edit=live.getAllBlocks(false).find(b=>b.type==='webeeblocks_v2_move');
+    setMotionNumber(edit,'DISTANCE',.4);
+    const dirty=JSON.parse(JSON.stringify(manager.sessionDraft(key)));
+    const restored=restore(dirty);
+    assert(restored.hasCurrentTarget());
+    assert.equal(restored.encodeCurrent(),manager.encodeCurrent());
+    assert.equal(first.bytes,saved,'reload is not a Save');
+    assert.equal(restored.sessionDraft(key).browserTarget,draft.browserTarget);
+    assert.equal(replacements,1,'restored target is already bound');
+    await restored.save();
+    assert.equal(first.bytes,manager.encodeCurrent());
+    assert.equal(first.writes,2);assert.equal(pickers,1);
+    first.allowed=false;
+    await assert.rejects(restored.save(),e=>e.name==='NotAllowedError');
+    assert.equal(first.writes,2,'recovering a handle cannot grant write permission');
+    assert.equal(restore(dirty,'foreign-session').hasCurrentTarget(),false);
+    selected=second;
+    await manager.saveAs('same.wbb');
+    const newer=manager.sessionDraft(key);
+    assert.notEqual(newer.browserTarget,draft.browserTarget);
+    assert.equal(restore(dirty).hasCurrentTarget(),false,'stale draft must not adopt a homonymous file');
+    assert.equal(restore(newer).hasCurrentTarget(),true);
+    assert.equal(restore({...newer,browserTarget:null}).hasCurrentTarget(),false);
+    assert.equal(restore({...newer,name:'different.wbb'}).hasCurrentTarget(),false);
+    // A clone/storage failure still preserves exact document bytes, not a
+    // falsely usable target pointing to the prior history entry.
+    first.allowed=true;selected=first;await manager.saveAs('same.wbb');failClone=true;
+    const fallback=manager.sessionDraft(key);
+    assert.equal(fallback.browserTarget,null);
+    const recovered=restore(fallback);
+    assert.equal(recovered.hasCurrentTarget(),false);
+    assert.equal(recovered.encodeCurrent(),manager.encodeCurrent());
+    failClone=false;
+    await manager.openTemplateText('new.wbb',ProjectFiles.createStarterText(profile.id));
+    assert.equal(manager.sessionDraft(key).browserTarget,null);
+    assert.equal(history.state[key],undefined,'Nouveau retires previous capability');
+  } finally {live.dispose();revived.dispose();}
+}
+
 async function exerciseBrowserWriteAtomicity() {
   // Native File System Access uses a temporary file until close(). A write
   // failure must never close/commit partial bytes over a student's old .wbb.
@@ -1986,6 +2064,7 @@ process.exitCode = 1;
   await proveForeignFutureBlockImportsButCannotLaunch();
   await proveVariableProfileRealBlocklyRoundTrip();
   await exerciseBrowserBoundary();
+  await exerciseBrowserSessionTarget();
   await exerciseBrowserWriteAtomicity();
   await exerciseWwiBoundary();
   await exerciseWwiBusyDiscovery();

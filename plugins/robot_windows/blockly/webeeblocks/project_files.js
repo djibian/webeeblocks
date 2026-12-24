@@ -341,6 +341,61 @@
     if (!browserWindow || !documentObject) fail('browser transport requires window and document');
     var nativeAccess = typeof browserWindow.showOpenFilePicker === 'function' &&
       typeof browserWindow.showSaveFilePicker === 'function';
+    var rememberedTarget = null;
+
+    // History is scoped to the current navigation entry, unlike an origin-wide
+    // database. The browser clones the actual capability; a JSON draft can
+    // carry only its opaque binding, never the handle or a path. The caller
+    // must authenticate the classroom tab before using either method.
+    function isFileHandle(handle) {
+      return typeof browserWindow.FileSystemFileHandle === 'function' &&
+        handle instanceof browserWindow.FileSystemFileHandle;
+    }
+    function rememberSessionTarget(key, handle) {
+      if (!nativeAccess) return null;
+      try {
+        var history = browserWindow.history;
+        var state = history.state || {};
+        var prior = state[key];
+        if (!isFileHandle(handle)) {
+          rememberedTarget = null;
+          if (prior) {
+            var cleared = Object.assign({}, state);
+            delete cleared[key];
+            history.replaceState(cleared, '');
+          }
+          return null;
+        }
+        // Do not call replaceState on every Blockly event: browsers rate-limit
+        // it. A different handle (even with the same name) needs a new binding.
+        if (rememberedTarget && rememberedTarget.key === key &&
+            rememberedTarget.handle === handle && prior?.id === rememberedTarget.id)
+          return rememberedTarget.id;
+        var id = browserWindow.crypto.randomUUID();
+        history.replaceState(Object.assign({}, state, {[key]:{id:id,handle:handle}}), '');
+        rememberedTarget = {key:key,id:id,handle:handle};
+        return id;
+      } catch (error) {
+        // Storage/clone failure cannot prevent recovery of the pupil's bytes.
+        // A missing binding cannot authorize even a same-named old handle.
+        rememberedTarget = null;
+        console.warn('WebeeBlocks session file target not retained', error);
+        return null;
+      }
+    }
+    function restoreSessionTarget(key, id, name) {
+      if (!nativeAccess || typeof id !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return null;
+      try {
+        var entry = browserWindow.history.state?.[key];
+        if (!entry || entry.id !== id || !isFileHandle(entry.handle) ||
+            preserveSelectedName(entry.handle.name) !== name) return null;
+        rememberedTarget = {key:key,id:id,handle:entry.handle};
+        // This is a target, not a permission grant. Only an explicit Save can
+        // use it; createWritable still enforces the browser's current rights.
+        return entry.handle;
+      } catch (_) { return null; }
+    }
 
     function openPickerOptions() {
       return {
@@ -383,6 +438,8 @@
     }
     return {
       nativeFileSystemAccess: nativeAccess,
+      rememberSessionTarget: rememberSessionTarget,
+      restoreSessionTarget: restoreSessionTarget,
       async open() {
         requireNative();
         var handles = await browserWindow.showOpenFilePicker(openPickerOptions());
@@ -506,14 +563,18 @@
     }
     // A tab draft is not a .wbb save or an authority token. It includes the
     // raw Blockly state so incomplete edits (even temporarily unsaveable ones)
-    // survive reload. A restored file name is only a Save As suggestion.
-    function sessionDraft() {
+    // survive reload. A name alone is only a Save As suggestion; a browser
+    // target additionally requires its matching history capability.
+    function sessionDraft(browserStorageKey) {
       var reference=targetHandle && targetHandle.kind==='wwi' ? targetHandle.reference : null;
+      var browserTarget=browserStorageKey && typeof options.transport.rememberSessionTarget==='function' ?
+        options.transport.rememberSessionTarget(browserStorageKey,targetHandle) : null;
       return {version:1, profile:options.getProfile().id,
         source:importedSourceProfile && importedSourceProfile.id,
         workspace:options.Blockly.serialization.workspaces.save(options.workspace),
         name:targetName, clean:cleanBytes, reference:reference,
-        brokerEpoch:reference ? options.transport.brokerEpoch || null : null};
+        brokerEpoch:reference ? options.transport.brokerEpoch || null : null,
+        browserTarget:browserTarget};
     }
     function restoreDraft(draft, activeProfile) {
       if (!draft || draft.version!==1 || !isObject(draft.workspace))
@@ -650,13 +711,16 @@
     } else rememberCurrent();
     return {
       sessionDraft: sessionDraft,
-      restoreSessionDraft(draft, activeProfile, recoveredNativeBroker) {
+      restoreSessionDraft(draft, activeProfile, recoveredNativeBroker, browserStorageKey) {
         restoreDraft(draft,activeProfile);
         targetHandle=recoveredNativeBroker && typeof draft.brokerEpoch==='string' &&
           /^[0-9a-f]{32}$/.test(draft.brokerEpoch) && options.transport.brokerEpoch===draft.brokerEpoch &&
           typeof draft.reference==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(draft.reference) ?
           {kind:'wwi',reference:draft.reference} : null;
         targetName=typeof draft.name==='string' && draft.name.trim()?preserveSelectedName(draft.name):null;
+        if (!targetHandle && browserStorageKey && targetName &&
+            typeof options.transport.restoreSessionTarget==='function')
+          targetHandle=options.transport.restoreSessionTarget(browserStorageKey,draft.browserTarget,targetName);
         cleanBytes=typeof draft.clean==='string'?draft.clean:null;
       },
       async changeClassroomActivity(profile, transition, initialize) {

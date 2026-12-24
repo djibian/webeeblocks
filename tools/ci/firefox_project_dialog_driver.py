@@ -221,6 +221,48 @@ def wait_window(driver, title, deadline):
     raise RuntimeError(f"timed out waiting for dialog: {title}")
 
 
+def wait_one_window(driver, titles, deadline):
+    while time.monotonic() < deadline:
+        for title in titles:
+            window = driver.mapped_window(title)
+            if window:
+                return title, window
+        time.sleep(0.05)
+    raise RuntimeError(f"timed out waiting for window: {titles}; observed={driver.window_titles()}")
+
+
+def chrome_session_target(root, timeout):
+    """One trusted keyboard activation and one genuine Chrome Save picker."""
+    target = (root / 'chrome-reload.wbb').resolve()
+    initial = (root / 'chrome-initial.wbb').resolve()
+    if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists()
+           for path in (target, initial)):
+        raise RuntimeError('Chrome test paths must be fresh lowercase ASCII without underscore')
+    driver = XDriver()
+    deadline = time.monotonic() + timeout
+    title, window = wait_one_window(driver, ('WebeeBlocks Native File Probe - Google Chrome',
+                                              'WebeeBlocks Native File Probe'), deadline)
+    driver.focus(window)
+    driver.key(0xff0d, True)
+    driver.key(0xff0d, False)
+    driver.x.XSync(driver.display, 0)
+    print('CHROME_TRUSTED_INPUT '+title, flush=True)
+    title, window = wait_one_window(driver, ('Save File','Save file','Save As','Save as'), deadline)
+    driver.accept_path(window, str(target))
+    wait_closed(driver, title, window, deadline)
+    while time.monotonic() < deadline:
+        try:
+            data = target.read_bytes()
+            json.loads(data)
+        except (OSError, ValueError):
+            time.sleep(.025)
+            continue
+        initial.write_bytes(data)
+        print('CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE', flush=True)
+        return 0
+    raise RuntimeError('actual native Save As file was not observed')
+
+
 def wait_closed(driver, title, window, deadline):
     while time.monotonic() < deadline:
         current = driver.mapped_window(title)
@@ -344,6 +386,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=75.0)
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--classroom-context', action='store_true')
+    parser.add_argument('--chrome-session-target', action='store_true')
     args = parser.parse_args()
     if args.self_test:
         return run_self_test()
@@ -351,6 +394,8 @@ def main():
         parser.error('--root is required unless --self-test is used')
     root = Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
+    if args.chrome_session_target:
+        return chrome_session_target(root,args.timeout)
     if args.classroom_context:
         targets = [(root / name).resolve() for name in ('first.wbb','second.wbb','reload.wbb')]
         if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists() for path in targets):

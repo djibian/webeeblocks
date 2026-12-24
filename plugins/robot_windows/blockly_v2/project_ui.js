@@ -200,9 +200,9 @@
   }
 
   function persistDraft() {
-    if(!classroom || !draftEnabled || !manager || manager.isApplying())return;
+    if(!classroom || !draftEnabled || !manager || runtimeProjectPending || manager.isApplying())return;
     try {
-      var draft=manager.sessionDraft();
+      var draft=manager.sessionDraft(classroom.storageKey+'-target');
       // The manager owns the target's broker identity even when the WWI
       // connection has already closed or a different context is being admitted.
       var previous=JSON.parse(window.sessionStorage.getItem(classroom.storageKey+'-draft')||'null');
@@ -231,6 +231,10 @@
       if (runtimeProjectPending || !supported || documentRuntimeLocked())
         return null;
     }
+    // Retain a coherent pre-operation document before locking it. A reload
+    // during replacement must not pair an intermediate workspace with the
+    // old file target. The finally block persists the settled operation.
+    persistDraft();
     runtimeProjectPending = true;
     updateRuntimeActions();
     renderButtons();
@@ -754,7 +758,8 @@
           // broker. A new process or unavailable broker can never inherit them.
           var draft=JSON.parse(raw);
           manager.restoreSessionDraft(draft,admitted?runtimeProfile:null,
-            !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport));
+            !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport),
+            classroom.storageKey+'-target');
           recovered=true;
         }
         draftEnabled=true;

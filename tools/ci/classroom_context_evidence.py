@@ -10,7 +10,9 @@ from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.ci.pause_trace_journal import read_events, require_terminal_event
 
 
-def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
+def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None):
+    if qt_files is not None and chrome_files is not None:
+        raise RuntimeError('one actual browser file boundary per witness')
     events, digest = read_events(journal)
     require_terminal_event(events, 'PASS')
     expected = [('FREE_READY', FREE_FLIGHT_IDENTIFIER), ('CANCELLED', FREE_FLIGHT_IDENTIFIER),
@@ -21,7 +23,10 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
                 ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
-    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
+    expected.append(('FOREIGN_DOCUMENT_REFUSED', a4v1))
+    if chrome_files is not None:
+        expected.append(('CHROME_FILE_INITIAL', a4v1))
+    expected.extend([('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
                      ('INTERRUPTED_LOAD', a4v1), ('INTERRUPTED_RELOAD_RECOVERED', a4v1),
                      ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER), ('PASS', FREE_FLIGHT_IDENTIFIER)])
     if [e['stage'] for e in events] != [stage for stage, _ in expected]:
@@ -120,4 +125,24 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             raise RuntimeError('same-file Save after reload did not commit exact bytes')
         hashes['reload.wbb']=hashlib.sha256(recovered).hexdigest()
         result['actual_qt_file_sha256'] = hashes
+    if chrome_files is not None:
+        initial = values['CHROME_FILE_INITIAL']
+        native = restored.get('chromeRecovered') or {}
+        if (initial.get('trusted') is not True or 'Chrome/' not in initial.get('userAgent','') or
+            'HeadlessChrome/' in initial.get('userAgent','') or initial['epoch'] != epochs[final] or
+            initial.get('name') != 'chrome-reload.wbb' or initial.get('permission') != 'granted' or
+            not initial.get('binding') or initial.get('bytes') != initial.get('fileBytes') or
+            native.get('binding') != initial['binding'] or native.get('permission') != 'granted' or
+            native.get('fileBytes') != initial['bytes'] or initial['bytes'] == restored['bytes'] or
+            any(value.get('target') is not True or value.get('name') != initial['name']
+                for value in (dirty, restored, interrupted, recovered, returned))):
+            raise RuntimeError('genuine Chrome target/permission/reload/save continuity not observed')
+        hashes = {}
+        for name, expected_bytes in (('chrome-initial.wbb', initial['bytes']),
+                                     ('chrome-reload.wbb', restored['bytes'])):
+            data = (chrome_files / name).read_bytes()
+            if data != expected_bytes.encode('utf-8'):
+                raise RuntimeError('actual native Chrome file differs from browser document: ' + name)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+        result['actual_chrome_file_sha256'] = hashes
     return result

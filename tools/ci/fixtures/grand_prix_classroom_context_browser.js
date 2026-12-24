@@ -6,6 +6,7 @@
 'use strict';
 const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
 const qtFiles='__QT_FILES__'==='yes';
+const chromeFiles='__CHROME_FILES__'==='yes';
 const reloadKey='wbb-classroom-probe-reload-__TRACE_PORT__';
 const reloadSequence=sessionStorage.getItem(reloadKey);
 let seq=reloadSequence===null?0:Number(reloadSequence);
@@ -131,6 +132,36 @@ async function qtFileRebind(c) {
   await record('QT_FILE_REBIND',{...snapshot(),firstEpoch,intermediateEpoch,initial,edited,
     userAgent:navigator.userAgent,mode:document.body.dataset.projectFileMode});
 }
+async function chromeTarget(c) {
+  const key=c.storageKey+'-target';
+  const entry=history.state?.[key];
+  const draft=JSON.parse(sessionStorage.getItem(c.storageKey+'-draft'));
+  requireThat(entry?.handle instanceof FileSystemFileHandle && entry.id===draft?.browserTarget,
+    'actual Chrome FileSystemFileHandle not bound to the session draft');
+  return {binding:entry.id, permission:await entry.handle.queryPermission({mode:'readwrite'}),
+    fileBytes:await (await entry.handle.getFile()).text()};
+}
+async function chromeSaveAs(c,manager) {
+  requireThat(typeof showSaveFilePicker==='function' &&
+    document.body.dataset.projectFileMode==='browser-native','actual Chrome file API unavailable');
+  const control=document.getElementById('projectSaveAs');
+  let trusted=false;
+  control.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},
+    {once:true,capture:true});
+  requireThat(!control.disabled,'Chrome Save As unavailable');
+  control.focus();
+  document.title='WebeeBlocks Native File Probe'; // X11 host sends real Enter to this focused control.
+  await until(()=>window.runtimeProjectPending,30000);
+  await until(()=>!window.runtimeProjectPending,35000);
+  requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-reload.wbb',
+    'genuine Chrome Save As did not adopt the external file');
+  const actual=await chromeTarget(c);
+  requireThat(actual.permission==='granted'&&actual.fileBytes===manager.encodeCurrent(),
+    'Chrome picker did not establish writable external file: '+actual.permission);
+  await record('CHROME_FILE_INITIAL',{...snapshot(),...actual,trusted,bytes:manager.encodeCurrent(),
+    name:manager.currentName(),userAgent:navigator.userAgent});
+  return actual;
+}
 async function main() {
   if(reloadSequence!==null) {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
@@ -147,6 +178,8 @@ async function main() {
         detail.includes('Contexte disponible : A4'),
         'interrupted LOAD reload did not preserve request, actual native context and document');
       if(qtFiles)requireThat(manager.hasCurrentTarget(),'interrupted LOAD revoked same-broker Qt authorization');
+      if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
+        'interrupted LOAD revoked valid Chrome authorization');
       await record('INTERRUPTED_RELOAD_RECOVERED',{...snapshot(),requested:c.requestedChoice.course,
         bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
         detail,target:manager.hasCurrentTarget(),running:window.runtimeRunning});
@@ -157,6 +190,8 @@ async function main() {
         manager.sessionDraft().clean===previous.clean && c.requestedChoice===c.choice,
         'explicit return to free flight after interrupted LOAD failed or changed document');
       if(qtFiles)requireThat(!manager.hasCurrentTarget(),'old broker reference survived real retirement');
+      if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
+        'world retirement changed the valid Chrome target');
       await record('FREE_AFTER_INTERRUPTION',{...snapshot(),requested:c.requestedChoice.course,
         bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
         target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed});
@@ -178,7 +213,15 @@ async function main() {
     raw.send(previous.stale);
     await delay(800);raw.endSession();
     requireThat(!staleAccepted,'retired document could still query native context');
-    if(qtFiles) {
+    let chromeRecovered=null;
+    if(chromeFiles) {
+      const actual=await chromeTarget(c);
+      requireThat(manager.hasCurrentTarget()&&actual.binding===previous.chromeBinding&&
+        actual.permission==='granted'&&actual.fileBytes===previous.saved,
+        'Chrome reload did not preserve the authorized target / unchanged disk: '+JSON.stringify(actual));
+      chromeRecovered=actual;
+    }
+    if(qtFiles||chromeFiles) {
       requireThat(manager.hasCurrentTarget()&&!document.getElementById('projectSave').disabled,
         'same native broker lost its legitimately retained reference: '+JSON.stringify({
           target:manager.hasCurrentTarget(), saveDisabled:document.getElementById('projectSave').disabled,
@@ -190,10 +233,15 @@ async function main() {
         manager.currentName()===previous.name && manager.encodeCurrent()===previous.bytes,
         'same-file Save after recovery failed');
     }
+    if(chromeFiles) {
+      const afterSave=await chromeTarget(c);
+      requireThat(afterSave.binding===chromeRecovered.binding&&afterSave.fileBytes===previous.bytes,
+        'explicit Chrome Save did not commit exact recovered bytes at the same target');
+    }
     await record('RELOAD_RECOVERED',{...snapshot(),previousEpoch:previous.epoch,
       bytes:manager.encodeCurrent(),name:manager.currentName(),staleAccepted,
       documentEpoch,previousDocumentEpoch:previous.stale.split(' ')[2],
-      target:manager.hasCurrentTarget()});
+      target:manager.hasCurrentTarget(),chromeRecovered});
     // Interrupt precisely after the real UI persists the requested course
     // and before the browser emits LOAD. Do not fabricate a native response.
     const wire=c.wire, originalSend=wire.send.bind(wire);
@@ -343,6 +391,8 @@ async function main() {
   await record('FOREIGN_DOCUMENT_REFUSED',{...snapshot(),foreignDocument:foreign.transportFailureCode});
   const manager=window.WebeeBlocksProjectManager;
   if(!ws.getAllBlocks(false).length)buildProgram(ws);
+  let chromeInitial=null;
+  if(chromeFiles)chromeInitial=await chromeSaveAs(c,manager);
   if(qtFiles) {
     document.getElementById('projectSaveAs').click();
     await until(()=>!window.runtimeProjectPending,35000);
@@ -360,7 +410,7 @@ async function main() {
     requireThat(!!draft.reference && draft.brokerEpoch===c.identity.epoch,'pre-reload target lacks native broker binding');
   }
   sessionStorage.setItem(reloadKey+'-document',JSON.stringify({course:c.identity.course,epoch:c.identity.epoch,
-    bytes,name:manager.currentName(),probe,stale}));
+    bytes,name:manager.currentName(),probe,stale,saved:before,chromeBinding:chromeInitial?.binding}));
   sessionStorage.setItem(reloadKey,String(seq));
   window.location.reload();
 }

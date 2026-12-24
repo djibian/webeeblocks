@@ -5,8 +5,14 @@ mkdir -p "$artifact_dir"
 printf 'BROWSER_LAUNCHED args=' >> "$artifact_dir/browser-launch.log"
 printf '%q ' "$@" >> "$artifact_dir/browser-launch.log"
 printf '\n' >> "$artifact_dir/browser-launch.log"
+mode=(--headless=new)
+# The integrated file witness requires a real OS picker and trusted input.
+# Leave all other browser witnesses on their existing headless treatment.
+if [[ "${WEBEEBLOCKS_CI_CHROME_FILE_PICKER:-}" == 1 ]]; then
+  mode=(--lang=en-US)
+fi
 exec /usr/bin/google-chrome \
-  --headless=new \
+  "${mode[@]}" \
   --no-sandbox \
   --disable-gpu \
   --disable-dev-shm-usage \
