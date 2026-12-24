@@ -141,6 +141,7 @@
 
   function renderButtons() {
     var activity = document.getElementById('projectActivity');
+    var newProject = document.getElementById('projectNew');
     var open = document.getElementById('projectOpen');
     var save = document.getElementById('projectSave');
     var saveAs = document.getElementById('projectSaveAs');
@@ -161,6 +162,10 @@
       activity.disabled = classroom ? !manager || runtimeProjectPending || !classroom.canChoose() : locked || compatible.length === 0;
       activity.title = classroom ? (classroom.canChoose() ? '' : 'Contexte indisponible ou simulation à réinitialiser') :
         (compatible.length ? '' : 'Aucune activité publiée pour ce monde de simulation');
+    }
+    if (newProject) {
+      newProject.hidden = !classroom;
+      newProject.disabled = !classroom || !manager || runtimeProjectPending || editorReadOnly;
     }
     if (open) open.disabled = locked;
     if (saveAs) saveAs.disabled = locked;
@@ -216,6 +221,8 @@
   async function operation(name, action) {
     if (classroom && name === 'activity') {
       if (runtimeProjectPending || documentRuntimeLocked() || !manager || !classroom.canChoose()) return null;
+    } else if (classroom && name === 'new') {
+      if (runtimeProjectPending || !manager || !classroom.editorReady || documentRuntimeLocked()) return null;
     } else {
       if (runtimeProjectPending || !supported || documentRuntimeLocked())
         return null;
@@ -255,7 +262,7 @@
         document.activeElement === document.body && document.hasFocus()) button.focus();
   }
 
-  function applyProfile(profile) {
+  function applyProfile(profile, preserveValues) {
     runtimeProfile = profile;
     if (classroom) WebeeBlocksActivities.DOCUMENT.activities = [profile];
     document.getElementById('activityTitle').textContent = profile.brief.visible ? profile.brief.title : 'WebeeBlocks';
@@ -264,7 +271,7 @@
     profileFieldOptions.setProfile(profile, workspace);
     if (workspace && typeof workspace.updateToolbox === 'function') workspace.updateToolbox(buildToolbox(profile));
     profileFieldOptions.applyWorkspace(workspace);
-    WebeeBlocksActivityContract.applyFieldBounds(profile, workspace);
+    WebeeBlocksActivityContract.applyFieldBounds(profile, workspace, preserveValues);
   }
 
   async function prepareProfileScene(profile) {
@@ -429,7 +436,7 @@
       dialog.appendChild(title);
 
       var introduction = document.createElement('p');
-      introduction.textContent = classroom ? 'Choisis une activité et son parcours. Un autre parcours de la même activité conserve ton programme.' :
+      introduction.textContent = classroom ? 'Choisis une activité et son parcours. Ton programme reste inchangé.' :
         'Choisis l’activité à commencer. Ton travail devra ensuite être enregistré avec Enregistrer sous.';
       introduction.style.marginBottom = '14px';
       dialog.appendChild(introduction);
@@ -552,47 +559,45 @@
         if (classroom) {
           if (!profile || !classroom.canChoose() || documentRuntimeLocked()) return null;
           var next = classroom.profile(profile);
-          // Starting the same activity is still the existing explicit
-          // document replacement, not a gratuitous native world reload.
-          if (profile === classroom.choice) {
-            var restarted = await manager.openTemplateText(next.id + '.wbb',
-              WebeeBlocksProjectFiles.createStarterText(next.id));
-            fileState('Activité : '+next.brief.title+' — utilisez Enregistrer sous pour votre travail', false);
-            markProjectChanged('Activité démarrée');
-            return restarted;
-          }
-          var keep = !!(classroom.choice && classroom.choice.activity === profile.activity);
+          // Selecting the admitted context does not replace the document
+          // and cannot cause an additional native LOAD.
+          if (profile === classroom.choice) return null;
+          var initialize = !classroom.editorReady;
           var previousWire = classroom.wire;
           var admitted = null;
           try {
-            var result = await manager.changeClassroomActivity(next, keep, async function() {
+            var result = await manager.changeClassroomActivity(next, async function() {
               admitted = await classroom.change(profile);
               if (!admitted) throw new Error('Choix de contexte non confirmé');
               classroom.activate(admitted);
-              var transport = await createDirectTransport(admitted.wire, classroomBrowserTransport);
+              var transport;
+              try { transport = await createDirectTransport(admitted.wire, classroomBrowserTransport); }
+              catch(error) {
+                diagnostic('classroom-files',error);
+                transport = classroomBrowserTransport;
+              }
               if (admitted.wire.transportClosed || !admitted.backend.ready)
                 throw new Error('Contexte interrompu avant ouverture documentaire');
-              if (classroomBrowserTransport.nativeFileSystemAccess) return classroomBrowserTransport;
               return transport;
-            });
+            }, initialize);
             classroom.choice = profile;
             classroom.editorReady=true;
             supported = manager.nativeFileSystemAccess;
-            document.body.dataset.projectFileMode = classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
+            document.body.dataset.projectFileMode = !supported ? 'unavailable' :
+              classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
             if (runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden=false;
             setRuntimeStatus('PRÊT', 'A'+profile.activity+' — parcours '+profile.variant);
-            fileState(keep ? (result.retainedTarget ? 'Parcours changé — projet .wbb inchangé' :
-              'Parcours changé — projet conservé ; utilisez Enregistrer sous') :
-              'Activité : '+next.brief.title+' — utilisez Enregistrer sous pour votre travail', false);
-            if (!keep) markProjectChanged('Activité démarrée');
+            fileState(!supported ? 'Programme conservé — accès aux fichiers indisponible.' :
+              result.name && !result.retainedTarget ? 'Programme conservé — utilisez Enregistrer sous pour autoriser à nouveau le fichier.' :
+              'Contexte changé — programme inchangé.', !supported);
             return result;
           } catch (error) {
             // Cancellation or explicitly refused LOAD leaves the old session
             // untouched. Any other retired/uncertain session stays disabled.
             if (classroom.wire !== previousWire || (previousWire && previousWire.transportClosed)) {
               classroom.abort();
-              supported=false;
-              document.body.dataset.projectFileMode='unavailable';
+              supported=!!classroomBrowserTransport?.nativeFileSystemAccess;
+              document.body.dataset.projectFileMode=supported?'browser-native':'unavailable';
             }
             throw error;
           }
@@ -610,6 +615,16 @@
     // `manager.openTemplate()` remains the explicit external-template API used
     // by compatibility/tests. The Start activity action above deliberately uses
     // embedded starter bytes so it never opens the generic OS project picker.
+    var newButton = document.getElementById('projectNew');
+    if (classroom && newButton) newButton.addEventListener('click', function() {
+      return documentReplacement(newButton, 'new', async function() {
+        var result = await manager.openTemplateText(runtimeProfile.id + '.wbb',
+          WebeeBlocksProjectFiles.createStarterText(runtimeProfile.id));
+        fileState('Nouveau programme — utilisez Enregistrer sous.', false);
+        markProjectChanged('Nouveau programme');
+        return result;
+      });
+    });
     var openButton = document.getElementById('projectOpen');
     openButton.addEventListener('click', function() {
       return documentReplacement(openButton, 'open', async function() {
@@ -708,6 +723,7 @@
         workspace: workspace,
         getProfile: function() { return runtimeProfile; },
         setProfile: applyProfile,
+        preserveDocumentProfile: !!classroom,
         // The singleton Grand Prix profile is selected by the host; a
         // document/template can never cause a native scene transaction.
         prepareProfile: WebeeBlocksActivities.PROJECT_DOCUMENT ? undefined : prepareProfileScene,

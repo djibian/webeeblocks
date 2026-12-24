@@ -61,22 +61,27 @@ function buildProgram(ws) {
   for(const block of [takeoff,height,land]){block.initSvg();block.render();}
   return {takeoff,height};
 }
-async function restartSameActivity(c) {
+async function explicitNew(c) {
   const manager=window.WebeeBlocksProjectManager, ws=window.workspace;
-  buildProgram(ws);
   const bytes=manager.encodeCurrent(), stableWire=c.wire, stableEpoch=c.identity.epoch;
   const original=window.confirm;let consent=false,calls=0;
   window.confirm=()=>{calls++;return consent;};
   try {
     await chooser(4,1);click('Démarrer');await until(ready,5000);
+    requireThat(calls===0&&c.wire===stableWire&&c.identity.epoch===stableEpoch&&
+      manager.encodeCurrent()===bytes,'reselecting current context changed document or native context');
+    await record('SAME_CONTEXT_RETAINED',{...snapshot(),bytes,consentCalls:calls});
+    const newButton=document.getElementById('projectNew');
+    requireThat(!newButton.hidden&&!newButton.disabled,'explicit Nouveau unavailable');
+    newButton.click();await until(ready,5000);
     requireThat(calls===1&&c.wire===stableWire&&c.identity.epoch===stableEpoch&&
-      manager.encodeCurrent()===bytes,'same activity discard refusal changed document or context');
-    await record('SAME_CONTEXT_DIRTY_REFUSED',snapshot());
-    consent=true;await chooser(4,1);click('Démarrer');await until(ready,5000);
+      manager.encodeCurrent()===bytes,'Nouveau discard refusal changed document or context');
+    await record('NEW_DOCUMENT_REFUSED',{...snapshot(),bytes:manager.encodeCurrent(),consentCalls:calls});
+    consent=true;newButton.click();await until(ready,5000);
     requireThat(calls===2&&c.wire===stableWire&&c.identity.epoch===stableEpoch&&
       c.backend.ready&&!stableWire.transportClosed&&ws.getAllBlocks(false).length===0&&
-      !manager.hasCurrentTarget(),'same activity did not restart document or reloaded native context');
-    await record('SAME_CONTEXT_STARTER',snapshot());
+      !manager.hasCurrentTarget(),'explicit Nouveau did not replace document or reloaded context');
+    await record('NEW_DOCUMENT_CREATED',{...snapshot(),bytes:manager.encodeCurrent(),consentCalls:calls});
   } finally {window.confirm=original;}
 }
 async function qtFileRebind(c) {
@@ -185,33 +190,45 @@ async function main() {
   await record('A4_V1',snapshot());
   const ws=window.workspace;
   const {takeoff}=buildProgram(ws);
+  // A4's lateral movement is not admitted by A1. The source contract
+  // remains A4, the simulation execution contract must become A1.
+  const land=takeoff.getNextBlock(), lateral=ws.newBlock('webeeblocks_v2_move'), distance=ws.newBlock('math_number');
+  takeoff.nextConnection.disconnect();lateral.setFieldValue('left','DIRECTION');
+  distance.setFieldValue('0.2','NUM');lateral.getInput('DISTANCE').connection.connect(distance.outputConnection);
+  takeoff.nextConnection.connect(lateral.previousConnection);lateral.nextConnection.connect(land.previousConnection);
+  for(const block of [lateral,distance]){block.initSvg();block.render();}
   const documentManager=window.WebeeBlocksProjectManager;
-  const edited=documentManager.encodeCurrent();
-  requireThat(edited.includes(takeoff.id),'program not serialized');
-  let consentCalls=0,consent=false;
+  const edited=documentManager.encodeCurrent(), clean=documentManager.sessionDraft().clean;
+  requireThat(edited.includes(takeoff.id)&&edited!==clean,'program not serialized or not dirty');
+  let consentCalls=0;
   const originalConfirm=window.confirm;
-  window.confirm=()=>{consentCalls++;return consent;};
+  window.confirm=()=>{consentCalls++;return false;};
   try {
-    await chooser(1,1);click('Démarrer');await until(ready,5000);
-    requireThat(consentCalls===1&&c.wire===firstWire&&c.identity.epoch===firstEpoch&&
-      documentManager.encodeCurrent()===edited,'document discard refusal changed program/context');
-    await record('DIRTY_REFUSED',snapshot());
+    await record('A4_DIRTY',{...snapshot(),bytes:edited});
     await choose(4,2);
-    requireThat(consentCalls===1&&firstWire.transportClosed&&c.identity.epoch!==firstEpoch&&
+    requireThat(consentCalls===0&&firstWire.transportClosed&&c.identity.epoch!==firstEpoch&&
       window.workspace===ws&&window.WebeeBlocksProjectManager===documentManager&&
       documentManager.encodeCurrent()===edited,'variant change lost document or reused context');
     const secondEpoch=c.identity.epoch, secondWire=c.wire;
-    await record('A4_V2_DOCUMENT_RETAINED',snapshot());
-    consent=true;await choose(1,1);
-    requireThat(consentCalls===2&&secondWire.transportClosed&&c.identity.epoch!==secondEpoch&&
-      ws.getAllBlocks(false).length===0,'new activity transaction not committed');
-    await record('A1',snapshot());
+    await record('A4_V2_DOCUMENT_RETAINED',{...snapshot(),bytes:documentManager.encodeCurrent()});
+    await choose(1,1);
+    requireThat(consentCalls===0&&secondWire.transportClosed&&c.identity.epoch!==secondEpoch&&
+      documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,'activity change lost or retagged document');
+    let rejected=false;
+    try {
+      window.WebeeBlocksActivityContract.preflightWorkspace(window.runtimeProfile,ws);
+      window.WebeeBlocksActivityContract.preflightAst(window.runtimeProfile,window.WebeeBlocksSemanticAst.compileWorkspace(ws));
+    } catch(error) {rejected=error.code==='PROGRAM_INVALID';}
+    requireThat(rejected,'new context failed to reject incompatible lateral program');
+    await record('A1',{...snapshot(),bytes:documentManager.encodeCurrent(),incompatibleRefused:rejected});
+    const thirdEpoch=c.identity.epoch, thirdWire=c.wire;
     await choose(4,1);
-    requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&ws.getAllBlocks(false).length===0,
-      'return reused old incarnation or restored discarded document');
-    await record('A4_V1_RETURN',snapshot());
+    requireThat(c.identity.epoch!==firstEpoch&&c.identity.epoch!==secondEpoch&&c.identity.epoch!==thirdEpoch&&thirdWire.transportClosed&&
+      consentCalls===0&&documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,
+      'return reused old incarnation or lost modified document');
+    await record('A4_V1_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent()});
   } finally {window.confirm=originalConfirm;}
-  await restartSameActivity(c);
+  await explicitNew(c);
   if(qtFiles)await qtFileRebind(c);
   // Reload/new page is a new document, not a licence to reuse the old
   // native owner. Probe through the real broker (no CLAIM reuse, no flight).

@@ -4,6 +4,7 @@ The host supplies canonical course IDs; the page must report the actually
 attested native incarnation, not merely the choice displayed by the catalogue.
 """
 import hashlib
+import json
 
 from tools.ci.pause_trace_journal import read_events, require_terminal_event
 
@@ -12,9 +13,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     events, digest = read_events(journal)
     require_terminal_event(events, 'PASS')
     expected = [('NEUTRAL', 'home'), ('CANCELLED', 'home'), ('UNAVAILABLE_REFUSED', 'home'),
-                ('A4_V1', a4v1), ('DIRTY_REFUSED', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
+                ('A4_V1', a4v1), ('A4_DIRTY', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
                 ('A1', a1), ('A4_V1_RETURN', a4v1),
-                ('SAME_CONTEXT_DIRTY_REFUSED', a4v1), ('SAME_CONTEXT_STARTER', a4v1)]
+                ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
     expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1), ('PASS', a4v1)])
@@ -33,13 +34,26 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     if (len(incarnations) != 5 or None in incarnations or
             epochs['NEUTRAL'] != epochs['CANCELLED'] or
             epochs['NEUTRAL'] != epochs['UNAVAILABLE_REFUSED'] or
-            epochs['A4_V1'] != epochs['DIRTY_REFUSED'] or
-            epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_DIRTY_REFUSED'] or
-            epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_STARTER'] or
+            epochs['A4_V1'] != epochs['A4_DIRTY'] or
+            epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_RETAINED'] or
+            epochs['A4_V1_RETURN'] != epochs['NEW_DOCUMENT_CREATED'] or
+            epochs['A4_V1_RETURN'] != epochs['NEW_DOCUMENT_REFUSED'] or
             epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
             epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] != epochs[final] or
             epochs['PASS'] != epochs['RELOAD_RECOVERED']):
         raise RuntimeError('wrong native incarnation change or refusal')
+    document = values['A4_DIRTY'].get('bytes')
+    if (not document or json.loads(document)['activity']['id'] != 'progression-grand-prix-a4-v1' or
+            not json.loads(document)['workspace']['blocks']['blocks'] or
+            any(values[stage].get('bytes') != document for stage in (
+                'A4_V2_DOCUMENT_RETAINED', 'A1', 'A4_V1_RETURN',
+                'SAME_CONTEXT_RETAINED', 'NEW_DOCUMENT_REFUSED')) or
+            values['A1'].get('incompatibleRefused') is not True or
+            values['SAME_CONTEXT_RETAINED'].get('consentCalls') != 0 or
+            values['NEW_DOCUMENT_REFUSED'].get('consentCalls') != 1 or
+            values['NEW_DOCUMENT_CREATED'].get('consentCalls') != 2 or
+            json.loads(values['NEW_DOCUMENT_CREATED']['bytes'])['workspace'].get('blocks', {}).get('blocks', []) != []):
+        raise RuntimeError('context changed the program, bypassed preflight or replaced document without explicit consent')
     if values['FOREIGN_DOCUMENT_REFUSED'].get('foreignDocument') != 'DOCUMENT_IN_USE':
         raise RuntimeError('exclusive native document refusal not observed')
     dirty, restored=values['RELOAD_DIRTY'],values['RELOAD_RECOVERED']
