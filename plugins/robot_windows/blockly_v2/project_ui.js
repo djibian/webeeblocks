@@ -528,8 +528,16 @@
         // The modal awaits a pupil decision; the session or document lock can change meanwhile.
         if (classroom) {
           if (!profile || !classroom.canChoose() || documentRuntimeLocked()) return null;
-          if (profile === classroom.choice) return null;
           var next = classroom.profile(profile);
+          // Starting the same activity is still the existing explicit
+          // document replacement, not a gratuitous native world reload.
+          if (profile === classroom.choice) {
+            var restarted = await manager.openTemplateText(next.id + '.wbb',
+              WebeeBlocksProjectFiles.createStarterText(next.id));
+            fileState('Activité : '+next.brief.title+' — utilisez Enregistrer sous pour votre travail', false);
+            markProjectChanged('Activité démarrée');
+            return restarted;
+          }
           var keep = !!(classroom.choice && classroom.choice.activity === profile.activity);
           var previousWire = classroom.wire;
           var admitted = null;

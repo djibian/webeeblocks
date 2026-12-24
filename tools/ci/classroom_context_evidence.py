@@ -13,7 +13,8 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     require_terminal_event(events, 'PASS')
     expected = [('NEUTRAL', 'home'), ('CANCELLED', 'home'), ('UNAVAILABLE_REFUSED', 'home'),
                 ('A4_V1', a4v1), ('DIRTY_REFUSED', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
-                ('A1', a1), ('A4_V1_RETURN', a4v1)]
+                ('A1', a1), ('A4_V1_RETURN', a4v1),
+                ('SAME_CONTEXT_DIRTY_REFUSED', a4v1), ('SAME_CONTEXT_STARTER', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
     expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_REFUSED', None), ('PASS', None)])
@@ -33,6 +34,8 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             epochs['NEUTRAL'] != epochs['CANCELLED'] or
             epochs['NEUTRAL'] != epochs['UNAVAILABLE_REFUSED'] or
             epochs['A4_V1'] != epochs['DIRTY_REFUSED'] or
+            epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_DIRTY_REFUSED'] or
+            epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_STARTER'] or
             epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
             epochs['RELOAD_REFUSED'] is not None or epochs['PASS'] is not None):
         raise RuntimeError('wrong native incarnation change or refusal')

@@ -42,7 +42,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'dialog-driver.log'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'dialog-driver.log', 'webots-settings.conf'):
         (out / name).unlink(missing_ok=True)
     server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
@@ -79,13 +79,17 @@ def main():
                 env[key] = str(dest)
             if args.firefox:
                 env['WEBEEBLOCKS_FIREFOX_PROFILE'] = str(folder / 'firefox-profile')
-                # Same private container configuration as the existing real
-                # Firefox project-files witness; no PyQt5 profile required.
+                # The integrated GUI (unlike the old --batch Firefox
+                # witness) also needs the existing native startup QSettings
+                # values. These are QSettings' actual INI serialization of
+                # General/theme, General/telemetry and RobotWindow/*.
                 env.pop('XDG_CONFIG_HOME', None)
                 settings = Path.home() / '.config/Cyberbotics/Webots-R2025a.conf'
                 settings.parent.mkdir(parents=True, exist_ok=True)
-                settings.write_text(f'[RobotWindow]\nbrowser={browser}\nnewBrowserWindow=false\n',
-                                    encoding='utf-8')
+                values = (f'[%General]\ntelemetry=false\ntheme=webots_night.qss\n\n'
+                          f'[RobotWindow]\nbrowser={browser}\nnewBrowserWindow=false\n')
+                settings.write_text(values, encoding='utf-8')
+                (out / 'webots-settings.conf').write_text(values, encoding='utf-8')
             else:
                 subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(browser)],
                                cwd=ROOT, env=env, check=True, timeout=12)

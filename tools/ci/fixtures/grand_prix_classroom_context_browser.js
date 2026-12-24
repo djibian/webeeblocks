@@ -53,17 +53,39 @@ async function choose(a,v) {
   requireThat(c.identity.course===c.choice.course && c.backend===window.runtimeBackend &&
     c.backend.ready && c.backend.capabilities.simulationAdmission===true,'native admission missing');
 }
+function buildProgram(ws) {
+  const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
+  const land=ws.newBlock('webeeblocks_v2_land');
+  height.setFieldValue('0.4','NUM');takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
+  takeoff.nextConnection.connect(land.previousConnection);
+  for(const block of [takeoff,height,land]){block.initSvg();block.render();}
+  return {takeoff,height};
+}
+async function restartSameActivity(c) {
+  const manager=window.WebeeBlocksProjectManager, ws=window.workspace;
+  buildProgram(ws);
+  const bytes=manager.encodeCurrent(), stableWire=c.wire, stableEpoch=c.identity.epoch;
+  const original=window.confirm;let consent=false,calls=0;
+  window.confirm=()=>{calls++;return consent;};
+  try {
+    await chooser(4,1);click('Démarrer');await until(ready,5000);
+    requireThat(calls===1&&c.wire===stableWire&&c.identity.epoch===stableEpoch&&
+      manager.encodeCurrent()===bytes,'same activity discard refusal changed document or context');
+    await record('SAME_CONTEXT_DIRTY_REFUSED',snapshot());
+    consent=true;await chooser(4,1);click('Démarrer');await until(ready,5000);
+    requireThat(calls===2&&c.wire===stableWire&&c.identity.epoch===stableEpoch&&
+      c.backend.ready&&!stableWire.transportClosed&&ws.getAllBlocks(false).length===0&&
+      !manager.hasCurrentTarget(),'same activity did not restart document or reloaded native context');
+    await record('SAME_CONTEXT_STARTER',snapshot());
+  } finally {window.confirm=original;}
+}
 async function qtFileRebind(c) {
   requireThat(/Firefox\/155\.0\b/.test(navigator.userAgent)&&
     typeof window.showOpenFilePicker!=='function'&&typeof window.showSaveFilePicker!=='function'&&
     document.body.dataset.projectFileMode==='wwi'&&window.WebeeBlocksProjectTransport,
     'real Firefox/Qt file transport not observed');
   const manager=window.WebeeBlocksProjectManager, ws=window.workspace;
-  const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
-  const land=ws.newBlock('webeeblocks_v2_land');
-  height.setFieldValue('0.4','NUM');takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
-  takeoff.nextConnection.connect(land.previousConnection);
-  for(const block of [takeoff,height,land]){block.initSvg();block.render();}
+  const {height}=buildProgram(ws);
   async function fileAction(id) {
     const control=document.getElementById(id);
     requireThat(!control.disabled,'file action not available: '+id);control.click();
@@ -139,12 +161,7 @@ async function main() {
   const firstWire=c.wire, firstEpoch=c.identity.epoch;
   await record('A4_V1',snapshot());
   const ws=window.workspace;
-  const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
-  const land=ws.newBlock('webeeblocks_v2_land');
-  height.setFieldValue('0.4','NUM');
-  takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
-  takeoff.nextConnection.connect(land.previousConnection);
-  for(const block of [takeoff,height,land]){block.initSvg();block.render();}
+  const {takeoff}=buildProgram(ws);
   const documentManager=window.WebeeBlocksProjectManager;
   const edited=documentManager.encodeCurrent();
   requireThat(edited.includes(takeoff.id),'program not serialized');
@@ -171,6 +188,7 @@ async function main() {
       'return reused old incarnation or restored discarded document');
     await record('A4_V1_RETURN',snapshot());
   } finally {window.confirm=originalConfirm;}
+  await restartSameActivity(c);
   if(qtFiles)await qtFileRebind(c);
   // Reload/new page is a new document, not a licence to reuse the old
   // native owner. Probe through the real broker (no CLAIM reuse, no flight).

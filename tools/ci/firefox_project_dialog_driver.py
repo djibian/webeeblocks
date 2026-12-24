@@ -129,6 +129,21 @@ class XDriver:
             if children:
                 self.x.XFree(children)
 
+    def window_titles(self):
+        titles = []
+        for window in self.windows():
+            actual = C.c_char_p()
+            fetched = self._volatile_window_query(
+                window,
+                lambda: self.x.XFetchName(self.display, window, C.byref(actual)),
+            )
+            if fetched and actual:
+                try:
+                    titles.append(actual.value.decode('utf-8', errors='replace'))
+                finally:
+                    self.x.XFree(actual)
+        return titles
+
     def mapped_window(self, title):
         wanted = title.encode()
         for window in self.windows():
@@ -346,7 +361,11 @@ def main():
         for index, (title, path) in enumerate((('Enregistrer le projet WebeeBlocks', targets[0]),
                 ('Enregistrer le projet WebeeBlocks', targets[1]),
                 ('Ouvrir un projet WebeeBlocks', targets[1])), 1):
-            window = wait_window(driver, title, overall)
+            try:
+                window = wait_window(driver, title, overall)
+            except RuntimeError:
+                print('CLASSROOM_X11_TITLES '+json.dumps(driver.window_titles()), flush=True)
+                raise
             driver.accept_path(window, str(path))
             wait_closed(driver, title, window, overall)
             print(f'CLASSROOM_DIALOG_STEP_OK {index} {title}', flush=True)
