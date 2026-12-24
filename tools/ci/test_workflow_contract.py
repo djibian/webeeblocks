@@ -606,12 +606,37 @@ class WorkflowTests(unittest.TestCase):
                    "foreign_scene", "ground_start", "scene_selector", "pupil", "product_ui")
         for runner in runners:
             self.assertEqual(a7.count("python3 tools/ci/run_classroom_mini_gp_" + runner + ".py"), 1)
+            command = next(line for line in a7.splitlines()
+                           if "python3 tools/ci/run_classroom_mini_gp_" + runner + ".py" in line)
+            self.assertIn("python3 tools/ci/run_classroom_mini_gp_offline.py ", command)
+        self.assertIn("ci-artifacts/progression-mini-gp-assets/*.json", a7)
         for evidence in ("geometry", "native-observer", "foreign-scene", "wrong-timestep",
                          "low-contact", "ground-start", "scene-selector", "blockly", "product-ui"):
             self.assertIn("ci-artifacts/progression-mini-gp-" + evidence + "/", a7)
         self.assertLess(a7.index('[[ "$TARGET_SHA" =~'), a7.index("uses: actions/checkout@v4"))
         self.assertLess(a7.index('test "$(git rev-parse HEAD)" = "$TARGET_SHA"'),
                         a7.index("python3 -m unittest -v"))
+
+    def test_a7_localized_source_refuses_non_uri_changes(self):
+        source = ROOT / "worlds/crazyflie_classroom_start.wbt"
+        original = source.read_text(encoding="utf-8")
+        prefix = "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"
+        self.assertEqual(original.count(prefix), 4)
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "localized.wbt"
+            valid = original.replace(prefix, "webots://")
+            env = dict(os.environ, WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE=str(path),
+                       PYTHONPATH=str(ROOT / "tools/ci"))
+            cmd = [sys.executable, "-c",
+                   "from prepare_classroom_altitude_scene_ack import SOURCE, compose; "
+                   "assert compose(SOURCE.read_text(encoding='utf-8')).count('webots://') == 4"]
+            for content, accepted in ((valid, True),
+                                      (valid.replace("basicTimeStep 32", "basicTimeStep 64"), False),
+                                      (original, False)):
+                with self.subTest(accepted=accepted):
+                    path.write_text(content, encoding="utf-8")
+                    result = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_a7_shared_input_guard_fails_closed(self):
         source = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
