@@ -274,7 +274,8 @@ static void test_document_session() {
   assert(!recovered.receive(data(thirdEpoch,thirdOwner,"STOP").c_str(),oldEpoch).payload);
   assert(recovered.recover(p+"RECOVER "+thirdEpoch+" "+key+" "+a,fourth));
   assert(!recovered.receive((claim(thirdEpoch,thirdOwner)+" "+key).c_str(),oldEpoch).payload);
-  assert(recovered.receive((claim(e,a)+" "+key).c_str(),oldEpoch).payload);
+  assert(!recovered.receive((claim(e,a)+" "+key).c_str(),oldEpoch).payload);
+  assert(recovered.receive((claim(fourthEpoch,a)+" "+key).c_str(),oldEpoch).payload);
 
   std::cout<<"PASS exclusive document session with native challenge\n";
 }
