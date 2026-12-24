@@ -305,13 +305,13 @@ class ProgressionLaunchTests(unittest.TestCase):
         import html
         import json
         import re
-        from tools.grand_prix.classroom_context import FREE_INDEX, world_name
+        from tools.grand_prix.classroom_context import FREE_INDEX, START_WORLD, world_name
         from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
         from tools.grand_prix.course_active_world_v2 import free_flight_world
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
             home = launcher.prepare_classroom_project(project)
-            self.assertEqual(home.name, world_name(FREE_INDEX))
+            self.assertEqual(home.name, START_WORLD)
             self.assertEqual(home.read_text(), free_flight_world())
             self.assertIn('robotWindow:', home.with_name('.'+home.stem+'.wbproj').read_text())
             page = project / 'plugins/robot_windows' / launcher.ROBOT_WINDOW / (launcher.ROBOT_WINDOW+'.html')
@@ -321,7 +321,12 @@ class ProgressionLaunchTests(unittest.TestCase):
             self.assertEqual(len(expected), 35)
             self.assertEqual([(o['activity'], o['variant']) for o in offered], expected + [(0, 1)])
             self.assertEqual(offered[-1], dict(activity=0, variant=1, index=FREE_INDEX, course=FREE_FLIGHT_IDENTIFIER))
-            self.assertEqual(len(list(home.parent.glob('*.wbt'))), 36)
+            # The startup perspective is one-shot. Every offered LOAD target,
+            # including free flight, must be free of auto-open instructions.
+            self.assertEqual(len(list(home.parent.glob('*.wbt'))), 37)
+            free = home.parent / world_name(FREE_INDEX)
+            self.assertEqual(free.read_bytes(), home.read_bytes())
+            self.assertNotIn('robotWindow:', free.with_name('.'+free.stem+'.wbproj').read_text())
             for item in offered[:-1]:
                 course = launcher.selected_course(item['activity'], item['variant'])
                 world = home.parent / world_name(item['index'])

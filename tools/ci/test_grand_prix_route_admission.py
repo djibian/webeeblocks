@@ -808,6 +808,13 @@ int main(int argc,char** argv){
   const std::string get="GP_CONTEXT_V1 GET nonce="+nonce;
   fresh();ready();reply.clear();
   assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // old fixed CLI
+  worldPath=std::string(argv[1])+"/webeeblocks-classroom-start.wbt";
+  assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // alias with a different course
+  fresh("gp-free-flight-v1");ready();
+  assert(gp_u_filter_raw(get.c_str())==0);
+  const std::string startupPrefix="GP_CONTEXT_V1 CURRENT nonce="+nonce+" course=gp-free-flight-v1 epoch=";
+  assert(reply.rfind(startupPrefix,0)==0 && reply.size()==startupPrefix.size()+32);
+  fresh();ready();
   worldPath=std::string(argv[1])+"/webeeblocks-course-00.wbt";
   assert(gp_u_filter_raw(get.c_str())==0);
   const std::string prefix="GP_CONTEXT_V1 CURRENT nonce="+nonce+" course="+canonical+" epoch=";
@@ -819,6 +826,7 @@ int main(int argc,char** argv){
   const std::string refused="GP_CONTEXT_V1 REFUSED nonce="+nonce;
   assert(load(1,std::string(32,'a'))==0 && reply==refused && loadedWorld.empty());
   assert(load(35,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(load(36,epoch)==0 && reply==refused && loadedWorld.empty());
   assert(load(2,epoch)==0 && reply==refused && loadedWorld.empty());
   admit();assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
   const auto recover=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+foreignDocument;

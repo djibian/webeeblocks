@@ -12,6 +12,7 @@ import secrets
 from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 
 FREE_INDEX = 35
+START_WORLD = "webeeblocks-classroom-start.wbt"
 SETUP_TAG = '<script src="setup.js?rev=20261224-context-recovery"></script>'
 
 
@@ -42,13 +43,22 @@ def stage_contexts(worlds, choices, *, auto_open_free):
         target.write_text(scene, encoding="utf-8", newline="")
         clean = perspective_without_window(view)
         target.with_name("." + target.stem + ".wbproj").write_text(
-            view if free and auto_open_free else clean,
-            encoding="utf-8", newline="")
+            clean, encoding="utf-8", newline="")
+        # Webots opens a Robot Window whenever the loaded perspective asks
+        # for it. Only the initial Linux launch needs that request; returning
+        # to free flight must retain the existing browser like any other LOAD.
+        if free and auto_open_free:
+            initial = worlds / START_WORLD
+            if initial.exists():
+                raise ValueError("Duplicated classroom startup world")
+            initial.write_text(scene, encoding="utf-8", newline="")
+            initial.with_name("." + initial.stem + ".wbproj").write_text(
+                view, encoding="utf-8", newline="")
         offered.append(dict(activity=activity, variant=variant, index=index, course=identifier))
     start = worlds / world_name(FREE_INDEX)
     if not start.is_file() or not any(c["index"] == FREE_INDEX for c in offered):
         raise ValueError("Missing canonical free-flight context")
-    return start, offered
+    return (worlds / START_WORLD if auto_open_free else start), offered
 
 
 def catalog_tag(page, offered):

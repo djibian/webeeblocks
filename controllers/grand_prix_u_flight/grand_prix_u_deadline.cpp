@@ -57,6 +57,9 @@ std::string classroomWorld() {
   const auto slash=world.find_last_of("/\\");
   if(slash==world.npos)return {};
   const auto name=world.substr(slash+1);
+  // The Linux startup perspective alone opens the browser. The identical
+  // free-flight LOAD target retains it; the startup alias is never a target.
+  if(name=="webeeblocks-classroom-start.wbt" && routeConfig=="gp-free-flight-v1")return world;
   if(name.size()!=sizeof("webeeblocks-course-00.wbt")-1 ||
      name.compare(0,19,"webeeblocks-course-") ||
      name[19]<'0' || name[19]>'3' || name[20]<'0' || name[20]>'9' ||
