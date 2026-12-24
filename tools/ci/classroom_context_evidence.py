@@ -17,7 +17,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
                 ('SAME_CONTEXT_DIRTY_REFUSED', a4v1), ('SAME_CONTEXT_STARTER', a4v1)]
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
-    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_REFUSED', None), ('PASS', None)])
+    expected.extend([('FOREIGN_DOCUMENT_REFUSED', a4v1), ('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1), ('PASS', a4v1)])
     if [e['stage'] for e in events] != [stage for stage, _ in expected]:
         raise RuntimeError('missing or duplicated real browser transitions')
     values = {e['stage']:e['value'] for e in events}
@@ -37,13 +37,16 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_DIRTY_REFUSED'] or
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_STARTER'] or
             epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
-            epochs['RELOAD_REFUSED'] is not None or epochs['PASS'] is not None):
+            epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] in incarnations | {epochs[final],None} or
+            epochs['PASS'] != epochs['RELOAD_RECOVERED']):
         raise RuntimeError('wrong native incarnation change or refusal')
     if values['FOREIGN_DOCUMENT_REFUSED'].get('foreignDocument') != 'DOCUMENT_IN_USE':
         raise RuntimeError('exclusive native document refusal not observed')
-    if any(values[stage]['state'] != 'ERREUR' or values[stage]['activity'] is not None
-           for stage in ('RELOAD_REFUSED','PASS')):
-        raise RuntimeError('browser reload acquired a context or did not fail closed')
+    dirty, restored=values['RELOAD_DIRTY'],values['RELOAD_RECOVERED']
+    if (restored.get('state')!='PRÊT' or restored.get('previousEpoch')!=dirty['epoch'] or
+        restored.get('bytes')!=dirty.get('bytes') or not restored.get('bytes') or
+        restored.get('name')!=dirty.get('name') or restored.get('staleAccepted') is not False):
+        raise RuntimeError('browser reload did not preserve the edited work and revoke its old document')
     result = {'journal_sha256': digest, 'worlds': dict(expected)}
     if qt_files is not None:
         files = values['QT_FILE_REBIND']
@@ -59,5 +62,11 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             if data != files[field].encode('utf-8'):
                 raise RuntimeError('actual native Qt file differs from browser document: ' + name)
             hashes[name] = hashlib.sha256(data).hexdigest()
+        if not restored.get('target') or restored.get('name')!='reload.wbb':
+            raise RuntimeError('native broker target not retained')
+        recovered=(qt_files/'reload.wbb').read_bytes()
+        if recovered!=restored['bytes'].encode('utf-8'):
+            raise RuntimeError('same-file Save after reload did not commit exact bytes')
+        hashes['reload.wbb']=hashlib.sha256(recovered).hexdigest()
         result['actual_qt_file_sha256'] = hashes
     return result

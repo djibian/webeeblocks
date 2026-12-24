@@ -493,7 +493,9 @@
   // DISCOVER does not grant authority. The native process supplies an
   // independent challenge before a document may claim it. Only a real
   // tagged Runtime HELLO reply completes readiness, never an admission ACK.
-  RuntimeV2WwiBackend.createDocumentSession = function() {
+  RuntimeV2WwiBackend.createDocumentSession = function(recoveryKey, recovering) {
+    if (recoveryKey !== undefined && !/^[0-9a-f]{64}$/.test(recoveryKey))
+      throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
     if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function')
       throw new RuntimeV2BackendError('DOCUMENT_SESSION_UNAVAILABLE');
     var bytes = new Uint8Array(32);
@@ -502,6 +504,7 @@
     var prefix = 'WEBEEBLOCKS_DOCUMENT_V1 ';
     var epoch = null;
     var state = 'new';
+    var retiredEpoch = null;
     var hello = PREFIX + ' HELLO';
     function fail(code) {
       state = 'closed';
@@ -531,9 +534,16 @@
         var match = /^WEBEEBLOCKS_DOCUMENT_V1 (CHALLENGE|REFUSED|DATA) ([0-9a-f]{32}) ([0-9a-f]{64})(?: (.+))?$/.exec(message);
         if (!match || match[3] !== token || (match[1] === 'DATA') !== (match[4] !== undefined)) return null;
         if (match[1] === 'CHALLENGE' && state === 'discovering') {
+          if (retiredEpoch === match[2]) fail('DOCUMENT_IN_USE');
           epoch = match[2];
           state = 'claiming';
-          sendWire(prefix + 'CLAIM ' + epoch + ' ' + token);
+          sendWire(prefix + 'CLAIM ' + epoch + ' ' + token + (recoveryKey ? ' ' + recoveryKey : ''));
+          return null;
+        }
+        if (match[1] === 'REFUSED' && state === 'discovering' && recovering && recoveryKey && retiredEpoch === null) {
+          retiredEpoch = match[2];
+          sendWire(prefix + 'RECOVER ' + retiredEpoch + ' ' + recoveryKey + ' ' + token);
+          sendWire(prefix + 'DISCOVER ' + token);
           return null;
         }
         if (match[1] === 'REFUSED' && (state === 'discovering' || epoch === match[2]))
@@ -542,6 +552,7 @@
         if (state === 'claiming' && match[4] === PREFIX + ' READY HELLO') state = 'active';
         return state === 'active' ? match[4] : null;
       },
+      recovered: function() { return state === 'active' && retiredEpoch !== null; },
       close: function() { state = 'closed'; }
     };
   };

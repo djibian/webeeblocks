@@ -122,18 +122,35 @@ async function qtFileRebind(c) {
 }
 async function main() {
   if(reloadSequence!==null) {
-    // An actual browser reload creates a different document. It must not
-    // resume the former owner's native control or silently load a new world.
-    await until(()=>window.WebeeBlocksProjectManager && state()==='ERREUR');
-    const c=pristine();
-    requireThat(c.choice===null&&c.identity===null&&c.wire===null&&window.runtimeBackend===null&&
-      !c.canChoose()&&button().disabled&&document.getElementById('submit').disabled&&
-      document.getElementById('projectOpen').disabled&&document.getElementById('projectSaveAs').disabled&&
-      document.getElementById('runtimeDetail').textContent.includes('simulation déjà ouverte'),
-      'reload did not fail closed with the existing exclusive document policy');
-    await record('RELOAD_REFUSED',snapshot());
+    const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
+    await until(()=>window.WebeeBlocksProjectManager && state()==='PRÊT' && ready());
+    const c=pristine(), manager=window.WebeeBlocksProjectManager;
+    requireThat(c.choice?.course===previous.course && c.identity?.epoch!==previous.epoch &&
+      c.backend.ready && c.wire.documentSession.recovered() && !window.runtimeRunning &&
+      manager.encodeCurrent()===previous.bytes && manager.currentName()===previous.name,
+      'reload did not recover exact edited program and admit only a fresh document');
+    const raw=new c.RobotWindow({preserveDocument:true});
+    let staleAccepted=false;
+    raw.receive=value=>{if(value.includes(previous.probe))staleAccepted=true;};
+    raw.send(previous.stale);
+    await delay(800);raw.endSession();
+    requireThat(!staleAccepted,'retired document could still query native context');
+    if(qtFiles) {
+      requireThat(manager.hasCurrentTarget()&&!document.getElementById('projectSave').disabled,
+        'same native broker lost its legitimately retained reference');
+      // Same-file Save must not open another dialog or change the program.
+      document.getElementById('projectSave').click();
+      await until(()=>!window.runtimeProjectPending,5000);
+      requireThat(document.getElementById('projectFileState').dataset.error==='false' &&
+        manager.currentName()===previous.name && manager.encodeCurrent()===previous.bytes,
+        'same-file Save after recovery failed');
+    }
+    await record('RELOAD_RECOVERED',{...snapshot(),previousEpoch:previous.epoch,
+      bytes:manager.encodeCurrent(),name:manager.currentName(),staleAccepted,
+      target:manager.hasCurrentTarget()});
     await record('PASS',snapshot());
     sessionStorage.removeItem(reloadKey);
+    sessionStorage.removeItem(reloadKey+'-document');
     return;
   }
   await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());
@@ -208,6 +225,22 @@ async function main() {
     c.wire===owner&&c.identity.epoch===ownerEpoch&&c.backend.ready&&ready(),
     'foreign document acquired or modified the owner');
   await record('FOREIGN_DOCUMENT_REFUSED',{...snapshot(),foreignDocument:foreign.transportFailureCode});
+  const manager=window.WebeeBlocksProjectManager;
+  if(!ws.getAllBlocks(false).length)buildProgram(ws);
+  if(qtFiles) {
+    document.getElementById('projectSaveAs').click();
+    await until(()=>!window.runtimeProjectPending,35000);
+    requireThat(manager.hasCurrentTarget() && manager.currentName()==='reload.wbb','reload target not authorized');
+  }
+  const before=manager.encodeCurrent();
+  const number=ws.getAllBlocks(false).find(b=>b.type==='math_number');
+  number.setFieldValue('0.7','NUM');
+  const bytes=manager.encodeCurrent();requireThat(bytes!==before,'reload stimulus was not dirty');
+  const probe='d'.repeat(32);
+  const stale=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+probe);
+  await record('RELOAD_DIRTY',{...snapshot(),bytes,name:manager.currentName(),target:manager.hasCurrentTarget()});
+  sessionStorage.setItem(reloadKey+'-document',JSON.stringify({course:c.identity.course,epoch:c.identity.epoch,
+    bytes,name:manager.currentName(),probe,stale}));
   sessionStorage.setItem(reloadKey,String(seq));
   window.location.reload();
 }

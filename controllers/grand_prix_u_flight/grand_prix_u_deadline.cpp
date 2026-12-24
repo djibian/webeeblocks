@@ -47,6 +47,22 @@ bool fileIdle=false;
 constexpr const char *oracleName="grand-prix-route-v2";
 constexpr const char *evaluatorDef="GP_ROUTE_EVALUATOR";
 std::string routeConfig,routeEpoch;
+// Classroom lifecycle is opt-in by the staged world identity. Explicit CLI
+// qualification worlds continue to use their existing fixed-document policy.
+std::string contextEpoch;
+bool contextRetiring=false;
+std::string classroomWorld() {
+  const char *path=wb_robot_get_world_path();
+  const std::string world=path?path:"";
+  const auto slash=world.find_last_of("/\\");
+  if(slash==world.npos)return {};
+  const auto name=world.substr(slash+1);
+  if(name.size()!=sizeof("webeeblocks-course-00.wbt")-1 ||
+     name.compare(0,19,"webeeblocks-course-") ||
+     name[19]<'0' || name[19]>'3' || name[20]<'0' || name[20]>'9' ||
+     (name[19]=='3' && name[20]>'4') || name.substr(21)!=".wbt")return {};
+  return world;
+}
 unsigned long long routeAttempt=0;
 long long routeIssued=-1,routeAlive=-1,routeObserved=-1;
 bool nativeRouteDeadline=false; // Latched only at the real 210000 ms boundary.
@@ -778,9 +794,26 @@ extern "C" void gp_u_file_idle(int idle) {
   if(begin<0) {if(fileIdle)challengeRoute();else clearRouteEpoch();}
 #endif
 }
+#if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+extern "C" int gp_route_recovery_message(const char *raw) {
+  constexpr const char *prefix="WEBEEBLOCKS_DOCUMENT_V1 RECOVER ";
+  if(!raw || std::strncmp(raw,prefix,std::strlen(prefix)))return 0;
+  // First discriminating experiment: recover a healthy idle incarnation in
+  // place. Do not reopen control in an execution, RESET or uncertain state.
+  unsigned long long current=0;long long now=0;
+  if(!classroomWorld().empty() && !contextRetiring && begin<0 && !expired &&
+     fileIdle && landed && routePausePhase==RoutePausePhase::IDLE &&
+     routeFpsPendingNonce.empty() && currentAttempt(current) && current==routeAttempt &&
+     routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now) &&
+     wbb_document::session.recover(raw)) {
+    contextEpoch.clear(); // fresh context admission on the same native world
+    routeClockNonce.clear();routeClockLastSecond=-1;
+  }
+  return 1;
+}
+#endif
 extern "C" int gp_u_filter_raw(const char *message) {
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
-  static bool contextRetiring=false;
   if(contextRetiring)return 0;
   if(routePauseMessage(message))return 0;
 #endif
@@ -812,17 +845,10 @@ extern "C" int gp_u_filter_raw(const char *message) {
   // required, so a failed/unknown attempt must be reset normally first.
   const std::string contextPrefix="GP_CONTEXT_V1 ";
   if(message && !std::strncmp(message,contextPrefix.c_str(),contextPrefix.size())) {
-    static std::string contextEpoch;
     const std::string request=message+contextPrefix.size();
-    const char *path=wb_robot_get_world_path();
-    const std::string world=path?path:"";
+    const std::string world=classroomWorld();
+    if(world.empty())return 0;
     const auto slash=world.find_last_of("/\\");
-    const std::string basename=slash==world.npos?world:world.substr(slash+1);
-    // Explicit qualification worlds never opt into this lifecycle protocol.
-    if(basename.size()!=sizeof("webeeblocks-course-00.wbt")-1 ||
-       basename.compare(0,19,"webeeblocks-course-") ||
-       basename[19]<'0' || basename[19]>'3' || basename[20]<'0' || basename[20]>'9' ||
-       basename.substr(21)!=".wbt" || slash==world.npos)return 0;
     unsigned long long current=0;long long now=0;
     const bool ready=!contextRetiring && begin<0 && !expired && fileIdle &&
       routePausePhase==RoutePausePhase::IDLE && routeFpsPendingNonce.empty() &&

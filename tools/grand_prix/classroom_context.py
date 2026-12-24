@@ -67,7 +67,7 @@ def catalog_tag(page, offered):
         raise ValueError("Invalid classroom Robot Window entry point")
     data = html.escape(json.dumps(offered, separators=(",", ":")), quote=True)
     return page.replace(SETUP_TAG, SETUP_TAG.replace('></script>',
-                        f' data-classroom-contexts="{data}"></script>'))
+                        f' data-classroom-session="{secrets.token_hex(16)}" data-classroom-contexts="{data}"></script>'))
 
 
 def serve_home(robot):

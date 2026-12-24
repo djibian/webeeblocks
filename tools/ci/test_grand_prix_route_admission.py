@@ -84,7 +84,7 @@ extern "C" void gp_route_test_age_pause_heartbeat_ms(int);
 std::deque<std::string> messages;std::string delivered;
 std::vector<std::string> sent,wireRefusals;
 const std::string documentPrefix="WEBEEBLOCKS_DOCUMENT_V1 ";
-const std::string documentOwner(64,'a'),foreignDocument(64,'b');
+std::string documentOwner(64,'a');const std::string foreignDocument(64,'b');
 std::string documentEpoch,oldDocumentEpoch;
 std::string documentFrame(const std::string& payload,
                           const std::string& doc=documentOwner,
@@ -216,7 +216,8 @@ int main(int argc,char** argv){
   assert(discover.reply==challengePrefix+documentEpoch+" "+documentOwner);
   oldDocumentEpoch=documentEpoch;
   oldDocumentEpoch[0]=oldDocumentEpoch[0]=='0'?'1':'0';
-  const auto claim=wbb_document::session.receive((documentPrefix+"CLAIM "+documentEpoch+" "+documentOwner).c_str());
+  const std::string recoveryKey(64,'c');
+  const auto claim=wbb_document::session.receive((documentPrefix+"CLAIM "+documentEpoch+" "+documentOwner+" "+recoveryKey).c_str());
   assert(claim.reply.empty() && claim.payload && !std::strcmp(claim.payload,"WEBEEBLOCKS_RUNTIME_V2 HELLO"));
 
   // Forced-LAND velocity braking is admitted only for a FAILED native A6
@@ -811,7 +812,26 @@ int main(int argc,char** argv){
   assert(load(35,epoch)==0 && reply==refused && loadedWorld.empty());
   assert(load(2,epoch)==0 && reply==refused && loadedWorld.empty());
   admit();assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
-  fresh();ready();assert(load(1,epoch)==0);
+  const auto recover=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+foreignDocument;
+  assert(gp_route_recovery_message(recover.c_str())==1); // active attempt must refuse
+  assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  fresh();ready();gp_u_deadline(now,0);
+  assert(gp_route_recovery_message(recover.c_str())==1); // no proven ground
+  assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  gp_u_deadline(now,1);reply.clear();
+  assert(gp_route_recovery_message(recover.c_str())==1);
+  assert(!wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  assert(loadedWorld.empty()); // native context remains, but old document fenced
+  const auto challengeNew=wbb_document::session.receive((documentPrefix+"DISCOVER "+foreignDocument).c_str());
+  const auto epochNew=challengeNew.reply.substr(challengePrefix.size(),32);
+  assert(epochNew!=documentEpoch && challengeNew.reply==challengePrefix+epochNew+" "+foreignDocument);
+  assert(wbb_document::session.receive((documentPrefix+"CLAIM "+epochNew+" "+foreignDocument+" "+recoveryKey).c_str()).payload);
+  documentEpoch=epochNew;documentOwner=foreignDocument; // harness follows fresh owner only now
+  assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply.rfind(prefix,0)==0 && reply.substr(prefix.size())!=epoch);
+  const auto renewed=reply.substr(prefix.size());
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  fresh();ready();assert(load(1,renewed)==0);
   assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
   assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");
   reply.clear();assert(load(1,epoch)==0&&reply.empty());

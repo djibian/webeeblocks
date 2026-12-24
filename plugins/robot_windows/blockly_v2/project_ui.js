@@ -7,6 +7,7 @@
   var brokerTransport = null;
   var classroom = window.WebeeBlocksClassroomContexts;
   var classroomBrowserTransport = null;
+  var draftEnabled=false;
 
   function fileState(text, error) {
     var target = document.getElementById('projectFileState');
@@ -144,7 +145,7 @@
     var save = document.getElementById('projectSave');
     var saveAs = document.getElementById('projectSaveAs');
     var editorReadOnly = documentRuntimeLocked();
-    if (classroom && !classroom.choice) editorReadOnly = true;
+    if (classroom && !classroom.choice && !classroom.editorReady) editorReadOnly = true;
     var locked = runtimeProjectPending || !supported || editorReadOnly;
     var blocklyDiv = document.getElementById('blocklyDiv');
     // Blockly 13's native read-only mode blocks editing while keeping its scrollbars live.
@@ -189,6 +190,11 @@
     }
   }
 
+  function persistDraft() {
+    if(!classroom || !draftEnabled || !manager || manager.isApplying())return;
+    try {window.sessionStorage.setItem(classroom.storageKey+'-draft',JSON.stringify(manager.sessionDraft()));}
+    catch(error) { diagnostic('session-draft',error);fileState('Récupération automatique indisponible : enregistrez votre programme.',true); }
+  }
   function setRuntimeLocked(locked) {
     runtimeLocked = locked === true;
     renderButtons();
@@ -220,6 +226,7 @@
       return null;
     } finally {
       runtimeProjectPending = false;
+      persistDraft();
       updateRuntimeActions();
       renderButtons();
     }
@@ -553,6 +560,7 @@
               return transport;
             });
             classroom.choice = profile;
+            classroom.editorReady=true;
             supported = manager.nativeFileSystemAccess;
             document.body.dataset.projectFileMode = classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';
             if (runtimeBackend.capabilities.simulationDebug === true) document.getElementById('debugPanel').hidden=false;
@@ -656,9 +664,27 @@
       }
       phase = 'files';
       classroomBrowserTransport = classroom ? browserTransport : null;
-      var transport = classroom ? {nativeFileSystemAccess:false,mode:"awaiting-activity"} :
-        await createDirectTransport(directRobotWindow, browserTransport);
-      if (brokerTransport && directRobotWindow.transportClosed)
+      var admitted=null;
+      if(classroom) {
+        try {
+          admitted=await classroom.bootPromise;
+          if(admitted) {
+            classroom.choice=admitted.choice;
+            applyProfile(classroom.profile(admitted.choice));
+            classroom.activate(admitted);
+            directRobotWindow=admitted.wire;
+          }
+        } catch(error) { diagnostic('classroom-recovery',error); }
+      }
+      var transport;
+      if(classroom && !directRobotWindow) {
+        transport=classroom.recoveryKey && window.sessionStorage.getItem(classroom.storageKey+'-draft') ?
+          browserTransport : {nativeFileSystemAccess:false,mode:'awaiting-activity'};
+      } else {
+        try {transport=await createDirectTransport(directRobotWindow,browserTransport);}
+        catch(error) {if(!classroom)throw error;diagnostic('classroom-files',error);transport=browserTransport;}
+      }
+      if (!classroom && brokerTransport && directRobotWindow.transportClosed)
         throw new Error('Webots session ended during file discovery');
       phase = 'manager';
 
@@ -677,8 +703,24 @@
         transport: transport
       }));
       window.WebeeBlocksProjectManager = manager;
+      var recovered=false;
+      if(classroom && classroom.recoveryKey) {
+        var raw=window.sessionStorage.getItem(classroom.storageKey+'-draft');
+        if(raw!==null) {
+          // Qt references survive ONLY proven rotation of the same native
+          // broker. A new process or unavailable broker can never inherit them.
+          manager.restoreSessionDraft(JSON.parse(raw),admitted?runtimeProfile:null,
+            !!(admitted && admitted.wire.documentSession?.recovered() && transport.mode==='wwi'));
+          recovered=true;
+        }
+        draftEnabled=true;
+        workspace.addChangeListener(event=>{if(event && !event.isUiEvent)persistDraft();});
+        window.addEventListener('pagehide',persistDraft);
+        persistDraft();
+        classroom.editorReady=!!admitted || recovered;
+      }
       supported = manager.nativeFileSystemAccess;
-      document.body.dataset.projectFileMode = transport.mode || 'native';
+      document.body.dataset.projectFileMode = supported ? transport.mode || 'native' : (classroom && !recovered ? 'awaiting-activity' : 'unavailable');
       window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
       }));
@@ -689,12 +731,18 @@
         return;
       }
 
-      fileState(classroom ? 'Choisissez une activité pour ouvrir ou enregistrer un projet .wbb.' :
+      if(classroom && admitted && !admitted.wire.transportClosed) {
+        if(runtimeBackend.capabilities.simulationDebug===true)document.getElementById('debugPanel').hidden=false;
+        setRuntimeStatus('PRÊT','A'+admitted.choice.activity+' — parcours '+admitted.choice.variant);
+      }
+      fileState(recovered ? (manager.currentName()?'Programme récupéré : '+manager.currentName():'Programme récupéré') :
+        classroom && !admitted ? 'Choisissez une activité pour ouvrir ou enregistrer un projet .wbb.' :
         'Aucun fichier projet sélectionné', false);
       bindProjectButtons();
       renderButtons();
     })().catch(function(error) {
       diagnostic('initialisation-' + phase, error);
+      if(classroom && classroom.wire && classroom.choice)classroom.abort();
       // A transport/READY failure is not a browser capability observation.
       // Keep every project action disabled; do not retry an uncertain start.
       supported = false;

@@ -199,6 +199,7 @@ static const std::string prefix(wbb_document::prefix);
 static std::vector<std::string> filtered;
 static int entropyCalls = 0;
 std::string wbb_document::freshEpoch() { ++entropyCalls; return epoch; }
+extern "C" int gp_route_recovery_message(const char *) { return 0; }
 extern "C" int gp_u_filter_raw(const char *raw) {
   filtered.emplace_back(raw);
   return filtered.back().rfind("GP_ROUTE_FPS_V1 ", 0) != 0;
@@ -246,6 +247,24 @@ static void test_document_session() {
   assert(next.receive(discover(b).c_str(),newEpoch).reply==p+"CHALLENGE "+f+" "+b);
   assert(next.receive(claim(f,b).c_str(),newEpoch).payload);
   assert(next.frame("OK")==data(f,b,"OK"));assert(s.frame("OK")==data(e,a,"OK"));
+  const std::string key(64,'c');
+  Session recovered;
+  assert(recovered.receive(discover(a).c_str(),oldEpoch).reply==p+"CHALLENGE "+e+" "+a);
+  assert(recovered.receive((claim(e,a)+" "+key).c_str(),oldEpoch).payload);
+  const auto request=p+"RECOVER "+e+" "+key+" "+b;
+  assert(!recovered.recover(p+"RECOVER "+e+" "+a+" "+b,newEpoch));
+  assert(!recovered.recover(p+"RECOVER "+f+" "+key+" "+b,newEpoch));
+  assert(!recovered.recover(request,oldEpoch)); // entropy must rotate
+  assert(recovered.recover(request,newEpoch));
+  assert(!recovered.recover(request,newEpoch));
+  assert(!recovered.receive(data(e,a,"STOP").c_str(),oldEpoch).payload);
+  assert(!recovered.receive(data(f,b,"STOP").c_str(),oldEpoch).payload);
+  assert(recovered.receive(discover(a).c_str(),oldEpoch).reply==p+"REFUSED "+f+" "+a);
+  assert(recovered.receive(discover(b).c_str(),oldEpoch).reply==p+"CHALLENGE "+f+" "+b);
+  assert(!recovered.receive(claim(f,b).c_str(),oldEpoch).payload);
+  assert(recovered.receive((claim(f,b)+" "+key).c_str(),oldEpoch).payload);
+  assert(recovered.receive(data(f,b,"STOP").c_str(),oldEpoch).payload);
+  assert(!recovered.receive(data(f,a,"STOP").c_str(),oldEpoch).payload);
   std::cout<<"PASS exclusive document session with native challenge\n";
 }
 int main() {

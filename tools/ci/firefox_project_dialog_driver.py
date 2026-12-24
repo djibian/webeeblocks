@@ -352,7 +352,7 @@ def main():
     root = Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
     if args.classroom_context:
-        targets = [(root / name).resolve() for name in ('first.wbb','second.wbb')]
+        targets = [(root / name).resolve() for name in ('first.wbb','second.wbb','reload.wbb')]
         if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists() for path in targets):
             raise RuntimeError('classroom test paths must be fresh lowercase ASCII without underscore')
         driver = XDriver()
@@ -360,7 +360,8 @@ def main():
         overall = time.monotonic() + args.timeout
         for index, (title, path) in enumerate((('Enregistrer le projet WebeeBlocks', targets[0]),
                 ('Enregistrer le projet WebeeBlocks', targets[1]),
-                ('Ouvrir un projet WebeeBlocks', targets[1])), 1):
+                ('Ouvrir un projet WebeeBlocks', targets[1]),
+                ('Enregistrer le projet WebeeBlocks', targets[2])), 1):
             try:
                 window = wait_window(driver, title, overall)
             except RuntimeError:

@@ -881,6 +881,23 @@ async function proveClassroomDocumentTransition() {
     block.setFieldValue(.6,'NUM');
     const changed=manager.encodeCurrent();
     assert.notEqual(changed,original);
+    const draft=JSON.parse(JSON.stringify(manager.sessionDraft()));
+    const recoveredWorkspace=new Blockly.Workspace();let recoveredProfile=entry.profile;
+    try {
+      const restored=Projects.createManager({...entry.options,workspace:recoveredWorkspace,
+        getProfile:()=>recoveredProfile,setProfile:p=>{recoveredProfile=p;},confirmDiscard:()=>false,transport:browser});
+      restored.restoreSessionDraft(draft,entry.profile,false);
+      assert.equal(restored.encodeCurrent(),changed);
+      assert.equal(restored.currentName(),'work.wbb');
+      assert.equal(restored.hasCurrentTarget(),false,'browser handle not falsely restored');
+      await assert.rejects(restored.openTemplateText(entry.profile.id+'.wbb',Projects.createStarterText(entry.profile.id)),/cancelled/);
+      const wwi={...draft,reference:'native-reference'};
+      restored.restoreSessionDraft(wwi,entry.profile,false);
+      assert.equal(restored.hasCurrentTarget(),false,'unconfirmed broker never inherits target');
+      restored.restoreSessionDraft(wwi,entry.profile,true);
+      assert.equal(restored.hasCurrentTarget(),true,'confirmed retained native broker can keep reference');
+    } finally {recoveredWorkspace.dispose();}
+
     await assert.rejects(manager.changeClassroomActivity(next.profile,false,async()=>{
       effects++;return browser;
     }),/cancelled/);

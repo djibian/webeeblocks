@@ -486,6 +486,44 @@
       loadWorkspaceWithProfile(saved.profile, saved.workspace, options.workspace, dependencies());
       options.activityContract.applyFieldBounds(saved.profile, options.workspace);
     }
+    // A tab draft is not a .wbb save or an authority token. It includes the
+    // raw Blockly state so incomplete edits (even temporarily unsaveable ones)
+    // survive reload. A restored file name is only a Save As suggestion.
+    function sessionDraft() {
+      return {version:1, profile:options.getProfile().id,
+        source:importedSourceProfile && importedSourceProfile.id,
+        workspace:options.Blockly.serialization.workspaces.save(options.workspace),
+        name:targetName, clean:cleanBytes,
+        reference:targetHandle && targetHandle.kind==='wwi' ? targetHandle.reference : null};
+    }
+    function restoreDraft(draft, activeProfile) {
+      if (!draft || draft.version!==1 || !isObject(draft.workspace))
+        fail('invalid session draft');
+      var catalogue=options.portableActivitiesDocument || options.activitiesDocument;
+      var resolve=id=>options.profiles.resolveById(catalogue,id,options.blockCatalog);
+      var savedProfile=resolve(draft.profile);
+      var source=draft.source ? resolve(draft.source) : savedProfile;
+      var next=activeProfile || savedProfile;
+      var previous=snapshot(), previousSource=importedSourceProfile;
+      applying=true;
+      try {
+        options.setProfile(next);
+        options.workspace.clear();
+        loadWorkspaceWithProfile(source,draft.workspace,options.workspace,dependencies());
+        if (draft.source || source.id!==next.id)
+          preservePortableFields(source,draft.workspace,options.workspace,options.Blockly);
+        importedSourceProfile=(draft.source || source.id!==next.id)?source:null;
+      } catch(error) {
+        importedSourceProfile=previousSource;
+        try {
+          options.setProfile(previous.profile);
+          options.workspace.clear();
+          loadWorkspaceWithProfile(previousSource||previous.profile,previous.workspace,options.workspace,dependencies());
+          if(previousSource)preservePortableFields(previousSource,previous.workspace,options.workspace,options.Blockly);
+        } catch(rollbackError) { error=noteFailure(error,'rollbackError',rollbackError); }
+        throw error;
+      } finally {applying=false;}
+    }
     async function releaseTarget(handle) {
       if (!handle || typeof options.transport.release !== 'function') return;
       try { await options.transport.release(handle); }
@@ -592,6 +630,14 @@
       cleanBytes = typeof options.initialCleanBytes === 'string' ? options.initialCleanBytes : null;
     } else rememberCurrent();
     return {
+      sessionDraft: sessionDraft,
+      restoreSessionDraft(draft, activeProfile, recoveredNativeBroker) {
+        restoreDraft(draft,activeProfile);
+        targetHandle=recoveredNativeBroker && typeof draft.reference==='string' &&
+          /^[A-Za-z0-9_-]{1,128}$/.test(draft.reference) ? {kind:'wwi',reference:draft.reference} : null;
+        targetName=typeof draft.name==='string' && draft.name.trim()?preserveSelectedName(draft.name):null;
+        cleanBytes=typeof draft.clean==='string'?draft.clean:null;
+      },
       async changeClassroomActivity(profile, keepDocument, transition) {
         // Validate and obtain replacement consent BEFORE any native effect.
         // Variant changes deliberately do not serialize/reload the workspace.

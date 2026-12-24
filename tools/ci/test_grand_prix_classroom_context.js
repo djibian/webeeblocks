@@ -67,12 +67,15 @@ function fixture(catalog=choices, initialCourse='home') {
       }
     }
   }
+  const store=new Map();
   const context={
+    sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)},
+    navigator:{locks:{request:(key,options,callback)=>{callback({});return Promise.resolve();}}},
     WebeeBlocksActivities:activities, WebeeBlocksGrandPrixProgression:progression,
     WebeeBlocksWwiBackend:Backend,
     WebeeBlocksActivityContract:{execute(){},preflightWorkspace(){},preflightAst(){},applyFieldBounds(){}},
     WebeeBlocksRuntimeOutcome:{classify(){}}, Blockly:{inject(){}},
-    document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog)},getAttribute(){return null;}}},
+    document:{currentScript:{dataset:{classroomContexts:JSON.stringify(catalog),classroomSession:'a'.repeat(32)},getAttribute(){return null;}}},
     crypto:webcrypto, Uint8Array, setTimeout, clearTimeout,
     setRuntimeStatus(state){states.push(state);}, setRuntimeFailure(){}, setDebugControls(){}, receiveMessage(){},
   };
@@ -141,6 +144,20 @@ async function proveClassroomContext() {
   assert.equal(reloaded.wires.length,1);assert.equal(reloaded.discovers.length,1);
   assert.deepEqual(reloaded.loads,[],'new page never requests a world load or claims the old document');
   assert.equal(reloaded.context.WebeeBlocksRuntimeOutcome.classify({code:'CLASSROOM_RESTART_REQUIRED'}).state,'ERREUR');
+  // Exercise the real document codec: a prior key never becomes a DATA
+  // credential; only a fresh challenge and tagged HELLO complete recovery.
+  const key='c'.repeat(64), old='1'.repeat(32), fresh='2'.repeat(32), prefix='WEBEEBLOCKS_DOCUMENT_V1 ';
+  const session=Backend.createDocumentSession(key,true), sent=[];
+  const discover=session.encode('WEBEEBLOCKS_RUNTIME_V2 HELLO'), token=discover.split(' ').pop();
+  session.decode(prefix+'REFUSED '+old+' '+token,x=>sent.push(x));
+  assert.deepEqual(sent,[prefix+'RECOVER '+old+' '+key+' '+token,discover]);
+  session.decode(prefix+'CHALLENGE '+fresh+' '+token,x=>sent.push(x));
+  assert.equal(sent.at(-1),prefix+'CLAIM '+fresh+' '+token+' '+key);
+  assert.equal(session.recovered(),false);
+  assert.equal(session.decode(prefix+'DATA '+old+' '+token+' WEBEEBLOCKS_RUNTIME_V2 READY HELLO',()=>{}),null);
+  assert.equal(session.decode(prefix+'DATA '+fresh+' '+token+' WEBEEBLOCKS_RUNTIME_V2 READY HELLO',()=>{}),'WEBEEBLOCKS_RUNTIME_V2 READY HELLO');
+  assert.equal(session.recovered(),true);
+  assert.equal(session.encode('STOP'),prefix+'DATA '+fresh+' '+token+' STOP');
   console.log('PASS classroom context consumer: neutral, refusal, busy, fresh admission, early transport retirement, wrong/stale identity and no repeated LOAD');
 }
 

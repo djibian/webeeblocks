@@ -59,6 +59,8 @@ var WebeeBlocksStudentTheme = Blockly.Theme.defineTheme('webeeblocksStudent', {
 // The control and its callback must consult the same admission rule.
 // Stop ownership lasts until the attempt settles, not just until its ACK.
 function canRunProgram() {
+  var classroom=window.WebeeBlocksClassroomContexts;
+  if(classroom && !classroom.editorReady)return false;
   return !!(runtimeBackend && runtimeBackend.ready) &&
     !runtimeSafetyUnknown && !runtimeRunning && !runtimeTerminal && !runtimeOutcomePending &&
     !runtimeResetPending && !runtimeStopPending && !runtimeScenePending && !runtimeProjectPending;
@@ -815,13 +817,15 @@ window.onload = async function() {
   window.addEventListener('resize', function() { Blockly.svgResize(workspace); });
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
-    var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
+    var modulePromise = import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (classroom) {
-      setRuntimeStatus('INITIALISATION', 'Connexion à l’accueil Webots');
-      await classroom.boot(module.default);
-      setRuntimeStatus('ACCUEIL', 'Choisissez une activité');
-      return;
+      setRuntimeStatus('INITIALISATION', 'Connexion à Webots');
+      classroom.bootPromise=modulePromise.then(module=>classroom.boot(module.default));
+      var admitted=await classroom.bootPromise;
+      if(!admitted)setRuntimeStatus('ACCUEIL','Choisissez une activité');
+      return; // A recovered flight backend is published only after document restoration.
     }
+    var module=await modulePromise;
     robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT,
       documentSession: WebeeBlocksActivities.PROJECT_DOCUMENT ? WebeeBlocksWwiBackend.createDocumentSession() : null});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});

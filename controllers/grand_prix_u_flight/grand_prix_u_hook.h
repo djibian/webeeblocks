@@ -10,6 +10,7 @@ void gp_u_reset_complete(void);
 int gp_u_filter_raw(const char *);
 void gp_u_file_idle(int);
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
+int gp_route_recovery_message(const char *);
 /* Native flight owns these samples; never called by the pupil transport. */
 void gp_route_observe_native(double, int, int, const double *);
 /* True only before the first post-admission ALIVE is consumed. */

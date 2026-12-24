@@ -465,6 +465,7 @@ extern "C" const char *webeeblocks_file_broker_receive_text(void) {
   const char *message = nullptr;
   while ((message = receiveOwnedMessage()) != nullptr) {
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
+    if (gp_route_recovery_message(message)) continue;
     const auto incoming = wbb_document::session.receive(message);
     if (!incoming.reply.empty()) wb_robot_wwi_send_text(incoming.reply.c_str());
     if (!incoming.payload) continue;
