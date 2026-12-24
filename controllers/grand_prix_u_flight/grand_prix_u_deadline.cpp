@@ -172,6 +172,7 @@ bool currentConfig(std::string& config) {
   const char *raw=wb_supervisor_field_get_mf_string(f,0);
   if(!raw || std::strlen(raw)>80 ||
      (std::strncmp(raw,"gp-route-v2-",12) &&
+      std::strcmp(raw,"gp-free-flight-v1") &&
       std::strcmp(raw,"gp-progression-v1-a1-v1") &&
       std::strcmp(raw,"gp-progression-v1-a2-v1") &&
       std::strcmp(raw,"gp-progression-v1-a3-v1") &&

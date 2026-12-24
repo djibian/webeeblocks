@@ -134,10 +134,8 @@ def visual_guides(route):
     return tuple(result)
 
 
-def static_world(route):
-    """Observable static geometry; deliberately no flight controller or evaluator."""
-    if not isinstance(route, Route):
-        raise TypeError('variable Route required')
+def _static_aircraft_world(title, bounds, decorations):
+    """Compose the pinned inert drone and floor, without a flight authority."""
     template = (ROOT/'worlds/crazyflie_runtime_v2.wbt').read_text(encoding='utf-8')
     robot = template[template.index('Crazyflie {'):template.index('# WEBEEBLOCKS_SEQUENCE_EVALUATOR_V1_BEGIN')]
     if robot.count('controller "crazyflie_runtime_v2"') != 1 or robot.count('window "blockly_v2"') != 1:
@@ -148,23 +146,31 @@ def static_world(route):
                for line in template.splitlines() if line.startswith('EXTERNPROTO ')]
     if len(externs) != 4:
         raise RuntimeError('unexpected R2025a PROTO inventory')
-    xmin = min(leg.bounds()[0] for leg in route.legs)-.8
-    ymin = min(leg.bounds()[1] for leg in route.legs)-.8
-    xmax = max(leg.bounds()[2] for leg in route.legs)+.8
-    ymax = max(leg.bounds()[3] for leg in route.legs)+.8
+    xmin, ymin, xmax, ymax = bounds
     cx, cy = (xmin+xmax)/2, (ymin+ymax)/2
     output = ['#VRML_SIM R2025a utf8', *externs,
-              f'WorldInfo {{ basicTimeStep 8 randomSeed 1 title "L-corner STATIC {route.identifier}" }}',
+              f'WorldInfo {{ basicTimeStep 8 randomSeed 1 title "{title}" }}',
               f'Viewpoint {{ orientation -0.45 0.47 0.76 1.05 position {cx-5:.3f} {cy-5:.3f} 7 }}',
               'TexturedBackground { }', 'TexturedBackgroundLight { }',
               f'Floor {{ translation {cx:.6f} {cy:.6f} 0 size {xmax-xmin:.6f} {ymax-ymin:.6f} }}']
-    output.extend(visual_guides(route))
-    output.extend(box.vrml() for box in corner_boxes(route))
+    output.extend(decorations)
     output.append(robot)
     text = '\n'.join(output)+'\n'
     if 'controller "grand_prix_u_flight"' in text or 'controller "grand_prix_u_evaluator"' in text:
         raise RuntimeError('static scene must not simulate a mission')
     return text
+
+
+def static_world(route):
+    """Observable static geometry; deliberately no flight controller or evaluator."""
+    if not isinstance(route, Route):
+        raise TypeError('variable Route required')
+    bounds = (min(leg.bounds()[0] for leg in route.legs)-.8,
+              min(leg.bounds()[1] for leg in route.legs)-.8,
+              max(leg.bounds()[2] for leg in route.legs)+.8,
+              max(leg.bounds()[3] for leg in route.legs)+.8)
+    return _static_aircraft_world('L-corner STATIC ' + route.identifier, bounds,
+        (*visual_guides(route), *(box.vrml() for box in corner_boxes(route))))
 
 
 def example():

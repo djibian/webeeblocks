@@ -12,6 +12,23 @@ from tools.grand_prix.route_courses_v2 import plan_course, reference_course
 
 
 class ActiveCourseWorldTests(unittest.TestCase):
+    def test_free_context_reuses_native_chain_without_course_geometry(self):
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        from tools.grand_prix.route_courses_v2 import active_context_from_identifier, active_course_from_identifier
+        scene = active.free_flight_world()
+        self.assertIs(active_context_from_identifier(FREE_FLIGHT.identifier), FREE_FLIGHT)
+        with self.assertRaises(ValueError):
+            active_course_from_identifier(FREE_FLIGHT.identifier)
+        self.assertEqual(scene.count('basicTimeStep 8'), 1)
+        self.assertEqual(scene.count('Crazyflie {'), 1)
+        self.assertEqual(scene.count('Floor { translation 0.000000 0.000000 0 size 4.000000 4.000000 }'), 1)
+        self.assertEqual(scene.count(f'controllerArgs [ "{FREE_FLIGHT.identifier}" ]'), 2)
+        for tag in ('GP_V2_', 'GP_ROUTE_TARGET', 'GP_ROUTE_START', 'boundingObject Box'):
+            self.assertNotIn(tag, scene)
+        for tag in ('controller "grand_prix_route_flight"', 'controller "grand_prix_route_evaluator"',
+                    'window "grand_prix_route_v2"', 'DEF GP_ROUTE_EVALUATOR Robot {'):
+            self.assertEqual(scene.count(tag), 1)
+
     def test_twelve_reference_scenes_preserve_all_physics_and_host_identities(self):
         for index in range(12):
             course = reference_course(index)

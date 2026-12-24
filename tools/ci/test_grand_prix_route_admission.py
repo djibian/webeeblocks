@@ -254,6 +254,15 @@ int main(int argc,char** argv){
   assert(gp_route_a6_envelope_contact(now)==0);
   gp_u_reset_complete();
 
+  // Free flight is a separate context, not a ninth progression route.
+  fresh("gp-free-flight-v1");ready();query(1);
+  config="gp-free-flight-v2";query(0);
+  config="gp-progression-v1-a1-v1";query(0);
+  fresh("gp-free-flight-v1");ready();assert(gp_u_start(now)==1);
+  alive(2144);assert(gp_u_deadline(now,0)==0);
+  now=2.176;oneLand();
+  gp_u_reset_complete();
+
   // A1 shares admission, epoch freshness, and exact deadline with A8.
   fresh("gp-progression-v1-a1-v1");ready();query(1);
   config="gp-progression-v1-a1-v2";query(0);

@@ -8,6 +8,8 @@ grants READY; without a live evaluator the native flight guard must refuse
 TAKEOFF. Do not offer this scene from the user-facing launcher yet.
 """
 from tools.grand_prix.course_static_world_v2 import static_course_world
+from tools.grand_prix.route_solid_v2 import _static_aircraft_world
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER, FREE_FLIGHT_HALF_EXTENT
 from tools.grand_prix.route_courses_v2 import CoursePlan, active_course_from_identifier
 
 FLIGHT_CONTROLLER = "grand_prix_route_flight"
@@ -30,8 +32,19 @@ def active_course_world(course):
     """
     if type(course) is not CoursePlan or active_course_from_identifier(course.identifier) != course:
         raise ValueError("canonical CoursePlan required")
-    inert = static_course_world(course)
-    title = "Grand Prix STATIC " + course.identifier
+    return _activate_static_aircraft(static_course_world(course), course.identifier,
+        "Grand Prix STATIC " + course.identifier,
+        "Grand Prix variable EXPERIMENTAL " + course.identifier)
+
+
+def free_flight_world():
+    half = FREE_FLIGHT_HALF_EXTENT
+    return _activate_static_aircraft(
+        _static_aircraft_world("Vol libre STATIC", (-half, -half, half, half), ()),
+        FREE_FLIGHT_IDENTIFIER, "Vol libre STATIC", "Vol libre")
+
+
+def _activate_static_aircraft(inert, identifier, title, active_title):
     if (inert.count(_INERT_FLIGHT) != 1 or
             inert.count('controller "<none>"') != 1 or
             inert.count('window "<none>"') != 1 or
@@ -45,7 +58,6 @@ def active_course_world(course):
             'window "grand_prix_u"' in inert):
         raise RuntimeError("noncanonical static robot/evaluator anchors; refusing composition")
 
-    identifier = course.identifier
     flight = (f'  controller "{FLIGHT_CONTROLLER}"\n'
               f'  window "{ROBOT_WINDOW}"\n'
               f'  controllerArgs [ "{identifier}" ]\n'
@@ -54,7 +66,7 @@ def active_course_world(course):
     # The shared Runtime rejects untyped empty scenes. Use its existing
     # dedicated-world contract; this does not supply evaluator READY.
     scene = scene.replace('WorldInfo {', f'DEF {DEDICATED_WORLD_DEF} WorldInfo {{', 1)
-    scene = scene.replace(title, "Grand Prix variable EXPERIMENTAL " + identifier, 1)
+    scene = scene.replace(title, active_title, 1)
     # The evaluator is a non-physical Robot; the already-validated collider
     # inventory and floor remain byte-identical to the static scene.
     evaluator = (
