@@ -125,10 +125,13 @@ async function main() {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
     await until(()=>window.WebeeBlocksProjectManager && state()==='PRÊT' && ready());
     const c=pristine(), manager=window.WebeeBlocksProjectManager;
-    requireThat(c.choice?.course===previous.course && c.identity?.epoch!==previous.epoch &&
+    requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&
       c.backend.ready && c.wire.documentSession.recovered() && !window.runtimeRunning &&
       manager.encodeCurrent()===previous.bytes && manager.currentName()===previous.name,
       'reload did not recover exact edited program and admit only a fresh document');
+    const newEnvelope=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+previous.probe);
+    const documentEpoch=newEnvelope.split(' ')[2];
+    requireThat(documentEpoch!==previous.stale.split(' ')[2],'document authority did not rotate');
     const raw=new c.RobotWindow({preserveDocument:true});
     let staleAccepted=false;
     raw.receive=value=>{if(value.includes(previous.probe))staleAccepted=true;};
@@ -147,6 +150,7 @@ async function main() {
     }
     await record('RELOAD_RECOVERED',{...snapshot(),previousEpoch:previous.epoch,
       bytes:manager.encodeCurrent(),name:manager.currentName(),staleAccepted,
+      documentEpoch,previousDocumentEpoch:previous.stale.split(' ')[2],
       target:manager.hasCurrentTarget()});
     await record('PASS',snapshot());
     sessionStorage.removeItem(reloadKey);

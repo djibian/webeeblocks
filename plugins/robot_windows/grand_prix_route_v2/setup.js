@@ -120,7 +120,6 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   context.storageKey='webeeblocks-classroom-'+sessionId;
   const ownerKey=context.storageKey+'-owner';
   const courseKey=context.storageKey+'-course';
-  const epochKey=context.storageKey+'-epoch';
   async function tabKey() {
     if(!window.navigator?.locks || !window.sessionStorage)throw new Error('Récupération de session indisponible');
     const acquired=await new Promise((resolve,reject)=>{
@@ -144,10 +143,9 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
       wire.receive=function(value){backend.handleMessage(value);};
       try {
         await beforeDeadline(backend.waitUntilReady(),end);
-        const identity=await current(wire,course,oldEpoch,end);
+        const identity=await current(wire,course,recovering?null:oldEpoch,end);
         if(wire.transportClosed || !backend.ready)throw new Error('Nouvelle liaison interrompue');
         context.wire=wire;context.backend=backend;context.identity=identity;
-        window.sessionStorage.setItem(epochKey,identity.epoch);
         return {wire,backend,identity,choice:catalog.find(c=>c.course===course)};
       } catch(error) {
         const recoverable=!recovering && !backend.connectedOnce &&
@@ -164,7 +162,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
     const recover=await tabKey();
     const course=window.sessionStorage.getItem(courseKey);
     if(recover && course && catalog.some(c=>c.course===course)) {
-      return admit(course,window.sessionStorage.getItem(epochKey),Date.now()+35000,true);
+      return admit(course,null,Date.now()+35000,true);
     }
     const wire=new RobotWindow({preserveDocument:true});
     context.wire=wire;

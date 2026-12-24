@@ -265,6 +265,17 @@ static void test_document_session() {
   assert(recovered.receive((claim(f,b)+" "+key).c_str(),oldEpoch).payload);
   assert(recovered.receive(data(f,b,"STOP").c_str(),oldEpoch).payload);
   assert(!recovered.receive(data(f,a,"STOP").c_str(),oldEpoch).payload);
+  // The next page may disappear after rotation but before its CLAIM. The
+  // same recovery-only secret can rotate again, never replay the old epoch.
+  const std::string thirdEpoch(32,'3'), thirdOwner(64,'d'), fourthEpoch(32,'4');
+  auto third=[]()->std::string { return std::string(32,'3'); };
+  auto fourth=[]()->std::string { return std::string(32,'4'); };
+  assert(recovered.recover(p+"RECOVER "+f+" "+key+" "+thirdOwner,third));
+  assert(!recovered.receive(data(thirdEpoch,thirdOwner,"STOP").c_str(),oldEpoch).payload);
+  assert(recovered.recover(p+"RECOVER "+thirdEpoch+" "+key+" "+a,fourth));
+  assert(!recovered.receive((claim(thirdEpoch,thirdOwner)+" "+key).c_str(),oldEpoch).payload);
+  assert(recovered.receive((claim(e,a)+" "+key).c_str(),oldEpoch).payload);
+
   std::cout<<"PASS exclusive document session with native challenge\n";
 }
 int main() {

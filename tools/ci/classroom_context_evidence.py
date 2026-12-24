@@ -37,7 +37,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_DIRTY_REFUSED'] or
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_STARTER'] or
             epochs[final] != epochs['FOREIGN_DOCUMENT_REFUSED'] or
-            epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] in incarnations | {epochs[final],None} or
+            epochs['RELOAD_DIRTY'] != epochs[final] or epochs['RELOAD_RECOVERED'] != epochs[final] or
             epochs['PASS'] != epochs['RELOAD_RECOVERED']):
         raise RuntimeError('wrong native incarnation change or refusal')
     if values['FOREIGN_DOCUMENT_REFUSED'].get('foreignDocument') != 'DOCUMENT_IN_USE':
@@ -45,7 +45,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None):
     dirty, restored=values['RELOAD_DIRTY'],values['RELOAD_RECOVERED']
     if (restored.get('state')!='PRÊT' or restored.get('previousEpoch')!=dirty['epoch'] or
         restored.get('bytes')!=dirty.get('bytes') or not restored.get('bytes') or
-        restored.get('name')!=dirty.get('name') or restored.get('staleAccepted') is not False):
+        restored.get('name')!=dirty.get('name') or restored.get('staleAccepted') is not False or
+        len(restored.get('documentEpoch',''))!=32 or len(restored.get('previousDocumentEpoch',''))!=32 or
+        restored['documentEpoch']==restored['previousDocumentEpoch']):
         raise RuntimeError('browser reload did not preserve the edited work and revoke its old document')
     result = {'journal_sha256': digest, 'worlds': dict(expected)}
     if qt_files is not None:

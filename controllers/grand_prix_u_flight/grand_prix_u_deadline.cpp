@@ -806,7 +806,8 @@ extern "C" int gp_route_recovery_message(const char *raw) {
      routeFpsPendingNonce.empty() && currentAttempt(current) && current==routeAttempt &&
      routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now) &&
      wbb_document::session.recover(raw)) {
-    contextEpoch.clear(); // fresh context admission on the same native world
+    // The world/broker incarnation did not change. GET still requires live
+    // native READY and a fresh request nonce; only the document epoch rotates.
     routeClockNonce.clear();routeClockLastSecond=-1;
   }
   return 1;

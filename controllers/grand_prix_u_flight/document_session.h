@@ -63,9 +63,10 @@ public:
   // Only a native lifecycle guard may invoke this operation. An authenticated
   // recovery rotates the document epoch, reserves the nominated new document
   // and requires its fresh CLAIM + HELLO. No old DATA or CLAIM can act.
+  // A second reload before CLAIM can reserve another owner using the key.
   bool recover(std::string_view raw, std::string (*generate)() = freshEpoch) {
     constexpr std::string_view request = "WEBEEBLOCKS_DOCUMENT_V1 RECOVER ";
-    if (recoveryKey.empty() || !claimed || raw.substr(0, request.size()) != request) return false;
+    if (recoveryKey.empty() || raw.substr(0, request.size()) != request) return false;
     raw.remove_prefix(request.size());
     if (raw.size() != 162 || raw[32] != ' ' || raw[97] != ' ' ||
         raw.substr(0, 32) != epoch || raw.substr(33, 64) != recoveryKey ||

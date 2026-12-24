@@ -828,10 +828,8 @@ int main(int argc,char** argv){
   assert(wbb_document::session.receive((documentPrefix+"CLAIM "+epochNew+" "+foreignDocument+" "+recoveryKey).c_str()).payload);
   documentEpoch=epochNew;documentOwner=foreignDocument; // harness follows fresh owner only now
   assert(gp_u_filter_raw(get.c_str())==0);
-  assert(reply.rfind(prefix,0)==0 && reply.substr(prefix.size())!=epoch);
-  const auto renewed=reply.substr(prefix.size());
-  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
-  fresh();ready();assert(load(1,renewed)==0);
+  assert(reply.rfind(prefix,0)==0 && reply.substr(prefix.size())==epoch);
+  fresh();ready();assert(load(1,epoch)==0);
   assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
   assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");
   reply.clear();assert(load(1,epoch)==0&&reply.empty());
