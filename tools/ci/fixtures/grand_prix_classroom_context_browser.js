@@ -215,11 +215,16 @@ async function chromeSaveAs(c,manager) {
     document.body.dataset.projectFileMode==='browser-native','actual Chrome file API unavailable');
   const control=document.getElementById('projectSaveAs');
   let trusted=false;
-  control.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},
-    {once:true,capture:true});
+  control.addEventListener('click',event=>{
+    trusted=event.isTrusted&&navigator.userActivation.isActive;
+    document.title='WebeeBlocks Native File Probe — click '+(trusted?'trusted':'untrusted');
+  },{once:true,capture:true});
+  window.addEventListener('webeeblocks-project-file-diagnostic',event=>{
+    if(event.detail?.operation==='save-as')document.title='WebeeBlocks Native File Probe — diagnostic '+String(event.detail?.technicalMessage||'').slice(0,120);
+  },{once:true});
   requireThat(!control.disabled,'Chrome Save As unavailable');
   control.focus();
-  document.title='WebeeBlocks Native File Probe'; // X11 host sends real Enter to this focused control.
+  document.title='WebeeBlocks Native File Probe'; // Native host sends real Enter to this focused control.
   await record('CHROME_PICKER_READY',{...snapshot(),title:document.title,
     userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
   requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,

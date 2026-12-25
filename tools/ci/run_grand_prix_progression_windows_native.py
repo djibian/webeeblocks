@@ -140,6 +140,7 @@ def native_chrome_picker(pid, phase, path, journal_path):
             ('GetClassNameW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
             ('SetForegroundWindow', wintypes.BOOL, [wintypes.HWND]),
             ('GetForegroundWindow', wintypes.HWND, []),
+            ('PostMessageW', wintypes.BOOL, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]),
             ('GetGUIThreadInfo', wintypes.BOOL, [wintypes.DWORD, ctypes.POINTER(_PickerThreadInfo)]),
             ('SendInput', ctypes.c_uint, [ctypes.c_uint, ctypes.POINTER(_PickerInput), ctypes.c_int])):
         f = getattr(u, name)
@@ -198,7 +199,34 @@ def native_chrome_picker(pid, phase, path, journal_path):
     titles = ('save file', 'save as', 'warning: this site can see edits you make') if phase == 'save' else (
         'open file', 'open', 'warning: this site can see files you open', 'select a file this site can read')
     page = wait_window(lambda row: row['class'] == 'Chrome_WidgetWin_1' and row['title'].startswith(prefix), 10)
+    # A fresh Windows profile can display Chrome's own translation bubble.
+    # The previous artifact showed this exact owned transient window while
+    # Enter was sent to the browser. Dismiss only that known overlay, not
+    # any permission/picker prompt, and require its actual disappearance.
+    def translation_popup(row):
+        return row['class'] == 'Chrome_WidgetWin_1' and row['title'] == 'Translate this page?'
+    popups = [row for row in windows() if translation_popup(row)]
+    if len(popups) > 1:
+        raise RuntimeError('ambiguous Chrome translation overlay')
+    if popups:
+        popup = popups[0]['hwnd']
+        if (popup == page or owner(popup)[0] != pid or
+                title_or_class(popup, u.GetWindowTextW) != 'Translate this page?'):
+            raise RuntimeError('translation overlay identity changed')
+        if not u.PostMessageW(popup, 0x0010, 0, 0):  # WM_CLOSE, exact overlay only
+            raise ctypes.WinError(ctypes.get_last_error())
+        record('translation-overlay-close-request', hwnd=popup)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if not any(translation_popup(row) for row in windows()):
+                record('translation-overlay-closed', hwnd=popup)
+                break
+            time.sleep(.05)
+        else:
+            raise RuntimeError('Chrome translation overlay remained visible')
     focus(page)
+    if any(translation_popup(row) for row in windows()):
+        raise RuntimeError('Chrome translation overlay reappeared; no blind input')
     send(page, picker_keys(0x0d))
     record('trusted-key-enter', hwnd=page)
     dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles, 15)
