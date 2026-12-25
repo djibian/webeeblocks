@@ -75,6 +75,46 @@ async function socketRetirement(retired, active) {
     'retired WebSocket retained pending work or current transport unavailable');
   return {retired:rows,active:active.socket.readyState};
 }
+// Diagnostic only: the existing flight and its oracles remain unchanged. No
+// new requests, sleeps or samples of the simulator are introduced. Measure
+// real sessionDraft calls (serialization only, not the subsequent Storage IO)
+// and observe the already subscribed native clock, rather than polling it.
+function observeFlightWork(ws,manager) {
+  const original=manager.sessionDraft;
+  const counters=()=>({ui:0,nonUi:0,drafts:0,draftTotalMs:0,draftMaxMs:0});
+  const editing=counters(),flight=counters();
+  let phase=editing,started=null,ticks=0,first=null,last=null,discontinuities=0;
+  const changed=event=>{if(event)phase[event.isUiEvent?'ui':'nonUi']++;};
+  const clock=event=>{
+    const binding=window.WebeeBlocksRouteClockBinding?.();
+    const match=/^GP_ROUTE_CLOCK_V1 TICK nonce=([0-9a-f]{32}) attempt=([1-9][0-9]*) seconds=(0|[1-9][0-9]*)$/.exec(event.detail?.raw||'');
+    if(phase!==flight||!binding||!match||match[1]!==binding.nonce||Number(match[2])!==binding.attempt)return;
+    const sample={attempt:Number(match[2]),seconds:Number(match[3]),wallMs:performance.now()};
+    if(last&&(last.attempt!==sample.attempt||last.seconds+1!==sample.seconds))discontinuities++;
+    if(!first)first=sample;
+    last=sample;ticks++;
+  };
+  manager.sessionDraft=function(...args) {
+    const measured=phase,t0=performance.now();
+    try {return original.apply(this,args);}
+    finally {
+      const elapsed=performance.now()-t0;
+      measured.drafts++;measured.draftTotalMs+=elapsed;measured.draftMaxMs=Math.max(measured.draftMaxMs,elapsed);
+    }
+  };
+  ws.addChangeListener(changed);
+  window.addEventListener('webeeblocks-route-native-clock',clock);
+  return {
+    start(){phase=flight;started=performance.now();},
+    finish(){
+      const elapsed=started===null?null:performance.now()-started;
+      window.removeEventListener('webeeblocks-route-native-clock',clock);
+      ws.removeChangeListener(changed);manager.sessionDraft=original;
+      return {editing,flight,elapsedMs:elapsed,ticks,first,last,discontinuities,
+        visibility:document.visibilityState};
+    }
+  };
+}
 function buildProgram(ws) {
   const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
   const land=ws.newBlock('webeeblocks_v2_land');
@@ -403,17 +443,22 @@ async function main() {
   await refused(35,homeEpoch==='a'.repeat(32)?'b'.repeat(32):'a'.repeat(32),'c'.repeat(32));
   await refused(36,homeEpoch,'d'.repeat(32));
   const ws=window.workspace;
-  const {takeoff}=buildProgram(ws);
   const documentManager=window.WebeeBlocksProjectManager;
-  const freeBytes=documentManager.encodeCurrent();
-  requireThat(!document.getElementById('submit').disabled,'free-flight program unavailable');
-  document.getElementById('submit').click();
-  await until(()=>window.runtimeRunning,5000);
-  requireThat(button().disabled&&!c.canChoose(),'context change was possible during free-flight execution');
-  await until(()=>!window.runtimeRunning&&!window.runtimeOutcomePending&&state()==='TERMINÉ',90000);
-  requireThat(c.wire===homeWire&&documentManager.encodeCurrent()===freeBytes&&button().disabled&&
-    document.getElementById('runtimeDetail').textContent.includes('drone posé'),'free-flight completion not confirmed');
-  await record('FREE_FLIGHT_COMPLETED',{...snapshot(),bytes:freeBytes,transitionBlocked:true,completionDetail:document.getElementById('runtimeDetail').textContent});
+  const observer=observeFlightWork(ws,documentManager);
+  let takeoff,freeBytes,flightWork;
+  try {
+    ({takeoff}=buildProgram(ws));
+    freeBytes=documentManager.encodeCurrent();
+    requireThat(!document.getElementById('submit').disabled,'free-flight program unavailable');
+    observer.start();
+    document.getElementById('submit').click();
+    await until(()=>window.runtimeRunning,5000);
+    requireThat(button().disabled&&!c.canChoose(),'context change was possible during free-flight execution');
+    await until(()=>!window.runtimeRunning&&!window.runtimeOutcomePending&&state()==='TERMINÉ',90000);
+    requireThat(c.wire===homeWire&&documentManager.encodeCurrent()===freeBytes&&button().disabled&&
+      document.getElementById('runtimeDetail').textContent.includes('drone posé'),'free-flight completion not confirmed');
+  } finally {flightWork=observer.finish();}
+  await record('FREE_FLIGHT_COMPLETED',{...snapshot(),bytes:freeBytes,transitionBlocked:true,completionDetail:document.getElementById('runtimeDetail').textContent,flightWork});
   document.getElementById('resetSimulation').click();
   await until(()=>ready()&&state()==='PRÊT',45000);
   requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&documentManager.encodeCurrent()===freeBytes,'RESET did not preserve free-flight document');
