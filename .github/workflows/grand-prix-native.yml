@@ -110,27 +110,8 @@ jobs:
           bash ../harness/tools/ci/run_grand_prix_native_campaign.sh 2>&1 | tee ../provenance/campaign.log
       # Bounded diagnostic for #1333 only, after the unmodified mandatory
       # campaign has succeeded. Separate checkouts keep its evidence intact.
-      - name: Checkout exact comparison base
-        if: ${{ inputs.activity == '6' && github.event_name == 'pull_request' && github.event.pull_request.number == 1333 }}
-        id: ab_base
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: paired-base
-          persist-credentials: false
-      - name: Checkout exact comparison candidate
-        if: ${{ steps.ab_base.outcome == 'success' }}
-        id: ab_candidate
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.target_sha }}
-          path: paired-candidate
-          persist-credentials: false
       - name: Diagnostic A6 v1 on one runner, base then candidate
-        if: ${{ steps.ab_candidate.outcome == 'success' }}
-        continue-on-error: true
+        if: ${{ inputs.activity == '6' && github.event_name == 'pull_request' && github.event.pull_request.number == 1333 }}
         timeout-minutes: 12
         shell: bash
         env:
@@ -139,6 +120,14 @@ jobs:
           set -euo pipefail
           [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$BASE_SHA" != "$TARGET_SHA"
+          # The repository is public; no checkout credentials are persisted.
+          # Detached copies isolate the measurements from the mandatory arm.
+          remote="$(git -C candidate remote get-url origin)"
+          git init -q paired-base
+          git -C paired-base fetch --no-tags --depth=1 "$remote" "$BASE_SHA"
+          git -C paired-base checkout --detach FETCH_HEAD
+          git clone --local --no-hardlinks --no-checkout candidate paired-candidate
+          git -C paired-candidate checkout --detach "$TARGET_SHA"
           test "$(git -C paired-base rev-parse HEAD)" = "$BASE_SHA"
           test "$(git -C paired-candidate rev-parse HEAD)" = "$TARGET_SHA"
           mkdir -p provenance/paired-a6
