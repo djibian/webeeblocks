@@ -197,6 +197,38 @@ def observe_public_session(process, package, home, folder, browser, local):
     return uri
 
 
+# Observe only the disposable witness. Install before production scripts so
+# an early resource or script error cannot disappear behind a generic timeout.
+# No network activity, retry, replacement handler, or runtime state mutation.
+CLASSROOM_STARTUP_OBSERVER = r"""(function(){
+  'use strict';
+  const errors=[];
+  const bounded=value=>String(value??'').slice(0,200);
+  function remember(row) { if(errors.length<10)errors.push(row); }
+  window.addEventListener('error',event=>{
+    const target=event.target;
+    if(target&&target!==window&&(target.src||target.href))
+      remember({kind:'resource-error',url:bounded(target.src||target.href)});
+    else remember({kind:'script-error',message:bounded(event.message),url:bounded(event.filename),line:event.lineno||0});
+  },true);
+  window.addEventListener('unhandledrejection',event=>{
+    remember({kind:'rejection',message:bounded(event.reason?.stack||event.reason)});
+  });
+  let loaded=false;
+  window.addEventListener('load',()=>{loaded=true;},{once:true});
+  window.__wbbProbeStartupEvidence=()=>({loaded,readyState:document.readyState,errors:errors.slice(),
+    onload:typeof window.onload,blockly:typeof window.Blockly,activities:typeof window.WebeeBlocksActivities,
+    backendModule:typeof window.WebeeBlocksWwiBackend,manager:!!window.WebeeBlocksProjectManager,
+    contexts:!!window.WebeeBlocksClassroomContexts,boot:!!window.WebeeBlocksClassroomContexts?.bootPromise,
+    identity:!!window.WebeeBlocksClassroomContexts?.identity,workspace:!!window.workspace,
+    backendReady:!!window.runtimeBackend?.ready,state:document.body?.dataset.runtimeState??null,
+    detail:bounded(document.getElementById('runtimeDetail')?.textContent),
+    fileStatus:bounded(document.getElementById('projectFileState')?.textContent),
+    resources:performance.getEntriesByType('resource').filter(r=>r.initiatorType==='script'||r.initiatorType==='link')
+      .slice(0,40).map(r=>[bounded(new URL(r.name).pathname.split('/').pop()),r.responseStatus||0,Math.round(r.duration)])});
+})();"""
+
+
 class ClassroomPageProbe:
     """Instrument only the disposable *generated session*, never the package.
 
@@ -264,7 +296,10 @@ class ClassroomPageProbe:
         stimulus = fixture.replace('__TRACE_PORT__', str(self.server.server_port))
         if '</script>' in stimulus.lower():
             raise RuntimeError("Unexpected inline script boundary")
-        body_with_probe = body.replace('</body>', '<script>'+stimulus+'</script></body>')
+        if body.count('<head>') != 1 or '</script>' in CLASSROOM_STARTUP_OBSERVER.lower():
+            raise RuntimeError('Unexpected startup observer boundary')
+        body_with_probe = body.replace('<head>', '<head><script>'+CLASSROOM_STARTUP_OBSERVER+'</script>', 1)
+        body_with_probe = body_with_probe.replace('</body>', '<script>'+stimulus+'</script></body>')
         missing.unlink()
         pending = page.with_suffix('.probe.tmp')
         pending.write_bytes(body_with_probe.encode('utf-8'))

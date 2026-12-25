@@ -283,7 +283,9 @@ def chrome_save_dialog_title(title):
 
 
 def chrome_open_dialog_title(title):
-    return title.casefold() in ('open file', 'open', 'warning: this site can see files you open')
+    # Actual Chrome X11 title recorded by the native offline probe.
+    return title.casefold() in ('open file', 'open', 'warning: this site can see files you open',
+                                'select a file this site can read')
 
 
 def chrome_offline_open(root, timeout):
@@ -381,6 +383,7 @@ def prepare_invalid_projects(roundtrip: Path, malformed: Path, unsupported: Path
 
 
 def run_self_test():
+    assert chrome_open_dialog_title('Select a file this site can read')
     assert chrome_open_dialog_title('Warning: this site can see files you open')
     assert chrome_open_dialog_title('Open File')
     assert not chrome_open_dialog_title('Warning: this site can see edits you make')

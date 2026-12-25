@@ -512,5 +512,18 @@ async function main() {
   sessionStorage.setItem(reloadKey,String(seq));
   window.location.reload();
 }
-main().catch(async error=>{try{await record('FAIL',(String(error)+'\n'+String(error.stack||'')).slice(0,2000));}catch(_){}});
+main().catch(async error=>{
+  const failure=(String(error)+'\n'+String(error.stack||'')).slice(0,1500);
+  let startup=null;
+  // Windows injects the passive observer before loading the real scripts.
+  // Keep the original error even if the diagnostic itself cannot be read.
+  try {startup=window.__wbbProbeStartupEvidence?.()??null;}catch(_){}
+  let value=startup?{failure,startup}:failure;
+  // The host journal has a strict 8192-byte packet limit. Preserve a bounded
+  // useful diagnostic rather than risk losing the actual terminal failure.
+  if(new TextEncoder().encode(JSON.stringify(value)).length>7000)
+    value={failure,startup:{...startup,resources:[]}};
+  if(new TextEncoder().encode(JSON.stringify(value)).length>7000)value=failure;
+  try{await record('FAIL',value);}catch(_){}
+});
 })();
