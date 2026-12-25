@@ -17,7 +17,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
     require_terminal_event(events, 'PASS')
     expected = [('FREE_READY', FREE_FLIGHT_IDENTIFIER), ('CANCELLED', FREE_FLIGHT_IDENTIFIER),
                 ('UNAVAILABLE_REFUSED', FREE_FLIGHT_IDENTIFIER), ('FREE_FLIGHT_COMPLETED', FREE_FLIGHT_IDENTIFIER),
-                ('FREE_RESET', FREE_FLIGHT_IDENTIFIER),
+                ('FREE_RESET', FREE_FLIGHT_IDENTIFIER), ('REPEAT_A4', a4v1), ('REPEAT_A1', a1),
+                ('FREE_REPEAT_READY', FREE_FLIGHT_IDENTIFIER), ('FREE_REPEAT_COMPLETED', FREE_FLIGHT_IDENTIFIER),
+                ('FREE_REPEAT_RESET', FREE_FLIGHT_IDENTIFIER),
                 ('A4_V1', a4v1), ('A4_DIRTY', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
                 ('A1', a1), ('FREE_RETURN', FREE_FLIGHT_IDENTIFIER), ('A4_V1_RETURN', a4v1),
                 ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
@@ -45,13 +47,15 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
     if not values['UNAVAILABLE_REFUSED'].get('userMessage','').startswith('Parcours non démarré :'):
         raise RuntimeError('missing pupil-facing native choice refusal')
     epochs = {stage: value['epoch'] for stage, value in values.items()}
-    incarnations = {epochs[s] for s in ('FREE_READY', 'A4_V1', 'A4_V2_DOCUMENT_RETAINED', 'A1', 'FREE_RETURN', 'A4_V1_RETURN')}
+    incarnations = {epochs[s] for s in ('FREE_READY', 'REPEAT_A4', 'REPEAT_A1', 'FREE_REPEAT_READY', 'A4_V1', 'A4_V2_DOCUMENT_RETAINED', 'A1', 'FREE_RETURN', 'A4_V1_RETURN')}
     final = 'A4_V1_RETURN' if qt_files is None else 'QT_FILE_REBIND'
-    if (len(incarnations) != 6 or None in incarnations or
+    if (len(incarnations) != 9 or None in incarnations or
             epochs['FREE_READY'] != epochs['CANCELLED'] or
             epochs['FREE_READY'] != epochs['UNAVAILABLE_REFUSED'] or
             epochs['FREE_READY'] != epochs['FREE_FLIGHT_COMPLETED'] or
             epochs['FREE_READY'] != epochs['FREE_RESET'] or
+            epochs['FREE_REPEAT_READY'] != epochs['FREE_REPEAT_COMPLETED'] or
+            epochs['FREE_REPEAT_READY'] != epochs['FREE_REPEAT_RESET'] or
             epochs['A4_V1'] != epochs['A4_DIRTY'] or
             epochs['A4_V1_RETURN'] != epochs['SAME_CONTEXT_RETAINED'] or
             epochs['A4_V1_RETURN'] != epochs['NEW_DOCUMENT_CREATED'] or
@@ -72,6 +76,17 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             or values['FREE_RESET']['state']!='PRÊT'
             or values['FREE_RESET'].get('bytes')!=free_bytes or values['A4_V1'].get('bytes')!=free_bytes):
         raise RuntimeError('free flight did not complete/reset safely or preserve the pupil program')
+    repeat_stages = ('REPEAT_A4', 'REPEAT_A1', 'FREE_REPEAT_READY', 'FREE_REPEAT_RESET')
+    repeated = values['FREE_REPEAT_COMPLETED']
+    if ('clean' not in values['FREE_RESET'] or 'clean' not in repeated or
+            repeated['clean'] != values['FREE_RESET']['clean'] or
+            any(values[stage].get('state') != 'PRÊT' or values[stage].get('bytes') != free_bytes
+            or 'clean' not in values[stage] or values[stage]['clean'] != values['FREE_RESET']['clean']
+            for stage in repeat_stages) or
+            repeated.get('state') != 'TERMINÉ' or repeated.get('bytes') != free_bytes or
+            repeated.get('transitionBlocked') is not True or
+            repeated.get('completionDetail') != 'Programme exécuté — drone posé'):
+        raise RuntimeError('same free-flight program did not complete after repeated context transitions')
     document = values['A4_DIRTY'].get('bytes')
     if (not document or json.loads(document)['activity']['id'] != 'progression-grand-prix-route-v2' or
             not json.loads(document)['workspace']['blocks']['blocks'] or
@@ -108,7 +123,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
     # Browser-native socket closure is stronger than the logical transportClosed
     # flags. The rows are only the enumerated retired connections, not an OS
     # resource census or a garbage-collection measurement.
-    socket_counts = {'A4_V1_RETURN': 5, 'FOREIGN_DOCUMENT_REFUSED': 1,
+    socket_counts = {'A4_V1_RETURN': 8, 'FOREIGN_DOCUMENT_REFUSED': 1,
                      'RELOAD_RECOVERED': 1, 'FREE_AFTER_INTERRUPTION': 1}
     if qt_files is not None:
         socket_counts['QT_FILE_REBIND'] = 2
@@ -143,7 +158,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
         files = values['QT_FILE_REBIND']
         if (files.get('mode') != 'wwi' or 'Firefox/155.0' not in files.get('userAgent','') or
                 files.get('firstEpoch') != epochs['A4_V1_RETURN'] or
-                len(incarnations | {files.get('intermediateEpoch'), epochs[final]}) != 8 or
+                len(incarnations | {files.get('intermediateEpoch'), epochs[final]}) != 11 or
                 None in {files.get('intermediateEpoch'), epochs[final]} or
                 files.get('initial') == files.get('edited')):
             raise RuntimeError('new native Qt broker/epoch/document reauthorization not observed')

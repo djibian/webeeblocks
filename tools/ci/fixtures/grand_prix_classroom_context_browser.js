@@ -115,6 +115,19 @@ function observeFlightWork(ws,manager) {
     }
   };
 }
+// Exactly the same production flight action is used on both sides of the
+// context round trip. No test-only command, policy or clock source.
+async function completeFreeFlight(c,manager,bytes,observer) {
+  const wire=c.wire,epoch=c.identity.epoch;
+  requireThat(!document.getElementById('submit').disabled,'free-flight program unavailable');
+  observer.start();
+  document.getElementById('submit').click();
+  await until(()=>window.runtimeRunning,5000);
+  requireThat(button().disabled&&!c.canChoose(),'context change was possible during free-flight execution');
+  await until(()=>!window.runtimeRunning&&!window.runtimeOutcomePending&&state()==='TERMINÉ',90000);
+  requireThat(c.wire===wire&&c.identity.epoch===epoch&&manager.encodeCurrent()===bytes&&button().disabled&&
+    document.getElementById('runtimeDetail').textContent.includes('drone posé'),'free-flight completion not confirmed');
+}
 function buildProgram(ws) {
   const takeoff=ws.newBlock('webeeblocks_v2_takeoff'), height=ws.newBlock('math_number');
   const land=ws.newBlock('webeeblocks_v2_land');
@@ -458,22 +471,42 @@ async function main() {
   try {
     ({takeoff}=buildProgram(ws));
     freeBytes=documentManager.encodeCurrent();
-    requireThat(!document.getElementById('submit').disabled,'free-flight program unavailable');
-    observer.start();
-    document.getElementById('submit').click();
-    await until(()=>window.runtimeRunning,5000);
-    requireThat(button().disabled&&!c.canChoose(),'context change was possible during free-flight execution');
-    await until(()=>!window.runtimeRunning&&!window.runtimeOutcomePending&&state()==='TERMINÉ',90000);
-    requireThat(c.wire===homeWire&&documentManager.encodeCurrent()===freeBytes&&button().disabled&&
-      document.getElementById('runtimeDetail').textContent.includes('drone posé'),'free-flight completion not confirmed');
+    await completeFreeFlight(c,documentManager,freeBytes,observer);
+    requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch,'initial flight changed incarnation');
   } finally {flightWork=observer.finish();}
   await record('FREE_FLIGHT_COMPLETED',{...snapshot(),bytes:freeBytes,transitionBlocked:true,completionDetail:document.getElementById('runtimeDetail').textContent,flightWork});
   document.getElementById('resetSimulation').click();
   await until(()=>ready()&&state()==='PRÊT',45000);
   requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch&&documentManager.encodeCurrent()===freeBytes,'RESET did not preserve free-flight document');
-  await record('FREE_RESET',{...snapshot(),bytes:freeBytes});
+  const cleanBeforeRepeat=documentManager.sessionDraft().clean;
+  await record('FREE_RESET',{...snapshot(),bytes:freeBytes,clean:cleanBeforeRepeat});
+  // Pareto: one repeat of the exact first flight, after three ordinary LOADs.
+  // Keep the original program, document manager and workspace untouched.
+  const repeatedRetired=[],repeatedEpochs=new Set([homeEpoch]);
+  for(const [a,v,stage] of [[4,1,'REPEAT_A4'],[1,1,'REPEAT_A1'],[0,1,'FREE_REPEAT_READY']]) {
+    const retired=c.wire;
+    await choose(a,v);
+    requireThat(retired.transportClosed&&!repeatedEpochs.has(c.identity.epoch)&&
+      window.workspace===ws&&window.WebeeBlocksProjectManager===documentManager&&
+      documentManager.encodeCurrent()===freeBytes&&documentManager.sessionDraft().clean===cleanBeforeRepeat,
+      'repeat transition lost document or reused incarnation');
+    repeatedRetired.push(retired);repeatedEpochs.add(c.identity.epoch);
+    await record(stage,{...snapshot(),bytes:freeBytes,clean:cleanBeforeRepeat});
+  }
+  const repeatWire=c.wire,repeatEpoch=c.identity.epoch;
+  const repeatObserver=observeFlightWork(ws,documentManager);
+  let repeatWork;
+  try {await completeFreeFlight(c,documentManager,freeBytes,repeatObserver);}
+  finally {repeatWork=repeatObserver.finish();}
+  await record('FREE_REPEAT_COMPLETED',{...snapshot(),bytes:documentManager.encodeCurrent(),
+    clean:documentManager.sessionDraft().clean,transitionBlocked:true,completionDetail:document.getElementById('runtimeDetail').textContent,flightWork:repeatWork});
+  document.getElementById('resetSimulation').click();
+  await until(()=>ready()&&state()==='PRÊT',45000);
+  requireThat(c.wire===repeatWire&&c.identity.epoch===repeatEpoch&&documentManager.encodeCurrent()===freeBytes&&
+    documentManager.sessionDraft().clean===cleanBeforeRepeat,'repeat RESET changed document or incarnation');
+  await record('FREE_REPEAT_RESET',{...snapshot(),bytes:freeBytes,clean:cleanBeforeRepeat});
   await choose(4,1);
-  requireThat(homeWire.transportClosed && c.identity.epoch!==homeEpoch,'stale home connection');
+  requireThat(homeWire.transportClosed && repeatWire.transportClosed && !repeatedEpochs.has(c.identity.epoch),'stale home connection');
   const firstWire=c.wire, firstEpoch=c.identity.epoch;
   requireThat(documentManager.encodeCurrent()===freeBytes,'free-flight program lost crossing into A4');
   await record('A4_V1',{...snapshot(),bytes:freeBytes});
@@ -518,7 +551,7 @@ async function main() {
       consentCalls===0&&documentManager.encodeCurrent()===edited&&documentManager.sessionDraft().clean===clean,
       'return reused old incarnation or lost modified document');
     await record('A4_V1_RETURN',{...snapshot(),bytes:documentManager.encodeCurrent(),
-      sockets:await socketRetirement([homeWire,firstWire,secondWire,thirdWire,freeWire],c.wire)});
+      sockets:await socketRetirement([...repeatedRetired,repeatWire,firstWire,secondWire,thirdWire,freeWire],c.wire)});
   } finally {window.confirm=originalConfirm;}
   await explicitNew(c);
   if(qtFiles)await qtFileRebind(c);
