@@ -42,7 +42,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log'):
         (out / name).unlink(missing_ok=True)
     server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
@@ -98,6 +98,7 @@ def main():
                                cwd=ROOT, env=env, check=True, timeout=12)
             capture = NativeLogCapture(out / 'webots.log')
             driver = None
+            offline_driver = None
             driver_log = None
             try:
                 driver_log = (out / 'dialog-driver.log').open('wb')
@@ -119,11 +120,27 @@ def main():
                             raise RuntimeError('native classroom ended early')
                         if driver is not None and driver.poll() not in (None, 0):
                             raise RuntimeError('native project dialog driver failed')
+                        if offline_driver is not None and offline_driver.poll() not in (None, 0):
+                            raise RuntimeError('native offline Open driver failed')
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
                         if not args.firefox and driver is None and any(e['stage'] == 'CHROME_PICKER_READY' for e in events):
                             driver = start_driver('--chrome-session-target', 50)
+                        if not args.firefox and not (out / 'chrome-recovered.wbb').exists():
+                            restored = next((e for e in events if e['stage'] == 'RELOAD_RECOVERED'), None)
+                            if restored is not None:
+                                # Preserve the actual host file after the first explicit Save,
+                                # before the later offline Save to the same target. Never
+                                # reconstruct a missing file from browser journal bytes.
+                                data = (out / 'chrome-reload.wbb').read_bytes()
+                                if data != restored['value']['bytes'].encode('utf-8'):
+                                    raise RuntimeError('missed actual Chrome post-reload Save')
+                                (out / 'chrome-recovered.wbb').write_bytes(data)
+                        if not args.firefox and offline_driver is None and any(e['stage'] == 'CHROME_OFFLINE_OPEN_READY' for e in events):
+                            if driver is None or driver.poll() != 0:
+                                raise RuntimeError('Chrome Save picker did not retire before Open')
+                            offline_driver = start_driver('--chrome-offline-open', 50)
                         if events and events[-1]['stage'] == 'PASS':
                             terminal = True
                             break
@@ -133,13 +150,18 @@ def main():
                 marker = 'FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE' if args.firefox else 'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE'
                 if driver is None or driver.wait(timeout=5) != 0 or marker not in (out / 'dialog-driver.log').read_text():
                     raise RuntimeError('native project dialog plan not completed')
+                if not args.firefox and (offline_driver is None or offline_driver.wait(timeout=5) != 0 or
+                        'CHROME_OFFLINE_OPEN_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
+                    raise RuntimeError('native offline Open dialog plan not completed')
             finally:
                 try:
-                    if driver is not None and driver.poll() is None:
-                        driver.terminate()
-                        try: driver.wait(timeout=5)
+                    for child in (driver, offline_driver):
+                        if child is None or child.poll() is not None:
+                            continue
+                        child.terminate()
+                        try: child.wait(timeout=5)
                         except subprocess.TimeoutExpired:
-                            driver.kill(); driver.wait()
+                            child.kill(); child.wait()
                 finally:
                     if driver_log is not None: driver_log.close()
                     if process is not None:

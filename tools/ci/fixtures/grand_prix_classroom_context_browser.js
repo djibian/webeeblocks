@@ -182,6 +182,80 @@ async function chromeSaveAs(c,manager) {
     name:manager.currentName(),userAgent:navigator.userAgent});
   return actual;
 }
+// Interrupt the actual native WebSocket only after a fully settled admission.
+// Neither the product state nor the filesystem APIs are replaced by the probe.
+async function offlineDocument(c,manager) {
+  const ws=window.workspace, wire=c.wire, before=manager.encodeCurrent();
+  const control=id=>document.getElementById(id);
+  const available=id=>!control(id).hidden&&!control(id).disabled;
+  const safe=()=>state()==='ERREUR'&&!c.identity&&!c.backend.ready&&
+    window.runtimeSafetyUnknown&&!window.runtimeRunning&&!window.runtimeOutcomePending&&
+    control('submit').disabled&&control('resetSimulation').disabled&&button().disabled;
+  requireThat(wire.socket instanceof WebSocket&&wire.socket.readyState===WebSocket.OPEN&&
+    c.backend.ready&&!window.runtimeRunning&&!window.runtimeOutcomePending,'offline stimulus not settled');
+  wire.socket.close(1000,'CI offline witness');
+  await until(()=>wire.socket.readyState===WebSocket.CLOSED&&wire.transportClosed&&safe(),8000);
+  requireThat(available('projectNew')&&!ws.isReadOnly()&&!control('blocklyDiv').inert&&
+    manager.encodeCurrent()===before,'native interruption locked or changed the document');
+  const name=manager.currentName(), initial=chromeFiles?await chromeTarget(c):null;
+  const number=ws.getAllBlocks(false).find(b=>b.type==='math_number');
+  requireThat(number,'offline editing stimulus absent');
+  number.setFieldValue('0.9','NUM');
+  const bytes=manager.encodeCurrent();
+  requireThat(bytes!==before&&manager.currentName()===name&&safe(),'offline edit failed');
+  let saved=null,recovery=null,beforeWrite=null;
+  const openAvailable=available('projectOpen'),saveAvailable=available('projectSave'),saveAsAvailable=available('projectSaveAs');
+  if(chromeFiles) {
+    const dirty=await chromeTarget(c);beforeWrite=dirty;
+    requireThat(initial.permission==='granted'&&initial.fileBytes===before&&dirty.binding===initial.binding&&
+      dirty.fileBytes===before&&openAvailable&&saveAvailable&&saveAsAvailable,'offline Chrome file authorization lost or implicit write');
+    control('projectSave').click();await until(()=>!window.runtimeProjectPending,5000);
+    saved=await chromeTarget(c);
+    requireThat(saved.binding===initial.binding&&saved.permission==='granted'&&saved.fileBytes===bytes&&
+      manager.sessionDraft().clean===bytes&&control('projectFileState').dataset.error==='false'&&safe(),
+      'explicit offline Chrome Save failed or restored execution authority');
+  } else {
+    requireThat(!openAvailable&&!saveAvailable&&!saveAsAvailable&&available('projectRecover')&&
+      !manager.hasCurrentTarget(),'closed Qt broker falsely offered file access');
+    control('projectRecover').click();
+    const dialog=control('projectRecoveryDialog');
+    requireThat(dialog.open&&control('projectRecoveryText').value===bytes,'offline Qt recovery lost edited bytes');
+    recovery=control('projectRecoveryText').value;dialog.close();
+  }
+  const savedOrRecovered=manager.encodeCurrent();
+  let calls=0;const confirm=window.confirm;
+  window.confirm=()=>{calls++;return true;};
+  try {control('projectNew').click();await until(()=>!window.runtimeProjectPending,5000);}
+  finally {window.confirm=confirm;}
+  requireThat(ws.getAllBlocks(false).length===0&&!manager.hasCurrentTarget()&&safe()&&
+    wire.pendingMsgs.length===0&&wire.closeListeners.length===0,'offline Nouveau failed or native safety authority restored');
+  await record('OFFLINE_DOCUMENT',{...snapshot(),before,name,bytes,saved,recovery,beforeWrite,savedOrRecovered,
+    openAvailable,saveAvailable,saveAsAvailable,consentCalls:calls,newBytes:manager.encodeCurrent(),
+    target:manager.hasCurrentTarget(),socket:wire.socket.readyState,transportClosed:wire.transportClosed,
+    queued:wire.pendingMsgs.length,listeners:wire.closeListeners.length,safetyUnknown:window.runtimeSafetyUnknown,
+    runDisabled:control('submit').disabled,resetDisabled:control('resetSimulation').disabled,contextDisabled:button().disabled});
+  if(chromeFiles) {
+    // Ouvrir must actually work, not just be enabled. Use a second trusted
+    // XTEST activation and the original external file with different bytes.
+    const open=control('projectOpen');let trusted=false;
+    open.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},{once:true,capture:true});
+    requireThat(available('projectOpen'),'offline Open unavailable after Nouveau');
+    open.focus();document.title='WebeeBlocks Offline Open Probe';
+    await record('CHROME_OFFLINE_OPEN_READY',{...snapshot(),title:document.title,focused:document.activeElement===open});
+    await until(()=>window.runtimeProjectPending,30000);
+    await until(()=>!window.runtimeProjectPending,35000);
+    const actual=await chromeTarget(c);
+    const handle=history.state?.[c.storageKey+'-target']?.handle;
+    const readable=await handle.queryPermission({mode:'read'});
+    requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-initial.wbb'&&
+      readable==='granted'&&actual.fileBytes===manager.encodeCurrent()&&actual.fileBytes!==bytes&&
+      control('projectFileState').dataset.error==='false'&&safe(),'native offline Open failed or restored execution authority');
+    await record('CHROME_OFFLINE_OPENED',{...snapshot(),trusted,readable,name:manager.currentName(),
+      bytes:manager.encodeCurrent(),fileBytes:actual.fileBytes,target:manager.hasCurrentTarget(),
+      safetyUnknown:window.runtimeSafetyUnknown,runDisabled:control('submit').disabled,
+      resetDisabled:control('resetSimulation').disabled,contextDisabled:button().disabled});
+  }
+}
 async function main() {
   if(reloadSequence!==null) {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
@@ -216,6 +290,7 @@ async function main() {
         bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
         target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed,
         sockets:await socketRetirement([oldWire],c.wire)});
+      if(chromeFiles||qtFiles)await offlineDocument(c,manager);
       await record('PASS',snapshot());
       sessionStorage.removeItem(reloadKey);
       sessionStorage.removeItem(reloadKey+'-document');

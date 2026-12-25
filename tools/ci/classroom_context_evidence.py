@@ -26,15 +26,21 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
     expected.append(('FOREIGN_DOCUMENT_REFUSED', a4v1))
     if chrome_files is not None:
         expected.extend([('CHROME_PICKER_READY', a4v1), ('CHROME_FILE_INITIAL', a4v1)])
+    offline = chrome_files is not None or qt_files is not None
     expected.extend([('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
                      ('INTERRUPTED_LOAD', a4v1), ('INTERRUPTED_RELOAD_RECOVERED', a4v1),
-                     ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER), ('PASS', FREE_FLIGHT_IDENTIFIER)])
+                     ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER)])
+    if offline:
+        expected.append(('OFFLINE_DOCUMENT', None))
+    if chrome_files is not None:
+        expected.extend([('CHROME_OFFLINE_OPEN_READY', None), ('CHROME_OFFLINE_OPENED', None)])
+    expected.append(('PASS', None if offline else FREE_FLIGHT_IDENTIFIER))
     if [e['stage'] for e in events] != [stage for stage, _ in expected]:
         raise RuntimeError('missing or duplicated real browser transitions')
     values = {e['stage']:e['value'] for e in events}
     for stage, identifier in expected:
         value = values[stage]
-        if value['course'] != identifier or value['backendReady'] is not True:
+        if value['course'] != identifier or value['backendReady'] is not (identifier is not None):
             raise RuntimeError('wrong native observation ' + stage + ': ' + str(value))
     if not values['UNAVAILABLE_REFUSED'].get('userMessage','').startswith('Parcours non démarré :'):
         raise RuntimeError('missing pupil-facing native choice refusal')
@@ -56,7 +62,7 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             epochs['INTERRUPTED_RELOAD_RECOVERED'] != epochs['INTERRUPTED_LOAD'] or
             epochs['FREE_AFTER_INTERRUPTION'] is None or
             epochs['FREE_AFTER_INTERRUPTION'] in incarnations | {epochs[final]} or
-            epochs['PASS'] != epochs['FREE_AFTER_INTERRUPTION']):
+            epochs['PASS'] != (None if offline else epochs['FREE_AFTER_INTERRUPTION'])):
         raise RuntimeError('wrong native incarnation change or refusal')
     flight=values['FREE_FLIGHT_COMPLETED']
     free_bytes=flight.get('bytes')
@@ -119,6 +125,20 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             raise RuntimeError('actual native WebSocket retirement unproven: ' + stage)
     result = {'journal_sha256': digest, 'worlds': dict(expected),
               'observed_retired_websockets': sum(socket_counts.values())}
+    if offline:
+        off=values['OFFLINE_DOCUMENT']
+        if (off['epoch'] is not None or off.get('state') != 'ERREUR' or values['PASS'].get('state') != 'ERREUR' or
+            off.get('before') != returned['bytes'] or off.get('name') != returned['name'] or
+            not off.get('bytes') or off['bytes'] == off['before'] or off.get('savedOrRecovered') != off['bytes'] or
+            off.get('target') is not False or type(off.get('socket')) is not int or off['socket'] != 3 or off.get('transportClosed') is not True or
+            any(type(off.get(key)) is not int or off[key] != 0 for key in ('queued','listeners')) or
+            any(off.get(key) is not True for key in ('safetyUnknown','runDisabled','resetDisabled','contextDisabled')) or
+            json.loads(off['newBytes'])['workspace'].get('blocks', {}).get('blocks', []) != []):
+            raise RuntimeError('real offline document continuity or native safety interlock unproven')
+        result['offline_document_sha256'] = hashlib.sha256(off['bytes'].encode('utf-8')).hexdigest()
+        if qt_files is not None and (off.get('recovery') != off['bytes'] or off.get('saved') is not None or off.get('beforeWrite') is not None or
+            type(off.get('consentCalls')) is not int or off['consentCalls'] != 1 or any(off.get(key) is not False for key in ('openAvailable','saveAvailable','saveAsAvailable'))):
+            raise RuntimeError('closed Qt file broker recovery unproven')
     if qt_files is not None:
         files = values['QT_FILE_REBIND']
         if (files.get('mode') != 'wwi' or 'Firefox/155.0' not in files.get('userAgent','') or
@@ -159,9 +179,24 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             any(value.get('target') is not True or value.get('name') != initial['name']
                 for value in (dirty, restored, interrupted, recovered, returned))):
             raise RuntimeError('genuine Chrome target/permission/reload/save continuity not observed')
+        saved = off.get('saved') or {}; before_write = off.get('beforeWrite') or {}
+        if (before_write.get('binding') != initial['binding'] or before_write.get('permission') != 'granted' or before_write.get('fileBytes') != restored['bytes'] or
+            saved.get('binding') != initial['binding'] or saved.get('permission') != 'granted' or
+            saved.get('fileBytes') != off['bytes'] or off.get('recovery') is not None or off.get('consentCalls') != 0 or
+            any(off.get(key) is not True for key in ('openAvailable','saveAvailable','saveAsAvailable'))):
+            raise RuntimeError('actual offline Chrome file Save/authorization unproven')
+        open_ready, opened = values['CHROME_OFFLINE_OPEN_READY'], values['CHROME_OFFLINE_OPENED']
+        if (open_ready.get('focused') is not True or open_ready.get('title') != 'WebeeBlocks Offline Open Probe' or
+            any(row.get('state') != 'ERREUR' or row['epoch'] is not None for row in (open_ready, opened)) or
+            opened.get('trusted') is not True or opened.get('readable') != 'granted' or
+            opened.get('target') is not True or opened.get('name') != 'chrome-initial.wbb' or
+            opened.get('bytes') != initial['bytes'] or opened.get('fileBytes') != initial['bytes'] or
+            any(opened.get(key) is not True for key in ('safetyUnknown','runDisabled','resetDisabled','contextDisabled'))):
+            raise RuntimeError('actual offline Chrome Open unproven')
         hashes = {}
         for name, expected_bytes in (('chrome-initial.wbb', initial['bytes']),
-                                     ('chrome-reload.wbb', restored['bytes'])):
+                                     ('chrome-recovered.wbb', restored['bytes']),
+                                     ('chrome-reload.wbb', off['bytes'])):
             data = (chrome_files / name).read_bytes()
             if data != expected_bytes.encode('utf-8'):
                 raise RuntimeError('actual native Chrome file differs from browser document: ' + name)

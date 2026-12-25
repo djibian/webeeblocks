@@ -282,6 +282,39 @@ def chrome_save_dialog_title(title):
                                 'warning: this site can see edits you make')
 
 
+def chrome_open_dialog_title(title):
+    return title.casefold() in ('open file', 'open', 'warning: this site can see files you open')
+
+
+def chrome_offline_open(root, timeout):
+    """Use a genuine graphical Open picker after Webots transport loss."""
+    target = (root / 'chrome-initial.wbb').resolve()
+    if not target.is_file() or '_' in str(target) or any(c.isupper() for c in str(target)):
+        raise RuntimeError('Chrome offline Open requires the exact original external file')
+    driver = XDriver()
+    deadline = time.monotonic() + timeout
+    window, titles = wait_chrome_window(driver, lambda title: title.startswith('WebeeBlocks Offline Open Probe'),
+        'offline prepared browser', min(deadline, time.monotonic()+12))
+    driver.focus(window)
+    driver.key(0xff0d, True); driver.key(0xff0d, False)
+    driver.x.XSync(driver.display, 0)
+    print('CHROME_OFFLINE_TRUSTED_INPUT '+json.dumps(titles), flush=True)
+    window, titles = wait_chrome_window(driver, chrome_open_dialog_title,
+        'native Open dialog', min(deadline, time.monotonic()+20))
+    driver.focus(window)
+    # GTK Open has no always-visible filename entry (unlike Save).
+    driver.chord(0xffe3, ord('l'))
+    driver.x.XSync(driver.display, 0)
+    time.sleep(.15)
+    driver.accept_path(window, str(target))
+    while time.monotonic() < deadline:
+        if all(record[0] != window for record in driver.mapped_titles()):
+            print('CHROME_OFFLINE_OPEN_PLAN_COMPLETE', flush=True)
+            return 0
+        time.sleep(.05)
+    raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
+
+
 def chrome_session_target(root, timeout):
     """One trusted keyboard activation and one genuine Chrome Save picker."""
     target = (root / 'chrome-reload.wbb').resolve()
@@ -348,6 +381,9 @@ def prepare_invalid_projects(roundtrip: Path, malformed: Path, unsupported: Path
 
 
 def run_self_test():
+    assert chrome_open_dialog_title('Warning: this site can see files you open')
+    assert chrome_open_dialog_title('Open File')
+    assert not chrome_open_dialog_title('Warning: this site can see edits you make')
     assert chrome_save_dialog_title('Warning: this site can see edits you make')
     assert chrome_save_dialog_title('Save File')
     assert chrome_save_dialog_title('Save As')
@@ -473,6 +509,7 @@ def main():
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--classroom-context', action='store_true')
     parser.add_argument('--chrome-session-target', action='store_true')
+    parser.add_argument('--chrome-offline-open', action='store_true')
     args = parser.parse_args()
     if args.self_test:
         return run_self_test()
@@ -482,6 +519,8 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     if args.chrome_session_target:
         return chrome_session_target(root,args.timeout)
+    if args.chrome_offline_open:
+        return chrome_offline_open(root,args.timeout)
     if args.classroom_context:
         targets = [(root / name).resolve() for name in ('first.wbb','second.wbb','reload.wbb')]
         if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists() for path in targets):
