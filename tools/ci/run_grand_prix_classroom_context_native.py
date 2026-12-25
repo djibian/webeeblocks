@@ -31,6 +31,71 @@ OUT = ROOT / 'ci-artifacts/runtime-v2-project-files/classroom-context'
 FIXTURE = ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js'
 
 
+def process_stat(path):
+    # comm can contain spaces and closing parentheses (proc_pid_stat(5)).
+    raw = path.read_text(errors='replace')
+    comm, fields = raw.split('(', 1)[1].rsplit(')', 1)
+    f = fields.split()
+    return dict(comm=comm, state=f[0], ppid=int(f[1]), pgid=int(f[2]),
+                session=int(f[3]), user_ticks=int(f[11]), system_ticks=int(f[12]),
+                threads=int(f[17]), start_ticks=int(f[19]), rss_pages=int(f[21]))
+
+
+def record_process_census(path, folder, phase, leader=None, event=None):
+    """Passive, non-atomic /proc census in the disposable Linux container.
+
+    Include *all* visible processes, not only the launcher PGID: a browser or
+    controller could change session or be reparented. Do not retain arguments,
+    environment, paths or socket contents. Missing observations are explicit;
+    an empty list or a PID alone is not proof of process retirement.
+    """
+    started = time.monotonic()
+    rows, unreadable = [], []
+    for proc in sorted(Path('/proc').iterdir(), key=lambda p: p.name):
+        if not proc.name.isdecimal():
+            continue
+        pid = int(proc.name)
+        try:
+            row = process_stat(proc / 'stat')
+        except (OSError, ValueError, IndexError) as error:
+            unreadable.append({'pid': pid, 'error': type(error).__name__})
+            continue
+        row.update(pid=pid, executable=None, private_tree_cwd=None,
+                   fd_count=None, socket_fd_count=None)
+        try:
+            row['executable'] = Path(os.readlink(proc / 'exe')).name
+        except OSError:
+            pass
+        try:
+            cwd = Path(os.readlink(proc / 'cwd'))
+            row['private_tree_cwd'] = cwd == folder or folder in cwd.parents
+        except OSError:
+            pass
+        try:
+            descriptors = list((proc / 'fd').iterdir())
+            sockets = sum(os.readlink(fd).startswith('socket:[') for fd in descriptors)
+            row.update(fd_count=len(descriptors), socket_fd_count=sockets)
+        except OSError:
+            # Permission denial or descriptor churn is not a zero count.
+            pass
+        try:
+            if process_stat(proc / 'stat')['start_ticks'] != row['start_ticks']:
+                raise ValueError('PID reused during sample')
+        except (OSError, ValueError, IndexError) as error:
+            unreadable.append({'pid': pid, 'error': type(error).__name__})
+            continue
+        rows.append(row)
+    sample = dict(schema='linux-process-census-v1', phase=phase,
+                  host_start_s=started, host_end_s=time.monotonic(),
+                  page_bytes=os.sysconf('SC_PAGE_SIZE'),
+                  clock_ticks_per_s=os.sysconf('SC_CLK_TCK'), leader_pid=leader,
+                  latest_event_seq=event['seq'] if event else None,
+                  latest_event_stage=event['stage'] if event else None,
+                  processes=rows, unreadable=unreadable)
+    with path.open('a', encoding='utf-8') as output:
+        output.write(json.dumps(sample, sort_keys=True) + '\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--firefox', action='store_true')
@@ -44,6 +109,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log'):
         (out / name).unlink(missing_ok=True)
+    census = out / 'process-census.jsonl'
+    census.unlink(missing_ok=True)
     server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
     process = None
@@ -108,6 +175,8 @@ def main():
                         env=env, stdout=driver_log, stderr=subprocess.STDOUT)
                 if args.firefox:
                     driver = start_driver('--classroom-context', 280)
+                record_process_census(census, folder, 'before-launch')
+                next_census = 0.0
                 with capture:
                     process = subprocess.Popen(
                         [str(home / 'webots'), '--stdout', '--stderr', '--minimize',
@@ -141,6 +210,10 @@ def main():
                             if driver is None or driver.poll() != 0:
                                 raise RuntimeError('Chrome Save picker did not retire before Open')
                             offline_driver = start_driver('--chrome-offline-open', 50)
+                        if time.monotonic() >= next_census:
+                            record_process_census(census, folder, 'running', process.pid,
+                                                  events[-1] if events else None)
+                            next_census = time.monotonic() + 1.0
                         if events and events[-1]['stage'] == 'PASS':
                             terminal = True
                             break
@@ -170,6 +243,7 @@ def main():
                             require_no_fatal_exit_statuses([process])
                         finally:
                             capture.finish()
+                            record_process_census(census, folder, 'after-retirement', process.pid)
             if not terminal or process is None or process.returncode != 0:
                 raise RuntimeError('native classroom terminal/retirement proof missing')
     finally:
