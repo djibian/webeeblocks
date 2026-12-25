@@ -69,6 +69,165 @@ def engine_windows(root_pid):
     return {"process_tree": census, "windows": windows}
 
 
+class _PickerKey(ctypes.Structure):
+    _fields_ = [('vk', ctypes.c_uint16), ('scan', ctypes.c_uint16),
+                ('flags', ctypes.c_uint32), ('time', ctypes.c_uint32),
+                ('extra', ctypes.c_size_t)]
+
+
+class _PickerMouse(ctypes.Structure):
+    # Win32 INPUT's union must include the largest member even for keys.
+    _fields_ = [('dx', ctypes.c_int32), ('dy', ctypes.c_int32),
+                ('data', ctypes.c_uint32), ('flags', ctypes.c_uint32),
+                ('time', ctypes.c_uint32), ('extra', ctypes.c_size_t)]
+
+
+class _PickerInputData(ctypes.Union):
+    _fields_ = [('key', _PickerKey), ('mouse', _PickerMouse)]
+
+
+class _PickerInput(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_uint32), ('data', _PickerInputData)]
+
+
+class _PickerThreadInfo(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('flags', ctypes.c_uint32)] + [
+        (name, wintypes.HWND) for name in ('active', 'focus', 'capture',
+        'menu_owner', 'move_size', 'caret')] + [('rect', wintypes.RECT)]
+
+
+def picker_keys(vk=0, text=None, modifier=None):
+    """Native UTF-16 SendInput records; no clipboard or DOM event injection."""
+    events = []
+    def add(key, scan=0, flags=0):
+        events.append(_PickerInput(1, _PickerInputData(key=_PickerKey(key, scan, flags, 0, 0))))
+    if text is not None:
+        if vk or modifier or not text:
+            raise ValueError('invalid picker text stimulus')
+        data = text.encode('utf-16-le')
+        for offset in range(0, len(data), 2):
+            unit = int.from_bytes(data[offset:offset+2], 'little')
+            add(0, unit, 4)
+            add(0, unit, 4 | 2)
+    else:
+        if not vk:
+            raise ValueError('missing virtual key')
+        if modifier:
+            add(modifier)
+        add(vk)
+        add(vk, flags=2)
+        if modifier:
+            add(modifier, flags=2)
+    return events
+
+
+def native_chrome_picker(pid, phase, path, journal_path):
+    """Drive one real Chrome picker on the disposable hosted Windows desktop.
+
+    Only the independently observed Chrome root's window and its native
+    common dialog may receive input. Actual browser handles and external
+    bytes remain mandatory in the shared oracle.
+    """
+    if phase not in ('save', 'open') or phase == 'save' and path.exists() or phase == 'open' and not path.is_file():
+        raise RuntimeError('invalid fresh Save / existing Open target')
+    u = ctypes.WinDLL('user32', use_last_error=True)
+    cb = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    for name, result, args in (
+            ('EnumWindows', wintypes.BOOL, [cb, wintypes.LPARAM]),
+            ('GetWindowThreadProcessId', wintypes.DWORD, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]),
+            ('IsWindowVisible', wintypes.BOOL, [wintypes.HWND]),
+            ('GetWindowTextW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
+            ('GetClassNameW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
+            ('SetForegroundWindow', wintypes.BOOL, [wintypes.HWND]),
+            ('GetForegroundWindow', wintypes.HWND, []),
+            ('GetGUIThreadInfo', wintypes.BOOL, [wintypes.DWORD, ctypes.POINTER(_PickerThreadInfo)]),
+            ('SendInput', ctypes.c_uint, [ctypes.c_uint, ctypes.POINTER(_PickerInput), ctypes.c_int])):
+        f = getattr(u, name)
+        f.restype, f.argtypes = result, args
+    def record(label, **data):
+        with journal_path.open('a', encoding='utf-8') as output:
+            output.write(json.dumps({'phase': phase, 'event': label, **data})+'\n')
+    def owner(hwnd):
+        actual = wintypes.DWORD()
+        thread = u.GetWindowThreadProcessId(hwnd, ctypes.byref(actual))
+        return actual.value, thread
+    def title_or_class(hwnd, function):
+        value = ctypes.create_unicode_buffer(512)
+        function(hwnd, value, len(value))
+        return value.value
+    def windows():
+        rows = []
+        @cb
+        def visit(hwnd, _):
+            if owner(hwnd)[0] == pid and u.IsWindowVisible(hwnd):
+                rows.append({'hwnd': hwnd, 'title': title_or_class(hwnd, u.GetWindowTextW),
+                             'class': title_or_class(hwnd, u.GetClassNameW)})
+            return True
+        if not u.EnumWindows(visit, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return rows
+    def wait_window(matches, limit):
+        deadline = time.monotonic() + limit
+        previous = None
+        while time.monotonic() < deadline:
+            rows = windows()
+            if rows != previous:
+                record('owned-windows', rows=rows)
+                previous = rows
+            candidates = [row for row in rows if matches(row)]
+            if len(candidates) > 1:
+                raise RuntimeError('ambiguous owned Chrome picker window')
+            if candidates:
+                return candidates[0]['hwnd']
+            time.sleep(.05)
+        raise RuntimeError(f'owned Chrome {phase} picker window unavailable: {previous}')
+    def focus(hwnd):
+        if owner(hwnd)[0] != pid:
+            raise RuntimeError('Chrome picker window ownership changed')
+        if u.GetForegroundWindow() != hwnd:
+            u.SetForegroundWindow(hwnd)
+        if u.GetForegroundWindow() != hwnd:
+            raise RuntimeError('Chrome picker window not foreground; no blind input')
+    def send(hwnd, events):
+        if owner(hwnd)[0] != pid or u.GetForegroundWindow() != hwnd:
+            raise RuntimeError('owned Chrome foreground changed; no blind input')
+        data = (_PickerInput * len(events))(*events)
+        if u.SendInput(len(events), data, ctypes.sizeof(_PickerInput)) != len(events):
+            raise RuntimeError('partial Windows native picker input; no retry')
+    prefix = 'WebeeBlocks Native File Probe' if phase == 'save' else 'WebeeBlocks Offline Open Probe'
+    titles = ('save file', 'save as', 'warning: this site can see edits you make') if phase == 'save' else (
+        'open file', 'open', 'warning: this site can see files you open', 'select a file this site can read')
+    page = wait_window(lambda row: row['class'] == 'Chrome_WidgetWin_1' and row['title'].startswith(prefix), 10)
+    focus(page)
+    send(page, picker_keys(0x0d))
+    record('trusted-key-enter', hwnd=page)
+    dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles, 15)
+    focus(dialog)
+    # English common file dialog on the hosted runner: Alt+N selects filename.
+    send(dialog, picker_keys(ord('N'), modifier=0x12))
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        info = _PickerThreadInfo()
+        info.size = ctypes.sizeof(info)
+        _, thread = owner(dialog)
+        if (thread and u.GetGUIThreadInfo(thread, ctypes.byref(info)) and info.focus and
+                owner(info.focus)[0] == pid and title_or_class(info.focus, u.GetClassNameW) == 'Edit'):
+            break
+        time.sleep(.05)
+    else:
+        raise RuntimeError('owned native filename Edit did not receive focus')
+    send(dialog, picker_keys(ord('A'), modifier=0x11))
+    send(dialog, picker_keys(text=str(path.resolve())))
+    send(dialog, picker_keys(0x0d))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not any(row['hwnd'] == dialog for row in windows()):
+            record('dialog-closed', hwnd=dialog)
+            return
+        time.sleep(.05)
+    raise RuntimeError('owned native picker remained open')
+
+
 def restricted_public_startup(package, home, folder):
     """Use only the disposable hosted runner's preferences, never school policy.
 
@@ -293,7 +452,8 @@ class ClassroomPageProbe:
         # Same stimulus as Linux: remove one staged resource, never its package
         # original, then inject only test JavaScript in the session HTML.
         fixture = (ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js').read_text(encoding="utf-8")
-        stimulus = fixture.replace('__TRACE_PORT__', str(self.server.server_port))
+        stimulus = (fixture.replace('__TRACE_PORT__', str(self.server.server_port))
+                    .replace('__CHROME_FILES__', 'yes').replace('__QT_FILES__', 'no'))
         if '</script>' in stimulus.lower():
             raise RuntimeError("Unexpected inline script boundary")
         if body.count('<head>') != 1 or '</script>' in CLASSROOM_STARTUP_OBSERVER.lower():
@@ -428,6 +588,7 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                                  folder/"launcher.stderr.log") as process:
                 deadline = time.monotonic() + (300 if classroom else 100)
                 next_windows = 0.0
+                picker_phases = set()
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Restricted public launch exited before native startup observation")
@@ -437,7 +598,29 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                             if events[-1].get('value', {}).get('startup', {}).get('errors'):
                                 observe_failed_classroom_assets(opener, probe.body, package, folder)
                             raise RuntimeError('Windows classroom browser qualification failed: ' + str(events[-1]))
+                        stages = {event['stage']: event['value'] for event in events}
+                        for stage, phase, name in (('CHROME_PICKER_READY', 'save', 'chrome-reload.wbb'),
+                                                   ('CHROME_OFFLINE_OPEN_READY', 'open', 'chrome-initial.wbb')):
+                            if stage in stages and phase not in picker_phases:
+                                # Independently identify the real installed Chrome root
+                                # immediately before targeting its GUI.
+                                observe_public_session(process, package, home, folder, browser, local)
+                                chrome_rows = json.loads((folder/'public-browser-processes.json').read_text(encoding='utf-8'))
+                                native_chrome_picker(chrome_rows[0]['ProcessId'], phase, folder/name,
+                                                     folder/'native-picker.jsonl')
+                                picker_phases.add(phase)
+                        for stage, name in (('CHROME_FILE_INITIAL', 'chrome-initial.wbb'),
+                                            ('RELOAD_RECOVERED', 'chrome-recovered.wbb')):
+                            if stage in stages and not (folder/name).exists():
+                                # Copy only independently observed, actual external
+                                # file bytes. Never reconstruct from the browser log.
+                                data = (folder/'chrome-reload.wbb').read_bytes()
+                                if data != stages[stage]['bytes'].encode('utf-8'):
+                                    raise RuntimeError('native Chrome intermediate Save missed: '+stage)
+                                (folder/name).write_bytes(data)
                         if events and events[-1]['stage'] == 'PASS':
+                            if picker_phases != {'save', 'open'}:
+                                raise RuntimeError('actual Windows graphical file pickers unproven')
                             if probe.body is None:
                                 raise RuntimeError('Windows browser journal without actual staged session')
                             uri = observe_public_session(process, package, home, folder, browser, local)
@@ -547,7 +730,7 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                     if log.is_file():
                         shutil.copyfile(log, observations / (session.name.removeprefix(".") + "-" + name + ".log"))
     if classroom:
-        evidence = verify_context_journal(probe.journal, a1=course_ids[0], a4v1=course_ids[3], a4v2=course_ids[4])
+        evidence = verify_context_journal(probe.journal, a1=course_ids[0], a4v1=course_ids[3], a4v2=course_ids[4], chrome_files=folder)
         (folder/'result.json').write_text(json.dumps({
             'status': 'WINDOWS_NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE',
             'source_sha': source_sha, **evidence, 'restricted': True,
