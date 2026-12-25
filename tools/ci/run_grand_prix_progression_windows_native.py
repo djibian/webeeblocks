@@ -121,49 +121,181 @@ def picker_keys(vk=0, text=None, modifier=None):
     return events
 
 
+def chrome_reload_surfaces(pid):
+    """Enumerate real top-level HWNDs, independently of Chrome's UIA tree."""
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    cb = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    for name, result, args in (
+            ('EnumWindows', wintypes.BOOL, [cb, wintypes.LPARAM]),
+            ('GetWindowThreadProcessId', wintypes.DWORD, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]),
+            ('IsWindowVisible', wintypes.BOOL, [wintypes.HWND]),
+            ('GetWindowTextW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
+            ('GetClassNameW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
+            ('GetWindow', wintypes.HWND, [wintypes.HWND, wintypes.UINT]),
+            ('GetForegroundWindow', wintypes.HWND, [])):
+        f = getattr(u, name)
+        f.restype, f.argtypes = result, args
+    rows = []
+    foreground = u.GetForegroundWindow()
+
+    @cb
+    def visit(hwnd, _):
+        actual = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(actual))
+        if actual.value == pid and u.IsWindowVisible(hwnd):
+            title, cls = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(hwnd, title, len(title))
+            u.GetClassNameW(hwnd, cls, len(cls))
+            rows.append(dict(hwnd=hwnd, owner=u.GetWindow(hwnd, 4),  # GW_OWNER
+                             title=title.value, cls=cls.value, foreground=hwnd == foreground))
+        return True
+
+    if not u.EnumWindows(visit, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return rows
+
+
+def reload_subject_surfaces(rows):
+    # The browser frame and only its directly owned Chrome transient surfaces.
+    # An unrelated window or a second probe frame must never authorize input.
+    pages = [r for r in rows if r['cls'] == 'Chrome_WidgetWin_1' and
+             r['title'].startswith('WebeeBlocks Dirty Reload Probe')]
+    if len(pages) != 1:
+        return []
+    page = pages[0]['hwnd']
+    return [page] + [r['hwnd'] for r in rows if r['owner'] == page and
+                     r['cls'] == 'Chrome_WidgetWin_1']
+
+
+def capture_windows_desktop(screenshot):
+    """Passive evidence from the disposable hosted desktop, never input."""
+    capture_env = {**os.environ, 'WBB_PICKER_CAPTURE': str(screenshot.resolve())}
+    script = ("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+              "$r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+              "$b=[System.Drawing.Bitmap]::new($r.Width,$r.Height); "
+              "$g=[System.Drawing.Graphics]::FromImage($b); "
+              "try {$g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); "
+              "$b.Save($env:WBB_PICKER_CAPTURE,[System.Drawing.Imaging.ImageFormat]::Png)} "
+              "finally {$g.Dispose();$b.Dispose()}")
+    try:
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                env=capture_env, capture_output=True, timeout=5, check=False)
+        return dict(exit_code=result.returncode, exists=screenshot.is_file())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return dict(error=str(exc), exists=screenshot.is_file())
+
+
 def native_chrome_reload_consent(pid, journal_path):
-    """Invoke only the native Reload button on the observed Chrome subject.
-    No DOM mutation, blanket Enter, permission override or browser flags."""
-    env = {**os.environ, 'WBB_RELOAD_PID': str(pid)}
+    """Invoke only a uniquely identified native Chrome Reload dialog button.
+
+    Find the actual HWND first (including an owned popup); search an exact
+    prompt's container, not the entire browser frame with its toolbar Reload.
+    No DOM mutation, blanket Enter, permission override or browser flags.
+    """
+    evidence = {'pid': pid, 'windows': [], 'decision': None}
+    uia_journal = journal_path.with_name('native-reload-uia.json')
     script = r"""
 $ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-$root=[System.Windows.Automation.AutomationElement]::RootElement
 $all=[System.Windows.Automation.Condition]::TrueCondition
+$walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
+$pidExpected=[int]$env:WBB_RELOAD_PID
+$handles=@($env:WBB_RELOAD_HANDLES.Split(',') | ForEach-Object {[long]$_})
 $deadline=[DateTime]::UtcNow.AddSeconds(12)
+function IsPrompt($e) {
+  $e.Current.ProcessId -eq $pidExpected -and -not $e.Current.IsOffscreen -and
+    ($e.Current.Name -eq 'Reload site?' -or $e.Current.Name -eq 'Changes you made may not be saved.')
+}
+function IsButton($e,$name) {
+  $e.Current.ProcessId -eq $pidExpected -and $e.Current.Name -eq $name -and
+    $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+    $e.Current.IsEnabled -and -not $e.Current.IsOffscreen
+}
 do {
-  $windows=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,$all) |
-    Where-Object {$_.Current.ProcessId -eq [int]$env:WBB_RELOAD_PID -and
-      $_.Current.Name -like 'WebeeBlocks Dirty Reload Probe*'})
-  if($windows.Count -gt 1){throw 'Ambiguous dirty reload subject'}
-  if($windows.Count -eq 1){
-    $desc=$windows[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,$all)
-    $prompts=@($desc | Where-Object {$_.Current.Name -eq 'Reload site?' -or
-      $_.Current.Name -eq 'Changes you made may not be saved.'})
-    $buttons=@($desc | Where-Object {$_.Current.Name -eq 'Reload' -and
-      $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-      $_.Current.IsEnabled -and -not $_.Current.IsOffscreen})
-    if($prompts.Count -gt 0 -and $buttons.Count -eq 1){
-      $names=@($prompts | ForEach-Object {$_.Current.Name})
-      $pattern=$buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-      $pattern.Invoke()
-      [pscustomobject]@{pid=[int]$env:WBB_RELOAD_PID;prompt=$names;decision='Reload'} | ConvertTo-Json -Compress
-      exit 0
-    }
+  $candidates=@{}
+  $observations=@()
+  foreach($handle in $handles) {
+    $row=[ordered]@{hwnd=$handle;controls=@()}
+    try {
+      $surface=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$handle)
+      if($surface.Current.ProcessId -ne $pidExpected){throw 'Chrome HWND process changed'}
+      $surfaceId=$surface.GetRuntimeId() -join ','
+      $row['name']=$surface.Current.Name
+      $row['class']=$surface.Current.ClassName
+      $desc=@($surface.FindAll([System.Windows.Automation.TreeScope]::Subtree,$all))
+      $row['controls']=@($desc | Where-Object {(IsPrompt $_) -or $_.Current.Name -in @('Reload','Cancel')})
+      $row['controls']=@($row['controls'] + @($desc | Where-Object {$_.Current.Name} | Select-Object -First 50) | ForEach-Object {
+        [pscustomobject]@{name=$_.Current.Name;type=$_.Current.ControlType.ProgrammaticName;
+          class=$_.Current.ClassName;pid=$_.Current.ProcessId;offscreen=$_.Current.IsOffscreen;
+          enabled=$_.Current.IsEnabled}
+      })
+      foreach($prompt in @($desc | Where-Object {IsPrompt $_})) {
+        $container=$prompt
+        for($level=0;$null -ne $container -and $level -lt 12;$level++) {
+          $atSurface=($container.GetRuntimeId() -join ',') -eq $surfaceId
+          # Never treat the whole main frame including its toolbar as a dialog.
+          if($atSurface -and $handle -eq $handles[0]){break}
+          if($container.Current.ProcessId -ne $pidExpected){break}
+          $inside=$container.FindAll([System.Windows.Automation.TreeScope]::Descendants,$all)
+          $reload=@($inside | Where-Object {IsButton $_ 'Reload'})
+          $cancel=@($inside | Where-Object {IsButton $_ 'Cancel'})
+          if($reload.Count -eq 1 -and $cancel.Count -eq 1){
+            $key=$reload[0].GetRuntimeId() -join ','
+            $candidates[$key]=@{button=$reload[0];cancel=$cancel[0];prompt=$prompt;hwnd=$handle;
+              container=$container.Current.ControlType.ProgrammaticName}
+            break
+          }
+          if($atSurface){break}
+          $container=$walker.GetParent($container)
+        }
+      }
+    } catch { $row['error']=$_.Exception.Message }
+    $observations+=([pscustomobject]$row)
+  }
+  $observations | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $env:WBB_RELOAD_UIA -Encoding UTF8
+  if($candidates.Count -gt 1){throw 'Ambiguous native dirty Reload dialog'}
+  $errors=@($observations | Where-Object {$_.error})
+  if($candidates.Count -eq 1 -and $errors.Count -eq 0){
+    $candidate=@($candidates.Values)[0]
+    if(-not (IsButton $candidate.button 'Reload') -or -not (IsButton $candidate.cancel 'Cancel') -or
+       -not (IsPrompt $candidate.prompt)){throw 'Reload dialog changed'}
+    $pattern=$candidate.button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $promptName=$candidate.prompt.Current.Name
+    $pattern.Invoke()
+    [pscustomobject]@{pid=$pidExpected;hwnd=$candidate.hwnd;prompt=$promptName;
+      container=$candidate.container;decision='Reload'} | ConvertTo-Json -Compress
+    exit 0
   }
   Start-Sleep -Milliseconds 100
 } while([DateTime]::UtcNow -lt $deadline)
 throw 'Exact native dirty Reload dialog unproven'
 """
-    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                            env=env, capture_output=True, text=True, timeout=20)
-    journal_path.write_text(result.stdout+'\n'+result.stderr, encoding='utf-8')
-    if result.returncode != 0:
-        raise RuntimeError('native Chrome dirty reload consent failed: '+result.stderr)
-    evidence = json.loads(result.stdout)
-    if evidence.get('pid') != pid or evidence.get('decision') != 'Reload':
-        raise RuntimeError('native Chrome dirty reload consent unproven')
-
+    try:
+        evidence['windows'] = chrome_reload_surfaces(pid)
+        handles = reload_subject_surfaces(evidence['windows'])
+        if not handles:
+            raise RuntimeError('Unique native dirty reload frame unproven')
+        env = {**os.environ, 'WBB_RELOAD_PID': str(pid),
+               'WBB_RELOAD_HANDLES': ','.join(map(str, handles)),
+               'WBB_RELOAD_UIA': str(uia_journal.resolve())}
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                env=env, capture_output=True, text=True, encoding='utf-8',
+                                errors='replace', timeout=20)
+        evidence.update(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if result.returncode != 0:
+            raise RuntimeError('native Chrome dirty reload consent failed: '+result.stderr)
+        decision = json.loads(result.stdout)
+        if (decision.get('pid') != pid or decision.get('decision') != 'Reload' or
+                decision.get('hwnd') not in handles):
+            raise RuntimeError('native Chrome dirty reload consent unproven')
+        evidence.update(decision)
+    except Exception as exc:
+        evidence['error'] = str(exc)
+        evidence['desktop_capture'] = capture_windows_desktop(journal_path.with_name('native-reload-pending.png'))
+        raise
+    finally:
+        journal_path.write_text(json.dumps(evidence, indent=2)+'\n', encoding='utf-8')
 
 
 def native_chrome_picker(pid, phase, path, journal_path):
@@ -236,20 +368,8 @@ def native_chrome_picker(pid, phase, path, journal_path):
         # Capture the disposable CI desktop only after failure:
         # a browser-internal prompt may have no independent HWND. No input.
         screenshot = journal_path.with_name(f'native-picker-{phase}-{reason}.png')
-        capture_env = {**os.environ, 'WBB_PICKER_CAPTURE': str(screenshot.resolve())}
-        script = ("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
-                  "$r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
-                  "$b=[System.Drawing.Bitmap]::new($r.Width,$r.Height); "
-                  "$g=[System.Drawing.Graphics]::FromImage($b); "
-                  "try {$g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); "
-                  "$b.Save($env:WBB_PICKER_CAPTURE,[System.Drawing.Imaging.ImageFormat]::Png)} "
-                  "finally {$g.Dispose();$b.Dispose()}")
-        try:
-            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                                    env=capture_env, capture_output=True, timeout=5, check=False)
-            record('passive-desktop-capture', reason=reason, exit_code=result.returncode, exists=screenshot.is_file())
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            record('passive-desktop-capture-unavailable', reason=reason, error=str(exc))
+        capture = capture_windows_desktop(screenshot)
+        record('passive-desktop-capture', reason=reason, **capture)
     def wait_window(matches, limit, *, observe_dialogs=False):
         deadline = time.monotonic() + limit
         previous = None
@@ -811,13 +931,6 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                                 native_chrome_picker(chrome_rows[0]['ProcessId'], phase, folder/name,
                                                      folder/'native-picker.jsonl')
                                 picker_phases.add(phase)
-                        if 'RELOAD_DIRTY' in stages and not reload_consented:
-                            if stages['RELOAD_DIRTY'].get('stickyActivation') is not True:
-                                raise RuntimeError('dirty Windows reload lacked real activation')
-                            observe_public_session(process, package, home, folder, browser, local)
-                            chrome_rows = json.loads((folder/'public-browser-processes.json').read_text(encoding='utf-8'))
-                            native_chrome_reload_consent(chrome_rows[0]['ProcessId'], folder/'native-reload-consent.json')
-                            reload_consented = True
                         for stage, name in (('CHROME_FILE_INITIAL', 'chrome-initial.wbb'),
                                             ('RELOAD_RECOVERED', 'chrome-recovered.wbb')):
                             if stage in stages and not (folder/name).exists():
@@ -827,6 +940,13 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                                 if data != stages[stage]['bytes'].encode('utf-8'):
                                     raise RuntimeError('native Chrome intermediate Save missed: '+stage)
                                 (folder/name).write_bytes(data)
+                        if 'RELOAD_DIRTY' in stages and not reload_consented:
+                            if stages['RELOAD_DIRTY'].get('stickyActivation') is not True:
+                                raise RuntimeError('dirty Windows reload lacked real activation')
+                            observe_public_session(process, package, home, folder, browser, local)
+                            chrome_rows = json.loads((folder/'public-browser-processes.json').read_text(encoding='utf-8'))
+                            native_chrome_reload_consent(chrome_rows[0]['ProcessId'], folder/'native-reload-consent.json')
+                            reload_consented = True
                         if events and events[-1]['stage'] == 'PASS':
                             if picker_phases != {'save', 'open'} or not reload_consented:
                                 raise RuntimeError('actual Windows graphical file pickers unproven')

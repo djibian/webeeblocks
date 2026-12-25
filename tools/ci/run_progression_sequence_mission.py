@@ -346,6 +346,7 @@ def validate_altitude_smoke(text, negative):
 
 def retire_altitude_smoke(negative):
     import prepare_classroom_altitude_smoke as scene
+    from localize_webots_world import localize
     from grand_prix_u_log_capture import (
         NativeLogCapture, owned_process_group_state, require_no_fatal_exit_statuses,
         require_no_terminal_crash, stop_groups,
@@ -381,6 +382,11 @@ def retire_altitude_smoke(negative):
         with scene.OUTPUT.open("x", encoding="utf-8") as world:
             world_owned = True
             world.write(prepared)
+        # Exact pinned R2025a assets from the running R2025a image, rather
+        # than a network request during this native observation (403 can
+        # produce an incomplete world before the controller starts).
+        localize(scene.OUTPUT, scene.OUTPUT, 4)
+        prepared = scene.OUTPUT.read_text(encoding="utf-8")
         world_archive.write_text(prepared, encoding="utf-8")
         capture = NativeLogCapture(log)
         try:
