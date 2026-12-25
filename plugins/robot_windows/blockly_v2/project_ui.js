@@ -765,6 +765,14 @@
         draftEnabled=true;
         workspace.addChangeListener(event=>{if(event && !event.isUiEvent)persistDraft();});
         window.addEventListener('pagehide',persistDraft);
+        // Browser-native protection for ordinary tab/window closure. Browsers
+        // also apply it to reload/navigation and require user activation.
+        // Do not save, change the baseline or serialize on every editor event.
+        window.addEventListener('beforeunload', function(event) {
+          if (!classroom.editorReady || !manager.isDirty()) return;
+          event.preventDefault();
+          event.returnValue = '';
+        });
         persistDraft();
         classroom.editorReady=!!admitted || recovered;
       }

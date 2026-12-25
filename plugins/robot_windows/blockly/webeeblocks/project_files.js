@@ -532,12 +532,15 @@
       try { cleanBytes = currentBytes(); }
       catch (_) { cleanBytes = null; } // Unknown is never clean.
     }
-    function requireReplacementConsent() {
-      if (typeof options.confirmDiscard !== 'function') return;
+    function isDirty() {
       if (cleanBytes !== null) {
-        try { if (currentBytes() === cleanBytes) return; }
+        try { return currentBytes() !== cleanBytes; }
         catch (_) { /* A document that cannot be encoded is not clean. */ }
       }
+      return true;
+    }
+    function requireReplacementConsent() {
+      if (typeof options.confirmDiscard !== 'function' || !isDirty()) return;
       if (options.confirmDiscard() !== true) {
         var error = new Error('document replacement cancelled');
         error.name = 'AbortError';
@@ -846,6 +849,7 @@
       currentName: function() { return targetName; },
       hasCurrentTarget: function() { return !!targetHandle && !!targetName; },
       isApplying: function() { return applying; },
+      isDirty: isDirty,
       hasPortableImport: function() { return importedSourceProfile !== null; },
       get nativeFileSystemAccess() { return !!options.transport.nativeFileSystemAccess; },
       encodeCurrent: currentBytes

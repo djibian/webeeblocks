@@ -121,6 +121,51 @@ def picker_keys(vk=0, text=None, modifier=None):
     return events
 
 
+def native_chrome_reload_consent(pid, journal_path):
+    """Invoke only the native Reload button on the observed Chrome subject.
+    No DOM mutation, blanket Enter, permission override or browser flags."""
+    env = {**os.environ, 'WBB_RELOAD_PID': str(pid)}
+    script = r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
+$all=[System.Windows.Automation.Condition]::TrueCondition
+$deadline=[DateTime]::UtcNow.AddSeconds(12)
+do {
+  $windows=@($root.FindAll([System.Windows.Automation.TreeScope]::Children,$all) |
+    Where-Object {$_.Current.ProcessId -eq [int]$env:WBB_RELOAD_PID -and
+      $_.Current.Name -like 'WebeeBlocks Dirty Reload Probe*'})
+  if($windows.Count -gt 1){throw 'Ambiguous dirty reload subject'}
+  if($windows.Count -eq 1){
+    $desc=$windows[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,$all)
+    $prompts=@($desc | Where-Object {$_.Current.Name -eq 'Reload site?' -or
+      $_.Current.Name -eq 'Changes you made may not be saved.'})
+    $buttons=@($desc | Where-Object {$_.Current.Name -eq 'Reload' -and
+      $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+      $_.Current.IsEnabled -and -not $_.Current.IsOffscreen})
+    if($prompts.Count -gt 0 -and $buttons.Count -eq 1){
+      $names=@($prompts | ForEach-Object {$_.Current.Name})
+      $pattern=$buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+      $pattern.Invoke()
+      [pscustomobject]@{pid=[int]$env:WBB_RELOAD_PID;prompt=$names;decision='Reload'} | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+  Start-Sleep -Milliseconds 100
+} while([DateTime]::UtcNow -lt $deadline)
+throw 'Exact native dirty Reload dialog unproven'
+"""
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                            env=env, capture_output=True, text=True, timeout=20)
+    journal_path.write_text(result.stdout+'\n'+result.stderr, encoding='utf-8')
+    if result.returncode != 0:
+        raise RuntimeError('native Chrome dirty reload consent failed: '+result.stderr)
+    evidence = json.loads(result.stdout)
+    if evidence.get('pid') != pid or evidence.get('decision') != 'Reload':
+        raise RuntimeError('native Chrome dirty reload consent unproven')
+
+
+
 def native_chrome_picker(pid, phase, path, journal_path):
     """Drive one real Chrome picker on the disposable hosted Windows desktop.
 
@@ -745,6 +790,7 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                 deadline = time.monotonic() + (300 if classroom else 100)
                 next_windows = 0.0
                 picker_phases = set()
+                reload_consented = False
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Restricted public launch exited before native startup observation")
@@ -765,6 +811,13 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                                 native_chrome_picker(chrome_rows[0]['ProcessId'], phase, folder/name,
                                                      folder/'native-picker.jsonl')
                                 picker_phases.add(phase)
+                        if 'RELOAD_DIRTY' in stages and not reload_consented:
+                            if stages['RELOAD_DIRTY'].get('stickyActivation') is not True:
+                                raise RuntimeError('dirty Windows reload lacked real activation')
+                            observe_public_session(process, package, home, folder, browser, local)
+                            chrome_rows = json.loads((folder/'public-browser-processes.json').read_text(encoding='utf-8'))
+                            native_chrome_reload_consent(chrome_rows[0]['ProcessId'], folder/'native-reload-consent.json')
+                            reload_consented = True
                         for stage, name in (('CHROME_FILE_INITIAL', 'chrome-initial.wbb'),
                                             ('RELOAD_RECOVERED', 'chrome-recovered.wbb')):
                             if stage in stages and not (folder/name).exists():
@@ -775,7 +828,7 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                                     raise RuntimeError('native Chrome intermediate Save missed: '+stage)
                                 (folder/name).write_bytes(data)
                         if events and events[-1]['stage'] == 'PASS':
-                            if picker_phases != {'save', 'open'}:
+                            if picker_phases != {'save', 'open'} or not reload_consented:
                                 raise RuntimeError('actual Windows graphical file pickers unproven')
                             if probe.body is None:
                                 raise RuntimeError('Windows browser journal without actual staged session')

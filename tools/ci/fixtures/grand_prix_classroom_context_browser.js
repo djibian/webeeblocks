@@ -227,7 +227,7 @@ async function chromeSaveAs(c,manager) {
   control.focus();
   document.title='WebeeBlocks Native File Probe'; // Native host sends real Enter to this focused control.
   await record('CHROME_PICKER_READY',{...snapshot(),title:document.title,
-    userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
+    origin:location.origin,userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
   requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
     'Chrome graphical picker stimulus not ready: '+navigator.userAgent);
   await until(()=>window.runtimeProjectPending,30000);
@@ -444,12 +444,16 @@ async function main() {
         const clean=manager.sessionDraft().clean;
         const before=await chromeTarget(c);
         const number=window.workspace.getAllBlocks(false).find(b=>b.type==='math_number');
-        requireThat(number&&clean===manager.encodeCurrent()&&before.fileBytes===clean,
-          'clean browser close contrast absent');
+        const cleanEvent=new Event('beforeunload',{cancelable:true});
+        requireThat(number&&clean===manager.encodeCurrent()&&before.fileBytes===clean&&
+          window.dispatchEvent(cleanEvent)&&!cleanEvent.defaultPrevented,
+          'clean browser close contrast absent or blocked');
         number.setFieldValue(number.getFieldValue('NUM')==='0.6'?'0.7':'0.6','NUM');
         const bytes=manager.encodeCurrent();
         const after=await chromeTarget(c);
+        const dirtyEvent=new Event('beforeunload',{cancelable:true});
         requireThat(bytes!==clean&&manager.sessionDraft().clean===clean&&
+          !window.dispatchEvent(dirtyEvent)&&dirtyEvent.defaultPrevented&&
           before.binding===after.binding&&after.fileBytes===clean&&
           navigator.userActivation.hasBeenActive&&manager.hasCurrentTarget(),
           'dirty browser close contrast absent');
@@ -693,7 +697,11 @@ async function main() {
   const bytes=manager.encodeCurrent();requireThat(bytes!==before,'reload stimulus was not dirty');
   const probe='d'.repeat(32);
   const stale=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+probe);
-  await record('RELOAD_DIRTY',{...snapshot(),bytes,name:manager.currentName(),target:manager.hasCurrentTarget()});
+  document.title='WebeeBlocks Dirty Reload Probe';
+  const stickyActivation=navigator.userActivation.hasBeenActive;
+  if(chromeFiles)requireThat(stickyActivation,'dirty reload lacks real browser activation');
+  await record('RELOAD_DIRTY',{...snapshot(),bytes,name:manager.currentName(),target:manager.hasCurrentTarget(),
+    stickyActivation,title:document.title});
   if(qtFiles) {
     const draft=manager.sessionDraft();
     requireThat(!!draft.reference && draft.brokerEpoch===c.identity.epoch,'pre-reload target lacks native broker binding');

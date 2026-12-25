@@ -117,13 +117,42 @@ def owned_engine_pid(leader):
     return candidates[0]
 
 
-def observe_dirty_browser_close(out, event):
-    """One real browser close gesture in the already private Xvfb display.
+def start_beforeunload_probe(profile, origin, mode, evidence, env):
+    evidence.unlink(missing_ok=True)
+    evidence.with_suffix(evidence.suffix+'.armed').unlink(missing_ok=True)
+    process = subprocess.Popen(['/opt/webeeblocks-ci/node',
+        str(ROOT / 'tools/ci/chrome_beforeunload_probe.js'),
+        str(profile), origin, mode, str(evidence)], env=env)
+    try:
+        wait_probe_event(process, evidence, 'ready')
+    except BaseException:
+        process.terminate(); process.wait(timeout=5)
+        raise
+    return process
 
-    Window destruction without waiting for a discard decision refutes the
-    protection. A surviving window is inconclusive (dialog or missed input),
-    not a positive observation. Do not touch the user's file or fake a dialog.
-    """
+
+def probe_rows(evidence):
+    return [json.loads(line) for line in evidence.read_text().splitlines()] if evidence.exists() else []
+
+
+def wait_probe_event(process, evidence, event, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for row in probe_rows(evidence):
+            if row['event'] == event:
+                return row
+        if process.poll() is not None:
+            for row in probe_rows(evidence):
+                if row['event'] == event:
+                    return row
+            raise RuntimeError(f'browser dialogue observer exited before {event}')
+        time.sleep(.05)
+    raise RuntimeError(f'browser dialogue observer timed out before {event}')
+
+
+def observe_dirty_browser_close(out, event, profile, env):
+    """Actual Ctrl+W, native dialog cancellation, exact retained document,
+    then a separate actual Ctrl+W and visibly completed consented closure."""
     dirty = event['value'].get('browserClose')
     if (not dirty or dirty.get('name') != 'chrome-initial.wbb' or
             dirty.get('title') != 'WebeeBlocks Dirty Close Probe' or
@@ -135,33 +164,57 @@ def observe_dirty_browser_close(out, event):
     clean = dirty['clean'].encode('utf-8')
     if target.read_bytes() != clean:
         raise RuntimeError('native target differs before browser close')
-    driver = XDriver()
+    evidence = out / 'browser-close-dialogs.jsonl'
+    observer = start_beforeunload_probe(profile, dirty['origin'], 'close', evidence, env)
+    driver = None
     try:
+        driver = XDriver()
         xid, titles = wait_chrome_window(driver,
             lambda title: dirty['title'] in title, 'dirty close subject',
             time.monotonic() + 5)
-        driver.focus(xid)
-        if driver.input_focus() != xid:
-            raise RuntimeError('dirty browser close input focus unproven')
-        driver.chord(0xffe3, ord('w'))  # Ctrl+W, normal browser tab close.
-        driver.x.XSync(driver.display, 0)
+        def close_gesture():
+            if xid not in driver.windows():
+                raise RuntimeError('dirty browser close window missing')
+            driver.focus(xid)
+            if driver.input_focus() != xid:
+                raise RuntimeError('dirty browser close input focus unproven')
+            driver.chord(0xffe3, ord('w'))
+            driver.x.XSync(driver.display, 0)
+        close_gesture()
+        retained = wait_probe_event(observer, evidence, 'retained')['value']
+        cancelled = (xid in driver.windows() and target.read_bytes() == clean and
+            all(retained.get(key) == dirty[key] for key in ('bytes','clean','name','binding')) and
+            retained.get('target') is True and retained.get('running') is False and
+            retained.get('safetyUnknown') is True)
+        if not cancelled:
+            raise RuntimeError('cancelled closure did not retain the exact dirty document and target')
+        evidence.with_suffix(evidence.suffix+'.armed').touch()
+        close_gesture()
+        wait_probe_event(observer, evidence, 'accept-sent')
+        if observer.wait(timeout=5) != 0:
+            raise RuntimeError('native closure consent failed')
         deadline = time.monotonic() + 5
         while xid in driver.windows() and time.monotonic() < deadline:
             time.sleep(.05)
         destroyed = xid not in driver.windows()
         windows = driver.mapped_titles()
     finally:
-        driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
-        driver.x.XCloseDisplay(driver.display)
+        if observer.poll() is None:
+            observer.terminate(); observer.wait(timeout=5)
+        if driver is not None:
+            driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
+            driver.x.XCloseDisplay(driver.display)
     unchanged = target.read_bytes() == clean
-    result = {'method': 'XTEST Ctrl+W', 'xid': xid, 'titles': titles,
+    result = {'method': 'XTEST Ctrl+W twice, native CDP beforeunload decisions',
+              'xid': xid, 'titles': titles, 'cancelled_retained': cancelled,
               'window_destroyed': destroyed, 'windows_after': windows,
               'sticky_activation': True, 'target_unchanged': unchanged,
               'dirty_sha256': hashlib.sha256(dirty['bytes'].encode('utf-8')).hexdigest(),
               'clean_sha256': hashlib.sha256(clean).hexdigest(),
-              'observation': ('DIRTY_WINDOW_CLOSED_WITHOUT_WAITING_FOR_DISCARD'
-                              if destroyed and unchanged else 'UNPROVEN')}
+              'dialogs': probe_rows(evidence)}
     (out / 'browser-close.json').write_text(json.dumps(result, indent=2)+'\n')
+    if not destroyed or not unchanged:
+        raise RuntimeError('consented browser closure or unchanged disk unproven')
     return result
 
 
@@ -176,7 +229,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -243,6 +296,8 @@ def main():
                                cwd=ROOT, env=env, check=True, timeout=12)
             capture = NativeLogCapture(out / 'webots.log')
             driver = None
+            reload_observer = None
+            reload_evidence = out / 'browser-reload-dialogs.jsonl'
             offline_driver = None
             reauthorize_driver = None
             revocation_done = False
@@ -283,7 +338,14 @@ def main():
                             gui_close = request_webots_gui_close(owned_engine_pid(process.pid), Path(world_name(FREE_INDEX)).stem)
                             (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
                         if not args.firefox and driver is None and any(e['stage'] == 'CHROME_PICKER_READY' for e in events):
+                            picker = next(e['value'] for e in events if e['stage'] == 'CHROME_PICKER_READY')
+                            reload_observer = start_beforeunload_probe(debug_profile, picker['origin'],
+                                'reload', reload_evidence, env)
                             driver = start_driver('--chrome-session-target', 50)
+                        if reload_observer is not None and any(e['stage'] == 'RELOAD_DIRTY' for e in events):
+                            reload_evidence.with_suffix(reload_evidence.suffix+'.armed').touch()
+                            if reload_observer.poll() not in (None, 0):
+                                raise RuntimeError('native reload consent observer failed')
                         if not args.firefox and not (out / 'chrome-recovered.wbb').exists():
                             restored = next((e for e in events if e['stage'] == 'RELOAD_RECOVERED'), None)
                             if restored is not None:
@@ -331,12 +393,14 @@ def main():
                             else:
                                 # Keep the prior complete journal and its file
                                 # oracles. Only then attempt an ordinary browser
-                                # close, followed by the normal Webots exit.
-                                browser_close = observe_dirty_browser_close(out, events[-1])
-                                if browser_close['window_destroyed']:
-                                    gui_close = request_webots_gui_close(owned_engine_pid(process.pid), Path(world_name(FREE_INDEX)).stem)
-                                    gui_close['launcher_exit_code_before_cleanup'] = process.wait(timeout=10)
-                                    (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
+                                # close, followed by the established launcher retirement.
+                                if reload_observer is None or reload_observer.wait(timeout=5) != 0 or not any(
+                                        row['event'] == 'decision' and row.get('accept') is True for row in probe_rows(reload_evidence)):
+                                    raise RuntimeError('intentional dirty reload consent unproven')
+                                browser_close = observe_dirty_browser_close(out, events[-1], debug_profile, env)
+                                # The separate Firefox witness proves ordinary Webots GUI close.
+                                # Use the established launcher retirement here, not a second GUI-close
+                                # stimulus after the Chrome window already disappeared.
                             terminal = True
                             break
                         time.sleep(.2)
@@ -353,7 +417,7 @@ def main():
                     raise RuntimeError('native offline Open dialog plan not completed')
             finally:
                 try:
-                    for child in (driver, reauthorize_driver, offline_driver):
+                    for child in (driver, reauthorize_driver, offline_driver, reload_observer):
                         if child is None or child.poll() is not None:
                             continue
                         child.terminate()
@@ -383,19 +447,14 @@ def main():
         raise RuntimeError('single automatic Robot Window opening not attested')
     status = ('FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE' if args.firefox
               else 'NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE')
-    result_path = out / ('result.json' if args.firefox else 'pre-close-result.json')
+    result_path = out / 'result.json'
     result_path.write_text(json.dumps({
-        'status': status if args.firefox else 'PRE_CLOSE_NATIVE_ORACLES_PASS_NOT_DIRTY_CLOSE_QUALIFICATION',
+        'status': status,
         **evidence,
         'webots_log_sha256': hashlib.sha256((out / 'webots.log').read_bytes()).hexdigest(),
         'browser_launch_count': len(launches),
-        **({'native_gui_close': gui_close} if args.firefox else {}),
+        **({'native_gui_close': gui_close} if args.firefox else {'native_browser_close': browser_close}),
     }, indent=2) + '\n')
-    if not args.firefox:
-        # Experimental discrimination, not a PASS of dirty-close protection.
-        # A closed window is a refutation; a remaining window requires an
-        # actual confirmation/cancellation witness before accepting it.
-        raise RuntimeError('dirty browser close protection: '+str(browser_close))
     print(status, flush=True)
 
 
