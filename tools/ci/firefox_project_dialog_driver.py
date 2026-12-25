@@ -445,6 +445,33 @@ def capture_offline_open(root):
         print('CHROME_OFFLINE_CAPTURE_FAILED '+str(exc), flush=True)
 
 
+def activate_pending_open(driver, window):
+    """Activate GTK's Open response, once, only on the same focused dialog.
+
+    The real path was already observed via a fresh clipboard copy before
+    Enter. GTK may resolve that location without accepting the chooser.
+    Do not repeat Enter or retype the location. The external bytes and
+    browser FileSystemFileHandle remain the independent acceptance oracle.
+    """
+    records = driver.mapped_titles()
+    matches = [(xid, titles, wm_class) for xid, titles, wm_class in records
+               if any(chrome_open_dialog_title(title) for title in titles)]
+    if not any(xid == window for xid, _, _ in records):
+        return False  # The first response already closed the observed dialog.
+    if (len(matches) != 1 or matches[0][0] != window or
+            'google-chrome' not in (matches[0][2] or '').casefold() or
+            driver.input_focus() != window):
+        raise RuntimeError('pending Chrome Open dialog identity/focus unproven')
+    print('CHROME_OFFLINE_OPEN_RESPONSE '+json.dumps({
+        'dialog': window, 'focus': driver.input_focus(), 'titles': matches[0][1],
+        'gesture': 'Alt+O'}), flush=True)
+    # GTK's default Open response mnemonic (English CI locale). No second
+    # Return, no coordinate guess and no activation on another window.
+    driver.chord(0xffe9, ord('o'))
+    driver.x.XSync(driver.display, 0)
+    return True
+
+
 def chrome_offline_open(root, timeout):
     """Use a genuine graphical Open picker after Webots transport loss."""
     target = (root / 'chrome-initial.wbb').resolve()
@@ -490,8 +517,11 @@ def chrome_offline_open(root, timeout):
             previous = records
         if not captured and time.monotonic() >= pending_at:
             captured = True
-            # No second Enter or cancellation: record actual pending UI.
+            # The captured failure showed an exact location still selected
+            # in the same GTK chooser. Observe the surviving native window
+            # before sending its distinct Open response mnemonic, once.
             capture_offline_open(root)
+            activate_pending_open(driver, window)
         time.sleep(.05)
     raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
 
@@ -612,6 +642,29 @@ def run_self_test():
         assert not any(event[0] == 'key' for event in probe.events)
     else:
         raise AssertionError('Enter sent after losing focus while reading clipboard')
+    # The pending response is a distinct, bounded native action. Never
+    # send it on a closed, unfocused, foreign or ambiguous dialog.
+    class PendingProbe(Probe):
+        def __init__(self, focus, rows):
+            super().__init__(focus)
+            self.rows = rows
+        def mapped_titles(self): return self.rows
+    row = (17, ('Select a file this site can read',), 'google-chrome\x00Google-chrome')
+    probe = PendingProbe(17, [row])
+    assert activate_pending_open(probe, 17)
+    assert probe.events == [('chord', 0xffe9, ord('o'))]
+    probe = PendingProbe(18, [])
+    assert not activate_pending_open(probe, 17) and not probe.events
+    for focus, rows in ((18, [row]), (17, [(17, row[1], 'foreign')]),
+                        (17, [(17, ('Save File',), row[2])]),
+                        (17, [row, (18, row[1], row[2])])):
+        probe = PendingProbe(focus, rows)
+        try:
+            activate_pending_open(probe, 17)
+        except RuntimeError:
+            assert not probe.events
+        else:
+            raise AssertionError('Open response sent without exact focused chooser')
     assert chrome_open_dialog_title('Select a file this site can read')
     assert chrome_open_dialog_title('Warning: this site can see files you open')
     assert chrome_open_dialog_title('Open File')
