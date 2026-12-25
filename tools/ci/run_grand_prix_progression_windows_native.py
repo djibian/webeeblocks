@@ -140,6 +140,7 @@ def native_chrome_picker(pid, phase, path, journal_path):
             ('GetClassNameW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
             ('SetForegroundWindow', wintypes.BOOL, [wintypes.HWND]),
             ('GetForegroundWindow', wintypes.HWND, []),
+            ('GetWindow', wintypes.HWND, [wintypes.HWND, wintypes.UINT]),
             ('PostMessageW', wintypes.BOOL, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]),
             ('GetGUIThreadInfo', wintypes.BOOL, [wintypes.DWORD, ctypes.POINTER(_PickerThreadInfo)]),
             ('SendInput', ctypes.c_uint, [ctypes.c_uint, ctypes.POINTER(_PickerInput), ctypes.c_int])):
@@ -156,31 +157,70 @@ def native_chrome_picker(pid, phase, path, journal_path):
         value = ctypes.create_unicode_buffer(512)
         function(hwnd, value, len(value))
         return value.value
-    def windows():
+    def windows(*, diagnostic=False):
         rows = []
+        foreground = u.GetForegroundWindow() if diagnostic else None
         @cb
         def visit(hwnd, _):
-            if owner(hwnd)[0] == pid and u.IsWindowVisible(hwnd):
-                rows.append({'hwnd': hwnd, 'title': title_or_class(hwnd, u.GetWindowTextW),
-                             'class': title_or_class(hwnd, u.GetClassNameW)})
+            process_id, _thread = owner(hwnd)
+            if not u.IsWindowVisible(hwnd):
+                return True
+            if not diagnostic and process_id != pid:
+                return True
+            row = {'hwnd': hwnd, 'title': title_or_class(hwnd, u.GetWindowTextW),
+                   'class': title_or_class(hwnd, u.GetClassNameW)}
+            if diagnostic:
+                # Observe possible brokered/transient dialogs and foreground,
+                # but never expand the set of windows eligible for input.
+                parent = u.GetWindow(hwnd, 4)  # GW_OWNER
+                parent_pid = owner(parent)[0] if parent else None
+                if process_id != pid and hwnd != foreground and row['class'] != '#32770' and parent_pid != pid:
+                    return True
+                row.update(pid=process_id, owner=parent, owner_pid=parent_pid,
+                           foreground=hwnd == foreground)
+            rows.append(row)
             return True
         if not u.EnumWindows(visit, 0):
             raise ctypes.WinError(ctypes.get_last_error())
         return rows
-    def wait_window(matches, limit):
+    def wait_window(matches, limit, *, observe_dialogs=False):
         deadline = time.monotonic() + limit
         previous = None
+        previous_diagnostic = None
         while time.monotonic() < deadline:
             rows = windows()
             if rows != previous:
                 record('owned-windows', rows=rows)
                 previous = rows
+            if observe_dialogs:
+                diagnostic = windows(diagnostic=True)
+                if diagnostic != previous_diagnostic:
+                    record('passive-dialog-census', rows=diagnostic)
+                    previous_diagnostic = diagnostic
             candidates = [row for row in rows if matches(row)]
             if len(candidates) > 1:
                 raise RuntimeError('ambiguous owned Chrome picker window')
             if candidates:
                 return candidates[0]['hwnd']
             time.sleep(.05)
+        if observe_dialogs:
+            # Capture the disposable CI desktop only after a failed discovery:
+            # a browser-internal prompt may have no independent HWND. No input.
+            screenshot = journal_path.with_name(f'native-picker-{phase}-pending.png')
+            capture_env = {**os.environ, 'WBB_PICKER_CAPTURE': str(screenshot.resolve())}
+            script = ("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                      "$r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+                      "$b=[System.Drawing.Bitmap]::new($r.Width,$r.Height); "
+                      "$g=[System.Drawing.Graphics]::FromImage($b); "
+                      "try {$g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); "
+                      "$b.Save($env:WBB_PICKER_CAPTURE,[System.Drawing.Imaging.ImageFormat]::Png)} "
+                      "finally {$g.Dispose();$b.Dispose()}")
+            try:
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                        env=capture_env, capture_output=True, timeout=5, check=False)
+                record('passive-desktop-capture', exit_code=result.returncode, exists=screenshot.is_file())
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                record('passive-desktop-capture-unavailable', error=str(exc))
         raise RuntimeError(f'owned Chrome {phase} picker window unavailable: {previous}')
     def focus(hwnd):
         if owner(hwnd)[0] != pid:
@@ -229,7 +269,8 @@ def native_chrome_picker(pid, phase, path, journal_path):
         raise RuntimeError('Chrome translation overlay reappeared; no blind input')
     send(page, picker_keys(0x0d))
     record('trusted-key-enter', hwnd=page)
-    dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles, 15)
+    dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles,
+                         15, observe_dialogs=True)
     focus(dialog)
     # English common file dialog on the hosted runner: Alt+N selects filename.
     send(dialog, picker_keys(ord('N'), modifier=0x12))

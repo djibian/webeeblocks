@@ -7,6 +7,8 @@ import argparse
 import ctypes as C
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import time
 
 
@@ -69,6 +71,7 @@ class XDriver:
                   C.POINTER(window), C.POINTER(pointer))
         self.bind(self.x, "XFree", integer, pointer)
         self.bind(self.x, "XSetInputFocus", integer, pointer, window, integer, window)
+        self.bind(self.x, "XGetInputFocus", integer, pointer, C.POINTER(window), C.POINTER(integer))
         self.bind(self.x, "XSync", integer, pointer, integer)
         self.bind(self.x, "XKeysymToKeycode", C.c_ubyte, pointer, window)
         self.bind(self.x, "XCreateSimpleWindow", window, pointer, window, integer, integer, C.c_uint, C.c_uint, C.c_uint, C.c_ulong, C.c_ulong)
@@ -232,8 +235,16 @@ class XDriver:
         self.x.XSetInputFocus(self.display, window, 2, 0)
         self.x.XSync(self.display, 0)
 
-    def accept_path(self, window, path):
-        self.focus(window)
+    def input_focus(self):
+        focused, revert = C.c_ulong(), C.c_int()
+        self.x.XGetInputFocus(self.display, C.byref(focused), C.byref(revert))
+        return focused.value
+
+    def accept_path(self, window, path, *, refocus=True):
+        if refocus:
+            self.focus(window)
+        elif self.input_focus() != window:
+            raise RuntimeError("native location entry lost its dialog focus; no blind input")
         self.chord(0xffe3, ord('a'))
         self.type_ascii(path)
         self.key(0xff0d, True)
@@ -373,6 +384,7 @@ def chrome_open_dialog_title(title):
 def chrome_offline_open(root, timeout):
     """Use a genuine graphical Open picker after Webots transport loss."""
     target = (root / 'chrome-initial.wbb').resolve()
+    (root / 'chrome-offline-open-pending.png').unlink(missing_ok=True)
     if not target.is_file() or '_' in str(target) or any(c.isupper() for c in str(target)):
         raise RuntimeError('Chrome offline Open requires the exact original external file')
     driver = XDriver()
@@ -390,11 +402,37 @@ def chrome_offline_open(root, timeout):
     driver.chord(0xffe3, ord('l'))
     driver.x.XSync(driver.display, 0)
     time.sleep(.15)
-    driver.accept_path(window, str(target))
+    # Do not reapply XSetInputFocus after Ctrl+L: preserve the GTK location
+    # entry selected by that gesture. Observe the actual X11 focus before input.
+    print('CHROME_OFFLINE_LOCATION_FOCUS '+json.dumps({'dialog': window,
+          'focus': driver.input_focus()}), flush=True)
+    driver.accept_path(window, str(target), refocus=False)
+    print('CHROME_OFFLINE_PATH_SUBMITTED '+json.dumps({'dialog': window,
+          'focus': driver.input_focus()}), flush=True)
+    pending_at = time.monotonic() + 2
+    previous = None
+    captured = False
     while time.monotonic() < deadline:
-        if all(record[0] != window for record in driver.mapped_titles()):
+        records = driver.mapped_titles()
+        if all(record[0] != window for record in records):
             print('CHROME_OFFLINE_OPEN_PLAN_COMPLETE', flush=True)
             return 0
+        if records != previous:
+            print('CHROME_OFFLINE_PENDING_WINDOWS '+json.dumps(records), flush=True)
+            previous = records
+        if not captured and time.monotonic() >= pending_at:
+            captured = True
+            # Diagnostic only, while the actual chooser is still pending. No
+            # second Enter, no cancellation, and no new required dependency.
+            capture = shutil.which('import')
+            if capture:
+                try:
+                    result = subprocess.run([capture, '-window', hex(window),
+                        str(root / 'chrome-offline-open-pending.png')], timeout=3,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
+                    print('CHROME_OFFLINE_CAPTURE '+str(result.returncode), flush=True)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    print('CHROME_OFFLINE_CAPTURE_UNAVAILABLE '+str(exc), flush=True)
         time.sleep(.05)
     raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
 
@@ -465,6 +503,32 @@ def prepare_invalid_projects(roundtrip: Path, malformed: Path, unsupported: Path
 
 
 def run_self_test():
+    # Offline Open must preserve the location-entry focus, or fail before
+    # sending any path. The default Qt/Save behavior is unchanged.
+    class Probe:
+        def __init__(self, focus):
+            self.events = []
+            self.focused = focus
+            self.display = None
+            self.x = self
+        def input_focus(self): return self.focused
+        def focus(self, window): self.events.append(('focus', window))
+        def chord(self, *args): self.events.append(('chord', *args))
+        def type_ascii(self, path): self.events.append(('path', path))
+        def key(self, *args): self.events.append(('key', *args))
+        def XSync(self, *_): pass
+    probe = Probe(17)
+    XDriver.accept_path(probe, 17, '/tmp/original.wbb', refocus=False)
+    assert probe.events[0][0] == 'chord' and ('path', '/tmp/original.wbb') in probe.events
+    probe = Probe(18)
+    try:
+        XDriver.accept_path(probe, 17, '/tmp/original.wbb', refocus=False)
+    except RuntimeError:
+        assert not probe.events
+    else:
+        raise AssertionError('path sent despite lost native dialog focus')
+    XDriver.accept_path(probe, 17, '/tmp/original.wbb')
+    assert probe.events[0] == ('focus', 17)
     assert chrome_open_dialog_title('Select a file this site can read')
     assert chrome_open_dialog_title('Warning: this site can see files you open')
     assert chrome_open_dialog_title('Open File')
