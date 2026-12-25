@@ -144,6 +144,9 @@ def native_chrome_picker(pid, phase, path, journal_path):
             ('GetWindow', wintypes.HWND, [wintypes.HWND, wintypes.UINT]),
             ('PostMessageW', wintypes.BOOL, [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]),
             ('GetGUIThreadInfo', wintypes.BOOL, [wintypes.DWORD, ctypes.POINTER(_PickerThreadInfo)]),
+            ('SendMessageTimeoutW', ctypes.c_ssize_t,
+             [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+              wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]),
             ('SendInput', ctypes.c_uint, [ctypes.c_uint, ctypes.POINTER(_PickerInput), ctypes.c_int])):
         f = getattr(u, name)
         f.restype, f.argtypes = result, args
@@ -184,6 +187,24 @@ def native_chrome_picker(pid, phase, path, journal_path):
         if not u.EnumWindows(visit, 0):
             raise ctypes.WinError(ctypes.get_last_error())
         return rows
+    def capture_pending(reason):
+        # Capture the disposable CI desktop only after failure:
+        # a browser-internal prompt may have no independent HWND. No input.
+        screenshot = journal_path.with_name(f'native-picker-{phase}-{reason}.png')
+        capture_env = {**os.environ, 'WBB_PICKER_CAPTURE': str(screenshot.resolve())}
+        script = ("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                  "$r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+                  "$b=[System.Drawing.Bitmap]::new($r.Width,$r.Height); "
+                  "$g=[System.Drawing.Graphics]::FromImage($b); "
+                  "try {$g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); "
+                  "$b.Save($env:WBB_PICKER_CAPTURE,[System.Drawing.Imaging.ImageFormat]::Png)} "
+                  "finally {$g.Dispose();$b.Dispose()}")
+        try:
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                                    env=capture_env, capture_output=True, timeout=5, check=False)
+            record('passive-desktop-capture', reason=reason, exit_code=result.returncode, exists=screenshot.is_file())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            record('passive-desktop-capture-unavailable', reason=reason, error=str(exc))
     def wait_window(matches, limit, *, observe_dialogs=False):
         deadline = time.monotonic() + limit
         previous = None
@@ -205,23 +226,7 @@ def native_chrome_picker(pid, phase, path, journal_path):
                 return candidates[0]['hwnd']
             time.sleep(.05)
         if observe_dialogs:
-            # Capture the disposable CI desktop only after a failed discovery:
-            # a browser-internal prompt may have no independent HWND. No input.
-            screenshot = journal_path.with_name(f'native-picker-{phase}-pending.png')
-            capture_env = {**os.environ, 'WBB_PICKER_CAPTURE': str(screenshot.resolve())}
-            script = ("$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
-                      "$r=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
-                      "$b=[System.Drawing.Bitmap]::new($r.Width,$r.Height); "
-                      "$g=[System.Drawing.Graphics]::FromImage($b); "
-                      "try {$g.CopyFromScreen($r.Location,[System.Drawing.Point]::Empty,$r.Size); "
-                      "$b.Save($env:WBB_PICKER_CAPTURE,[System.Drawing.Imaging.ImageFormat]::Png)} "
-                      "finally {$g.Dispose();$b.Dispose()}")
-            try:
-                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
-                                        env=capture_env, capture_output=True, timeout=5, check=False)
-                record('passive-desktop-capture', exit_code=result.returncode, exists=screenshot.is_file())
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                record('passive-desktop-capture-unavailable', error=str(exc))
+            capture_pending('pending')
         raise RuntimeError(f'owned Chrome {phase} picker window unavailable: {previous}')
     def focus(hwnd, authorized):
         if not authorized(hwnd):
@@ -298,30 +303,84 @@ def native_chrome_picker(pid, phase, path, journal_path):
     # English common file dialog on the hosted runner: Alt+N selects filename.
     send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
 
-    def filename_authorized(hwnd):
+    def filename_edit(hwnd):
         info = _PickerThreadInfo()
         info.size = ctypes.sizeof(info)
-        return (dialog_authorized(hwnd)
+        if (dialog_authorized(hwnd) and u.GetForegroundWindow() == hwnd
                 and u.GetGUIThreadInfo(dialog_thread, ctypes.byref(info)) and info.focus
                 and u.IsChild(hwnd, info.focus) and owner(info.focus)[0] == dialog_pid
-                and title_or_class(info.focus, u.GetClassNameW) == 'Edit')
+                and title_or_class(info.focus, u.GetClassNameW) == 'Edit'):
+            return info.focus
+        return None
+
+    def observe_edit(edit):
+        if filename_edit(dialog) != edit:
+            return {'state': 'focus-changed', 'foreground': u.GetForegroundWindow()}
+        # WM_GETTEXT, bounded and read-only; GetWindowTextW cannot obtain
+        # an Edit control's content across processes.
+        value = ctypes.create_unicode_buffer(32768)
+        count = ctypes.c_size_t()
+        ctypes.set_last_error(0)
+        ok = u.SendMessageTimeoutW(edit, 0x000D, len(value), ctypes.addressof(value),
+                                   0x0002, 200, ctypes.byref(count))
+        if not ok:
+            return {'state': 'read-unavailable', 'error': ctypes.get_last_error()}
+        if filename_edit(dialog) != edit:
+            return {'state': 'focus-changed', 'foreground': u.GetForegroundWindow()}
+        return {'state': 'observed', 'text': value.value, 'chars': count.value}
+
+    def observe_pending(reason):
+        record('pending-dialog-census', reason=reason, rows=windows(diagnostic=True))
+        capture_pending(reason)
 
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        if filename_authorized(dialog):
+        edit = filename_edit(dialog)
+        if edit:
             break
         time.sleep(.05)
     else:
+        observe_pending('filename-focus')
         raise RuntimeError('owned native filename Edit did not receive focus')
+
+    def filename_authorized(hwnd):
+        return filename_edit(hwnd) == edit
+
+    target = str(path.resolve())
+    record('filename-focus', hwnd=edit, before=observe_edit(edit), target=target)
     send(dialog, picker_keys(ord('A'), modifier=0x11), filename_authorized)
-    send(dialog, picker_keys(text=str(path.resolve())), filename_authorized)
+    send(dialog, picker_keys(text=target), filename_authorized)
+    # SendInput reports queued keystrokes, not their processing by the
+    # shell dialog. Wait for the intended name in the *same* Edit before
+    # submitting once; no retries of input or acceptance of another field.
+    deadline = time.monotonic() + 2
+    previous = None
+    while time.monotonic() < deadline:
+        observed = observe_edit(edit)
+        if observed != previous:
+            record('filename-observed', hwnd=edit, **observed)
+            previous = observed
+        if observed.get('text') == target:
+            break
+        time.sleep(.05)
+    else:
+        observe_pending('filename-unconfirmed')
+        raise RuntimeError('native picker did not receive exact filename; no submission')
     send(dialog, picker_keys(0x0d), filename_authorized)
+    record('filename-submitted', hwnd=edit)
     deadline = time.monotonic() + 10
+    previous = None
     while time.monotonic() < deadline:
         if not u.IsWindowVisible(dialog):
             record('dialog-closed', hwnd=dialog)
             return
+        observed = windows(diagnostic=True)
+        if observed != previous:
+            record('post-submit-census', rows=observed)
+            previous = observed
         time.sleep(.05)
+    record('post-submit-filename', hwnd=edit, **observe_edit(edit))
+    observe_pending('submit-pending')
     raise RuntimeError('owned native picker remained open')
 
 
