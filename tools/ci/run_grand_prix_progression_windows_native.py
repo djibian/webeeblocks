@@ -136,6 +136,7 @@ def native_chrome_picker(pid, phase, path, journal_path):
             ('EnumWindows', wintypes.BOOL, [cb, wintypes.LPARAM]),
             ('GetWindowThreadProcessId', wintypes.DWORD, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]),
             ('IsWindowVisible', wintypes.BOOL, [wintypes.HWND]),
+            ('IsChild', wintypes.BOOL, [wintypes.HWND, wintypes.HWND]),
             ('GetWindowTextW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
             ('GetClassNameW', ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
             ('SetForegroundWindow', wintypes.BOOL, [wintypes.HWND]),
@@ -170,8 +171,8 @@ def native_chrome_picker(pid, phase, path, journal_path):
             row = {'hwnd': hwnd, 'title': title_or_class(hwnd, u.GetWindowTextW),
                    'class': title_or_class(hwnd, u.GetClassNameW)}
             if diagnostic:
-                # Observe possible brokered/transient dialogs and foreground,
-                # but never expand the set of windows eligible for input.
+                # The native shell picker can be brokered in another PID.
+                # Record its actual owner separately from process identity.
                 parent = u.GetWindow(hwnd, 4)  # GW_OWNER
                 parent_pid = owner(parent)[0] if parent else None
                 if process_id != pid and hwnd != foreground and row['class'] != '#32770' and parent_pid != pid:
@@ -197,7 +198,7 @@ def native_chrome_picker(pid, phase, path, journal_path):
                 if diagnostic != previous_diagnostic:
                     record('passive-dialog-census', rows=diagnostic)
                     previous_diagnostic = diagnostic
-            candidates = [row for row in rows if matches(row)]
+            candidates = [row for row in (diagnostic if observe_dialogs else rows) if matches(row)]
             if len(candidates) > 1:
                 raise RuntimeError('ambiguous owned Chrome picker window')
             if candidates:
@@ -222,15 +223,15 @@ def native_chrome_picker(pid, phase, path, journal_path):
             except (OSError, subprocess.TimeoutExpired) as exc:
                 record('passive-desktop-capture-unavailable', error=str(exc))
         raise RuntimeError(f'owned Chrome {phase} picker window unavailable: {previous}')
-    def focus(hwnd):
-        if owner(hwnd)[0] != pid:
+    def focus(hwnd, authorized):
+        if not authorized(hwnd):
             raise RuntimeError('Chrome picker window ownership changed')
         if u.GetForegroundWindow() != hwnd:
             u.SetForegroundWindow(hwnd)
         if u.GetForegroundWindow() != hwnd:
             raise RuntimeError('Chrome picker window not foreground; no blind input')
-    def send(hwnd, events):
-        if owner(hwnd)[0] != pid or u.GetForegroundWindow() != hwnd:
+    def send(hwnd, events, authorized):
+        if not authorized(hwnd) or u.GetForegroundWindow() != hwnd:
             raise RuntimeError('owned Chrome foreground changed; no blind input')
         data = (_PickerInput * len(events))(*events)
         if u.SendInput(len(events), data, ctypes.sizeof(_PickerInput)) != len(events):
@@ -264,33 +265,60 @@ def native_chrome_picker(pid, phase, path, journal_path):
             time.sleep(.05)
         else:
             raise RuntimeError('Chrome translation overlay remained visible')
-    focus(page)
+    def page_authorized(hwnd):
+        return (hwnd == page and owner(hwnd)[0] == pid and u.IsWindowVisible(hwnd)
+                and title_or_class(hwnd, u.GetClassNameW) == 'Chrome_WidgetWin_1'
+                and title_or_class(hwnd, u.GetWindowTextW).startswith(prefix))
+
+    focus(page, page_authorized)
     if any(translation_popup(row) for row in windows()):
         raise RuntimeError('Chrome translation overlay reappeared; no blind input')
-    send(page, picker_keys(0x0d))
+    send(page, picker_keys(0x0d), page_authorized)
     record('trusted-key-enter', hwnd=page)
-    dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles,
+    # Chrome's Windows shell dialog is owned by the exact page HWND,
+    # even when its process differs from Chrome's browser root (observed
+    # in the native artifact). Do not admit unrelated foreground dialogs.
+    dialog = wait_window(lambda row: row['class'] == '#32770' and row['title'].casefold() in titles
+                         and row['owner'] == page and row['owner_pid'] == pid,
                          15, observe_dialogs=True)
-    focus(dialog)
+    dialog_pid, dialog_thread = owner(dialog)
+
+    def dialog_authorized(hwnd):
+        return (hwnd == dialog and bool(dialog_pid and dialog_thread)
+                and owner(hwnd) == (dialog_pid, dialog_thread)
+                and u.IsWindowVisible(hwnd) and page_authorized(page)
+                and u.GetWindow(hwnd, 4) == page
+                and title_or_class(hwnd, u.GetClassNameW) == '#32770'
+                and title_or_class(hwnd, u.GetWindowTextW).casefold() in titles)
+
+    if not dialog_authorized(dialog):
+        raise RuntimeError('native picker identity changed at discovery')
+    record('dialog-identified', hwnd=dialog, pid=dialog_pid, owner=page, owner_pid=pid)
+    focus(dialog, dialog_authorized)
     # English common file dialog on the hosted runner: Alt+N selects filename.
-    send(dialog, picker_keys(ord('N'), modifier=0x12))
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
+    send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
+
+    def filename_authorized(hwnd):
         info = _PickerThreadInfo()
         info.size = ctypes.sizeof(info)
-        _, thread = owner(dialog)
-        if (thread and u.GetGUIThreadInfo(thread, ctypes.byref(info)) and info.focus and
-                owner(info.focus)[0] == pid and title_or_class(info.focus, u.GetClassNameW) == 'Edit'):
+        return (dialog_authorized(hwnd)
+                and u.GetGUIThreadInfo(dialog_thread, ctypes.byref(info)) and info.focus
+                and u.IsChild(hwnd, info.focus) and owner(info.focus)[0] == dialog_pid
+                and title_or_class(info.focus, u.GetClassNameW) == 'Edit')
+
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if filename_authorized(dialog):
             break
         time.sleep(.05)
     else:
         raise RuntimeError('owned native filename Edit did not receive focus')
-    send(dialog, picker_keys(ord('A'), modifier=0x11))
-    send(dialog, picker_keys(text=str(path.resolve())))
-    send(dialog, picker_keys(0x0d))
+    send(dialog, picker_keys(ord('A'), modifier=0x11), filename_authorized)
+    send(dialog, picker_keys(text=str(path.resolve())), filename_authorized)
+    send(dialog, picker_keys(0x0d), filename_authorized)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if not any(row['hwnd'] == dialog for row in windows()):
+        if not u.IsWindowVisible(dialog):
             record('dialog-closed', hwnd=dialog)
             return
         time.sleep(.05)
