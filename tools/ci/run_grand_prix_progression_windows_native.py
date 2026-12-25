@@ -323,6 +323,34 @@ class ClassroomPageProbe:
             self.server.seal()
 
 
+def observe_failed_classroom_assets(opener, body, package, folder):
+    """Post-failure host-side contrast only; no retry or browser substitution.
+
+    A successful host GET does not prove Chrome had access at the earlier
+    failure. Bind requests to the actual staged page and immutable package.
+    """
+    names = ('plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js',
+             'plugins/robot_windows/blockly/webeeblocks/activities.js')
+    rows = []
+    for name in names:
+        urls = re.findall(r'<script src="(http://127\.0\.0\.1:[0-9]+/' +
+                          re.escape(name) + r')">', body or '')
+        row = {'path': name, 'observed_urls': len(urls)}
+        if len(urls) == 1:
+            try:
+                expected = (package / name).read_bytes()
+                with opener.open(urls[0], timeout=3) as response:
+                    data = response.read(len(expected) + 1)
+                    row.update(status=response.status, content_type=response.headers.get('Content-Type'),
+                               exact_package_bytes=data == expected,
+                               response_sha256=hashlib.sha256(data).hexdigest(),
+                               package_sha256=hashlib.sha256(expected).hexdigest())
+            except (OSError, ValueError) as error:
+                row.update(error=type(error).__name__, detail=str(error)[:200])
+        rows.append(row)
+    (folder / 'failed-startup-host-assets.json').write_text(json.dumps(rows, indent=2)+'\n')
+
+
 def _restricted_public_case(package, home, folder, *, expect_welcome=False, classroom=False):
     """Real public launcher, real Webots and installed Chrome.
 
@@ -406,6 +434,8 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                     if classroom:
                         events = probe.snapshot()
                         if any(event['stage'] == 'FAIL' for event in events):
+                            if events[-1].get('value', {}).get('startup', {}).get('errors'):
+                                observe_failed_classroom_assets(opener, probe.body, package, folder)
                             raise RuntimeError('Windows classroom browser qualification failed: ' + str(events[-1]))
                         if events and events[-1]['stage'] == 'PASS':
                             if probe.body is None:

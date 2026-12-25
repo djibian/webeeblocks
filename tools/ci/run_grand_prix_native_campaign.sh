@@ -3,6 +3,12 @@
 # activity and pinned external inputs independently of that checkout.
 set -euo pipefail
 export A8_PARTITION="${A8_PARTITION:-all}"
+# Temporary #1333 diagnostic. Canonical coverage never supplies this mode.
+export WEBEEBLOCKS_A6_AB_SINGLE="${WEBEEBLOCKS_A6_AB_SINGLE:-0}"
+case "$WEBEEBLOCKS_A6_AB_SINGLE:$ACTIVITY:$A8_PARTITION" in
+  0:*|1:6:all) ;;
+  *) exit 2 ;;
+esac
 case "$ACTIVITY:$A8_PARTITION" in
   8:all|8:first|8:second|[1-7]:all) ;;
   *) exit 2 ;;
@@ -52,6 +58,15 @@ if [[ "${1:-}" == --container ]]; then
   python3 tools/grand_prix/prepare_route_runtime.py
   make -C controllers/grand_prix_route_flight 2>&1 | tee ci-artifacts/grand-prix-u-geometry/production-pilot-build.log
   test -x controllers/grand_prix_route_flight/grand_prix_route_flight
+
+  if [[ "$WEBEEBLOCKS_A6_AB_SINGLE" == 1 ]]; then
+    # Deliberately separate from the complete mandatory campaign.
+    xvfb-run -a -e /dev/stderr python3 -m tools.ci.run_grand_prix_progression_native --activity 6 --variant 1
+    for raw in world.wbt webots.log wwi.log a6-witness.wbb; do
+      test -s "ci-artifacts/grand-prix-u-geometry/route-a6-v1-native/$raw"
+    done
+    exit 0
+  fi
 
   # Keep Xvfb outside each dynamic Python witness, so Webots is its direct
   # child and the existing normal-launcher retirement checks apply. Xvfb
@@ -180,7 +195,7 @@ docker run --rm --init --network host --shm-size=2g --entrypoint /bin/bash \
   -v "$(realpath "$0"):/opt/ci-campaign.sh:ro" \
   -v "$(realpath ../webots-assets/projects):/opt/ci-webots-projects:ro" \
   -v "$node_root:/opt/ci-node:ro" \
-  -e ACTIVITY -e A8_PARTITION -e A7_PHASE_SWEEP -e WEBEEBLOCKS_GP_STEP_WALL_PROBE=1 -e WEBOTS_HOME=/usr/local/webots \
+  -e ACTIVITY -e A8_PARTITION -e A7_PHASE_SWEEP -e WEBEEBLOCKS_A6_AB_SINGLE -e WEBEEBLOCKS_GP_STEP_WALL_PROBE=1 -e WEBOTS_HOME=/usr/local/webots \
   -e GITHUB_ACTIONS -e GITHUB_REPOSITORY -e GITHUB_WORKFLOW_SHA -e GITHUB_REF \
   -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e TARGET_SHA \
   -e WEBEEBLOCKS_GP_GIT_HEAD -e WEBEEBLOCKS_GP_GIT_TREE \

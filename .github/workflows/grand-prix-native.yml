@@ -47,6 +47,7 @@ jobs:
       ACTIVITY: ${{ inputs.activity }}
       A8_PARTITION: ${{ inputs.a8_partition || 'all' }}
       TARGET_SHA: ${{ inputs.target_sha }}
+      WEBEEBLOCKS_A6_AB_SINGLE: '0'
       PROTO_SHA: c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b
       WEBOTS_OFFICIAL_IMAGE: cyberbotics/webots@sha256:f0023e30daf38b172e4e6ad24ed345909bcd9551df34d63d824e121a7cebf099
       WEBOTS_M2_IMAGE: ghcr.io/djibian/webeeblocks-qt665-r2025a@sha256:7a9272dfef96e7668f8f31eaac9099b0417a9028e3181df6f8376eea59fe1aca
@@ -107,6 +108,53 @@ jobs:
         run: |
           set -o pipefail
           bash ../harness/tools/ci/run_grand_prix_native_campaign.sh 2>&1 | tee ../provenance/campaign.log
+      # Bounded diagnostic for #1333 only, after the unmodified mandatory
+      # campaign has succeeded. Separate checkouts keep its evidence intact.
+      - name: Checkout exact comparison base
+        if: ${{ inputs.activity == '6' && github.event_name == 'pull_request' && github.event.pull_request.number == 1333 }}
+        id: ab_base
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: paired-base
+          persist-credentials: false
+      - name: Checkout exact comparison candidate
+        if: ${{ steps.ab_base.outcome == 'success' }}
+        id: ab_candidate
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha }}
+          path: paired-candidate
+          persist-credentials: false
+      - name: Diagnostic A6 v1 on one runner, base then candidate
+        if: ${{ steps.ab_candidate.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$BASE_SHA" != "$TARGET_SHA"
+          test "$(git -C paired-base rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C paired-candidate rev-parse HEAD)" = "$TARGET_SHA"
+          mkdir -p provenance/paired-a6
+          { printf '%s\n' "base=$BASE_SHA" "candidate=$TARGET_SHA" "order=base,candidate" "runner=$RUNNER_NAME"; lscpu; free -b; } > provenance/paired-a6/host.txt
+          for arm in base candidate; do
+            sha="$TARGET_SHA"
+            if [[ "$arm" == base ]]; then sha="$BASE_SHA"; fi
+            (
+              cd "paired-$arm"
+              TARGET_SHA="$sha" WEBEEBLOCKS_A6_AB_SINGLE=1 bash ../harness/tools/ci/run_grand_prix_native_campaign.sh
+            ) 2>&1 | tee "provenance/paired-a6/$arm.log"
+            cp -a "paired-$arm/ci-artifacts/grand-prix-u-geometry/route-a6-v1-native" "provenance/paired-a6/$arm"
+          done
+          cmp provenance/paired-a6/{base,candidate}/world.wbt
+          cmp provenance/paired-a6/{base,candidate}/a6-witness.wbb
+          printf '%s\n' 'Both native diagnostic runs complete; no performance verdict inferred.' > provenance/paired-a6/completed.txt
       - name: Bind A8 exact saved projects after native coverage
         if: ${{ inputs.activity == '8' }}
         id: witness

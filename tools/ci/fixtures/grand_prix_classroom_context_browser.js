@@ -278,7 +278,16 @@ async function offlineDocument(c,manager) {
     // Ouvrir must actually work, not just be enabled. Use a second trusted
     // XTEST activation and the original external file with different bytes.
     const open=control('projectOpen');let trusted=false;
-    open.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},{once:true,capture:true});
+    // Publish the actual browser-side activation in the X11 title without
+    // an extra request or await before the native picker. A timeout can then
+    // distinguish lost input from an activated but refused/unseen picker.
+    open.addEventListener('click',event=>{
+      trusted=event.isTrusted&&navigator.userActivation.isActive;
+      document.title='WebeeBlocks Offline Open Probe — click '+(trusted?'trusted':'untrusted');
+    },{once:true,capture:true});
+    window.addEventListener('webeeblocks-project-file-diagnostic',event=>{
+      if(event.detail?.operation==='open')document.title='WebeeBlocks Offline Open Probe — diagnostic '+String(event.detail?.technicalMessage||'').slice(0,120);
+    },{once:true});
     requireThat(available('projectOpen'),'offline Open unavailable after Nouveau');
     open.focus();document.title='WebeeBlocks Offline Open Probe';
     await record('CHROME_OFFLINE_OPEN_READY',{...snapshot(),title:document.title,focused:document.activeElement===open});
