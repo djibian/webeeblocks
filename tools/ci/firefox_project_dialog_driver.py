@@ -7,7 +7,6 @@ import argparse
 import ctypes as C
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import time
 
@@ -70,6 +69,8 @@ class XDriver:
                   integer, window, C.POINTER(window), C.POINTER(integer), C.POINTER(window),
                   C.POINTER(window), C.POINTER(pointer))
         self.bind(self.x, "XFree", integer, pointer)
+        self.bind(self.x, "XGetSelectionOwner", window, pointer, window)
+        self.bind(self.x, "XSetSelectionOwner", integer, pointer, window, window, window)
         self.bind(self.x, "XSetInputFocus", integer, pointer, window, integer, window)
         self.bind(self.x, "XGetInputFocus", integer, pointer, C.POINTER(window), C.POINTER(integer))
         self.bind(self.x, "XSync", integer, pointer, integer)
@@ -240,13 +241,46 @@ class XDriver:
         self.x.XGetInputFocus(self.display, C.byref(focused), C.byref(revert))
         return focused.value
 
-    def accept_path(self, window, path, *, refocus=True):
-        if refocus:
-            self.focus(window)
-        elif self.input_focus() != window:
-            raise RuntimeError("native location entry lost its dialog focus; no blind input")
+    def accept_path(self, window, path):
+        self.focus(window)
         self.chord(0xffe3, ord('a'))
         self.type_ascii(path)
+        self.key(0xff0d, True)
+        self.key(0xff0d, False)
+        self.x.XSync(self.display, 0)
+
+    def copy_location(self, window):
+        """Read a fresh native Ctrl+C response, never paste into the chooser."""
+        clipboard = self.x.XInternAtom(self.display, b'CLIPBOARD', 0)
+        # This is the disposable CI display. Discard any prior fixture copy so
+        # stale clipboard contents cannot attest receipt of today's input.
+        self.x.XSetSelectionOwner(self.display, clipboard, 0, 0)
+        self.x.XSync(self.display, 0)
+        if self.x.XGetSelectionOwner(self.display, clipboard):
+            raise RuntimeError('could not establish empty test clipboard')
+        if self.input_focus() != window:
+            raise RuntimeError('native Open focus changed before copy')
+        self.chord(0xffe3, ord('a'))
+        self.chord(0xffe3, ord('c'))
+        self.x.XSync(self.display, 0)
+        deadline = time.monotonic() + 2
+        while not self.x.XGetSelectionOwner(self.display, clipboard):
+            if self.input_focus() != window or time.monotonic() >= deadline:
+                raise RuntimeError('native Open did not provide a fresh clipboard selection')
+            time.sleep(.025)
+        return qt_observation('clipboard')
+
+    def accept_verified_open_path(self, window, path):
+        if self.input_focus() != window:
+            raise RuntimeError('native Open focus changed before path input')
+        self.chord(0xffe3, ord('a'))
+        self.type_ascii(path)
+        self.x.XSync(self.display, 0)
+        observed = self.copy_location(window)
+        print('CHROME_OFFLINE_PATH_OBSERVED '+json.dumps({
+            'dialog': window, 'focus': self.input_focus(), 'text': observed}), flush=True)
+        if observed != path or self.input_focus() != window:
+            raise RuntimeError('exact native Open location not confirmed; no Enter sent')
         self.key(0xff0d, True)
         self.key(0xff0d, False)
         self.x.XSync(self.display, 0)
@@ -381,6 +415,36 @@ def chrome_open_dialog_title(title):
                                 'select a file this site can read')
 
 
+def qt_observation(mode, destination=None):
+    """Reuse the pinned chrome-qt image, with a bounded native X11 observer."""
+    code = """
+import os, sys
+os.environ['QT_QPA_PLATFORM'] = 'xcb'
+from PyQt5.QtGui import QGuiApplication
+app = QGuiApplication([])
+if sys.argv[1] == 'clipboard':
+    sys.stdout.write(app.clipboard().text())
+else:
+    # Entire private Xvfb desktop: also captures secondary/popup windows.
+    screen = app.primaryScreen()
+    if not screen or not screen.grabWindow(0).save(sys.argv[2]):
+        raise RuntimeError('private display capture failed')
+"""
+    args = ['/usr/bin/python3', '-c', code, mode]
+    if destination is not None:
+        args.append(str(destination))
+    return subprocess.run(args, timeout=4, check=True, stdout=subprocess.PIPE,
+                          text=True).stdout
+
+
+def capture_offline_open(root):
+    try:
+        qt_observation('capture', root / 'chrome-offline-open-pending.png')
+        print('CHROME_OFFLINE_CAPTURE_OK', flush=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print('CHROME_OFFLINE_CAPTURE_FAILED '+str(exc), flush=True)
+
+
 def chrome_offline_open(root, timeout):
     """Use a genuine graphical Open picker after Webots transport loss."""
     target = (root / 'chrome-initial.wbb').resolve()
@@ -406,7 +470,11 @@ def chrome_offline_open(root, timeout):
     # entry selected by that gesture. Observe the actual X11 focus before input.
     print('CHROME_OFFLINE_LOCATION_FOCUS '+json.dumps({'dialog': window,
           'focus': driver.input_focus()}), flush=True)
-    driver.accept_path(window, str(target), refocus=False)
+    try:
+        driver.accept_verified_open_path(window, str(target))
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        capture_offline_open(root)
+        raise
     print('CHROME_OFFLINE_PATH_SUBMITTED '+json.dumps({'dialog': window,
           'focus': driver.input_focus()}), flush=True)
     pending_at = time.monotonic() + 2
@@ -422,17 +490,8 @@ def chrome_offline_open(root, timeout):
             previous = records
         if not captured and time.monotonic() >= pending_at:
             captured = True
-            # Diagnostic only, while the actual chooser is still pending. No
-            # second Enter, no cancellation, and no new required dependency.
-            capture = shutil.which('import')
-            if capture:
-                try:
-                    result = subprocess.run([capture, '-window', hex(window),
-                        str(root / 'chrome-offline-open-pending.png')], timeout=3,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False)
-                    print('CHROME_OFFLINE_CAPTURE '+str(result.returncode), flush=True)
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    print('CHROME_OFFLINE_CAPTURE_UNAVAILABLE '+str(exc), flush=True)
+            # No second Enter or cancellation: record actual pending UI.
+            capture_offline_open(root)
         time.sleep(.05)
     raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
 
@@ -517,18 +576,38 @@ def run_self_test():
         def type_ascii(self, path): self.events.append(('path', path))
         def key(self, *args): self.events.append(('key', *args))
         def XSync(self, *_): pass
-    probe = Probe(17)
-    XDriver.accept_path(probe, 17, '/tmp/original.wbb', refocus=False)
-    assert probe.events[0][0] == 'chord' and ('path', '/tmp/original.wbb') in probe.events
+        def copy_location(self, window):
+            self.events.append(('copy', window))
+            return self.observed
     probe = Probe(18)
-    try:
-        XDriver.accept_path(probe, 17, '/tmp/original.wbb', refocus=False)
-    except RuntimeError:
-        assert not probe.events
-    else:
-        raise AssertionError('path sent despite lost native dialog focus')
     XDriver.accept_path(probe, 17, '/tmp/original.wbb')
     assert probe.events[0] == ('focus', 17)
+    path = '/tmp/original.wbb'
+    probe = Probe(17)
+    probe.observed = path
+    XDriver.accept_verified_open_path(probe, 17, path)
+    assert probe.events == [('chord', 0xffe3, ord('a')), ('path', path),
+                            ('copy', 17), ('key', 0xff0d, True), ('key', 0xff0d, False)]
+    for focus, observed in ((18, path), (17, ''), (17, '/tmp/other.wbb')):
+        probe = Probe(focus)
+        probe.observed = observed
+        try:
+            XDriver.accept_verified_open_path(probe, 17, path)
+        except RuntimeError:
+            assert not any(event[0] == 'key' for event in probe.events)
+        else:
+            raise AssertionError('Enter sent without verified path and focus')
+    probe = Probe(17)
+    def copy_then_lose_focus(window):
+        probe.focused = 18
+        return path
+    probe.copy_location = copy_then_lose_focus
+    try:
+        XDriver.accept_verified_open_path(probe, 17, path)
+    except RuntimeError:
+        assert not any(event[0] == 'key' for event in probe.events)
+    else:
+        raise AssertionError('Enter sent after losing focus while reading clipboard')
     assert chrome_open_dialog_title('Select a file this site can read')
     assert chrome_open_dialog_title('Warning: this site can see files you open')
     assert chrome_open_dialog_title('Open File')
