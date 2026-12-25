@@ -557,8 +557,31 @@ def require_clean_native(path, profile='wwi'):
     return native
 
 
+def observability_native_command(profile, command):
+    raw = os.environ.get("WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT")
+    if raw is None:
+        return command
+    if profile not in ("observability-step", "observability-unsafe") or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("unexpected offline observability project")
+    from localize_webots_world import REMOTE_PREFIX, LOCAL_PREFIX
+    project = Path(raw)
+    source = Path(command[-1])
+    world = project / "worlds" / source.name
+    original = source.read_text(encoding="utf-8")
+    config = "." + source.stem + ".wbproj"
+    if (not project.is_absolute() or project.is_symlink() or world.is_symlink() or
+            original.count(REMOTE_PREFIX) != 4 or
+            world.read_text(encoding="utf-8") != original.replace(REMOTE_PREFIX, LOCAL_PREFIX) or
+            (world.parent / config).read_bytes() != (source.parent / config).read_bytes() or
+            any(not (project / name).is_symlink() or (project / name).resolve() != (ROOT / name).resolve()
+                for name in ("controllers", "plugins"))):
+        raise RuntimeError("unattested offline observability project")
+    return [*command[:-1], str(world)]
+
+
 def main(profile='wwi'):
     art, command = profile_settings(profile)
+    command = observability_native_command(profile, command)
     events, log, seal_path = (art / name for name in (
         'browser-events.jsonl', 'native-retirement.log', 'retirement.json'))
     art.mkdir(parents=True, exist_ok=True)

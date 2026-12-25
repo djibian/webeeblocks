@@ -8,6 +8,7 @@ name: CI Runtime Suite
 # WWI_HTTP_DRAIN_V1
 # CLEAN_CHECKOUT_STRICT_RETIREMENT_V1
 # OBSERVABILITY_STRICT_RETIREMENT_V1
+# OBSERVABILITY_OFFLINE_ASSETS_V1
 
 on:
   workflow_call:
@@ -616,6 +617,12 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/runtime-v2-observability/build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Prepare semantic step harness
         run: python3 tools/ci/prepare_runtime_v2_observability.py --mode step
 
@@ -649,8 +656,21 @@ jobs:
             echo "::error::Exact PR subject lacks observability retirement contract"
             exit 1
           fi
+          offline_obs=0
+          if grep -Fxq '# OBSERVABILITY_OFFLINE_ASSETS_V1' <<< "$target_workflow"; then
+            test "$strict_obs" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/prepare_runtime_v2_observability.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.py || exit 1
+            offline_obs=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks offline observability assets contract"
+            exit 1
+          fi
           docker run "${obs_docker_args[@]}" \
             -e "WEBEEBLOCKS_STRICT_OBSERVABILITY=$strict_obs" \
+            -e "WEBEEBLOCKS_OFFLINE_OBSERVABILITY=$offline_obs" \
+            -e GITHUB_ACTIONS=true \
+            -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -668,6 +688,10 @@ jobs:
               fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-observability/step /root/.config/Cyberbotics
+              if [ "$WEBEEBLOCKS_OFFLINE_OBSERVABILITY" = 1 ]; then
+                export WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT="$(mktemp -d)"
+                python3 tools/ci/prepare_runtime_v2_observability.py --mode step --native-project "$WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT"
+              fi
               printf "%s\n" \
                 "[RobotWindow]" \
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
@@ -810,8 +834,21 @@ jobs:
             echo "::error::Exact PR subject lacks observability retirement contract"
             exit 1
           fi
+          offline_obs=0
+          if grep -Fxq '# OBSERVABILITY_OFFLINE_ASSETS_V1' <<< "$target_workflow"; then
+            test "$strict_obs" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/prepare_runtime_v2_observability.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.py || exit 1
+            offline_obs=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks offline observability assets contract"
+            exit 1
+          fi
           docker run "${obs_docker_args[@]}" \
             -e "WEBEEBLOCKS_STRICT_OBSERVABILITY=$strict_obs" \
+            -e "WEBEEBLOCKS_OFFLINE_OBSERVABILITY=$offline_obs" \
+            -e GITHUB_ACTIONS=true \
+            -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
@@ -829,6 +866,10 @@ jobs:
               fi
               chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
               mkdir -p /workspace/ci-artifacts/runtime-v2-observability/unsafe /root/.config/Cyberbotics
+              if [ "$WEBEEBLOCKS_OFFLINE_OBSERVABILITY" = 1 ]; then
+                export WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT="$(mktemp -d)"
+                python3 tools/ci/prepare_runtime_v2_observability.py --mode unsafe --native-project "$WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT"
+              fi
               printf "%s\n" \
                 "[RobotWindow]" \
                 "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \

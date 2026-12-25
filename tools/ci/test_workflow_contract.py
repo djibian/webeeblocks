@@ -1623,6 +1623,59 @@ class WorkflowTests(unittest.TestCase):
                 path.write_bytes(old)
 
 
+    def test_shared_verified_asset_installation_refuses_conflicts(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from runtime_v2_outcome_assets import install_verified_projects
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            projects, home = root / "prepared", root / "webots"
+            projects.mkdir()
+            (projects / "asset.proto").write_bytes(b"verified")
+            home.mkdir()
+            install_verified_projects(home, projects)
+            target = home / "projects/asset.proto"
+            self.assertEqual(target.read_bytes(), b"verified")
+            install_verified_projects(home, projects)
+            target.write_bytes(b"conflict")
+            with self.assertRaises(RuntimeError):
+                install_verified_projects(home, projects)
+            self.assertEqual(target.read_bytes(), b"conflict")
+            target.unlink()
+            target.symlink_to(projects / "asset.proto")
+            with self.assertRaises(RuntimeError):
+                install_verified_projects(home, projects)
+
+    def test_observability_private_world_only_changes_pinned_uris(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import profile_settings, observability_native_command
+            from localize_webots_world import localize
+            import shutil
+            with tempfile.TemporaryDirectory() as name:
+                project = Path(name)
+                (project / "worlds").mkdir()
+                for directory in ("controllers", "plugins"):
+                    (project / directory).symlink_to(ROOT / directory, target_is_directory=True)
+                profile = "observability-step"
+                _, command = profile_settings(profile)
+                source = Path(command[-1])
+                world = project / "worlds" / source.name
+                config = "." + source.stem + ".wbproj"
+                shutil.copyfile(source.parent / config, world.parent / config)
+                localize(source, world, 4)
+                env = {"WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT": str(project), "GITHUB_ACTIONS": "true"}
+                with patch.dict(os.environ, env):
+                    self.assertEqual(observability_native_command(profile, command), [*command[:-1], str(world)])
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command("wwi", command)
+                    canonical = world.read_text()
+                    world.write_text(canonical.replace("basicTimeStep 32", "basicTimeStep 64"))
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command(profile, command)
+                    world.write_text(canonical)
+                    (world.parent / config).write_text("wrong project")
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command(profile, command)
+
     def test_observability_retirement_dispatch_and_checked_drain(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text()
         for mode, name, budget in (
@@ -1633,6 +1686,7 @@ class WorkflowTests(unittest.TestCase):
                 "          target_workflow=", 1)[1].split("          docker run", 1)[0])
             self.assertIn(f"timeout -k 5s {budget}s xvfb-run", block)
             self.assertIn(f"--observability-{mode} --verify", block)
+            self.assertLess(block.index(f"--mode {mode} --native-project"), block.index(f"timeout -k 5s {budget}s xvfb-run"))
             self.assertIn('if [ "$code" -ne 0 ] && { [ "$strict_obs" = 1 ] || [ "$code" -ne 124 ]; }', block)
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -1642,24 +1696,30 @@ class WorkflowTests(unittest.TestCase):
                 wf.parent.mkdir(parents=True)
                 runner.parent.mkdir(parents=True)
                 subprocess.run(["git","init","-q"], cwd=root, check=True)
-                for marker, tracked, disk, event, expected in (
-                        (False, False, False, "issues", "0"),
-                        (False, True, True, "issues", "0"),
-                        (False, True, True, "pull_request", None),
-                        (True, False, True, "issues", None),
-                        (True, True, False, "pull_request", None),
-                        (True, True, True, "pull_request", "1")):
-                    wf.write_text("# OBSERVABILITY_STRICT_RETIREMENT_V1\n" if marker else "# historical\n")
-                    for path in (runner, server):
+                preparer = root / "tools/ci/prepare_runtime_v2_observability.py"
+                assets = root / "tools/ci/runtime_v2_outcome_assets.py"
+                for marker, offline, tracked, disk, event, expected in (
+                        (False, False, False, False, "issues", "0:0"),
+                        (False, False, True, True, "issues", "0:0"),
+                        (False, False, True, True, "pull_request", None),
+                        (True, False, False, True, "issues", None),
+                        (True, False, True, False, "pull_request", None),
+                        (True, False, True, True, "issues", "1:0"),
+                        (True, False, True, True, "pull_request", None),
+                        (True, True, True, True, "pull_request", "1:1"),
+                        (False, True, True, True, "issues", None)):
+                    wf.write_text(("# OBSERVABILITY_STRICT_RETIREMENT_V1\n" if marker else "# historical\n") +
+                                  ("# OBSERVABILITY_OFFLINE_ASSETS_V1\n" if offline else ""))
+                    for path in (runner, server, preparer, assets):
                         path.unlink(missing_ok=True)
                         if tracked: path.touch()
                     subprocess.run(["git","add","-A"], cwd=root, check=True)
                     subprocess.run(["git","-c","user.name=test","-c","user.email=test@example.invalid",
                                     "commit","-qm","subject","--allow-empty"], cwd=root, check=True)
-                    for path in (runner, server):
+                    for path in (runner, server, preparer, assets):
                         if disk: path.touch()
                         else: path.unlink(missing_ok=True)
-                    result = subprocess.run(["bash","-c",selector+'\nprintf "%s" "$strict_obs"'],
+                    result = subprocess.run(["bash","-c",selector+'\nprintf "%s:%s" "$strict_obs" "$offline_obs"'],
                                             cwd=root, env={**os.environ,"GITHUB_EVENT_NAME":event},
                                             capture_output=True,text=True)
                     self.assertEqual(result.returncode == 0, expected is not None, result.stderr)

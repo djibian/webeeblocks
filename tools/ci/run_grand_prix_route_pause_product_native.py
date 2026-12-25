@@ -29,7 +29,7 @@ from tools.grand_prix.route_courses_v2 import reference_course
 from tools.grand_prix.run_product_vertical_native import compile_native
 from tools.grand_prix.launch_linux import ensure_webots_assets, ensure_blockly_assets
 sys.path.insert(0, str(ROOT / 'tools/ci'))
-from runtime_v2_outcome_assets import prepare as prepare_pinned_assets
+from runtime_v2_outcome_assets import prepare as prepare_pinned_assets, install_verified_projects
 from pause_trace_journal import trace_server, read_events, require_terminal_event
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, owned_process_group_state,
@@ -104,18 +104,7 @@ def install_official_assets_for_native_probe(home, folder, evidence_path=None):
         evidence_path or OUT / 'verified-official-assets.json')
     if localized.read_text() != canonical:
         raise RuntimeError('pinned official localization changed Grand Prix route scene')
-    for source in projects.rglob('*'):
-        if not source.is_file():
-            continue
-        destination = home / 'projects' / source.relative_to(projects)
-        if destination.is_symlink():
-            raise RuntimeError('untrusted Webots asset symlink: ' + str(destination))
-        if destination.exists():
-            if not destination.is_file() or sha(destination) != sha(source):
-                raise RuntimeError('mismatching installed R2025a asset: ' + str(destination))
-        else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
+    install_verified_projects(home, projects)
     ensure_webots_assets(home)
     ensure_blockly_assets()
     return localized

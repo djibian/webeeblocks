@@ -281,11 +281,13 @@ __COMMON__
       throw new Error('unexpected production WWI timeout configuration');
     runtimeBackend.timeoutMs = 125000;
     const startDiagnostics = diagnostics.length;
-    window.runProgram();
-    // The controller enforces ACTION_TIMEOUT in simulated time (25 s). Under
-    // software OpenGL on a contended CI host, its wall-time observation may be
-    // substantially later. Keep the native fault/result oracle unchanged.
-    await waitFor(() => document.getElementById('runtimeState').textContent === 'ARRÊTÉ', 'neutral safety stop', 120000);
+    // Await the existing bounded execution owner, not a second wall-clock
+    // race over the whole TAKEOFF + MOVE program. The CI per-request deadline,
+    // native 25s action limit, and outer 190s process containment are unchanged.
+    await window.runProgram();
+    if (document.getElementById('runtimeState').textContent !== 'ARRÊTÉ' ||
+        window.runtimeRunning || window.runtimeOutcomePending || snapshot().pending !== 0)
+      throw new Error('neutral safety stop not settled: ' + JSON.stringify(snapshot()));
     const detail = document.getElementById('runtimeDetail').textContent;
     if (detail !== 'L’action n’a pas pu être terminée')
       throw new Error('unsafe student detail mismatch: ' + detail);
@@ -317,10 +319,50 @@ def render(template: str) -> str:
             .replace('__REACTIVE__', json.dumps(REACTIVE))
             .replace('__BLOCKED__', json.dumps(BLOCKED)))
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--mode', choices=('step', 'unsafe'), required=True)
-args = parser.parse_args()
-base = HTML.read_text(encoding='utf-8').split(MARKER, 1)[0].rstrip()
-harness = render(STEP if args.mode == 'step' else UNSAFE)
-HTML.write_text(base + '\n' + MARKER + '\n' + harness + '\n', encoding='utf-8')
-print('Prepared Runtime v2 observability harness mode=' + args.mode)
+def prepare_native_project(project: Path, mode: str) -> None:
+    """Private, prefix-only legacy world with the shared verified R2025a closure."""
+    import os
+    import shutil
+    import sys
+    import tempfile
+    from runtime_v2_outcome_assets import prepare, install_verified_projects
+
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not project.is_absolute() or project.is_symlink():
+        raise RuntimeError("private observability CI project required")
+    if not project.is_dir() or any(project.iterdir()):
+        raise RuntimeError("observability project is not empty")
+    sys.path.insert(0, str(ROOT))
+    from tools.grand_prix.launch_linux import webots_home, ensure_webots_assets, ensure_blockly_assets
+
+    home = webots_home(None)
+    source = ROOT / "worlds/crazyflie_runtime_v2.wbt"
+    receipt = ROOT / "ci-artifacts/runtime-v2-observability" / mode / "verified-official-assets.json"
+    if receipt.exists():
+        raise FileExistsError("stale observability asset preparation receipt")
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="wbb-observability-assets-") as name:
+        localized, projects = prepare(Path(name) / "verified", source, receipt)
+        install_verified_projects(home, projects)
+        ensure_webots_assets(home)
+        ensure_blockly_assets()
+        worlds = project / "worlds"
+        worlds.mkdir()
+        shutil.copyfile(localized, worlds / source.name)
+        shutil.copyfile(source.with_name("." + source.stem + ".wbproj"),
+                        worlds / ("." + source.stem + ".wbproj"))
+    for directory in ("controllers", "plugins"):
+        (project / directory).symlink_to(ROOT / directory, target_is_directory=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--mode', choices=('step', 'unsafe'), required=True)
+    parser.add_argument('--native-project', type=Path)
+    args = parser.parse_args()
+    if args.native_project is not None:
+        prepare_native_project(args.native_project, args.mode)
+    else:
+        base = HTML.read_text(encoding='utf-8').split(MARKER, 1)[0].rstrip()
+        harness = render(STEP if args.mode == 'step' else UNSAFE)
+        HTML.write_text(base + '\n' + MARKER + '\n' + harness + '\n', encoding='utf-8')
+        print('Prepared Runtime v2 observability harness mode=' + args.mode)
