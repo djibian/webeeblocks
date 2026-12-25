@@ -436,9 +436,30 @@ async function main() {
         target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed,
         sockets:await socketRetirement([oldWire],c.wire)});
       if(chromeFiles||qtFiles)await offlineDocument(c,manager);
-      await record('PASS',snapshot());
+      // The existing offline Open witness ends on a clean, authorized file.
+      // Make a distinct edit and leave it unsaved for the host's real close
+      // gesture. Do not install an unload handler or simulate a confirmation.
+      let browserClose=null;
+      if(chromeRevocation) {
+        const clean=manager.sessionDraft().clean;
+        const before=await chromeTarget(c);
+        const number=window.workspace.getAllBlocks(false).find(b=>b.type==='math_number');
+        requireThat(number&&clean===manager.encodeCurrent()&&before.fileBytes===clean,
+          'clean browser close contrast absent');
+        number.setFieldValue(number.getFieldValue('NUM')==='0.6'?'0.7':'0.6','NUM');
+        const bytes=manager.encodeCurrent();
+        const after=await chromeTarget(c);
+        requireThat(bytes!==clean&&manager.sessionDraft().clean===clean&&
+          before.binding===after.binding&&after.fileBytes===clean&&
+          navigator.userActivation.hasBeenActive&&manager.hasCurrentTarget(),
+          'dirty browser close contrast absent');
+        document.title='WebeeBlocks Dirty Close Probe';
+        browserClose={origin:location.origin,title:document.title,bytes,clean,
+          name:manager.currentName(),binding:after.binding,stickyActivation:true};
+      }
       sessionStorage.removeItem(reloadKey);
       sessionStorage.removeItem(reloadKey+'-document');
+      await record('PASS',{...snapshot(),browserClose});
       return;
     }
     requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&

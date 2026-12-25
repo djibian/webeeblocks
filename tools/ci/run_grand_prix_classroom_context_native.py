@@ -5,6 +5,7 @@ only a temporary browser stimulus and one missing staged resource are test-only.
 Run inside the existing disposable native-pause Chrome/Qt CI environment.
 """
 import argparse
+import ctypes as C
 import hashlib
 import json
 import os
@@ -24,7 +25,7 @@ from run_grand_prix_route_pause_product_native import (
     QT_SETTINGS, BROWSER, unused_local_port, install_official_assets_for_native_probe,
 )
 from pause_trace_journal import trace_server
-from firefox_project_dialog_driver import request_webots_gui_close
+from firefox_project_dialog_driver import XDriver, wait_chrome_window, request_webots_gui_close
 from tools.ci.classroom_context_evidence import verify_context_journal
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, require_no_fatal_exit_statuses, require_no_terminal_crash
 
@@ -116,6 +117,54 @@ def owned_engine_pid(leader):
     return candidates[0]
 
 
+def observe_dirty_browser_close(out, event):
+    """One real browser close gesture in the already private Xvfb display.
+
+    Window destruction without waiting for a discard decision refutes the
+    protection. A surviving window is inconclusive (dialog or missed input),
+    not a positive observation. Do not touch the user's file or fake a dialog.
+    """
+    dirty = event['value'].get('browserClose')
+    if (not dirty or dirty.get('name') != 'chrome-initial.wbb' or
+            dirty.get('title') != 'WebeeBlocks Dirty Close Probe' or
+            dirty.get('stickyActivation') is not True or
+            not dirty.get('binding') or not dirty.get('bytes') or
+            dirty['bytes'] == dirty.get('clean')):
+        raise RuntimeError('exact dirty browser close stimulus absent')
+    target = out / dirty['name']
+    clean = dirty['clean'].encode('utf-8')
+    if target.read_bytes() != clean:
+        raise RuntimeError('native target differs before browser close')
+    driver = XDriver()
+    try:
+        xid, titles = wait_chrome_window(driver,
+            lambda title: dirty['title'] in title, 'dirty close subject',
+            time.monotonic() + 5)
+        driver.focus(xid)
+        if driver.input_focus() != xid:
+            raise RuntimeError('dirty browser close input focus unproven')
+        driver.chord(0xffe3, ord('w'))  # Ctrl+W, normal browser tab close.
+        driver.x.XSync(driver.display, 0)
+        deadline = time.monotonic() + 5
+        while xid in driver.windows() and time.monotonic() < deadline:
+            time.sleep(.05)
+        destroyed = xid not in driver.windows()
+        windows = driver.mapped_titles()
+    finally:
+        driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
+        driver.x.XCloseDisplay(driver.display)
+    unchanged = target.read_bytes() == clean
+    result = {'method': 'XTEST Ctrl+W', 'xid': xid, 'titles': titles,
+              'window_destroyed': destroyed, 'windows_after': windows,
+              'sticky_activation': True, 'target_unchanged': unchanged,
+              'dirty_sha256': hashlib.sha256(dirty['bytes'].encode('utf-8')).hexdigest(),
+              'clean_sha256': hashlib.sha256(clean).hexdigest(),
+              'observation': ('DIRTY_WINDOW_CLOSED_WITHOUT_WAITING_FOR_DISCARD'
+                              if destroyed and unchanged else 'UNPROVEN')}
+    (out / 'browser-close.json').write_text(json.dumps(result, indent=2)+'\n')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--firefox', action='store_true')
@@ -127,7 +176,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -135,6 +184,7 @@ def main():
     terminal = False
     process = None
     gui_close = None
+    browser_close = None
     try:
         with tempfile.TemporaryDirectory(prefix='wbb-context-native-') as name:
             folder = Path(name)
@@ -278,6 +328,15 @@ def main():
                                     raise RuntimeError('normal Webots GUI exit unproven')
                                 gui_close['launcher_exit_code_before_cleanup'] = process.returncode
                                 (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
+                            else:
+                                # Keep the prior complete journal and its file
+                                # oracles. Only then attempt an ordinary browser
+                                # close, followed by the normal Webots exit.
+                                browser_close = observe_dirty_browser_close(out, events[-1])
+                                if browser_close['window_destroyed']:
+                                    gui_close = request_webots_gui_close(owned_engine_pid(process.pid), Path(world_name(FREE_INDEX)).stem)
+                                    gui_close['launcher_exit_code_before_cleanup'] = process.wait(timeout=10)
+                                    (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
                             terminal = True
                             break
                         time.sleep(.2)
@@ -305,7 +364,7 @@ def main():
                     if driver_log is not None: driver_log.close()
                     if process is not None:
                         try:
-                            stop_groups([process], via_launcher=terminal and not args.firefox)
+                            stop_groups([process], via_launcher=terminal and not args.firefox and gui_close is None)
                             require_no_fatal_exit_statuses([process])
                         finally:
                             capture.finish()
@@ -324,13 +383,19 @@ def main():
         raise RuntimeError('single automatic Robot Window opening not attested')
     status = ('FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE' if args.firefox
               else 'NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE')
-    (out / 'result.json').write_text(json.dumps({
-        'status': status,
+    result_path = out / ('result.json' if args.firefox else 'pre-close-result.json')
+    result_path.write_text(json.dumps({
+        'status': status if args.firefox else 'PRE_CLOSE_NATIVE_ORACLES_PASS_NOT_DIRTY_CLOSE_QUALIFICATION',
         **evidence,
         'webots_log_sha256': hashlib.sha256((out / 'webots.log').read_bytes()).hexdigest(),
         'browser_launch_count': len(launches),
         **({'native_gui_close': gui_close} if args.firefox else {}),
     }, indent=2) + '\n')
+    if not args.firefox:
+        # Experimental discrimination, not a PASS of dirty-close protection.
+        # A closed window is a refutation; a remaining window requires an
+        # actual confirmation/cancellation witness before accepting it.
+        raise RuntimeError('dirty browser close protection: '+str(browser_close))
     print(status, flush=True)
 
 
