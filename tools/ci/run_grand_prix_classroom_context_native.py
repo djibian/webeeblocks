@@ -18,12 +18,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 from tools.grand_prix.launch_progression_linux import prepare_classroom_project, selected_course
-from tools.grand_prix.classroom_context import world_name
+from tools.grand_prix.classroom_context import FREE_INDEX, world_name
 from tools.grand_prix.launch_linux import prepare_route_native, webots_home
 from run_grand_prix_route_pause_product_native import (
     QT_SETTINGS, BROWSER, unused_local_port, install_official_assets_for_native_probe,
 )
 from pause_trace_journal import trace_server
+from firefox_project_dialog_driver import request_webots_gui_close
 from tools.ci.classroom_context_evidence import verify_context_journal
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, require_no_fatal_exit_statuses, require_no_terminal_crash
 
@@ -96,6 +97,25 @@ def record_process_census(path, folder, phase, leader=None, event=None):
         output.write(json.dumps(sample, sort_keys=True) + '\n')
 
 
+def owned_engine_pid(leader):
+    # The disposable native launcher starts one private session. Require one
+    # actual webots-bin in that session; never choose an unrelated GUI.
+    candidates = []
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            row = process_stat(proc / 'stat')
+            exe = Path(os.readlink(proc / 'exe')).name
+        except (OSError, ValueError, IndexError):
+            continue
+        if row['session'] == leader and exe == 'webots-bin':
+            candidates.append(int(proc.name))
+    if len(candidates) != 1:
+        raise RuntimeError(f'unique owned Webots engine unproven: {candidates}')
+    return candidates[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--firefox', action='store_true')
@@ -107,13 +127,14 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
     server, journal = trace_server(out / 'browser-events.jsonl')
     terminal = False
     process = None
+    gui_close = None
     try:
         with tempfile.TemporaryDirectory(prefix='wbb-context-native-') as name:
             folder = Path(name)
@@ -185,8 +206,9 @@ def main():
                         start_new_session=True)
                     deadline = time.monotonic() + 300
                     while time.monotonic() < deadline:
-                        if process.poll() is not None:
-                            raise RuntimeError('native classroom ended early')
+                        exit_code = process.poll()
+                        if exit_code is not None and (gui_close is None or exit_code != 0):
+                            raise RuntimeError(f'native classroom ended early or abnormally: {exit_code}')
                         if driver is not None and driver.poll() not in (None, 0):
                             raise RuntimeError('native project dialog driver failed')
                         if offline_driver is not None and offline_driver.poll() not in (None, 0):
@@ -194,6 +216,11 @@ def main():
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
+                        if args.firefox and gui_close is None and any(e['stage'] == 'NATIVE_CLOSE_READY' for e in events):
+                            if driver is None or driver.poll() != 0:
+                                raise RuntimeError('Qt file dialogs did not finish before GUI closure')
+                            gui_close = request_webots_gui_close(owned_engine_pid(process.pid), Path(world_name(FREE_INDEX)).stem)
+                            (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
                         if not args.firefox and driver is None and any(e['stage'] == 'CHROME_PICKER_READY' for e in events):
                             driver = start_driver('--chrome-session-target', 50)
                         if not args.firefox and not (out / 'chrome-recovered.wbb').exists():
@@ -215,6 +242,11 @@ def main():
                                                   events[-1] if events else None)
                             next_census = time.monotonic() + 1.0
                         if events and events[-1]['stage'] == 'PASS':
+                            if args.firefox:
+                                if gui_close is None or process.wait(timeout=10) != 0:
+                                    raise RuntimeError('normal Webots GUI exit unproven')
+                                gui_close['launcher_exit_code_before_cleanup'] = process.returncode
+                                (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
                             terminal = True
                             break
                         time.sleep(.2)
@@ -239,7 +271,7 @@ def main():
                     if driver_log is not None: driver_log.close()
                     if process is not None:
                         try:
-                            stop_groups([process], via_launcher=terminal)
+                            stop_groups([process], via_launcher=terminal and not args.firefox)
                             require_no_fatal_exit_statuses([process])
                         finally:
                             capture.finish()
@@ -262,6 +294,7 @@ def main():
         **evidence,
         'webots_log_sha256': hashlib.sha256((out / 'webots.log').read_bytes()).hexdigest(),
         'browser_launch_count': len(launches),
+        **({'native_gui_close': gui_close} if args.firefox else {}),
     }, indent=2) + '\n')
     print(status, flush=True)
 

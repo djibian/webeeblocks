@@ -10,6 +10,22 @@ from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.ci.pause_trace_journal import read_events, require_terminal_event
 
 
+def verify_native_close_document(closing, recovered, returned):
+    """Strict browser-side witness; host independently proves GUI exit."""
+    if (closing['epoch'] != returned['epoch'] or closing.get('state') != 'PRÊT' or
+            closing.get('before') != returned['bytes'] or closing.get('name') != returned['name'] or
+            not closing.get('bytes') or closing['bytes'] == closing['before'] or
+            'clean' not in closing or closing['clean'] != returned['clean'] or
+            closing['bytes'] == closing['clean'] or closing.get('socket') != 1 or
+            recovered['epoch'] is not None or recovered.get('state') != 'ERREUR' or
+            recovered.get('bytes') != closing['bytes'] or recovered.get('name') != closing['name'] or
+            'clean' not in recovered or recovered['clean'] != closing['clean'] or
+            recovered.get('socket') != 3 or recovered.get('transportClosed') is not True or
+            recovered.get('safetyUnknown') is not True):
+        raise RuntimeError('dirty document recovery after native GUI closure unproven')
+    return hashlib.sha256(closing['bytes'].encode('utf-8')).hexdigest()
+
+
 def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None):
     if qt_files is not None and chrome_files is not None:
         raise RuntimeError('one actual browser file boundary per witness')
@@ -32,6 +48,8 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
     expected.extend([('RELOAD_DIRTY', a4v1), ('RELOAD_RECOVERED', a4v1),
                      ('INTERRUPTED_LOAD', a4v1), ('INTERRUPTED_RELOAD_RECOVERED', a4v1),
                      ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER)])
+    if qt_files is not None:
+        expected.extend([('NATIVE_CLOSE_READY', FREE_FLIGHT_IDENTIFIER), ('NATIVE_CLOSE_RECOVERED', None)])
     if offline:
         expected.append(('OFFLINE_DOCUMENT', None))
     if chrome_files is not None:
@@ -140,6 +158,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             raise RuntimeError('actual native WebSocket retirement unproven: ' + stage)
     result = {'journal_sha256': digest, 'worlds': dict(expected),
               'observed_retired_websockets': sum(socket_counts.values())}
+    if qt_files is not None:
+        result['native_close_dirty_document_sha256'] = verify_native_close_document(
+            values['NATIVE_CLOSE_READY'], values['NATIVE_CLOSE_RECOVERED'], returned)
     if offline:
         off=values['OFFLINE_DOCUMENT']
         if (off['epoch'] is not None or off.get('state') != 'ERREUR' or values['PASS'].get('state') != 'ERREUR' or

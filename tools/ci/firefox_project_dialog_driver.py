@@ -247,6 +247,88 @@ class XDriver:
         self.x.XSync(self.display, 0)
 
 
+class ClientMessage(C.Structure):
+    """XClientMessageEvent ABI; XEvent itself is padded to 24 longs."""
+    _fields_ = [('type', C.c_int), ('serial', C.c_ulong), ('send_event', C.c_int),
+                ('display', C.c_void_p), ('window', C.c_ulong),
+                ('message_type', C.c_ulong), ('format', C.c_int),
+                ('data', C.c_long * 5)]
+
+
+class XEvent(C.Union):
+    _fields_ = [('client', ClientMessage), ('pad', C.c_long * 24)]
+
+
+def request_webots_gui_close(pid, world_stem):
+    """Request the normal Qt window close via ICCCM, not a process signal.
+
+    Only the unique top-level window of the independently observed engine PID
+    and current world may receive the event. Never select by title alone.
+    """
+    driver = XDriver()
+    pointer, window, integer = C.c_void_p, C.c_ulong, C.c_int
+    driver.bind(driver.x, 'XGetWMProtocols', integer, pointer, window,
+                C.POINTER(C.POINTER(window)), C.POINTER(integer))
+    driver.bind(driver.x, 'XSendEvent', integer, pointer, window, integer,
+                C.c_long, C.POINTER(XEvent))
+    driver.bind(driver.x, 'XCloseDisplay', integer, pointer)
+    try:
+        protocols = driver.x.XInternAtom(driver.display, b'WM_PROTOCOLS', 1)
+        delete = driver.x.XInternAtom(driver.display, b'WM_DELETE_WINDOW', 1)
+        pid_atom = driver.x.XInternAtom(driver.display, b'_NET_WM_PID', 1)
+        cardinal = driver.x.XInternAtom(driver.display, b'CARDINAL', 1)
+        if not all((protocols, delete, pid_atom, cardinal)):
+            raise RuntimeError('native Webots window close atoms not available')
+        candidates, observed = [], []
+        for xid in driver.windows():
+            actual, count, remaining = window(), window(), window()
+            fmt, data = integer(), pointer()
+            try:
+                status = driver._volatile_window_query(xid, lambda: driver.x.XGetWindowProperty(
+                    driver.display, xid, pid_atom, 0, 1, 0, cardinal,
+                    C.byref(actual), C.byref(fmt), C.byref(count),
+                    C.byref(remaining), C.byref(data)))
+                if (status != 0 or actual.value != cardinal or fmt.value != 32 or
+                        count.value != 1 or remaining.value or not data or
+                        C.cast(data, C.POINTER(window))[0] != pid):
+                    continue
+            finally:
+                if data:
+                    driver.x.XFree(data)
+            titles = [t for name in ('_NET_WM_NAME', 'WM_NAME')
+                      if (t := driver.text_property(xid, name))]
+            observed.append({'xid': xid, 'titles': titles})
+            if not any('webots' in t.casefold() and world_stem in t.casefold() for t in titles):
+                continue
+            atoms, length = C.POINTER(window)(), integer()
+            try:
+                ok = driver._volatile_window_query(xid, lambda: driver.x.XGetWMProtocols(
+                    driver.display, xid, C.byref(atoms), C.byref(length)))
+                if ok and delete in [atoms[i] for i in range(length.value)]:
+                    candidates.append({'xid': xid, 'titles': titles})
+            finally:
+                if atoms:
+                    driver.x.XFree(atoms)
+        if len(candidates) != 1:
+            raise RuntimeError(f'unique owned Webots close window unproven: {observed}')
+        chosen = candidates[0]
+        event = XEvent()
+        event.client.type = 33  # ClientMessage
+        event.client.display = driver.display
+        event.client.window = chosen['xid']
+        event.client.message_type = protocols
+        event.client.format = 32
+        event.client.data[0] = delete
+        event.client.data[1] = 0  # CurrentTime
+        sent = driver._volatile_window_query(chosen['xid'], lambda: driver.x.XSendEvent(
+            driver.display, chosen['xid'], 0, 0, C.byref(event)))
+        if not sent:
+            raise RuntimeError('WM_DELETE_WINDOW was not delivered to owned Webots window')
+        return {'method': 'ICCCM WM_DELETE_WINDOW', 'pid': pid, **chosen}
+    finally:
+        driver.x.XCloseDisplay(driver.display)
+
+
 def wait_window(driver, title, deadline):
     while time.monotonic() < deadline:
         window = driver.mapped_window(title)

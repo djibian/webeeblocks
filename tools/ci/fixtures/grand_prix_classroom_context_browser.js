@@ -235,8 +235,9 @@ async function chromeSaveAs(c,manager) {
     name:manager.currentName(),userAgent:navigator.userAgent});
   return actual;
 }
-// Interrupt the actual native WebSocket only after a fully settled admission.
-// Neither the product state nor the filesystem APIs are replaced by the probe.
+// Interrupt a fully settled admission: native GUI close for Firefox/Qt,
+// actual browser WebSocket close for Chrome. Neither the product state nor
+// the filesystem APIs are replaced by the probe.
 async function offlineDocument(c,manager) {
   const ws=window.workspace, wire=c.wire, before=manager.encodeCurrent();
   const control=id=>document.getElementById(id);
@@ -246,10 +247,35 @@ async function offlineDocument(c,manager) {
     control('submit').disabled&&control('resetSimulation').disabled&&button().disabled;
   requireThat(wire.socket instanceof WebSocket&&wire.socket.readyState===WebSocket.OPEN&&
     c.backend.ready&&!window.runtimeRunning&&!window.runtimeOutcomePending,'offline stimulus not settled');
-  wire.socket.close(1000,'CI offline witness');
-  await until(()=>wire.socket.readyState===WebSocket.CLOSED&&wire.transportClosed&&safe(),8000);
+  let closingBytes=before;
+  if(qtFiles) {
+    // The host will send a genuine WM_DELETE_WINDOW to the owned Webots
+    // main window. Dirty the document *before* that event, never close its
+    // transport here or fake a browser acknowledgement.
+    const number=ws.getAllBlocks(false).find(b=>b.type==='math_number');
+    requireThat(number,'native closure editing stimulus absent');
+    number.setFieldValue(number.getFieldValue('NUM')==='0.8'?'0.7':'0.8','NUM');
+    closingBytes=manager.encodeCurrent();
+    const clean=manager.sessionDraft().clean;
+    requireThat(closingBytes!==before&&closingBytes!==clean,'native closure requires dirty bytes');
+    await record('NATIVE_CLOSE_READY',{...snapshot(),before,bytes:closingBytes,clean,
+      name:manager.currentName(),socket:wire.socket.readyState});
+  } else {
+    wire.socket.close(1000,'CI offline witness');
+  }
+  await until(()=>wire.socket.readyState===WebSocket.CLOSED&&wire.transportClosed&&safe(),qtFiles?20000:8000);
   requireThat(available('projectNew')&&!ws.isReadOnly()&&!control('blocklyDiv').inert&&
-    manager.encodeCurrent()===before,'native interruption locked or changed the document');
+    manager.encodeCurrent()===closingBytes,'native interruption locked or changed the document');
+  if(qtFiles) {
+    requireThat(available('projectRecover'),'native closure lost the document recovery action');
+    control('projectRecover').click();
+    const dialog=control('projectRecoveryDialog'), recovered=control('projectRecoveryText').value;
+    requireThat(dialog.open&&recovered===closingBytes,'native closure lost the dirty program');
+    dialog.close();
+    await record('NATIVE_CLOSE_RECOVERED',{...snapshot(),bytes:recovered,clean:manager.sessionDraft().clean,
+      name:manager.currentName(),socket:wire.socket.readyState,transportClosed:wire.transportClosed,
+      safetyUnknown:window.runtimeSafetyUnknown});
+  }
   const name=manager.currentName(), initial=chromeFiles?await chromeTarget(c):null;
   const number=ws.getAllBlocks(false).find(b=>b.type==='math_number');
   requireThat(number,'offline editing stimulus absent');
