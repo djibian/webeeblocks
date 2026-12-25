@@ -773,6 +773,11 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(steps.count("if-no-files-found: warn"), 6 if diagnostic else 5)
                 for runner in ("native_start", "range", "low_contact", "scene_selector", "pupil", "blind"):
                     self.assertEqual(steps.count("python3 tools/ci/run_classroom_decision_h_" + runner + ".py"), 1)
+                    command = next(line for line in steps.splitlines()
+                                   if "python3 tools/ci/run_classroom_decision_h_" + runner + ".py" in line)
+                    self.assertIn("python3 tools/ci/run_classroom_mini_gp_offline.py ", command)
+                self.assertEqual(steps.count("-e GITHUB_ACTIONS=true"), 5)
+                self.assertIn("ci-artifacts/progression-decision-h-assets/*.json", steps)
                 for evidence in ("native-start", "range", "low-contact", "scene-selector", "blockly", "blind"):
                     self.assertIn("ci-artifacts/progression-decision-h-" + evidence + "/", steps)
                 self.assertIn('test "$pupil_status" -eq 0', steps)

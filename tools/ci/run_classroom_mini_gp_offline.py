@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the unchanged A7 native oracle with the existing pinned R2025a assets."""
+"""Run unchanged A7 and A4 native oracles with the pinned R2025a assets."""
 import hashlib
 import json
 import os
@@ -13,25 +13,34 @@ from localize_webots_world import localize
 from run_grand_prix_route_pause_product_native import install_official_assets_for_native_probe
 from tools.grand_prix.launch_linux import webots_home
 
+A4_RUNNERS = frozenset('run_classroom_decision_h_' + name for name in (
+    'native_start', 'range', 'low_contact', 'scene_selector', 'pupil', 'blind'))
+
 
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE"):
-        raise RuntimeError("fresh disposable A7 CI container required")
+        raise RuntimeError("fresh disposable classroom CI container required")
     command = sys.argv[1:]
     scripts = [Path(arg).stem for arg in command if arg.endswith(".py")]
-    if len(scripts) != 1 or not scripts[0].startswith("run_classroom_mini_gp_"):
-        raise ValueError("one native A7 witness required")
-    evidence = ROOT / "ci-artifacts/progression-mini-gp-assets"
+    if len(scripts) != 1:
+        raise ValueError("one native classroom witness required")
+    if scripts[0] in A4_RUNNERS:
+        family = 'decision-h'
+    elif scripts[0].startswith('run_classroom_mini_gp_'):
+        family = 'mini-gp'
+    else:
+        raise ValueError("unsupported native classroom witness")
+    evidence = ROOT / ('ci-artifacts/progression-' + family + '-assets')
     evidence.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     # This job-local cache only avoids downloading verified identical bytes
     # once per isolated Docker invocation. The existing lock rechecks each byte.
     os.environ["WEBEEBLOCKS_OUTCOME_ASSET_CACHE"] = str(evidence / "cache")
-    with tempfile.TemporaryDirectory(prefix="wbb-a7-assets-") as name:
+    with tempfile.TemporaryDirectory(prefix="wbb-classroom-assets-") as name:
         folder = Path(name)
         receipt = evidence / (scripts[0] + ".json")
         if receipt.exists():
-            raise FileExistsError("refuse stale A7 asset preparation receipt")
+            raise FileExistsError("refuse stale classroom asset preparation receipt")
         install_official_assets_for_native_probe(webots_home(None), folder, receipt)
         localized = folder / "classroom.wbt"
         localize(SOURCE, localized, expected=4)
