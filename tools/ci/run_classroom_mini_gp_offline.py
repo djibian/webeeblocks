@@ -9,9 +9,9 @@ import sys
 import tempfile
 
 from prepare_classroom_altitude_scene_ack import ROOT, SOURCE
-from localize_webots_world import localize
-from run_grand_prix_route_pause_product_native import install_official_assets_for_native_probe
-from tools.grand_prix.launch_linux import webots_home
+from runtime_v2_outcome_assets import prepare, install_verified_projects
+sys.path.insert(0, str(ROOT))
+from tools.grand_prix.launch_linux import ensure_blockly_assets, ensure_webots_assets, webots_home
 
 A4_RUNNERS = frozenset('run_classroom_decision_h_' + name for name in (
     'native_start', 'range', 'low_contact', 'scene_selector', 'pupil', 'blind'))
@@ -41,9 +41,16 @@ def main():
         receipt = evidence / (scripts[0] + ".json")
         if receipt.exists():
             raise FileExistsError("refuse stale classroom asset preparation receipt")
-        install_official_assets_for_native_probe(webots_home(None), folder, receipt)
-        localized = folder / "classroom.wbt"
-        localize(SOURCE, localized, expected=4)
+        # Prepare the actual classroom source, not a surrogate route world.
+        # The physical-only A4 witnesses have no Blockly/Node requirement.
+        # Keep the existing Blockly check for pupil/browser witnesses and A7.
+        home = webots_home(None)
+        localized, projects = prepare(folder / "verified-official-assets", SOURCE, receipt)
+        install_verified_projects(home, projects)
+        ensure_webots_assets(home)
+        if family == "mini-gp" or scripts[0] in {
+                "run_classroom_decision_h_pupil", "run_classroom_decision_h_blind"}:
+            ensure_blockly_assets()
         details = json.loads(receipt.read_text(encoding="utf-8"))
         details["classroom_source_world_sha256"] = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
         details["classroom_local_world_sha256"] = hashlib.sha256(localized.read_bytes()).hexdigest()

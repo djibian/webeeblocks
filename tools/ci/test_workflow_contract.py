@@ -617,6 +617,51 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(a7.index('test "$(git rev-parse HEAD)" = "$TARGET_SHA"'),
                         a7.index("python3 -m unittest -v"))
 
+    def test_classroom_asset_preparation_separates_native_and_browser_dependencies(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_classroom_mini_gp_offline as runner
+            from localize_webots_world import localize
+        native = ('native_start', 'range', 'low_contact', 'scene_selector')
+        witnesses = [(f'run_classroom_decision_h_{name}', False) for name in native]
+        witnesses += [(f'run_classroom_decision_h_{name}', True) for name in ('pupil', 'blind')]
+        witnesses += [('run_classroom_mini_gp_geometry', True), ('run_classroom_mini_gp_pupil', True)]
+        for script, browser in witnesses:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                home = root / 'webots'
+                command = ['python3', f'tools/ci/{script}.py']
+                def prepare(folder, source, receipt):
+                    self.assertEqual(source, ROOT / 'worlds/crazyflie_classroom_start.wbt')
+                    folder.mkdir()
+                    world = folder / 'localized.wbt'
+                    localize(source, world, expected=4)
+                    receipt.write_text('{}', encoding='utf-8')
+                    return world, folder / 'projects'
+                def run(cmd, *, cwd, env, check):
+                    self.assertEqual((cmd, cwd, check), (command, root, False))
+                    source = runner.SOURCE.read_text(encoding='utf-8')
+                    self.assertEqual(Path(env['WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE']).read_text(),
+                                     source.replace('https://raw.githubusercontent.com/cyberbotics/webots/R2025a/', 'webots://'))
+                    return subprocess.CompletedProcess(cmd, 7)
+                with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}, clear=True), \
+                     patch.object(sys, 'argv', [runner.__file__, *command]), \
+                     patch.object(runner, 'ROOT', root), \
+                     patch.object(runner, 'webots_home', return_value=home), \
+                     patch.object(runner, 'prepare', side_effect=prepare), \
+                     patch.object(runner, 'install_verified_projects') as install, \
+                     patch.object(runner, 'ensure_webots_assets') as verify, \
+                     patch.object(runner, 'ensure_blockly_assets') as blockly, \
+                     patch.object(runner.subprocess, 'run', side_effect=run) as execute:
+                    self.assertEqual(runner.main(), 7)
+                    install.assert_called_once()
+                    verify.assert_called_once_with(home)
+                    self.assertEqual(blockly.call_count, int(browser))
+                    execute.assert_called_once()
+                    # No stale preparation receipt may authorize another launch.
+                    with self.assertRaises(FileExistsError):
+                        runner.main()
+                    execute.assert_called_once()
+
     def test_a7_localized_source_refuses_non_uri_changes(self):
         source = ROOT / "worlds/crazyflie_classroom_start.wbt"
         original = source.read_text(encoding="utf-8")
