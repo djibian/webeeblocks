@@ -496,16 +496,18 @@ def chrome_offline_open(root, timeout):
     raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
 
 
-def chrome_session_target(root, timeout):
+def chrome_session_target(root, timeout, *, reauthorize=False):
     """One trusted keyboard activation and one genuine Chrome Save picker."""
-    target = (root / 'chrome-reload.wbb').resolve()
+    target = (root / ('chrome-reauthorized.wbb' if reauthorize else 'chrome-reload.wbb')).resolve()
     initial = (root / 'chrome-initial.wbb').resolve()
+    paths = (target,) if reauthorize else (target, initial)
     if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists()
-           for path in (target, initial)):
+           for path in paths):
         raise RuntimeError('Chrome test paths must be fresh lowercase ASCII without underscore')
     driver = XDriver()
     deadline = time.monotonic() + timeout
-    window, titles = wait_chrome_window(driver, lambda title: title.startswith('WebeeBlocks Native File Probe'),
+    probe_title = 'WebeeBlocks Reauthorize File Probe' if reauthorize else 'WebeeBlocks Native File Probe'
+    window, titles = wait_chrome_window(driver, lambda title: title.startswith(probe_title),
         'prepared browser', min(deadline, time.monotonic()+12))
     driver.focus(window)
     driver.key(0xff0d, True)
@@ -528,8 +530,10 @@ def chrome_session_target(root, timeout):
         except (OSError, ValueError):
             time.sleep(.025)
             continue
-        initial.write_bytes(data)
-        print('CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE', flush=True)
+        if not reauthorize:
+            initial.write_bytes(data)
+        print('CHROME_REAUTHORIZE_PLAN_COMPLETE' if reauthorize else
+              'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE', flush=True)
         return 0
     raise RuntimeError('actual native Save As file was not observed')
 
@@ -737,6 +741,7 @@ def main():
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--classroom-context', action='store_true')
     parser.add_argument('--chrome-session-target', action='store_true')
+    parser.add_argument('--chrome-reauthorize', action='store_true')
     parser.add_argument('--chrome-offline-open', action='store_true')
     args = parser.parse_args()
     if args.self_test:
@@ -747,6 +752,8 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     if args.chrome_session_target:
         return chrome_session_target(root,args.timeout)
+    if args.chrome_reauthorize:
+        return chrome_session_target(root,args.timeout,reauthorize=True)
     if args.chrome_offline_open:
         return chrome_offline_open(root,args.timeout)
     if args.classroom_context:

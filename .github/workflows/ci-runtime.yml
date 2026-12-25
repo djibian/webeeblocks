@@ -1171,7 +1171,8 @@ jobs:
           docker run --rm --init \
             -e GITHUB_ACTIONS=true \
             -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
-            -v "$PWD:/workspace" -w /workspace "$browser_image" \
+            -v "$PWD:/workspace" -w /workspace \
+            -v "$(command -v node):/opt/webeeblocks-ci/node:ro" "$browser_image" \
             bash -lc 'chmod +x tools/ci/webots_runtime_v2_browser.sh
               xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context/xvfb.log \
                 -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py'

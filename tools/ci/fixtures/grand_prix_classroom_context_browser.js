@@ -7,6 +7,7 @@
 const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
 const qtFiles='__QT_FILES__'==='yes';
 const chromeFiles='__CHROME_FILES__'==='yes';
+const chromeRevocation='__CHROME_REVOCATION__'==='yes';
 const reloadKey='wbb-classroom-probe-reload-__TRACE_PORT__';
 const reloadSequence=sessionStorage.getItem(reloadKey);
 let seq=reloadSequence===null?0:Number(reloadSequence);
@@ -240,6 +241,56 @@ async function chromeSaveAs(c,manager) {
     name:manager.currentName(),userAgent:navigator.userAgent});
   return actual;
 }
+// The host revokes the exact grant through Chromium's real settings handler.
+async function revokedChromeSave(c,manager,clean,saved,safe) {
+  const key=c.storageKey+'-target', entry=history.state?.[key], ws=window.workspace;
+  requireThat(entry?.id===saved.binding&&entry.handle instanceof FileSystemFileHandle&&
+    await entry.handle.queryPermission({mode:'readwrite'})==='granted','no legitimate grant to revoke');
+  const number=ws.getAllBlocks(false).find(b=>b.type==='math_number');
+  requireThat(number,'revocation editing stimulus absent');
+  number.setFieldValue(number.getFieldValue('NUM')==='0.6'?'0.5':'0.6','NUM');
+  const bytes=manager.encodeCurrent(), name=manager.currentName();
+  requireThat(bytes!==clean&&manager.sessionDraft().clean===clean,'revocation must start with dirty work');
+  await record('CHROME_REVOKE_READY',{...snapshot(),origin:location.origin,binding:entry.id,
+    name,bytes,clean,permission:'granted'});
+  const permission=()=>entry.handle.queryPermission({mode:'readwrite'});
+  let current='granted', end=Date.now()+15000;
+  while(current==='granted'&&Date.now()<end){await delay(100);current=await permission();}
+  requireThat(['prompt','denied'].includes(current),'real Chrome grant remained writable');
+  requireThat(!navigator.userActivation.isActive,'revoked Save requires absence of a fresh activation');
+  const status=document.getElementById('projectFileState'), save=document.getElementById('projectSave');
+  let diagnostic=null;
+  const onDiagnostic=event=>{if(event.detail?.operation==='save')diagnostic=event.detail.technicalMessage;};
+  window.addEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);
+  requireThat(!save.disabled,'revoked Save control unavailable for explicit refusal');
+  try {
+    save.click(); await until(()=>!window.runtimeProjectPending,5000);
+  } finally {window.removeEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);}
+  current=await permission();
+  requireThat(['prompt','denied'].includes(current)&&status.dataset.error==='true'&&!!diagnostic&&
+    manager.hasCurrentTarget()&&manager.currentName()===name&&manager.encodeCurrent()===bytes&&
+    manager.sessionDraft().clean===clean&&history.state?.[key]?.id===entry.id&&safe(),
+    'revoked Save lost work, adopted a different target, or falsely reported success');
+  await record('CHROME_REVOKED_SAVE_REFUSED',{...snapshot(),binding:entry.id,name,bytes,clean,
+    permission:current,activation:false,target:manager.hasCurrentTarget(),message:status.textContent,diagnostic});
+  // Explicit Save As to a fresh external file: no implicit new permission or
+  // alteration of the revoked file is acceptable. Keep the existing Open test.
+  const saveAs=document.getElementById('projectSaveAs');let trusted=false;
+  saveAs.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},
+    {once:true,capture:true});
+  requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
+  saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
+  await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
+  await until(()=>window.runtimeProjectPending,30000);
+  await until(()=>!window.runtimeProjectPending,35000);
+  const actual=await chromeTarget(c);
+  requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-reauthorized.wbb'&&
+    actual.permission==='granted'&&actual.binding!==entry.id&&actual.fileBytes===bytes&&
+    manager.encodeCurrent()===bytes&&manager.sessionDraft().clean===bytes&&status.dataset.error==='false'&&safe(),
+    'explicit Save As did not recover exact dirty work');
+  await record('CHROME_REAUTHORIZED',{...snapshot(),...actual,trusted,bytes,
+    name:manager.currentName(),clean:manager.sessionDraft().clean});
+}
 // Interrupt a fully settled admission: native GUI close for Firefox/Qt,
 // actual browser WebSocket close for Chrome. Neither the product state nor
 // the filesystem APIs are replaced by the probe.
@@ -307,6 +358,7 @@ async function offlineDocument(c,manager) {
     recovery=control('projectRecoveryText').value;dialog.close();
   }
   const savedOrRecovered=manager.encodeCurrent();
+  if(chromeRevocation) await revokedChromeSave(c,manager,bytes,saved,safe);
   let calls=0;const confirm=window.confirm;
   window.confirm=()=>{calls++;return true;};
   try {control('projectNew').click();await until(()=>!window.runtimeProjectPending,5000);}

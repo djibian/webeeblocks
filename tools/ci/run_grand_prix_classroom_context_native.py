@@ -127,7 +127,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -159,7 +159,8 @@ def main():
                 raise RuntimeError('unexpected production entry page')
             stimulus = (FIXTURE.read_text().replace('__TRACE_PORT__', str(server.server_port))
                 .replace('__QT_FILES__', 'yes' if args.firefox else 'no')
-                .replace('__CHROME_FILES__', 'no' if args.firefox else 'yes'))
+                .replace('__CHROME_FILES__', 'no' if args.firefox else 'yes')
+                .replace('__CHROME_REVOCATION__', 'no' if args.firefox else 'yes'))
             (html.parent / 'classroom_context_probe.js').write_text(stimulus)
             html.write_text(body.replace('</body>', '<script src="classroom_context_probe.js"></script></body>'))
             for key, part in (('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
@@ -182,11 +183,19 @@ def main():
                 (out / 'webots-settings.conf').write_text(values, encoding='utf-8')
             else:
                 env['WEBEEBLOCKS_CI_CHROME_FILE_PICKER'] = '1'
+                debug_profile = folder / 'chrome-profile'
+                debug_profile.mkdir(mode=0o700)
+                env['WEBEEBLOCKS_CI_CHROME_DEBUG_PROFILE'] = str(debug_profile)
+                subprocess.run(['/opt/webeeblocks-ci/node', '-e',
+                                "if(typeof WebSocket!=='function')process.exit(1)"],
+                               env=env, check=True, timeout=5)
                 subprocess.run(['/usr/bin/python3', '-c', QT_SETTINGS, str(browser)],
                                cwd=ROOT, env=env, check=True, timeout=12)
             capture = NativeLogCapture(out / 'webots.log')
             driver = None
             offline_driver = None
+            reauthorize_driver = None
+            revocation_done = False
             driver_log = None
             try:
                 driver_log = (out / 'dialog-driver.log').open('wb')
@@ -213,6 +222,8 @@ def main():
                             raise RuntimeError('native project dialog driver failed')
                         if offline_driver is not None and offline_driver.poll() not in (None, 0):
                             raise RuntimeError('native offline Open driver failed')
+                        if reauthorize_driver is not None and reauthorize_driver.poll() not in (None, 0):
+                            raise RuntimeError('native reauthorization driver failed')
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
@@ -233,9 +244,29 @@ def main():
                                 if data != restored['value']['bytes'].encode('utf-8'):
                                     raise RuntimeError('missed actual Chrome post-reload Save')
                                 (out / 'chrome-recovered.wbb').write_bytes(data)
+                        if not args.firefox and not revocation_done:
+                            pending = next((e['value'] for e in events if e['stage'] == 'CHROME_REVOKE_READY'), None)
+                            if pending is not None:
+                                target = (out / 'chrome-reload.wbb').resolve()
+                                if driver is None or driver.poll() != 0 or target.read_bytes() != pending['clean'].encode('utf-8'):
+                                    raise RuntimeError('actual native file before revocation not established')
+                                response = subprocess.run(['/opt/webeeblocks-ci/node',
+                                    str(ROOT / 'tools/ci/revoke_chrome_file_grant.js'),
+                                    str(debug_profile), pending['origin'], str(target)],
+                                    env=env, capture_output=True, text=True, timeout=25)
+                                if response.returncode != 0:
+                                    raise RuntimeError('native Chrome settings revocation failed: ' + response.stderr)
+                                (out / 'chrome-revocation.json').write_text(response.stdout, encoding='utf-8')
+                                revocation_done = True
+                        if not args.firefox and reauthorize_driver is None and any(
+                                e['stage'] == 'CHROME_REAUTHORIZE_READY' for e in events):
+                            refused = next((e['value'] for e in events if e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED'), None)
+                            if not revocation_done or refused is None or (out / 'chrome-reload.wbb').read_bytes() != refused['clean'].encode('utf-8'):
+                                raise RuntimeError('native file changed after revoked Save')
+                            reauthorize_driver = start_driver('--chrome-reauthorize', 50)
                         if not args.firefox and offline_driver is None and any(e['stage'] == 'CHROME_OFFLINE_OPEN_READY' for e in events):
-                            if driver is None or driver.poll() != 0:
-                                raise RuntimeError('Chrome Save picker did not retire before Open')
+                            if driver is None or driver.poll() != 0 or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0:
+                                raise RuntimeError('Chrome Save pickers did not retire before Open')
                             offline_driver = start_driver('--chrome-offline-open', 50)
                         if time.monotonic() >= next_census:
                             record_process_census(census, folder, 'running', process.pid,
@@ -255,12 +286,15 @@ def main():
                 marker = 'FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE' if args.firefox else 'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE'
                 if driver is None or driver.wait(timeout=5) != 0 or marker not in (out / 'dialog-driver.log').read_text():
                     raise RuntimeError('native project dialog plan not completed')
+                if not args.firefox and (not revocation_done or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0 or
+                        'CHROME_REAUTHORIZE_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
+                    raise RuntimeError('native Chrome revocation and reauthorization plan not completed')
                 if not args.firefox and (offline_driver is None or offline_driver.wait(timeout=5) != 0 or
                         'CHROME_OFFLINE_OPEN_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
                     raise RuntimeError('native offline Open dialog plan not completed')
             finally:
                 try:
-                    for child in (driver, offline_driver):
+                    for child in (driver, reauthorize_driver, offline_driver):
                         if child is None or child.poll() is not None:
                             continue
                         child.terminate()
@@ -283,7 +317,8 @@ def main():
     require_no_terminal_crash(out / 'webots.log')
     evidence = verify_context_journal(journal, a1=selected_course(1,1).identifier,
         a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier,
-        qt_files=out if args.firefox else None, chrome_files=None if args.firefox else out)
+        qt_files=out if args.firefox else None, chrome_files=None if args.firefox else out,
+        chrome_revocation=not args.firefox)
     launches = (out / launch_log).read_text().splitlines()
     if len(launches) != 1 or 'grand_prix_route_v2' not in launches[0]:
         raise RuntimeError('single automatic Robot Window opening not attested')

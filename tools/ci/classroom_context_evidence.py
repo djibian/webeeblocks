@@ -26,9 +26,11 @@ def verify_native_close_document(closing, recovered, returned):
     return hashlib.sha256(closing['bytes'].encode('utf-8')).hexdigest()
 
 
-def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None):
+def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None, chrome_revocation=False):
     if qt_files is not None and chrome_files is not None:
         raise RuntimeError('one actual browser file boundary per witness')
+    if chrome_revocation and chrome_files is None:
+        raise RuntimeError('native Chrome revocation requires actual external files')
     events, digest = read_events(journal)
     require_terminal_event(events, 'PASS')
     expected = [('FREE_READY', FREE_FLIGHT_IDENTIFIER), ('CANCELLED', FREE_FLIGHT_IDENTIFIER),
@@ -50,6 +52,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
                      ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER)])
     if qt_files is not None:
         expected.extend([('NATIVE_CLOSE_READY', FREE_FLIGHT_IDENTIFIER), ('NATIVE_CLOSE_RECOVERED', None)])
+    if chrome_revocation:
+        expected.extend((stage, None) for stage in ('CHROME_REVOKE_READY', 'CHROME_REVOKED_SAVE_REFUSED',
+            'CHROME_REAUTHORIZE_READY', 'CHROME_REAUTHORIZED'))
     if offline:
         expected.append(('OFFLINE_DOCUMENT', None))
     if chrome_files is not None:
@@ -237,5 +242,32 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             if data != expected_bytes.encode('utf-8'):
                 raise RuntimeError('actual native Chrome file differs from browser document: ' + name)
             hashes[name] = hashlib.sha256(data).hexdigest()
+        if chrome_revocation:
+            revoke, refused, ready, reauthorized = (values[stage] for stage in (
+                'CHROME_REVOKE_READY', 'CHROME_REVOKED_SAVE_REFUSED', 'CHROME_REAUTHORIZE_READY', 'CHROME_REAUTHORIZED'))
+            if (any(row['epoch'] is not None or row.get('state') != 'ERREUR'
+                    for row in (revoke, refused, ready, reauthorized)) or
+                    revoke.get('permission') != 'granted' or revoke.get('name') != initial['name'] or
+                    revoke.get('binding') != initial['binding'] or revoke.get('clean') != off['bytes'] or
+                    not revoke.get('bytes') or revoke['bytes'] == revoke['clean'] or
+                    any(refused.get(key) != revoke.get(key) for key in ('binding','name','bytes','clean')) or
+                    refused.get('permission') not in ('prompt','denied') or refused.get('activation') is not False or
+                    refused.get('target') is not True or not refused.get('diagnostic') or
+                    not refused.get('message','').startswith('Impossible d’enregistrer ce projet') or
+                    ready.get('focused') is not True or ready.get('bytes') != revoke['bytes'] or
+                    reauthorized.get('trusted') is not True or reauthorized.get('name') != 'chrome-reauthorized.wbb' or
+                    reauthorized.get('permission') != 'granted' or not reauthorized.get('binding') or
+                    reauthorized['binding'] == initial['binding'] or
+                    any(reauthorized.get(key) != revoke['bytes'] for key in ('bytes','fileBytes','clean'))):
+                raise RuntimeError('native Chrome refusal or explicit recovery unproven')
+            native_grant = json.loads((chrome_files/'chrome-revocation.json').read_text())
+            if native_grant != {'origin': revoke.get('origin'),
+                    'target': str((chrome_files/'chrome-reload.wbb').resolve()), 'beforeCount': 1, 'afterCount': 0}:
+                raise RuntimeError('native Chrome settings grant removal unproven')
+            external = (chrome_files/'chrome-reauthorized.wbb').read_bytes()
+            if external != revoke['bytes'].encode('utf-8'):
+                raise RuntimeError('actual native reauthorized file differs from dirty document')
+            hashes['chrome-reauthorized.wbb'] = hashlib.sha256(external).hexdigest()
+            result['native_chrome_revocation'] = native_grant
         result['actual_chrome_file_sha256'] = hashes
     return result
