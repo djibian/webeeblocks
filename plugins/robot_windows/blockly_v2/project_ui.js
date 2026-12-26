@@ -341,7 +341,7 @@
     return directRobotWindow;
   }
 
-  async function createDirectTransport(directRobotWindow, browserTransport) {
+  async function createDirectTransport(directRobotWindow, browserTransport, deferReady) {
     browserTransport = browserTransport || WebeeBlocksProjectFiles.createBrowserTransport(window, document);
     if (browserTransport.nativeFileSystemAccess) {
       browserTransport.mode = 'browser-native';
@@ -350,7 +350,7 @@
 
     // The launcher serves classic scripts from a separate origin. The
     // implicit import base can be about:blank, including on Chromium.
-    await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',
+    await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261226-deferred-discovery',
       WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
     if (typeof window.WebeeBlocksProjectFileWwiTransport !== 'function')
       throw new Error('Project file WWI transport module unavailable');
@@ -380,9 +380,41 @@
         fileState('Session interrompue. Accès aux fichiers indisponible.', true);
         renderButtons();
       });
-    await directBroker.waitUntilReady();
-    window.WebeeBlocksProjectTransport = directBroker;
+    if (!deferReady) {
+      await directBroker.waitUntilReady();
+      window.WebeeBlocksProjectTransport = directBroker;
+    }
     return directBroker;
+  }
+
+  // A recovered native context requiring RESET may fence WWI CAPABILITIES
+  // until that RESET. Construct the document first; the provider's actual
+  // availability controls file buttons, never access to physical RESET.
+  function discoverRecoveredBroker(directBroker, wire) {
+    var current = () => classroom.wire === wire && brokerTransport === directBroker && !wire.transportClosed;
+    var afterReset = () => { discovery = discovery.then(discover); };
+    function retire() { window.removeEventListener('webeeblocks-runtime-v2-reset', afterReset); }
+    async function discover() {
+      if (!current() || directBroker.capabilities) return;
+      try {
+        // One observation, not an endless BUSY loop waiting on this UI's RESET.
+        await directBroker.waitUntilReady(false);
+        if (!current()) return;
+        window.WebeeBlocksProjectTransport = directBroker;
+        supported = true;
+        document.body.dataset.projectFileMode = 'wwi';
+        window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
+          detail: {nativeFileSystemAccess: true, mode: 'wwi'}
+        }));
+        renderButtons();
+        retire();
+      } catch (error) {
+        if (current() && error?.code !== 'BUSY') diagnostic('classroom-files', error);
+      }
+    }
+    window.addEventListener('webeeblocks-runtime-v2-reset', afterReset);
+    wire.addCloseListener(retire);
+    var discovery = discover();
   }
 
   function markProjectChanged(detail) {
@@ -734,10 +766,12 @@
       var documentAvailable=!!(classroom && classroom.recoveryKey &&
         (admitted || rawDraft!==null || !bootRefused));
       var transport;
+      var deferBroker = classroom && admitted?.identity.kind === 'RESET_REQUIRED' &&
+        !browserTransport?.nativeFileSystemAccess;
       if(classroom && !directRobotWindow) {
         transport=documentAvailable ? browserTransport : {nativeFileSystemAccess:false,mode:'awaiting-activity'};
       } else {
-        try {transport=await createDirectTransport(directRobotWindow,browserTransport);}
+        try {transport=await createDirectTransport(directRobotWindow,browserTransport,deferBroker);}
         catch(error) {if(!classroom)throw error;diagnostic('classroom-files',error);transport=browserTransport;}
       }
       if (!classroom && brokerTransport && directRobotWindow.transportClosed)
@@ -788,7 +822,8 @@
         });
         persistDraft();
       }
-      supported = manager.nativeFileSystemAccess;
+      var pendingBroker = deferBroker && transport === brokerTransport && !transport.capabilities;
+      supported = manager.nativeFileSystemAccess && !pendingBroker;
       document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport===browserTransport ? 'browser-native' : transport.mode || 'native') : (classroom && !documentAvailable ? 'awaiting-activity' : 'unavailable');
       window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
@@ -816,6 +851,7 @@
         'Aucun fichier projet sélectionné', false);
       bindProjectButtons();
       renderButtons();
+      if (pendingBroker) discoverRecoveredBroker(transport, directRobotWindow);
     })().catch(function(error) {
       diagnostic('initialisation-' + phase, error);
       if(classroom && classroom.wire && classroom.choice)classroom.abort();

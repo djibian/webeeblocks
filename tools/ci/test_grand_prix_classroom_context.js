@@ -9,6 +9,7 @@ const root='../../plugins/robot_windows/blockly/webeeblocks/';
 const activities=require(root+'activities');
 const progression=require(root+'grand_prix_progression');
 const Backend=require(root+'wwi_backend');
+const FileTransport=require(root+'project_file_wwi_transport');
 const source=fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8');
 const free={activity:0,variant:1,index:35,course:'gp-free-flight-v1'};
 const choices=[
@@ -95,16 +96,27 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
 // the consumer-level refutation from V5 F1; native file gestures are covered
 // separately by the integrated browser witness.
 async function proveIndependentDocument() {
-  const ui=fs.readFileSync('plugins/robot_windows/blockly_v2/project_ui.js','utf8');
+  const productionUi=fs.readFileSync('plugins/robot_windows/blockly_v2/project_ui.js','utf8').replace(/\r\n/g,'\n');
+  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261226-deferred-discovery',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
+  assert.equal(productionUi.split(importSeam).length,2);
+  const ui=productionUi.replace(importSeam,'await Promise.resolve();');
   const storageKey='classroom-test';
   const draftKey=storageKey+'-draft';
   const profile={id:'progression-grand-prix-route-v2',brief:{visible:true,title:'Vol libre'},world:'test'};
-  async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false}={}) {
+  async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false,nativeBroker=false,brokerBusy=true,retireBeforeReset=false}={}) {
     const store=new Map(prior?[[draftKey,JSON.stringify(prior)]]:[]);
     const controls={},listeners={},effects=[];
     let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change,toolbox=null;
-    const wire={transportClosed:false,documentSession:{recovered:()=>false}};
-    const backend={ready:true,capabilities:{}};
+    const requests=[],closeListeners=[];
+    const wire={transportClosed:false,preserveDocument:true,documentSession:{recovered:()=>nativeBroker},
+      addCloseListener(fn){closeListeners.push(fn);},receive(){},
+      send(message){
+        const id=/^WEBEEBLOCKS_FILE_BROKER_V1 REQUEST (\d+) CAPABILITIES$/.exec(message)?.[1];
+        assert(id,'no file effect during broker discovery');requests.push(message);
+        const value=terminal&&brokerBusy?'ERR BUSY':'CAPABILITIES {"protocol":1,"operationsReady":true,"sameFileSave":true,"canonicalExtension":".wbb"}';
+        Promise.resolve().then(()=>wire.receive('WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE '+id+' '+value));
+      }};
+    const backend={ready:true,capabilities:{},robotWindow:wire};
     const admitted={choice:free,wire,backend,identity:{kind:terminal?'RESET_REQUIRED':'CURRENT',course:free.course}};
     const classroom={storageKey,recoveryKey:key?'authenticated-tab':undefined,choice:null,identity:null,
       requestedChoice:free,profile:()=>profile,canChoose:()=>admit&&!terminal,
@@ -112,7 +124,7 @@ async function proveIndependentDocument() {
         return admit?resolve(admitted):reject(Object.assign(Error('no native admission'),
           {code:refused?'DOCUMENT_IN_USE':'TRANSPORT_CLOSED'}));
       }},activate(value){assert.equal(value,admitted);context.runtimeBackend=backend;
-        this.identity=admitted.identity;context.runtimeTerminal=terminal;},
+        this.identity=admitted.identity;this.wire=wire;context.runtimeTerminal=terminal;},
       change(){assert.fail('document activity triggered LOAD');}};
     const transport={nativeFileSystemAccess:available}; // production browser transport has no mode before admission
     const document={body:{dataset:{}},getElementById:id=>['activityVariant','projectRecoveryDialog'].includes(id)?null:
@@ -120,7 +132,8 @@ async function proveIndependentDocument() {
     const ws={updateToolbox(v){toolbox=v;},setIsReadOnly(v){readOnly=v;},isReadOnly:()=>readOnly,addChangeListener(f){change=f;}};
     const w={WebeeBlocksClassroomContexts:classroom,
       sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))},
-      addEventListener:(n,f)=>{listeners[n]=f;},dispatchEvent(){},confirm:()=>true};
+      addEventListener:(n,f)=>{listeners[n]=f;},removeEventListener:(n,f)=>{if(listeners[n]===f)delete listeners[n];},
+      WebeeBlocksProjectFileWwiTransport:FileTransport,dispatchEvent(){},confirm:()=>true};
     const context={window:w,document,workspace:ws,runtimeProfile:profile,runtimeBackend:null,
       runtimeProjectPending:false,runtimeRunning:false,runtimeOutcomePending:false,
       runtimeTerminal:false,runtimeSafetyUnknown:!admit,buildToolbox(p){return p.id;},updateRuntimeActions(){},setRuntimeStatus(s){effects.push(s);},
@@ -132,7 +145,7 @@ async function proveIndependentDocument() {
           manager={nativeFileSystemAccess:options.transport.nativeFileSystemAccess,
             hasCurrentTarget:()=>target!==null,currentName:()=>target||'',isApplying:()=>false,isDirty:()=>bytes!==clean,
             sessionDraft:()=>({bytes,clean,name:target}),restoreSessionDraft(d,p,reuse){
-              assert.equal(reuse,false);bytes=d.bytes;clean=d.clean;target=d.name;},
+              assert.equal(reuse,nativeBroker);bytes=d.bytes;clean=d.clean;target=d.name;},
             async openTemplateText(n,v){effects.push('new');bytes=v;target=null;clean=v;},
             async openIntoCurrentActivity(){effects.push('open');bytes='opened';clean=bytes;target='pupil.wbb';return {name:target};},
             async saveAs(){effects.push('save-as');target='pupil.wbb';clean=bytes;return {name:target};},
@@ -150,8 +163,9 @@ async function proveIndependentDocument() {
     if(!prior&&!admit)assert.equal(toolbox,editable?profile.id:null,'initial toolbox must follow document authority');
     if(editable&&available)assert.equal(document.body.dataset.projectFileMode,'browser-native');
     assert.equal(controls.projectNew.disabled,!editable);
-    assert.equal(controls.projectOpen.disabled,!(editable&&available));
-    assert.equal(controls.projectSaveAs.disabled,!(editable&&available));
+    const filesReady=available||(nativeBroker&&!brokerBusy);
+    assert.equal(controls.projectOpen.disabled,!(editable&&filesReady));
+    assert.equal(controls.projectSaveAs.disabled,!(editable&&filesReady));
     assert.equal(controls.projectActivity.disabled,!admit||terminal);
     assert.equal(store.has(draftKey),editable||prior!==null,'foreign/refused opening must not create a recovery draft');
     assert.equal(context.runtimeBackend,admit?backend:null);
@@ -182,11 +196,43 @@ async function proveIndependentDocument() {
       }
     }
     assert.equal(context.runtimeBackend,admit?backend:null);
+    if(nativeBroker) {
+      // The real transport returns BUSY while the native terminal is fenced.
+      // The actual project UI must finish its document bootstrap regardless.
+      assert.equal(requests.length,1);
+      if(!brokerBusy) {
+        assert.equal(document.body.dataset.projectFileMode,'wwi','successful terminal keeps file access');
+        assert(!listeners['webeeblocks-runtime-v2-reset']);
+        return JSON.parse(store.get(draftKey));
+      }
+      assert.equal(document.body.dataset.projectFileMode,'unavailable');
+      assert(!controls.projectNew.disabled && controls.projectSaveAs.disabled);
+      assert.equal(bytes,prior.bytes);
+      assert.equal(target,prior.name);
+      assert(listeners['webeeblocks-runtime-v2-reset']);
+      if(retireBeforeReset) {
+        wire.transportClosed=true;closeListeners.forEach(fn=>fn());
+        assert(!listeners['webeeblocks-runtime-v2-reset']);
+        assert(controls.projectOpen.disabled && controls.projectSaveAs.disabled);
+        assert.equal(requests.length,1);
+        return JSON.parse(store.get(draftKey));
+      }
+      terminal=false;admitted.identity.kind='CURRENT';context.runtimeTerminal=false;
+      listeners['webeeblocks-runtime-v2-reset']();await flush();
+      assert.equal(requests.length,2,'discovery follows a confirmed RESET, no replay of file effects');
+      assert.equal(document.body.dataset.projectFileMode,'wwi');
+      assert(!controls.projectOpen.disabled && !controls.projectSaveAs.disabled);
+      assert.equal(bytes,prior.bytes);assert.equal(target,prior.name);
+      assert(!listeners['webeeblocks-runtime-v2-reset'],'no retained discovery listener after success');
+    }
     return JSON.parse(store.get(draftKey));
   }
   const offline=await scenario();
   await scenario({prior:offline,admit:true}); // later authentic admission restores the same document
   await scenario({prior:offline,admit:true,terminal:true}); // terminal file work remains available
+  await scenario({prior:{...offline,name:'pupil.wbb'},admit:true,terminal:true,available:false,nativeBroker:true});
+  await scenario({prior:{...offline,name:'pupil.wbb'},admit:true,terminal:true,available:false,nativeBroker:true,brokerBusy:false});
+  await scenario({prior:{...offline,name:'pupil.wbb'},admit:true,terminal:true,available:false,nativeBroker:true,retireBeforeReset:true});
   await scenario({key:false,refused:true,prior:offline}); // copied draft is not exposed
   await scenario({refused:true}); // definitive native refusal, no new draft
   await scenario({refused:true,prior:offline}); // existing genuine work remains editable

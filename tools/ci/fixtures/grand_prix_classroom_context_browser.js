@@ -581,10 +581,15 @@ async function main() {
         manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
         'terminal reload did not preserve work and grant only an explicit RESET');
       if(chromeFiles)requireThat((await chromeTarget(c)).permission==='granted','terminal reload revoked Chrome permission');
+      const brokerDeferred=qtFiles && previous.terminal==='STOP' ?
+        document.body.dataset.projectFileMode==='unavailable' &&
+        document.getElementById('projectOpen').disabled && document.getElementById('projectSaveAs').disabled &&
+        !document.getElementById('projectNew').disabled : null;
+      if(qtFiles&&previous.terminal==='STOP')requireThat(brokerDeferred,'terminal recovery waits on or invents native file capability');
       await record(previous.terminal==='STOP'?'STOP_RELOAD_RECOVERED':'TERMINAL_RELOAD_RECOVERED',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
         clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
         runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled,
-        resetEnabled:!reset.disabled,resetRequired:c.identity.kind==='RESET_REQUIRED',running:window.runtimeRunning});
+        resetEnabled:!reset.disabled,resetRequired:c.identity.kind==='RESET_REQUIRED',running:window.runtimeRunning,brokerDeferred});
       const terminalWire=c.wire;
       reset.click();
       await until(()=>ready()&&state()==='PRÊT',45000);
@@ -593,9 +598,10 @@ async function main() {
         manager.encodeCurrent()===previous.bytes&&manager.currentName()===previous.name&&
         manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
         'terminal recovery RESET changed work or failed to admit the same native context');
+      if(qtFiles)await until(()=>document.body.dataset.projectFileMode==='wwi' && !document.getElementById('projectOpen').disabled,10000);
       await record(previous.terminal==='STOP'?'STOP_RELOAD_RESET':'TERMINAL_RELOAD_RESET',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
         clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
-        running:window.runtimeRunning,ready:c.canChoose()});
+        running:window.runtimeRunning,ready:c.canChoose(),brokerAvailable:qtFiles?document.body.dataset.projectFileMode==='wwi':null});
       if(previous.terminal==='LAND') {await stopThenReload(c,manager,previous);return;}
       if(chromeFiles||qtFiles)await offlineDocument(c,manager);
       // The existing offline Open witness ends on a clean, authorized file.

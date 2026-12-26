@@ -797,7 +797,7 @@ async function proveEmergencyDocumentRecovery() {
   const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8').replace(/\r\n/g,'\n');
   // Node's VM has no browser module loader. Only the import is substituted;
   // the existing broker selection, close listener and document UI remain real.
-  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
+  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261226-deferred-discovery',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
   assert.strictEqual(uiSource.split(importSeam).length,2);
   const source=uiSource.replace(importSeam,'await Promise.resolve();');
   for(const [mode,downloadMode] of ['initial-refusal','broker-loss','browser-native'].flatMap(mode=>
@@ -1359,6 +1359,20 @@ async function exerciseWwiBusyDiscovery() {
   }}, {timeoutMs:1000});
   await assert.rejects(failing.waitUntilReady(), error => error && error.code === 'UNAVAILABLE');
   assert.strictEqual(failedRequests, 1, 'only BUSY permits a discovery retry');
+
+  // A recovered terminal may keep a known reference while discovery is
+  // fenced. Nouveau's best-effort release must not wait for a pupil RESET.
+  let deferred, deferredRequests=[];
+  deferred = new WwiProjectFileTransport({send(message) {
+    deferredRequests.push(message);
+    const id=String(message).match(/REQUEST (\d+)/)[1];
+    Promise.resolve().then(()=>deferred.handleMessage(
+      `WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE ${id} ERR BUSY`));
+  }}, {timeoutMs:1000});
+  await assert.rejects(deferred.release({kind:'wwi',reference:'retained'}),error=>error.code==='BUSY');
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.deepStrictEqual(deferredRequests,['WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 1 CAPABILITIES'],
+    'best-effort release must neither wait on repeated BUSY nor enter the provider');
 
   for (const request of [
     () => transport.open(),

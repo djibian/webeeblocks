@@ -180,6 +180,9 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             terminal_reset.get('documentEpoch') != terminal_recovered['documentEpoch'] or
             terminal_reset.get('state') != 'PRÊT' or terminal_reset.get('ready') is not True):
             raise RuntimeError(kind+' terminal recovery did not require explicit RESET or preserve document authority')
+        if qt_files is not None and (terminal_reset.get('brokerAvailable') is not True or
+                (kind == 'STOP' and terminal_recovered.get('brokerDeferred') is not True)):
+            raise RuntimeError(kind+' terminal recovery did not separate the native file capability from RESET')
         if kind == 'STOP':
             # Receipt of the exact native read-only capability before reload,
             # after an observed native admitted clock tick and pupil STOP.
