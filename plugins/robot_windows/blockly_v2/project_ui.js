@@ -710,7 +710,7 @@
       }
       phase = 'files';
       classroomBrowserTransport = classroom ? browserTransport : null;
-      var admitted=null;
+      var admitted=null, bootRefused=false;
       if(classroom) {
         try {
           admitted=await classroom.bootPromise;
@@ -720,12 +720,22 @@
             classroom.activate(admitted);
             directRobotWindow=admitted.wire;
           }
-        } catch(error) { diagnostic('classroom-recovery',error); }
+        } catch(error) {
+          bootRefused=error?.code==='DOCUMENT_IN_USE';
+          diagnostic('classroom-recovery',error);
+        }
       }
+      // A locally authenticated tab may edit its own first document even
+      // when native admission fails. A foreign/refused new tab has no such
+      // authority; a genuine existing draft remains recoverable even when
+      // its native flight ownership cannot be recovered.
+      var rawDraft=classroom && classroom.recoveryKey ?
+        window.sessionStorage.getItem(classroom.storageKey+'-draft') : null;
+      var documentAvailable=!!(classroom && classroom.recoveryKey &&
+        (admitted || rawDraft!==null || !bootRefused));
       var transport;
       if(classroom && !directRobotWindow) {
-        transport=classroom.recoveryKey && window.sessionStorage.getItem(classroom.storageKey+'-draft') ?
-          browserTransport : {nativeFileSystemAccess:false,mode:'awaiting-activity'};
+        transport=documentAvailable ? browserTransport : {nativeFileSystemAccess:false,mode:'awaiting-activity'};
       } else {
         try {transport=await createDirectTransport(directRobotWindow,browserTransport);}
         catch(error) {if(!classroom)throw error;diagnostic('classroom-files',error);transport=browserTransport;}
@@ -751,17 +761,17 @@
       }));
       window.WebeeBlocksProjectManager = manager;
       var recovered=false;
-      if(classroom && classroom.recoveryKey) {
-        var raw=window.sessionStorage.getItem(classroom.storageKey+'-draft');
-        if(raw!==null) {
+      if(documentAvailable) {
+        if(rawDraft!==null) {
           // Qt references survive ONLY proven rotation of the same native
           // broker. A new process or unavailable broker can never inherit them.
-          var draft=JSON.parse(raw);
+          var draft=JSON.parse(rawDraft);
           manager.restoreSessionDraft(draft,admitted?runtimeProfile:null,
             !!(admitted && admitted.wire.documentSession?.recovered() && transport===brokerTransport),
             classroom.storageKey+'-target');
           recovered=true;
         }
+        classroom.editorReady=true;
         draftEnabled=true;
         workspace.addChangeListener(event=>{if(event && !event.isUiEvent)persistDraft();});
         window.addEventListener('pagehide',persistDraft);
@@ -774,10 +784,9 @@
           event.returnValue = '';
         });
         persistDraft();
-        classroom.editorReady=!!admitted || recovered;
       }
       supported = manager.nativeFileSystemAccess;
-      document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport.mode || 'native') : (classroom && !recovered ? 'awaiting-activity' : 'unavailable');
+      document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport.mode || 'native') : (classroom && !documentAvailable ? 'awaiting-activity' : 'unavailable');
       window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
       }));
@@ -796,7 +805,8 @@
           classroomChoiceLabel(admitted.choice));
       }
       fileState(recovered ? (manager.currentName()?'Programme récupéré : '+manager.currentName():'Programme récupéré') :
-        classroom && !admitted ? 'Simulation indisponible. Le travail récupérable est conservé.' :
+        classroom && !admitted ? (documentAvailable ? 'Simulation indisponible. Vous pouvez travailler sur votre programme.' :
+          'Session non disponible. Prévenez votre enseignant.') :
         'Aucun fichier projet sélectionné', false);
       bindProjectButtons();
       renderButtons();

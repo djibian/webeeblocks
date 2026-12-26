@@ -91,7 +91,108 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
     outcome(v){outcome=v;}, retireBeforeReady(){earlyRetirement=true;}};
 }
 
+// Exercise the real project UI bootstrap with no native admission. This is
+// the consumer-level refutation from V5 F1; native file gestures are covered
+// separately by the integrated browser witness.
+async function proveIndependentDocument() {
+  const ui=fs.readFileSync('plugins/robot_windows/blockly_v2/project_ui.js','utf8');
+  const storageKey='classroom-test';
+  const draftKey=storageKey+'-draft';
+  const profile={id:'progression-grand-prix-route-v2',brief:{visible:true,title:'Vol libre'},world:'test'};
+  async function scenario({key=true,refused=false,available=true,prior=null,admit=false}={}) {
+    const store=new Map(prior?[[draftKey,JSON.stringify(prior)]]:[]);
+    const controls={},listeners={},effects=[];
+    let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change;
+    const wire={transportClosed:false,documentSession:{recovered:()=>false}};
+    const backend={ready:true,capabilities:{}};
+    const admitted={choice:free,wire,backend};
+    const classroom={storageKey,recoveryKey:key?'authenticated-tab':undefined,choice:null,identity:null,
+      requestedChoice:free,profile:()=>profile,canChoose:()=>admit,
+      bootPromise:{then(resolve,reject){
+        return admit?resolve(admitted):reject(Object.assign(Error('no native admission'),
+          {code:refused?'DOCUMENT_IN_USE':'TRANSPORT_CLOSED'}));
+      }},activate(value){assert.equal(value,admitted);context.runtimeBackend=backend;
+        this.identity={course:free.course};},
+      change(){assert.fail('document activity triggered LOAD');}};
+    const transport={nativeFileSystemAccess:available,mode:'browser-native'};
+    const document={body:{dataset:{}},getElementById:id=>['activityVariant','projectRecoveryDialog'].includes(id)?null:
+      (controls[id]||(controls[id]={dataset:{},handlers:{},addEventListener(n,f){this.handlers[n]=f;}}))};
+    const ws={setIsReadOnly(v){readOnly=v;},isReadOnly:()=>readOnly,addChangeListener(f){change=f;}};
+    const w={WebeeBlocksClassroomContexts:classroom,
+      sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))},
+      addEventListener:(n,f)=>{listeners[n]=f;},dispatchEvent(){},confirm:()=>true};
+    const context={window:w,document,workspace:ws,runtimeProfile:profile,runtimeBackend:null,
+      runtimeProjectPending:false,runtimeRunning:false,runtimeOutcomePending:false,
+      runtimeTerminal:false,runtimeSafetyUnknown:!admit,updateRuntimeActions(){},setRuntimeStatus(s){effects.push(s);},
+      Blockly:{},WebeeBlocksActivityProfiles:{},WebeeBlocksActivities:{DOCUMENT:{activities:[profile]},PROJECT_DOCUMENT:{},BLOCK_CATALOG:{}},
+      profileFieldOptions:{setProfile(){},applyWorkspace(){}},WebeeBlocksSemanticAst:{},
+      WebeeBlocksActivityContract:{applyFieldBounds(){}},
+      WebeeBlocksProjectFiles:{encodeProject:()=>bytes,createBrowserTransport:()=>transport,
+        createStarterText:()=> 'new',normalizeName:n=>n,createManager(options){
+          manager={nativeFileSystemAccess:options.transport.nativeFileSystemAccess,
+            hasCurrentTarget:()=>target!==null,currentName:()=>target||'',isApplying:()=>false,isDirty:()=>bytes!==clean,
+            sessionDraft:()=>({bytes,clean,name:target}),restoreSessionDraft(d,p,reuse){
+              assert.equal(reuse,false);bytes=d.bytes;clean=d.clean;target=d.name;},
+            async openTemplateText(n,v){effects.push('new');bytes=v;target=null;clean=v;},
+            async openIntoCurrentActivity(){effects.push('open');bytes='opened';clean=bytes;target='pupil.wbb';return {name:target};},
+            async saveAs(){effects.push('save-as');target='pupil.wbb';clean=bytes;return {name:target};},
+            async save(){effects.push('save');clean=bytes;return {name:target};}};
+          return manager;}},
+      CustomEvent:function(){},console:{error(){},warn(){}}};
+    vm.runInNewContext(ui,context);
+    listeners.load();
+    const flush=async()=>{for(let i=0;i<50;i++)await Promise.resolve();};
+    await flush();
+    assert(manager,'UI manager not initialized');
+    const editable=key&&(!refused||prior!==null||admit);
+    assert.equal(!!classroom.editorReady,editable);
+    assert.equal(readOnly,!editable);
+    assert.equal(controls.projectNew.disabled,!editable);
+    assert.equal(controls.projectOpen.disabled,!(editable&&available));
+    assert.equal(controls.projectSaveAs.disabled,!(editable&&available));
+    assert.equal(controls.projectActivity.disabled,!admit);
+    assert.equal(store.has(draftKey),editable||prior!==null,'foreign/refused opening must not create a recovery draft');
+    assert.equal(context.runtimeBackend,admit?backend:null);
+    assert.deepEqual(effects,admit?['PRÊT']:[],'no automatic file write or simulation admission');
+    if(!editable) {
+      assert(!listeners.beforeunload);
+      if(prior)assert.deepEqual(JSON.parse(store.get(draftKey)),prior);
+      return;
+    }
+    assert(listeners.beforeunload);
+    if(prior)assert.equal(bytes,prior.bytes);
+    const click=async id=>{controls[id].handlers.click();await flush();assert(!context.runtimeProjectPending);};
+    if(!prior&&!admit) {
+      assert(controls.projectSave.disabled,'no invented target');
+      await click('projectNew');
+      bytes='edited';change({isUiEvent:false});
+      assert.equal(JSON.parse(store.get(draftKey)).bytes,'edited');
+      const event={preventDefault(){this.cancelled=true;}};
+      listeners.beforeunload(event);assert(event.cancelled,'dirty offline document must be protected');
+      if(available) {
+        await click('projectOpen');assert.equal(bytes,'opened');
+        await click('projectSaveAs');await click('projectSave');
+        assert.deepEqual(effects,['new','open','save-as','save']);
+        assert(!controls.projectSave.disabled);
+      } else {
+        assert.equal(document.body.dataset.projectFileMode,'unavailable');
+        assert.deepEqual(effects,['new'],'no invented file transport');
+      }
+    }
+    assert.equal(context.runtimeBackend,admit?backend:null);
+    return JSON.parse(store.get(draftKey));
+  }
+  const offline=await scenario();
+  await scenario({prior:offline,admit:true}); // later authentic admission restores the same document
+  await scenario({key:false,refused:true,prior:offline}); // copied draft is not exposed
+  await scenario({refused:true}); // definitive native refusal, no new draft
+  await scenario({refused:true,prior:offline}); // existing genuine work remains editable
+  await scenario({available:false}); // no invented filesystem support (Qt broker absent)
+  console.log('PASS classroom initial document: independent of native admission, authentic recovery, foreign refusal and file capability');
+}
+
 async function proveClassroomContext() {
+  await proveIndependentDocument();
   assert.throws(()=>fixture([choices[0],choices[0],free]),/Catalogue de contextes/);
   assert.throws(()=>fixture([choices[0]]),/Catalogue de contextes/);
   assert.throws(()=>fixture([choices[0],{...free,index:34}]),/Catalogue de contextes/);
