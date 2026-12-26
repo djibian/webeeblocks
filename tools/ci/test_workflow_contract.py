@@ -734,6 +734,15 @@ class WorkflowTests(unittest.TestCase):
         def guard(text):
             return text.split("      - name: Require exact candidate and legitimate diagnostic context\n", 1)[1].split("      - uses: actions/checkout@v4", 1)[0]
         self.assertEqual(guard(source), guard(a7))
+        cache = """      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+"""
+        self.assertIn(cache, runtime)
+        self.assertEqual(source.count(cache), 1)
+        self.assertEqual(a7.count(cache), 1)
         for forbidden in ("continue-on-error", "if: false", "allow-failure", "name: CI Gate", "contents: write"):
             self.assertNotIn(forbidden, source)
         self.assertEqual(source.count("uses: actions/checkout@v4"), 1)
@@ -743,6 +752,7 @@ class WorkflowTests(unittest.TestCase):
             "name: Require exact candidate and legitimate diagnostic context",
             "uses: actions/checkout@v4",
             "name: Verify exact candidate and preserve Runtime job identity",
+            "name: Restore or save verified R2025a outcome asset cache",
             "uses: actions/setup-node@v4",
             "name: Prepare pinned Blockly 13.2.1 assets for real A4 pupil",
             "name: Refute A4 public variant toggle during pending native verdict",
@@ -770,6 +780,7 @@ class WorkflowTests(unittest.TestCase):
             "name: Require exact candidate and legitimate diagnostic context",
             "uses: actions/checkout@v4",
             "name: Verify exact candidate and preserve Runtime job identity",
+            "name: Restore or save verified R2025a outcome asset cache",
             "uses: actions/setup-node@v4",
             "name: Reject malformed WWI native evidence before logging",
             "name: Falsify Activity 4 geometric scenes and isolated C oracle",
