@@ -69,6 +69,14 @@ void persist() {
   if(std::fclose(f))std::abort();
   if(std::rename(pending.c_str(),path))std::abort();
 }
+void publishObservedAck(int id,long long now) {
+  // The evaluator may quit Webots immediately after observing the final
+  // atomic ACK file. Emit the independent stdout mirror before publishing
+  // that file, not after giving the evaluator permission to terminate.
+  if(std::printf("GP_ROUTE_PILOT_ACK id=%d time_ms=%lld\n",id,now)<0 ||
+     std::fflush(stdout)!=0)std::abort();
+  persist();
+}
 }
 extern "C" const char *__wrap_wb_robot_wwi_receive_text(void) {
   if(documentPhase==discover) {
@@ -194,16 +202,12 @@ extern "C" void __wrap_gp_u_send(const char *data,int size) {
     takeoff=now;
     phase=std::getenv("GP_ROUTE_PILOT_NEGATIVE_OUT")
           ?send_negative_move:wait_safety_land;
-    persist();
-    std::printf("GP_ROUTE_PILOT_ACK id=1 time_ms=%lld\n",now);std::fflush(stdout);
+    publishObservedAck(1,now);
   } else if(phase==wait_safety_land && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2147483646 OK")) {
-    land=now;phase=send_reset;persist();
-    std::printf("GP_ROUTE_PILOT_ACK id=2147483646 time_ms=%lld\n",now);std::fflush(stdout);
+    land=now;phase=send_reset;publishObservedAck(2147483646,now);
   } else if(phase==reset_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 2 OK")) {
-    reset=now;phase=wait_second_ready;admissionPoll=-1;admission=0;persist();
-    std::printf("GP_ROUTE_PILOT_ACK id=2 time_ms=%lld\n",now);std::fflush(stdout);
+    reset=now;phase=wait_second_ready;admissionPoll=-1;admission=0;publishObservedAck(2,now);
   } else if(phase==second_takeoff_sent && !std::strcmp(data,"WEBEEBLOCKS_RUNTIME_V2 RESPONSE 3 OK")) {
-    second_takeoff=now;phase=finished;persist();
-    std::printf("GP_ROUTE_PILOT_ACK id=3 time_ms=%lld\n",now);std::fflush(stdout);
+    second_takeoff=now;phase=finished;publishObservedAck(3,now);
   }
 }

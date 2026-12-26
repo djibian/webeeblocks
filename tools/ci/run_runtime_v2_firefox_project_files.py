@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import shutil
@@ -164,6 +165,30 @@ def run_scenario(browser_image: str) -> None:
             ], check=True)
         finally:
             HTML.write_bytes(original)
+        # Reuse the exact same prepared image, verified Firefox archive and
+        # complete asset tree. No second profile, download or network. The
+        # native probe re-verifies every asset against the immutable lock.
+        output = ROOT / "ci-artifacts/runtime-v2-project-files/classroom-context-firefox"
+        output.mkdir(parents=True, exist_ok=True)
+        subprocess.run([
+            "docker", "run", "--rm", "--init", "--network", "none",
+            "-e", "GITHUB_ACTIONS=true",
+            "-e", "WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/wbb-input/assets",
+            "-e", "WEBEEBLOCKS_FIREFOX_BIN=/tmp/firefox/firefox",
+            "-v", f"{ROOT}:/workspace", "-v", f"{firefox}:/wbb-input/firefox:ro",
+            "-v", f"{projects.parent}:/wbb-input/assets:ro",
+            "-w", "/workspace", browser_image, "bash", "-lc",
+            'set -euo pipefail; cp -a /wbb-input/firefox /tmp/firefox; '
+            'chmod +x tools/ci/webots_runtime_v2_firefox.sh; '
+            'mkdir -m 700 /tmp/wbb-classroom-framebuffer; '
+            'export WEBEEBLOCKS_CI_FRAMEBUFFER=/tmp/wbb-classroom-framebuffer/Xvfb_screen0; '
+            'xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context-firefox/xvfb.log '
+            '-s "-screen 0 1280x900x24 -fbdir /tmp/wbb-classroom-framebuffer" '
+            'python3 tools/ci/run_grand_prix_classroom_context_native.py --firefox',
+        ], check=True)
+        result = json.loads((output / "result.json").read_text(encoding="utf-8"))
+        if result.get("status") != "FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE":
+            raise RuntimeError("actual Firefox context/Qt file evidence missing")
 
 
 def verify_saved_project(project_path: Path, expected_ast: dict) -> None:

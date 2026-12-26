@@ -10,9 +10,22 @@ before either dedicated evaluator can start.
 from pathlib import Path
 import argparse
 import hashlib
+import os
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "worlds/crazyflie_classroom_start.wbt"
+# A7 CI may use a private, already localized copy. Refuse every change other
+# than the four exact R2025a URI prefixes, independently of the preparer.
+localized_source = os.environ.get("WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE")
+if localized_source:
+    from localize_webots_world import REMOTE_PREFIX, LOCAL_PREFIX
+    localized = Path(localized_source)
+    original = SOURCE.read_text(encoding="utf-8")
+    if (not localized.is_absolute() or localized.is_symlink() or
+            original.count(REMOTE_PREFIX) != 4 or
+            localized.read_text(encoding="utf-8") != original.replace(REMOTE_PREFIX, LOCAL_PREFIX)):
+        raise ValueError("unattested localized classroom source")
+    SOURCE = localized
 WORLD = ROOT / "worlds/ci_classroom_altitude_scene_ack.wbt"
 PROJECT = ROOT / "worlds/.ci_classroom_altitude_scene_ack.wbproj"
 BOUNDARY = "# WEBEEBLOCKS_SEQUENCE_EVALUATOR_V1_BEGIN"

@@ -763,23 +763,29 @@ async function proveReplacementBaselineRaces() {
   edit();
   const manager=ProjectFiles.createManager({...deps,workspace:live,getProfile:()=>current,setProfile:p=>{current=p;},transport,
     initialCleanBytes,confirmDiscard(){prompts++;return consent;}});
+  assert.strictEqual(manager.isDirty(),true);
+  assert.strictEqual(prompts,0,'dirty observation must not ask for consent');
   await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
   assert.strictEqual(prompts,1);assert.strictEqual(live.getBlocksByType('webeeblocks_v2_takeoff',false).length,1);
   await manager.saveAs('ancien.wbb');
+  assert.strictEqual(manager.isDirty(),false,'explicit Save As establishes a clean baseline');
   const before=manager.encodeCurrent();saveGate=deferred();
   const saving=manager.save();assert.strictEqual(written.at(-1),before);
   live.clear();
   saveGate.resolve();await saving;saveGate=null;
   assert.notStrictEqual(manager.encodeCurrent(),before);
+  assert.strictEqual(manager.isDirty(),true,'an edit during Save must remain dirty');
   await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
   assert.strictEqual(prompts,2);
   opened={...old};await assert.rejects(manager.openIntoCurrentActivity(),ProjectFiles.isCancellation);
   assert.strictEqual(prompts,3);assert.deepStrictEqual(releases,[]);
   assert.strictEqual(manager.currentName(),'ancien.wbb');
   consent=true;await manager.openIntoCurrentActivity();assert.strictEqual(prompts,4);assert.deepStrictEqual(releases,[]);
+  assert.strictEqual(manager.isDirty(),false,'successful Open establishes a clean baseline');
   opened=next;releaseGate=deferred();releaseEntered=deferred();
   const opening=manager.openIntoCurrentActivity();await releaseEntered.promise;
   edit();const edited=manager.encodeCurrent();releaseGate.resolve();await opening;releaseGate=null;
+  assert.strictEqual(manager.isDirty(),true,'late edit must remain dirty');
   consent=false;await assert.rejects(manager.openTemplateText('starter.wbb',starter),ProjectFiles.isCancellation);
   assert.strictEqual(prompts,5);assert.strictEqual(manager.encodeCurrent(),edited);
   assert.deepStrictEqual(releases,['old']);assert.strictEqual(manager.currentName(),'nouveau.wbb');
@@ -791,7 +797,7 @@ async function proveEmergencyDocumentRecovery() {
   const uiSource=fs.readFileSync(path.join(ROOT,'plugins/robot_windows/blockly_v2/project_ui.js'),'utf8').replace(/\r\n/g,'\n');
   // Node's VM has no browser module loader. Only the import is substituted;
   // the existing broker selection, close listener and document UI remain real.
-  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261015-control-busy',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
+  const importSeam="await import(new URL('../blockly/webeeblocks/project_file_wwi_transport.js?rev=20261226-deferred-discovery',\n      WEBEEBLOCKS_MAIN_SCRIPT_URL).href);";
   assert.strictEqual(uiSource.split(importSeam).length,2);
   const source=uiSource.replace(importSeam,'await Promise.resolve();');
   for(const [mode,downloadMode] of ['initial-refusal','broker-loss','browser-native'].flatMap(mode=>
@@ -1136,6 +1142,84 @@ async function exerciseBrowserBoundary() {
   assert(!ProjectFiles.createBrowserTransport.toString().includes("createElement('input')"), 'input upload fallback must not exist');
 }
 
+async function exerciseBrowserSessionTarget() {
+  // Model only the browser's history/permission boundary. Handles with the
+  // same basename intentionally refer to different external files.
+  class FileHandle {
+    constructor() { this.name='same.wbb'; this.bytes=''; this.writes=0; this.allowed=true; }
+    async createWritable() {
+      if (!this.allowed) throw Object.assign(new Error('permission withdrawn'),{name:'NotAllowedError'});
+      const handle=this;
+      let staged;
+      return {async write(text){staged=text;},async close(){handle.bytes=staged;handle.writes++;},async abort(){}};
+    }
+  }
+  const first=new FileHandle(), second=new FileHandle();
+  let selected=first, replacements=0, pickers=0, failClone=false;
+  const history={state:{unrelated:'kept'},replaceState(state){
+    if(failClone)throw new Error('structured clone refused');
+    this.state=state;replacements++;
+  }};
+  const browser={history,crypto,FileSystemFileHandle:FileHandle,
+    async showOpenFilePicker(){throw new Error('unexpected Open');},
+    async showSaveFilePicker(){pickers++;return selected;}};
+  const transport=()=>ProjectFiles.createBrowserTransport(browser,{});
+  const key='classroom-test-target';
+  const profile=activityProfile('reactive-obstacle-v2');
+  const live=buildWorkspace(.3), revived=new Blockly.Workspace();
+  const manager=managerFor(live,{value:profile},transport());
+  const restore=(draft,binding=key)=>{
+    const restored=managerFor(revived,{value:profile},transport());
+    restored.restoreSessionDraft(draft,profile,false,binding);
+    return restored;
+  };
+  try {
+    await manager.saveAs('same.wbb');
+    const saved=first.bytes, draft=manager.sessionDraft(key);
+    assert(draft.browserTarget && !JSON.stringify(draft).includes('handle'));
+    assert.equal(history.state.unrelated,'kept');
+    assert.equal(replacements,1);
+    for(let i=0;i<200;i++)assert.equal(manager.sessionDraft(key).browserTarget,draft.browserTarget);
+    assert.equal(replacements,1,'workspace events must not rewrite history');
+    const edit=live.getAllBlocks(false).find(b=>b.type==='webeeblocks_v2_move');
+    setMotionNumber(edit,'DISTANCE',.4);
+    const dirty=JSON.parse(JSON.stringify(manager.sessionDraft(key)));
+    const restored=restore(dirty);
+    assert(restored.hasCurrentTarget());
+    assert.equal(restored.encodeCurrent(),manager.encodeCurrent());
+    assert.equal(first.bytes,saved,'reload is not a Save');
+    assert.equal(restored.sessionDraft(key).browserTarget,draft.browserTarget);
+    assert.equal(replacements,1,'restored target is already bound');
+    await restored.save();
+    assert.equal(first.bytes,manager.encodeCurrent());
+    assert.equal(first.writes,2);assert.equal(pickers,1);
+    first.allowed=false;
+    await assert.rejects(restored.save(),e=>e.name==='NotAllowedError');
+    assert.equal(first.writes,2,'recovering a handle cannot grant write permission');
+    assert.equal(restore(dirty,'foreign-session').hasCurrentTarget(),false);
+    selected=second;
+    await manager.saveAs('same.wbb');
+    const newer=manager.sessionDraft(key);
+    assert.notEqual(newer.browserTarget,draft.browserTarget);
+    assert.equal(restore(dirty).hasCurrentTarget(),false,'stale draft must not adopt a homonymous file');
+    assert.equal(restore(newer).hasCurrentTarget(),true);
+    assert.equal(restore({...newer,browserTarget:null}).hasCurrentTarget(),false);
+    assert.equal(restore({...newer,name:'different.wbb'}).hasCurrentTarget(),false);
+    // A clone/storage failure still preserves exact document bytes, not a
+    // falsely usable target pointing to the prior history entry.
+    first.allowed=true;selected=first;await manager.saveAs('same.wbb');failClone=true;
+    const fallback=manager.sessionDraft(key);
+    assert.equal(fallback.browserTarget,null);
+    const recovered=restore(fallback);
+    assert.equal(recovered.hasCurrentTarget(),false);
+    assert.equal(recovered.encodeCurrent(),manager.encodeCurrent());
+    failClone=false;
+    await manager.openTemplateText('new.wbb',ProjectFiles.createStarterText(profile.id));
+    assert.equal(manager.sessionDraft(key).browserTarget,null);
+    assert.equal(history.state[key],undefined,'Nouveau retires previous capability');
+  } finally {live.dispose();revived.dispose();}
+}
+
 async function exerciseBrowserWriteAtomicity() {
   // Native File System Access uses a temporary file until close(). A write
   // failure must never close/commit partial bytes over a student's old .wbb.
@@ -1275,6 +1359,20 @@ async function exerciseWwiBusyDiscovery() {
   }}, {timeoutMs:1000});
   await assert.rejects(failing.waitUntilReady(), error => error && error.code === 'UNAVAILABLE');
   assert.strictEqual(failedRequests, 1, 'only BUSY permits a discovery retry');
+
+  // A recovered terminal may keep a known reference while discovery is
+  // fenced. Nouveau's best-effort release must not wait for a pupil RESET.
+  let deferred, deferredRequests=[];
+  deferred = new WwiProjectFileTransport({send(message) {
+    deferredRequests.push(message);
+    const id=String(message).match(/REQUEST (\d+)/)[1];
+    Promise.resolve().then(()=>deferred.handleMessage(
+      `WEBEEBLOCKS_FILE_BROKER_V1 RESPONSE ${id} ERR BUSY`));
+  }}, {timeoutMs:1000});
+  await assert.rejects(deferred.release({kind:'wwi',reference:'retained'}),error=>error.code==='BUSY');
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.deepStrictEqual(deferredRequests,['WEBEEBLOCKS_FILE_BROKER_V1 REQUEST 1 CAPABILITIES'],
+    'best-effort release must neither wait on repeated BUSY nor enter the provider');
 
   for (const request of [
     () => transport.open(),
@@ -1730,6 +1828,68 @@ async function proveVariableProfileRealBlocklyRoundTrip() {
   reopenedWorkspace.dispose();
 }
 
+// A reload can observe the new admitted world before the UI commits the
+// context transition. Its last coherent draft must still describe the
+// document under the contract of the edit, not that of the new world.
+async function proveInterruptedClassroomEditRecovery() {
+  const context = {
+    WebeeBlocksActivities: {BLOCK_CATALOG:Activities.BLOCK_CATALOG,DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksGrandPrixProgression: require(path.join(ROOT,
+      'plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js')),
+    WebeeBlocksRuntimeOutcome: {classify:()=>null},
+    Blockly: {inject:(_element,options)=>options},
+    WebeeBlocksWwiBackend: function() {}
+  };
+  context.window=context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT,
+    'plugins/robot_windows/grand_prix_route_v2/setup.js'),'utf8'),context);
+  const catalogue=context.WebeeBlocksActivities.PROJECT_DOCUMENT;
+  const resolve=n=>Profiles.resolveById(catalogue,'progression-grand-prix-a'+n+'-v1',
+    Activities.BLOCK_CATALOG);
+  for(const editedActivity of [4,7]) {
+    const live=buildWorkspace(.4,.6), recovered=new Blockly.Workspace();
+    const transport=memoryTransport();
+    // Model the unchanged browser capability, no dependence on basename.
+    transport.rememberSessionTarget=(_key,handle)=>handle ? 'binding' : null;
+    transport.restoreSessionTarget=(_key,binding)=>binding==='binding' ? transport.state.writes[0].handle : null;
+    const create=(workspace,profile)=>{
+      const ref={value:profile};
+      return ProjectFiles.createManager({
+        Blockly,profiles:Profiles,activitiesDocument:catalogue,portableActivitiesDocument:catalogue,
+        blockCatalog:Activities.BLOCK_CATALOG,semanticAst:SemanticAst,activityContract:ActivityContract,
+        workspace,getProfile:()=>ref.value,setProfile:(p,preserve)=>{
+          ref.value=p;ActivityContract.applyFieldBounds(p,workspace,preserve);
+        },transport,preserveDocumentProfile:true,confirmDiscard:()=>true
+      });
+    };
+    try {
+      const manager=create(live,resolve(1));
+      await manager.saveAs('eleve.wbb');
+      const baseline=manager.encodeCurrent();
+      await manager.changeClassroomActivity(resolve(editedActivity),async()=>transport);
+      assert.equal(manager.encodeCurrent(),baseline);
+      live.getBlocksByType('webeeblocks_v2_move',false)[0].setFieldValue('left','DIRECTION');
+      const bytes=manager.encodeCurrent(), program=SemanticAst.compileWorkspace(live);
+      assert.equal(ProjectFiles.parseProject(bytes).activity.id,resolve(editedActivity).id);
+      assert(manager.isDirty());
+      const draft=JSON.parse(JSON.stringify(manager.sessionDraft('tab')));
+      // The native LOAD may already have succeeded; the original page has
+      // not committed its post-LOAD manager state. Recreate only the document.
+      const restored=create(recovered,resolve(2));
+      restored.restoreSessionDraft(draft,resolve(2),false,'tab');
+      assert.deepStrictEqual(SemanticAst.compileWorkspace(recovered),program);
+      assert.equal(restored.encodeCurrent(),bytes,'reload changed the encodable document');
+      assert(restored.isDirty());
+      assert.equal(restored.currentName(),'eleve.wbb');
+      assert(restored.hasCurrentTarget());
+      assert.equal(transport.state.writes.length,1,'reload must not write the file');
+      await restored.save();
+      assert.equal(transport.state.currentText,bytes);
+      assert(!restored.isDirty());
+    } finally { live.dispose(); recovered.dispose(); }
+  }
+}
+
 // The public Activity 3 profile must preserve an authentic Blockly repeat
 // and 0.01 m/s speed precision through the production project manager.
 async function proveOrientationBlocklyProjectRoundTrip(){
@@ -1985,7 +2145,9 @@ process.exitCode = 1;
   await provePortableHistoricalSpeedPrecision();
   await proveForeignFutureBlockImportsButCannotLaunch();
   await proveVariableProfileRealBlocklyRoundTrip();
+  await proveInterruptedClassroomEditRecovery();
   await exerciseBrowserBoundary();
+  await exerciseBrowserSessionTarget();
   await exerciseBrowserWriteAtomicity();
   await exerciseWwiBoundary();
   await exerciseWwiBusyDiscovery();

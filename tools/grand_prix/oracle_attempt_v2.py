@@ -98,6 +98,32 @@ def _valid_contacts(contacts):
         return False
 
 
+def _motion_sample(state, attempt, now_ms, pose, velocity, contacts, completed, before):
+    """General physical observations common to route and free-flight attempts.
+
+    Return the original first failure in its original ordering. This helper
+    supplies neither READY nor a mission-specific boundary or completion.
+    """
+    if (type(attempt) is not int or attempt != state.attempt or
+            type(now_ms) is not int or now_ms <= state.last_ms or
+            type(completed) is not bool):
+        return 'invalid-attempt-clock', None, None
+    if now_ms - state.started_ms >= DEADLINE_MS:
+        return 'time-limit', None, None
+    try:
+        observed = _xyz(pose)
+        speed = _xyz(velocity)
+    except ValueError:
+        return 'invalid-sample', None, None
+    if not _valid_contacts(contacts):
+        return 'device-contact', None, None
+    if math.dist(observed, before) > max(.06, (now_ms - state.last_ms) / 500):
+        return 'sample-displacement', None, None
+    if observed[2] < state.origin_z - .02 or observed[2] > state.origin_z + 1.15:
+        return 'altitude', None, None
+    return None, observed, speed
+
+
 def _hits_mission_body(before, after, boxes):
     """Continuous capsule against the full canonical native physical inventory."""
     for box in boxes:
@@ -139,24 +165,11 @@ def observe_pure_attempt(state, attempt, now_ms, pose, velocity,
         raise ValueError('valid pure attempt required')
     if state.result is not None:
         return state
-    if (type(attempt) is not int or attempt != state.attempt or
-            type(now_ms) is not int or now_ms <= state.last_ms or
-            type(completed) is not bool):
-        return _end(state, state.last_ms, 'invalid-attempt-clock')
-    if now_ms - state.started_ms >= DEADLINE_MS:
-        return _end(state, now_ms, 'time-limit')
-    try:
-        observed = _xyz(pose)
-        speed = _xyz(velocity)
-    except ValueError:
-        return _end(state, now_ms, 'invalid-sample')
-    if not _valid_contacts(contacts):
-        return _end(state, now_ms, 'device-contact')
+    reason, observed, speed = _motion_sample(state, attempt, now_ms, pose, velocity, contacts, completed,
+                                            state.progress.pose)
+    if reason:
+        return _end(state, state.last_ms if reason == 'invalid-attempt-clock' else now_ms, reason)
     before = state.progress.pose
-    if math.dist(observed, before) > max(.06, (now_ms - state.last_ms) / 500):
-        return _end(state, now_ms, 'sample-displacement')
-    if observed[2] < state.origin_z - .02 or observed[2] > state.origin_z + 1.15:
-        return _end(state, now_ms, 'altitude')
     # The same full-course swept radius oracle used for leg advancement is
     # checked before any count, completion or terminal-state update.
     try:

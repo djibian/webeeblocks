@@ -59,6 +59,8 @@ var WebeeBlocksStudentTheme = Blockly.Theme.defineTheme('webeeblocksStudent', {
 // The control and its callback must consult the same admission rule.
 // Stop ownership lasts until the attempt settles, not just until its ACK.
 function canRunProgram() {
+  var classroom=window.WebeeBlocksClassroomContexts;
+  if(classroom && !classroom.editorReady)return false;
   return !!(runtimeBackend && runtimeBackend.ready) &&
     !runtimeSafetyUnknown && !runtimeRunning && !runtimeTerminal && !runtimeOutcomePending &&
     !runtimeResetPending && !runtimeStopPending && !runtimeScenePending && !runtimeProjectPending;
@@ -616,16 +618,19 @@ async function resetTerminalSimulation() {
     renderVariables(null);
     if (runtimeDebug) runtimeDebug.finish();
     document.getElementById('debugState').textContent = 'Observation inactive';
-    setRuntimeStatus('PRÊT', 'Simulation réinitialisée');
-    window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-reset', {detail: {workspacePreserved: true}}));
   } catch (error) {
     runtimeTerminal = true;
     setRuntimeFailure(error);
+    return;
   } finally {
     runtimeResetPending = false;
     setDebugControls(false);
     updateRuntimeActions();
   }
+  // The synchronous status listeners recompute project/context actions.
+  // Publish READY only after the native reset and its local guard are settled.
+  setRuntimeStatus('PRÊT', 'Simulation réinitialisée');
+  window.dispatchEvent(new CustomEvent('webeeblocks-runtime-v2-reset', {detail: {workspacePreserved: true}}));
 }
 
 async function runProgram() {
@@ -784,14 +789,15 @@ function failRuntimeStartup(error) {
 }
 
 window.onload = async function() {
-  profileFieldOptions = WebeeBlocksActivityProfiles.createFieldOptionController(WebeeBlocksActivities.DOCUMENT, WebeeBlocksActivities.BLOCK_CATALOG, Blockly);
+  var classroom = window.WebeeBlocksClassroomContexts;
+  profileFieldOptions = WebeeBlocksActivityProfiles.createFieldOptionController(classroom ? WebeeBlocksActivities.PROJECT_DOCUMENT : WebeeBlocksActivities.DOCUMENT, WebeeBlocksActivities.BLOCK_CATALOG, Blockly);
   runtimeProfile = WebeeBlocksActivityProfiles.resolveById(WebeeBlocksActivities.DOCUMENT, typeof WebeeBlocksInitialActivityId === 'string' ? WebeeBlocksInitialActivityId : 'reactive-obstacle-v2', WebeeBlocksActivities.BLOCK_CATALOG);
   profileFieldOptions.setProfile(runtimeProfile, null);
-  document.getElementById('activityTitle').textContent = runtimeProfile.brief.title;
-  document.getElementById('activityGoal').textContent = runtimeProfile.brief.mission || runtimeProfile.brief.goal || '';
+  document.getElementById('activityTitle').textContent = classroom ? 'WebeeBlocks' : runtimeProfile.brief.title;
+  document.getElementById('activityGoal').textContent = classroom ? '' : (runtimeProfile.brief.mission || runtimeProfile.brief.goal || '');
   applySemanticBuiltinStyles();
   workspace = Blockly.inject('blocklyDiv', {
-    toolbox: buildToolbox(runtimeProfile), renderer: 'zelos', theme: WebeeBlocksStudentTheme, scrollbars: true,
+    toolbox: classroom ? {kind:'categoryToolbox',contents:[]} : buildToolbox(runtimeProfile), renderer: 'zelos', theme: WebeeBlocksStudentTheme, scrollbars: true,
     move: {scrollbars: true, drag: true, wheel: true},
     zoom: {controls: false, wheel: true, startScale: WEBEEBLOCKS_WORKSPACE_SCALE, maxScale: 1.40, minScale: 0.55, scaleSpeed: 1.10, pinch: true},
     // Media and RobotWindow belong to the same immutable script origin, not
@@ -814,7 +820,14 @@ window.onload = async function() {
   window.addEventListener('resize', function() { Blockly.svgResize(workspace); });
   window.dispatchEvent(new CustomEvent('webeeblocks-ui-ready', {detail: {blocklyVersion: Blockly.VERSION, renderer: 'zelos', theme: 'webeeblocksStudent'}}));
   try {
-    var module = await import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
+    var modulePromise = import(new URL('./webots/RobotWindow.js', WEBEEBLOCKS_MAIN_SCRIPT_URL).href);
+    if (classroom) {
+      setRuntimeStatus('INITIALISATION', 'Connexion à Webots');
+      classroom.bootPromise=modulePromise.then(module=>classroom.boot(module.default));
+      await classroom.bootPromise;
+      return; // A recovered flight backend is published only after document restoration.
+    }
+    var module=await modulePromise;
     robotWindow = new module.default({preserveDocument: !!WebeeBlocksActivities.PROJECT_DOCUMENT,
       documentSession: WebeeBlocksActivities.PROJECT_DOCUMENT ? WebeeBlocksWwiBackend.createDocumentSession() : null});
     runtimeBackend = new WebeeBlocksWwiBackend(robotWindow, {timeoutMs: 35000, simulationDebug: true, simulationReset: true, simulationStop: true, simulationScenes: true});

@@ -140,17 +140,21 @@ def advance_terminal_dwell(state, attempt, now_ms, progress, velocity,
             type(previous_since) is not int or
             previous_since < completion or previous_since > state.last_ms):
         raise TerminalDwellError('invalid stationary timestamp')
+    since, observed = _landing_dwell(previous_since, completion, eligible,
+                                     state.last_ms, now_ms)
+    return replace(state, last_ms=now_ms, completion_ms=completion,
+                   stationary_since_ms=since, state=observed)
+
+
+def _landing_dwell(previous_since, completion, eligible, last_ms, now_ms):
+    """Shared continuous landing dwell; the caller supplies eligibility."""
     # Timestamps alone do not prove what happened between two distant samples.
-    # Lose the running dwell on any unobserved native 8-ms simulation step.
-    continuous = now_ms - state.last_ms <= MAX_SAMPLE_GAP_MS
+    continuous = now_ms - last_ms <= MAX_SAMPLE_GAP_MS
     since = previous_since if eligible and continuous else None
     if eligible and since is None:
         since = now_ms
-    # Expiration is an irreversible outer limit: a sample cannot become
-    # stable for the first time after the 1500-ms completion window closes,
-    # even if its 500-ms dwell interval began before that boundary.
+    # Expiration is irreversible, even if a dwell began before the boundary.
     observed = ('expired-window' if now_ms - completion >= COMPLETION_WINDOW_MS
                 else 'stable-window' if since is not None and now_ms - since >= DWELL_MS
                 else 'open')
-    return replace(state, last_ms=now_ms, completion_ms=completion,
-                   stationary_since_ms=since, state=observed)
+    return since, observed

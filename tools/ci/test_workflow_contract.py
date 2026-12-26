@@ -606,12 +606,84 @@ class WorkflowTests(unittest.TestCase):
                    "foreign_scene", "ground_start", "scene_selector", "pupil", "product_ui")
         for runner in runners:
             self.assertEqual(a7.count("python3 tools/ci/run_classroom_mini_gp_" + runner + ".py"), 1)
+            command = next(line for line in a7.splitlines()
+                           if "python3 tools/ci/run_classroom_mini_gp_" + runner + ".py" in line)
+            self.assertIn("python3 tools/ci/run_classroom_mini_gp_offline.py ", command)
+        self.assertIn("ci-artifacts/progression-mini-gp-assets/*.json", a7)
         for evidence in ("geometry", "native-observer", "foreign-scene", "wrong-timestep",
                          "low-contact", "ground-start", "scene-selector", "blockly", "product-ui"):
             self.assertIn("ci-artifacts/progression-mini-gp-" + evidence + "/", a7)
         self.assertLess(a7.index('[[ "$TARGET_SHA" =~'), a7.index("uses: actions/checkout@v4"))
         self.assertLess(a7.index('test "$(git rev-parse HEAD)" = "$TARGET_SHA"'),
                         a7.index("python3 -m unittest -v"))
+
+    def test_classroom_asset_preparation_separates_native_and_browser_dependencies(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_classroom_mini_gp_offline as runner
+            from localize_webots_world import localize
+        native = ('native_start', 'range', 'low_contact', 'scene_selector')
+        witnesses = [(f'run_classroom_decision_h_{name}', False) for name in native]
+        witnesses += [(f'run_classroom_decision_h_{name}', True) for name in ('pupil', 'blind')]
+        witnesses += [('run_classroom_mini_gp_geometry', True), ('run_classroom_mini_gp_pupil', True)]
+        for script, browser in witnesses:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                home = root / 'webots'
+                command = ['python3', f'tools/ci/{script}.py']
+                def prepare(folder, source, receipt):
+                    self.assertEqual(source, ROOT / 'worlds/crazyflie_classroom_start.wbt')
+                    self.assertEqual(os.environ['WEBEEBLOCKS_OUTCOME_ASSET_CACHE'],
+                                     str(root / '.ci-r2025a-outcome-assets'))
+                    folder.mkdir()
+                    world = folder / 'localized.wbt'
+                    localize(source, world, expected=4)
+                    receipt.write_text('{}', encoding='utf-8')
+                    return world, folder / 'projects'
+                def run(cmd, *, cwd, env, check):
+                    self.assertEqual((cmd, cwd, check), (command, root, False))
+                    source = runner.SOURCE.read_text(encoding='utf-8')
+                    self.assertEqual(Path(env['WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE']).read_text(),
+                                     source.replace('https://raw.githubusercontent.com/cyberbotics/webots/R2025a/', 'webots://'))
+                    return subprocess.CompletedProcess(cmd, 7)
+                with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}, clear=True), \
+                     patch.object(sys, 'argv', [runner.__file__, *command]), \
+                     patch.object(runner, 'ROOT', root), \
+                     patch.object(runner, 'webots_home', return_value=home), \
+                     patch.object(runner, 'prepare', side_effect=prepare), \
+                     patch.object(runner, 'install_verified_projects') as install, \
+                     patch.object(runner, 'ensure_webots_assets') as verify, \
+                     patch.object(runner, 'ensure_blockly_assets') as blockly, \
+                     patch.object(runner.subprocess, 'run', side_effect=run) as execute:
+                    self.assertEqual(runner.main(), 7)
+                    install.assert_called_once()
+                    verify.assert_called_once_with(home)
+                    self.assertEqual(blockly.call_count, int(browser))
+                    execute.assert_called_once()
+                    # No stale preparation receipt may authorize another launch.
+                    with self.assertRaises(FileExistsError):
+                        runner.main()
+                    execute.assert_called_once()
+
+    def test_a7_localized_source_refuses_non_uri_changes(self):
+        source = ROOT / "worlds/crazyflie_classroom_start.wbt"
+        original = source.read_text(encoding="utf-8")
+        prefix = "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"
+        self.assertEqual(original.count(prefix), 4)
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "localized.wbt"
+            valid = original.replace(prefix, "webots://")
+            env = dict(os.environ, WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE=str(path),
+                       PYTHONPATH=str(ROOT / "tools/ci"))
+            cmd = [sys.executable, "-c",
+                   "from prepare_classroom_altitude_scene_ack import SOURCE, compose; "
+                   "assert compose(SOURCE.read_text(encoding='utf-8')).count('webots://') == 4"]
+            for content, accepted in ((valid, True),
+                                      (valid.replace("basicTimeStep 32", "basicTimeStep 64"), False),
+                                      (original, False)):
+                with self.subTest(accepted=accepted):
+                    path.write_text(content, encoding="utf-8")
+                    result = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_a7_shared_input_guard_fails_closed(self):
         source = (WORKFLOWS / "ci-progression-a7-native.yml").read_text(encoding="utf-8")
@@ -662,6 +734,15 @@ class WorkflowTests(unittest.TestCase):
         def guard(text):
             return text.split("      - name: Require exact candidate and legitimate diagnostic context\n", 1)[1].split("      - uses: actions/checkout@v4", 1)[0]
         self.assertEqual(guard(source), guard(a7))
+        cache = """      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+"""
+        self.assertIn(cache, runtime)
+        self.assertEqual(source.count(cache), 1)
+        self.assertEqual(a7.count(cache), 1)
         for forbidden in ("continue-on-error", "if: false", "allow-failure", "name: CI Gate", "contents: write"):
             self.assertNotIn(forbidden, source)
         self.assertEqual(source.count("uses: actions/checkout@v4"), 1)
@@ -671,6 +752,7 @@ class WorkflowTests(unittest.TestCase):
             "name: Require exact candidate and legitimate diagnostic context",
             "uses: actions/checkout@v4",
             "name: Verify exact candidate and preserve Runtime job identity",
+            "name: Restore or save verified R2025a outcome asset cache",
             "uses: actions/setup-node@v4",
             "name: Prepare pinned Blockly 13.2.1 assets for real A4 pupil",
             "name: Refute A4 public variant toggle during pending native verdict",
@@ -698,6 +780,7 @@ class WorkflowTests(unittest.TestCase):
             "name: Require exact candidate and legitimate diagnostic context",
             "uses: actions/checkout@v4",
             "name: Verify exact candidate and preserve Runtime job identity",
+            "name: Restore or save verified R2025a outcome asset cache",
             "uses: actions/setup-node@v4",
             "name: Reject malformed WWI native evidence before logging",
             "name: Falsify Activity 4 geometric scenes and isolated C oracle",
@@ -748,6 +831,11 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(steps.count("if-no-files-found: warn"), 6 if diagnostic else 5)
                 for runner in ("native_start", "range", "low_contact", "scene_selector", "pupil", "blind"):
                     self.assertEqual(steps.count("python3 tools/ci/run_classroom_decision_h_" + runner + ".py"), 1)
+                    command = next(line for line in steps.splitlines()
+                                   if "python3 tools/ci/run_classroom_decision_h_" + runner + ".py" in line)
+                    self.assertIn("python3 tools/ci/run_classroom_mini_gp_offline.py ", command)
+                self.assertEqual(steps.count("-e GITHUB_ACTIONS=true"), 5)
+                self.assertIn("ci-artifacts/progression-decision-h-assets/*.json", steps)
                 for evidence in ("native-start", "range", "low-contact", "scene-selector", "blockly", "blind"):
                     self.assertIn("ci-artifacts/progression-decision-h-" + evidence + "/", steps)
                 self.assertIn('test "$pupil_status" -eq 0', steps)
@@ -1598,6 +1686,59 @@ class WorkflowTests(unittest.TestCase):
                 path.write_bytes(old)
 
 
+    def test_shared_verified_asset_installation_refuses_conflicts(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from runtime_v2_outcome_assets import install_verified_projects
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            projects, home = root / "prepared", root / "webots"
+            projects.mkdir()
+            (projects / "asset.proto").write_bytes(b"verified")
+            home.mkdir()
+            install_verified_projects(home, projects)
+            target = home / "projects/asset.proto"
+            self.assertEqual(target.read_bytes(), b"verified")
+            install_verified_projects(home, projects)
+            target.write_bytes(b"conflict")
+            with self.assertRaises(RuntimeError):
+                install_verified_projects(home, projects)
+            self.assertEqual(target.read_bytes(), b"conflict")
+            target.unlink()
+            target.symlink_to(projects / "asset.proto")
+            with self.assertRaises(RuntimeError):
+                install_verified_projects(home, projects)
+
+    def test_observability_private_world_only_changes_pinned_uris(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            from run_runtime_v2_wwi_native import profile_settings, observability_native_command
+            from localize_webots_world import localize
+            import shutil
+            with tempfile.TemporaryDirectory() as name:
+                project = Path(name)
+                (project / "worlds").mkdir()
+                for directory in ("controllers", "plugins"):
+                    (project / directory).symlink_to(ROOT / directory, target_is_directory=True)
+                profile = "observability-step"
+                _, command = profile_settings(profile)
+                source = Path(command[-1])
+                world = project / "worlds" / source.name
+                config = "." + source.stem + ".wbproj"
+                shutil.copyfile(source.parent / config, world.parent / config)
+                localize(source, world, 4)
+                env = {"WEBEEBLOCKS_CI_OBSERVABILITY_PROJECT": str(project), "GITHUB_ACTIONS": "true"}
+                with patch.dict(os.environ, env):
+                    self.assertEqual(observability_native_command(profile, command), [*command[:-1], str(world)])
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command("wwi", command)
+                    canonical = world.read_text()
+                    world.write_text(canonical.replace("basicTimeStep 32", "basicTimeStep 64"))
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command(profile, command)
+                    world.write_text(canonical)
+                    (world.parent / config).write_text("wrong project")
+                    with self.assertRaises(RuntimeError):
+                        observability_native_command(profile, command)
+
     def test_observability_retirement_dispatch_and_checked_drain(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text()
         for mode, name, budget in (
@@ -1608,6 +1749,7 @@ class WorkflowTests(unittest.TestCase):
                 "          target_workflow=", 1)[1].split("          docker run", 1)[0])
             self.assertIn(f"timeout -k 5s {budget}s xvfb-run", block)
             self.assertIn(f"--observability-{mode} --verify", block)
+            self.assertLess(block.index(f"--mode {mode} --native-project"), block.index(f"timeout -k 5s {budget}s xvfb-run"))
             self.assertIn('if [ "$code" -ne 0 ] && { [ "$strict_obs" = 1 ] || [ "$code" -ne 124 ]; }', block)
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -1617,24 +1759,30 @@ class WorkflowTests(unittest.TestCase):
                 wf.parent.mkdir(parents=True)
                 runner.parent.mkdir(parents=True)
                 subprocess.run(["git","init","-q"], cwd=root, check=True)
-                for marker, tracked, disk, event, expected in (
-                        (False, False, False, "issues", "0"),
-                        (False, True, True, "issues", "0"),
-                        (False, True, True, "pull_request", None),
-                        (True, False, True, "issues", None),
-                        (True, True, False, "pull_request", None),
-                        (True, True, True, "pull_request", "1")):
-                    wf.write_text("# OBSERVABILITY_STRICT_RETIREMENT_V1\n" if marker else "# historical\n")
-                    for path in (runner, server):
+                preparer = root / "tools/ci/prepare_runtime_v2_observability.py"
+                assets = root / "tools/ci/runtime_v2_outcome_assets.py"
+                for marker, offline, tracked, disk, event, expected in (
+                        (False, False, False, False, "issues", "0:0"),
+                        (False, False, True, True, "issues", "0:0"),
+                        (False, False, True, True, "pull_request", None),
+                        (True, False, False, True, "issues", None),
+                        (True, False, True, False, "pull_request", None),
+                        (True, False, True, True, "issues", "1:0"),
+                        (True, False, True, True, "pull_request", None),
+                        (True, True, True, True, "pull_request", "1:1"),
+                        (False, True, True, True, "issues", None)):
+                    wf.write_text(("# OBSERVABILITY_STRICT_RETIREMENT_V1\n" if marker else "# historical\n") +
+                                  ("# OBSERVABILITY_OFFLINE_ASSETS_V1\n" if offline else ""))
+                    for path in (runner, server, preparer, assets):
                         path.unlink(missing_ok=True)
                         if tracked: path.touch()
                     subprocess.run(["git","add","-A"], cwd=root, check=True)
                     subprocess.run(["git","-c","user.name=test","-c","user.email=test@example.invalid",
                                     "commit","-qm","subject","--allow-empty"], cwd=root, check=True)
-                    for path in (runner, server):
+                    for path in (runner, server, preparer, assets):
                         if disk: path.touch()
                         else: path.unlink(missing_ok=True)
-                    result = subprocess.run(["bash","-c",selector+'\nprintf "%s" "$strict_obs"'],
+                    result = subprocess.run(["bash","-c",selector+'\nprintf "%s:%s" "$strict_obs" "$offline_obs"'],
                                             cwd=root, env={**os.environ,"GITHUB_EVENT_NAME":event},
                                             capture_output=True,text=True)
                     self.assertEqual(result.returncode == 0, expected is not None, result.stderr)

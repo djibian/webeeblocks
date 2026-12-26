@@ -26,6 +26,7 @@ MATRIX_INPUTS = (
     'tools/grand_prix/corridor_sweep_v2.py',
     'tools/grand_prix/course_footprint_v2.py',
     'tools/grand_prix/course_static_world_v2.py',
+    'tools/grand_prix/free_flight.py',
     'tools/grand_prix/native_collider_contract_v2.py',
     'tools/grand_prix/native_field_lookup_v2.py',
     'tools/grand_prix/native_sfbbool_v2.py',

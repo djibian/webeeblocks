@@ -5,6 +5,7 @@ from the repository and the archive. Static evidence cannot establish GUI or
 teacher acceptance.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -18,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.ci.test_grand_prix_route_windows_package import verify_route_payload, verify_world_contract
 from tools.grand_prix.package_windows_u import verified_files, digest
-from tools.grand_prix.package_windows_route import PR970_SHA, exact_sha, route_world
+from tools.grand_prix.package_windows_route import PR970_SHA, exact_sha, route_world, windows_free_flight_world
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+from tools.grand_prix.classroom_context import FREE_INDEX
 from tools.grand_prix.package_windows_progression import (
     ACCEPTANCE, ACCEPTANCE_ALL, COUNTS, COURSE_IDS, ALL_COUNTS, ALL_COURSE_IDS, FRONTEND, PROFILES,
     progression_world,
@@ -117,11 +120,12 @@ def verify(root, include_a8=False):
             catalogue.get("variant_counts") != list(counts) or
             catalogue.get("physics_step_ms") != 8 or
             catalogue.get("fps_default") != 20 or
-            catalogue.get("gui_pass") != "UNPROVEN"):
+            catalogue.get("gui_pass") != "UNPROVEN" or
+            (catalogue.get("free_flight_id") != FREE_FLIGHT_IDENTIFIER if include_a8 else "free_flight_id" in catalogue)):
         raise ValueError("Grand Prix A1–A7 admission inventory mismatch")
     worlds = root / "worlds"
     stems = [f"grand_prix_route_v2_{index:02d}_fps20"
-             for index in range(len(ids))]
+             for index in range(len(ids) + int(include_a8))]
     if {path.name for path in worlds.iterdir()} != {
             name for stem in stems for name in (stem + ".wbt", "." + stem + ".wbproj")}:
         raise ValueError("Incorrect exact world/perspective inventory")
@@ -151,6 +155,14 @@ def verify(root, include_a8=False):
                 raise ValueError(f"Canonical A8 variant {native_index + 1} changed")
             verify_world_contract(actual, stem, identifier, 20)
             index += 1
+        if index != FREE_INDEX:
+            raise ValueError("Free-flight position changed")
+        stem = stems[FREE_INDEX]
+        actual = (worlds / (stem + ".wbt")).read_text(encoding="utf-8")
+        if actual != windows_free_flight_world(20) or "Webots Project File version R2025a" not in (
+                worlds / ("." + stem + ".wbproj")).read_text(encoding="utf-8"):
+            raise ValueError("Canonical free-flight world/perspective changed")
+        verify_world_contract(actual, stem, FREE_FLIGHT_IDENTIFIER, 20)
         pilot = root / "controllers/grand_prix_route_flight/grand_prix_route_flight.exe"
         if (not pilot.is_file() or not pilot.stat().st_size or
                 digest(pilot) != meta.get("pilot_binary_sha256") or
@@ -185,8 +197,15 @@ def verify(root, include_a8=False):
         raise ValueError("Windows teacher acceptance guide missing or incorrect")
     html = (window / "grand_prix_route_v2.html").read_text(encoding="utf-8")
     profile_tag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
-    setup_tag = '<script src="setup.js?rev=20261126-portable-open"></script>'
-    if (html.count(setup_tag) != 1 or html.count(profile_tag) != 1 or
+    revision = hashlib.sha256((window / "setup.js").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if not include_a8:
+        for legacy in ("20261224-context-recovery", "20261126-portable-open"):
+            if f'<script src="setup.js?rev={legacy}"></script>' in html:
+                revision = legacy
+                break
+    setup_tag = f'<script src="setup.js?rev={revision}"></script>'
+    if (re.findall(r'<script\b[^>]*\ssrc="setup\.js(?:\?[^"]*)?"[^>]*></script>', html) != [setup_tag] or
+            html.count(profile_tag) != 1 or
             html.index(profile_tag) > html.index(setup_tag) or
             'data-progression-activity' in html):
         raise ValueError("Host profile must be injected per Windows session, not global")
@@ -224,7 +243,7 @@ def verify(root, include_a8=False):
         script = (root / "Launch-WebeeBlocks.ps1").read_text(encoding="utf-8-sig")
         for contract in (
                 "^(?:[0-9]|1[0-9]|2[0-2])$", "data-progression-activity",
-                'setup.js?rev=20261126-portable-open', "grand_prix_progression.js", "Association activité/parcours incohérente.",
+                f'setup.js?rev={revision}', "grand_prix_progression.js", "Association activité/parcours incohérente.",
                 "WEBEEBLOCKS_GP_ACTIVITY", "GP_ROUTE_WINDOWS_LAUNCHER_SESSION_STAGED_OK",
                 "RequestedFps -lt 1", "RequestedFps -gt 60"):
             if contract not in script:

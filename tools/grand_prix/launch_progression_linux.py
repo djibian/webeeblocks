@@ -16,6 +16,9 @@ from tools.grand_prix.launch_linux import (
     webots_home,
 )
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
+from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts, catalog_tag, require_setup_tag
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+from tools.grand_prix.course_active_world_v2 import free_flight_world
 
 # Delivery never changes native admission. The selection belongs to the host.
 def selected_course(activity, variant):
@@ -55,7 +58,6 @@ def active_progression_activities():
 
 
 ROBOT_WINDOW = 'grand_prix_route_v2'
-SETUP_TAG = '<script src="setup.js?rev=20261126-portable-open"></script>'
 PROFILES = 'blockly/webeeblocks/grand_prix_progression.js'
 
 # Only the teacher-facing selection menu duplicates these presentation labels.
@@ -138,15 +140,19 @@ def prepare_lesson_project(project, activity, variant=1):
     original = plugins / ROBOT_WINDOW
     page = original / (ROBOT_WINDOW + '.html')
     html = page.read_text(encoding='utf-8')
-    if html.count(SETUP_TAG) != 1 or 'data-progression-activity' in html:
+    try:
+        setup_tag = require_setup_tag(html, (original / 'setup.js').read_bytes())
+    except ValueError as exc:
+        raise RuntimeError('Point d’entrée Blockly Grand Prix incohérent') from exc
+    if 'data-progression-activity' in html:
         raise RuntimeError('Point d’entrée Blockly Grand Prix incohérent')
     profile_tag = f'<script src="../{PROFILES}"></script>'
-    if html.count(profile_tag) != 1 or html.index(profile_tag) > html.index(SETUP_TAG):
+    if html.count(profile_tag) != 1 or html.index(profile_tag) > html.index(setup_tag):
         raise RuntimeError('Catalogue de profils Grand Prix absent ou dupliqué')
     # A8 keeps its original default profile; only A1–A7 select a lesson.
     if activity != 8:
-        html = html.replace(SETUP_TAG,
-            SETUP_TAG.replace('></script>', f' data-progression-activity="{activity}"></script>'))
+        html = html.replace(setup_tag,
+            setup_tag.replace('></script>', f' data-progression-activity="{activity}"></script>'))
 
     worlds = project / 'worlds'
     worlds.mkdir()
@@ -168,12 +174,41 @@ def prepare_lesson_project(project, activity, variant=1):
     return world
 
 
+def prepare_classroom_project(project):
+    """Materialize the admitted worlds once; use the existing Robot Window."""
+    plugins = ROOT / 'plugins/robot_windows'
+    original = plugins / ROBOT_WINDOW
+    perspective = classroom_perspective(ROOT)
+    choices = []
+    for activity in active_progression_activities():
+        for variant in admitted_variants(activity):
+            course = selected_course(activity, variant)
+            index = sum(count for _, count in LESSON_MENU[:activity-1]) + variant - 1
+            choices.append((activity, variant, index, course.identifier, render_route(course), perspective))
+    worlds = project / 'worlds'
+    worlds.mkdir()
+    choices.append((0, 1, FREE_INDEX, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective))
+    home, offered = stage_contexts(worlds, choices, auto_open_free=True)
+    (project / 'controllers').symlink_to(ROOT / 'controllers', target_is_directory=True)
+    windows = project / 'plugins/robot_windows'
+    selected = windows / ROBOT_WINDOW
+    selected.mkdir(parents=True)
+    for name in ('blockly', 'blockly_v2'):
+        (windows / name).symlink_to(plugins / name, target_is_directory=True)
+    for name in ('setup.js', 'fps_settings.js', 'fps_settings.css'):
+        (selected / name).symlink_to(original / name)
+    page = original / (ROBOT_WINDOW + '.html')
+    (selected / page.name).write_text(catalog_tag(page.read_text(encoding='utf-8'), offered,
+                                                        (original / 'setup.js').read_bytes()), encoding='utf-8')
+    return home
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description='Prévisualisation enseignante Linux du Grand Prix pédagogique')
-    parser.add_argument('--activity', type=int, choices=active_progression_activities(), default=1,
-                        help='numéro d’activité (A1 par défaut)')
-    parser.add_argument('--variant', type=int, default=1,
+    parser.add_argument('--activity', type=int, choices=active_progression_activities(), default=None,
+                        help='numéro d’activité (sinon accueil intégré)')
+    parser.add_argument('--variant', type=int, default=None,
                         help='numéro de variante choisi par l’enseignant (1 par défaut)')
     parser.add_argument('--menu', action='store_true',
                         help='choisir l’activité et la variante dans un menu graphique Linux')
@@ -182,6 +217,12 @@ def main(argv=None):
                         help='préparer le monde et le pilote sans ouvrir la simulation')
     args = parser.parse_args(argv)
     try:
+        # An explicit legacy variant still selects A1 by default; only the
+        # fully unspecified entry starts without a course.
+        if args.activity is None and args.variant is not None:
+            args.activity = 1
+        if args.variant is None:
+            args.variant = 1
         if args.menu:
             selection = choose_lesson()
             if selection is None:
@@ -190,11 +231,12 @@ def main(argv=None):
         if not args.preflight_only and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
             raise RuntimeError('Session graphique Linux absente')
         with tempfile.TemporaryDirectory(prefix='webeeblocks-grand-prix-') as temporary:
-            world = prepare_lesson_project(Path(temporary), args.activity, args.variant)
+            world = (prepare_classroom_project(Path(temporary)) if args.activity is None and not args.preflight_only
+                     else prepare_lesson_project(Path(temporary), args.activity or 1, args.variant))
             home = webots_home(args.webots_home)
             env = prepare_route_native(home)
             if args.preflight_only:
-                print(f'Préflight A{args.activity} terminé. Aucun vol simulé exécuté.')
+                print(f'Préflight A{args.activity or 1} terminé. Aucun vol simulé exécuté.')
                 return 0
             return launch_graphical(home, world, env, mode='realtime').returncode
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -10,7 +10,8 @@ import signal
 import subprocess
 import tempfile
 
-from tools.grand_prix.course_active_world_v2 import active_course_world
+from tools.grand_prix.course_active_world_v2 import active_course_world, free_flight_world
+from tools.grand_prix.free_flight import FREE_FLIGHT
 from tools.grand_prix.route_courses_v2 import reference_course
 from tools.ci.runtime_v2_supervisor_scope import (
     native_configuration, RUNTIME_SELECTORS, BROKER_SELECTORS)
@@ -43,9 +44,10 @@ def _check_ready(ready):
     return stamps
 
 
-def check_native(data):
+def check_native(data, *, free_flight=False):
     if (type(data) is not dict or data.get('claim') not in (CLAIM, FLIGHT_CLAIM) or
-            data.get('configuration') != reference_course(5).identifier or
+            (free_flight and data.get('claim') != FLIGHT_CLAIM) or
+            data.get('configuration') != (FREE_FLIGHT.identifier if free_flight else reference_course(5).identifier) or
             data.get('webots') != 'R2025a' or data.get('timestep_ms') != 8):
         raise RuntimeError('native evaluator witness identity mismatch')
     stamps = _check_ready(data.get('ready'))
@@ -86,7 +88,9 @@ def check_native(data):
             raise RuntimeError('native second admission/TAKEOFF sequence invalid')
 
 
-def run_case(home, env, mode, index=5, *, profile_policy=None):
+def run_case(home, env, mode, index=5, *, profile_policy=None, free_flight=False):
+    if free_flight and (mode != 'flight-reset' or index != 5):
+        raise RuntimeError('free-flight witness uses the existing flight-reset protocol only')
     if mode not in ('idle', 'flight-reset', 'classroom-startup', 'classroom-invalid',
                     'paired-benchmark', 'session-benchmark', 'flight-window',
                     'classroom-switch', 'classroom-switch-invalid',
@@ -100,7 +104,7 @@ def run_case(home, env, mode, index=5, *, profile_policy=None):
     if (home / 'resources/version.txt').read_text().strip() != 'R2025a':
         raise RuntimeError('R2025a native evaluator witness required')
     OUT.mkdir(parents=True, exist_ok=True)
-    case = Path(tempfile.mkdtemp(prefix=mode+'-invocation-', dir=OUT)).resolve()
+    case = Path(tempfile.mkdtemp(prefix=('free-' if free_flight else '')+mode+'-invocation-', dir=OUT)).resolve()
     # Docker runs Webots as root; tempfile's 0700 would hide raw diagnostics
     # from the host's always-uploaded artifact, including failed native cases.
     case.chmod(0o755)
@@ -126,8 +130,8 @@ def run_case(home, env, mode, index=5, *, profile_policy=None):
         evaluator.mkdir()
         fixture = ROOT / 'tools/ci/fixtures/gp_route_evaluator_probe.py'
         shutil.copyfile(fixture, evaluator / 'grand_prix_route_evaluator.py')
-        course = reference_course(index)
-        scene = active_course_world(course).replace(
+        course = FREE_FLIGHT if free_flight else reference_course(index)
+        scene = (free_flight_world() if free_flight else active_course_world(course)).replace(
             'https://raw.githubusercontent.com/cyberbotics/webots/R2025a/', 'webots://')
         if mode == 'classroom-invalid':
             from tools.grand_prix.route_solid_v2 import corner_boxes
@@ -516,7 +520,7 @@ def run_case(home, env, mode, index=5, *, profile_policy=None):
             if mode == 'classroom-startup':
                 _check_ready(data.get('ready'))
         else:
-            check_native(data)
+            check_native(data, free_flight=free_flight)
             if mode == 'flight-reset' and data.get('scene_checks') != 1:
                 raise RuntimeError('RESET re-inspected static scene')
         if mode == 'flight-reset':
@@ -587,6 +591,10 @@ def run_native(home, env):
     # The production flight and C pilot are reused; RESET must preserve the
     # attested static world without repeating expensive scene traversal.
     run_case(home, env, 'flight-reset')
+    # #1312: the same real pilot/READY/service-loss/LAND/RESET witness, but
+    # with a canonical practice floor and no CoursePlan or mission geometry.
+    # This is NOT a normal pupil-program completion or GUI transition PASS.
+    run_case(home, env, 'flight-reset', free_flight=True)
     # Twelve separate real R2025a worlds/evaluators: the initial complete
     # readback must precede READY for *every* canonical configuration.
     # These are startup/admission witnesses, NOT twelve flown missions.

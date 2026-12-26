@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 from urllib.request import urlopen
 
 from localize_webots_world import localize
@@ -108,3 +109,23 @@ def prepare(root: Path, source_world: Path, evidence: Path) -> tuple[Path, Path]
         "assets": lock["assets"],
     }, indent=2) + "\n", encoding="utf-8")
     return world, root / "projects"
+
+
+def install_verified_projects(home: Path, projects: Path) -> None:
+    """Install the already-verified preparation, refusing conflicting files."""
+    for source in projects.rglob("*"):
+        if source.is_symlink():
+            raise RuntimeError("untrusted prepared Webots asset symlink: " + str(source))
+        if not source.is_file():
+            continue
+        destination = home / "projects" / source.relative_to(projects)
+        if destination.is_symlink() or not destination.parent.resolve().is_relative_to(home.resolve()):
+            raise RuntimeError("untrusted Webots asset symlink: " + str(destination))
+        if destination.exists():
+            if (not destination.is_file() or
+                    hashlib.sha256(destination.read_bytes()).digest() !=
+                    hashlib.sha256(source.read_bytes()).digest()):
+                raise RuntimeError("mismatching installed R2025a asset: " + str(destination))
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)

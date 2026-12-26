@@ -25,7 +25,7 @@ def route_evaluator_sources():
     """Follow repository imports from the native evaluator, including lazy ones."""
     namespace = "tools.grand_prix"
     directory = ROOT / "tools/grand_prix"
-    pending = ["evaluator_publisher_v2"]
+    pending = ["evaluator_publisher_v2", "classroom_context"]
     expected = {}
     while pending:
         filename = f"{pending.pop()}.py"

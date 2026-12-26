@@ -11,8 +11,7 @@ REMOTE_PREFIX = "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"
 LOCAL_PREFIX = "webots://"
 
 
-def localize(source: Path, target: Path, expected: int) -> int:
-    original = source.read_text(encoding="utf-8")
+def localize_text(original: str, expected: int, source: str | Path = "world") -> str:
     replacements = original.count(REMOTE_PREFIX)
     if replacements != expected:
         raise ValueError(
@@ -26,8 +25,13 @@ def localize(source: Path, target: Path, expected: int) -> int:
     if localized.replace(LOCAL_PREFIX, REMOTE_PREFIX) != original:
         raise ValueError(f"localizing {source} changed more than the URL prefix")
 
+    return localized
+
+
+def localize(source: Path, target: Path, expected: int) -> int:
+    localized = localize_text(source.read_text(encoding="utf-8"), expected, source)
     target.write_text(localized, encoding="utf-8")
-    return replacements
+    return expected
 
 
 def main() -> int:

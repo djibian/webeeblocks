@@ -10,7 +10,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+
+if __package__:
+    from .localize_webots_world import localize_text
+else:
+    from localize_webots_world import localize_text
 
 ROOT = Path(__file__).resolve().parents[2]
 NEUTRAL_START = os.environ.get('WEBEEBLOCKS_CI_NEUTRAL_START') == '1'
@@ -21,7 +27,7 @@ TEMP_PROJECT = ROOT / "worlds" / ".ci_progression_sequence.wbproj"
 
 
 def prepare_progression_world(source_world: str, *, neutral: bool) -> str:
-    """Prepare only the declared Robot Window and school-only flight role.
+    """Prepare the declared Robot Window, school-only flight role and local asset URLs.
 
     The neutral classroom proof must exercise the same real school controller
     as the Windows ZIP. The historical world must preserve its original pilot.
@@ -39,13 +45,13 @@ def prepare_progression_world(source_world: str, *, neutral: bool) -> str:
             raise ValueError("expected exactly one pupil Crazyflie controller")
         if prepared.count('controller "crazyflie_classroom_v2"') != 1:
             raise ValueError("school-only controller role ambiguous")
-    return prepared
+    return localize_text(prepared, expected=4)
 
 
 def native_context(world_name: str, source_world: str, prepared_world: str, *, neutral: bool) -> dict:
     """Archive input identities, not a claim of identical ODE contact dynamics.
 
-    The scenario source and the actual Robot Window-substituted world are
+    The scenario source and the actual role/URL-substituted world are
     different bytes. Both need explicit identities for future PASS/FAIL A/B
     comparisons; the Docker digest alone cannot attest host or contact state.
     """
@@ -346,6 +352,7 @@ def validate_altitude_smoke(text, negative):
 
 def retire_altitude_smoke(negative):
     import prepare_classroom_altitude_smoke as scene
+    from localize_webots_world import localize
     from grand_prix_u_log_capture import (
         NativeLogCapture, owned_process_group_state, require_no_fatal_exit_statuses,
         require_no_terminal_crash, stop_groups,
@@ -381,6 +388,11 @@ def retire_altitude_smoke(negative):
         with scene.OUTPUT.open("x", encoding="utf-8") as world:
             world_owned = True
             world.write(prepared)
+        # Exact pinned R2025a assets from the running R2025a image, rather
+        # than a network request during this native observation (403 can
+        # produce an incomplete world before the controller starts).
+        localize(scene.OUTPUT, scene.OUTPUT, 4)
+        prepared = scene.OUTPUT.read_text(encoding="utf-8")
         world_archive.write_text(prepared, encoding="utf-8")
         capture = NativeLogCapture(log)
         try:
@@ -732,25 +744,40 @@ timeout -k 5s 260s xvfb-run -a -e /dev/stderr python3 /workspace/tools/ci/run_pr
         inner = inner.replace('WB_CANOPY_NATIVE_FLIGHT_ENABLED', '1' if NEUTRAL_START else '0')
         inner = inner.replace('progression-sequence-mission', ARTIFACT_ROOT.name)
 
-        env = os.environ.copy()
-        run_result = subprocess.run(
-            [
-                "docker", "run", "--rm",
-                "-e", "LIBGL_ALWAYS_SOFTWARE=true",
-                "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
-                "-e", f"WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/{ARTIFACT_ROOT.name}",
-                "-v", f"{ROOT}:/workspace",
-                "-w", "/workspace",
-                browser_image,
-                "bash", "-lc", inner,
-            ],
-            cwd=ROOT,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
+        # Reuse the locked R2025a closure already qualified by outcome freshness.
+        # Preparation must finish before the native deadlines begin; no remote
+        # PROTO fallback, source mutation or weaker flight oracle.
+        from runtime_v2_outcome_assets import prepare as prepare_assets
+        with tempfile.TemporaryDirectory(prefix="webeeblocks-progression-assets-") as temporary:
+            try:
+                local_classroom, projects = prepare_assets(
+                    Path(temporary) / "assets", ROOT / "worlds/crazyflie_classroom_start.wbt",
+                    ARTIFACT_ROOT / "prepared-assets.json",
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                return fail(f"CI asset preparation failed (no native launch): {exc}")
+            env = os.environ.copy()
+            run_result = subprocess.run(
+                [
+                    "docker", "run", "--rm",
+                    "-e", "LIBGL_ALWAYS_SOFTWARE=true",
+                    "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
+                    "-e", f"WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/{ARTIFACT_ROOT.name}",
+                    "-v", f"{ROOT}:/workspace",
+                    "-v", f"{projects}:/usr/local/webots/projects:ro",
+                    "-v", f"{local_classroom}:/tmp/webeeblocks-local-classroom.wbt:ro",
+                    "-e", "WEBEEBLOCKS_CI_LOCAL_CLASSROOM_SOURCE=/tmp/webeeblocks-local-classroom.wbt",
+                    "-w", "/workspace",
+                    browser_image,
+                    "bash", "-lc", inner,
+                ],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
         webots_log = run_result.stdout or ""
         (ARTIFACT_ROOT / "webots.log").write_text(webots_log, encoding="utf-8")
         (ARTIFACT_ROOT / "exit-code.txt").write_text(str(run_result.returncode) + "\n", encoding="utf-8")

@@ -86,6 +86,14 @@ def active_course_from_identifier(identifier):
     return course_from_identifier(identifier)
 
 
+def active_context_from_identifier(identifier):
+    """Native context identity; the route-only registry stays strict."""
+    from tools.grand_prix.free_flight import FREE_FLIGHT
+    if type(identifier) is str and identifier == FREE_FLIGHT.identifier:
+        return FREE_FLIGHT
+    return active_course_from_identifier(identifier)
+
+
 @lru_cache(maxsize=len(_ACTIVE_LESSONS))
 def _active_progression_course(activity, variant):
     from tools.grand_prix.progression_courses import progression_course

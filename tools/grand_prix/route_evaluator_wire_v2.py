@@ -8,11 +8,11 @@ supply native_validated=True. No pupil/UI input may supply that assertion.
 from dataclasses import dataclass
 import re
 
-from tools.grand_prix.route_courses_v2 import active_course_from_identifier
+from tools.grand_prix.route_courses_v2 import active_context_from_identifier
 
 # The expected identifier is reconstructed from the active registry, then
 # compared exactly with the wire. This pattern only describes its syntax.
-_CONFIG = r"(?P<config>gp-route-v2-[A-Za-z0-9-]+|gp-progression-v1-a[1-7]-v[1-7])"
+_CONFIG = r"(?P<config>gp-route-v2-[A-Za-z0-9-]+|gp-progression-v1-a[1-7]-v[1-7]|gp-free-flight-v1)"
 _NUMBER = r"(0|[1-9][0-9]*)"
 _CHALLENGE = re.compile(
     r"GP_ROUTE_CHALLENGE_V1 attempt=(?P<attempt>[1-9][0-9]*) config="
@@ -47,7 +47,7 @@ def parse_flight_channel(raw, expected_config):
     implied READY. Verify the ID by reconstructing CoursePlan, not by prefix.
     """
     if (type(expected_config) is not str or
-            active_course_from_identifier(expected_config).identifier != expected_config):
+            active_context_from_identifier(expected_config).identifier != expected_config):
         raise ValueError("expected canonical CoursePlan required")
     if type(raw) is not str or len(raw) > 383:
         raise ValueError("invalid native flight wire")
@@ -86,7 +86,7 @@ class EvaluatorHandshake:
     """
 
     def __init__(self, course_identifier):
-        self.course = active_course_from_identifier(course_identifier)
+        self.course = active_context_from_identifier(course_identifier)
         self._last_time = None
         self._clear()
 

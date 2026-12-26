@@ -251,6 +251,10 @@ class NativeContextTests(unittest.TestCase):
 
     def setUp(self):
         self.source = (
+            'EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/robots/bitcraze/crazyflie/protos/Crazyflie.proto"\n'
+            'EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"\n'
+            'EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"\n'
+            'EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/Floor.proto"\n'
             'WorldInfo { basicTimeStep 8 }\n'
             'Robot { window "blockly_v2" }\n'
             'Robot {\n'
@@ -272,7 +276,8 @@ class NativeContextTests(unittest.TestCase):
         self.assertIn('ODE-contact-solver-initial-state', context['unattested'])
 
     def test_legacy_and_neutral_modes_cannot_be_mislabelled(self):
-        legacy = self.source.replace('window "blockly_v2"', 'window "sequence_probe"')
+        legacy = self.source.replace('window "blockly_v2"', 'window "sequence_probe"').replace(
+            "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/", "webots://")
         context = native_context('crazyflie_runtime_v2.wbt', self.source, legacy, neutral=False)
         self.assertFalse(context['neutral_start'])
         with self.assertRaises(ValueError):
@@ -313,6 +318,34 @@ class NativeContextTests(unittest.TestCase):
                 self.source + 'Robot {\n  name "Crazyflie WebeeBlocks"\n'
                 '  controller "crazyflie_runtime_v2"\n}\n',
                 neutral=True)
+
+    def test_both_real_worlds_localize_only_the_locked_prefix_and_roles(self):
+        import json
+        remote = "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"
+        locked = {item["path"] for item in json.loads(
+            (ROOT / "tools/ci/runtime_v2_outcome_assets.lock.json").read_text(encoding="utf-8")
+        )["assets"]}
+        for name, neutral in (("crazyflie_runtime_v2.wbt", False),
+                              ("crazyflie_classroom_start.wbt", True)):
+            with self.subTest(world=name):
+                source = (ROOT / "worlds" / name).read_text(encoding="utf-8")
+                world = prepare_progression_world(source, neutral=neutral)
+                refs = [line.split('"')[1][len("webots://"):]
+                        for line in world.splitlines() if line.startswith('EXTERNPROTO "webots://')]
+                self.assertEqual(len(refs), 4)
+                self.assertTrue(set(refs) <= locked)
+                self.assertNotIn(remote, world)
+                restored = world.replace("webots://", remote).replace(
+                    'window "sequence_neutral_probe"' if neutral else 'window "sequence_probe"',
+                    'window "blockly_v2"')
+                if neutral:
+                    restored = restored.replace('controller "crazyflie_classroom_v2"',
+                                                'controller "crazyflie_runtime_v2"')
+                self.assertEqual(restored, source)
+                with self.assertRaises(ValueError):
+                    prepare_progression_world(source.replace(remote, "webots://", 1), neutral=neutral)
+                with self.assertRaises(ValueError):
+                    prepare_progression_world(source.replace("/R2025a/", "/master/", 1), neutral=neutral)
 
     def test_runner_writes_manifest_before_docker_launch(self):
         source = (ROOT / 'tools/ci/run_progression_sequence_mission.py').read_text(encoding='utf-8')
