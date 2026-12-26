@@ -57,6 +57,11 @@ jobs:
             tools.ci.test_progression_mini_grand_prix_pupil \
             tools.ci.test_progression_mini_gp_product_ui
           test -z "$(git status --porcelain)"
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
       - name: Prepare exactly pinned Blockly 13.2.1 assets for browser witness
         run: |
           set -euo pipefail

@@ -163,7 +163,7 @@
       // Offer only published projects compatible with the current Webots
       // world. The strict validation in project_files.js remains authoritative.
       var compatible = progressionProfiles();
-      activity.disabled = classroom ? !manager || runtimeProjectPending || !classroom.canChoose() : locked || compatible.length === 0;
+      activity.disabled = classroom ? !manager || !classroom.editorReady || runtimeProjectPending || !classroom.canChoose() : locked || compatible.length === 0;
       activity.title = classroom ? (classroom.canChoose() ? '' : 'Contexte indisponible ou simulation à réinitialiser') :
         (compatible.length ? '' : 'Aucune activité publiée pour ce monde de simulation');
     }
@@ -224,7 +224,7 @@
 
   async function operation(name, action) {
     if (classroom && name === 'activity') {
-      if (runtimeProjectPending || documentRuntimeLocked() || !manager || !classroom.canChoose()) return null;
+      if (runtimeProjectPending || documentRuntimeLocked() || !manager || !classroom.editorReady || !classroom.canChoose()) return null;
     } else if (classroom && name === 'new') {
       if (runtimeProjectPending || !manager || !classroom.editorReady || documentRuntimeLocked()) return null;
     } else {
@@ -598,7 +598,7 @@
         var profile = await chooseActivityProfile();
         // The modal awaits a pupil decision; the session or document lock can change meanwhile.
         if (classroom) {
-          if (!profile || !classroom.canChoose() || documentRuntimeLocked()) return null;
+          if (!profile || !classroom.editorReady || !classroom.canChoose() || documentRuntimeLocked()) return null;
           var next = classroom.profile(profile);
           // Selecting the admitted context does not replace the document
           // and cannot cause an additional native LOAD.
@@ -609,7 +609,6 @@
             }
             return null;
           }
-          var initialize = !classroom.editorReady;
           var previousWire = classroom.wire;
           var admitted = null;
           try {
@@ -626,9 +625,8 @@
               if (admitted.wire.transportClosed || !admitted.backend.ready)
                 throw new Error('Contexte interrompu avant ouverture documentaire');
               return transport;
-            }, initialize);
+            });
             classroom.choice = profile;
-            classroom.editorReady=true;
             supported = manager.nativeFileSystemAccess;
             document.body.dataset.projectFileMode = !supported ? 'unavailable' :
               classroomBrowserTransport.nativeFileSystemAccess ? 'browser-native' : 'wwi';

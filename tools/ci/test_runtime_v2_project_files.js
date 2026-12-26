@@ -1828,6 +1828,68 @@ async function proveVariableProfileRealBlocklyRoundTrip() {
   reopenedWorkspace.dispose();
 }
 
+// A reload can observe the new admitted world before the UI commits the
+// context transition. Its last coherent draft must still describe the
+// document under the contract of the edit, not that of the new world.
+async function proveInterruptedClassroomEditRecovery() {
+  const context = {
+    WebeeBlocksActivities: {BLOCK_CATALOG:Activities.BLOCK_CATALOG,DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksGrandPrixProgression: require(path.join(ROOT,
+      'plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js')),
+    WebeeBlocksRuntimeOutcome: {classify:()=>null},
+    Blockly: {inject:(_element,options)=>options},
+    WebeeBlocksWwiBackend: function() {}
+  };
+  context.window=context;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT,
+    'plugins/robot_windows/grand_prix_route_v2/setup.js'),'utf8'),context);
+  const catalogue=context.WebeeBlocksActivities.PROJECT_DOCUMENT;
+  const resolve=n=>Profiles.resolveById(catalogue,'progression-grand-prix-a'+n+'-v1',
+    Activities.BLOCK_CATALOG);
+  for(const editedActivity of [4,7]) {
+    const live=buildWorkspace(.4,.6), recovered=new Blockly.Workspace();
+    const transport=memoryTransport();
+    // Model the unchanged browser capability, no dependence on basename.
+    transport.rememberSessionTarget=(_key,handle)=>handle ? 'binding' : null;
+    transport.restoreSessionTarget=(_key,binding)=>binding==='binding' ? transport.state.writes[0].handle : null;
+    const create=(workspace,profile)=>{
+      const ref={value:profile};
+      return ProjectFiles.createManager({
+        Blockly,profiles:Profiles,activitiesDocument:catalogue,portableActivitiesDocument:catalogue,
+        blockCatalog:Activities.BLOCK_CATALOG,semanticAst:SemanticAst,activityContract:ActivityContract,
+        workspace,getProfile:()=>ref.value,setProfile:(p,preserve)=>{
+          ref.value=p;ActivityContract.applyFieldBounds(p,workspace,preserve);
+        },transport,preserveDocumentProfile:true,confirmDiscard:()=>true
+      });
+    };
+    try {
+      const manager=create(live,resolve(1));
+      await manager.saveAs('eleve.wbb');
+      const baseline=manager.encodeCurrent();
+      await manager.changeClassroomActivity(resolve(editedActivity),async()=>transport);
+      assert.equal(manager.encodeCurrent(),baseline);
+      live.getBlocksByType('webeeblocks_v2_move',false)[0].setFieldValue('left','DIRECTION');
+      const bytes=manager.encodeCurrent(), program=SemanticAst.compileWorkspace(live);
+      assert.equal(ProjectFiles.parseProject(bytes).activity.id,resolve(editedActivity).id);
+      assert(manager.isDirty());
+      const draft=JSON.parse(JSON.stringify(manager.sessionDraft('tab')));
+      // The native LOAD may already have succeeded; the original page has
+      // not committed its post-LOAD manager state. Recreate only the document.
+      const restored=create(recovered,resolve(2));
+      restored.restoreSessionDraft(draft,resolve(2),false,'tab');
+      assert.deepStrictEqual(SemanticAst.compileWorkspace(recovered),program);
+      assert.equal(restored.encodeCurrent(),bytes,'reload changed the encodable document');
+      assert(restored.isDirty());
+      assert.equal(restored.currentName(),'eleve.wbb');
+      assert(restored.hasCurrentTarget());
+      assert.equal(transport.state.writes.length,1,'reload must not write the file');
+      await restored.save();
+      assert.equal(transport.state.currentText,bytes);
+      assert(!restored.isDirty());
+    } finally { live.dispose(); recovered.dispose(); }
+  }
+}
+
 // The public Activity 3 profile must preserve an authentic Blockly repeat
 // and 0.01 m/s speed precision through the production project manager.
 async function proveOrientationBlocklyProjectRoundTrip(){
@@ -2083,6 +2145,7 @@ process.exitCode = 1;
   await provePortableHistoricalSpeedPrecision();
   await proveForeignFutureBlockImportsButCannotLaunch();
   await proveVariableProfileRealBlocklyRoundTrip();
+  await proveInterruptedClassroomEditRecovery();
   await exerciseBrowserBoundary();
   await exerciseBrowserSessionTarget();
   await exerciseBrowserWriteAtomicity();

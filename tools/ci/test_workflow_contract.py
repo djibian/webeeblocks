@@ -632,6 +632,8 @@ class WorkflowTests(unittest.TestCase):
                 command = ['python3', f'tools/ci/{script}.py']
                 def prepare(folder, source, receipt):
                     self.assertEqual(source, ROOT / 'worlds/crazyflie_classroom_start.wbt')
+                    self.assertEqual(os.environ['WEBEEBLOCKS_OUTCOME_ASSET_CACHE'],
+                                     str(root / '.ci-r2025a-outcome-assets'))
                     folder.mkdir()
                     world = folder / 'localized.wbt'
                     localize(source, world, expected=4)

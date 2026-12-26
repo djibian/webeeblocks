@@ -486,8 +486,7 @@
         activityContract: options.activityContract
       };
     }
-    function currentBytes() {
-      var current = options.getProfile();
+    function encodeDocument(current) {
       var deps = dependencies();
       if (!importedSourceProfile) return encodeProject(current, options.workspace, deps);
 
@@ -523,9 +522,18 @@
         return portableBytes(importedSourceProfile);
       }
     }
+    function currentBytes() {
+      return encodeDocument(options.getProfile());
+    }
     function sourceOf(text) {
       return options.profiles.resolveById(options.portableActivitiesDocument || options.activitiesDocument,
         parseProject(text).activity.id, options.blockCatalog);
+    }
+    // Keep the contract under which the document was actually encodable.
+    // Incomplete or temporarily invalid edits still retain their raw state.
+    function documentSource(profile) {
+      try { return sourceOf(encodeDocument(profile)); }
+      catch (_) { return importedSourceProfile || profile; }
     }
     function rememberCurrent() {
       if (typeof options.confirmDiscard !== 'function') return;
@@ -596,6 +604,11 @@
         if (draft.source || source.id!==next.id)
           preservePortableFields(source,draft.workspace,options.workspace,options.Blockly);
         importedSourceProfile=(draft.source || source.id!==next.id)?source:null;
+        // The recovered world may be the result of a LOAD whose original
+        // document never settled. Resolve under the draft's editing profile,
+        // not under the newly admitted execution profile.
+        if (options.preserveDocumentProfile && savedProfile.id!==next.id)
+          importedSourceProfile=documentSource(savedProfile);
       } catch(error) {
         importedSourceProfile=previousSource;
         try {
@@ -726,28 +739,15 @@
           targetHandle=options.transport.restoreSessionTarget(browserStorageKey,draft.browserTarget,targetName);
         cleanBytes=typeof draft.clean==='string'?draft.clean:null;
       },
-      async changeClassroomActivity(profile, transition, initialize) {
-        // Only the very first admission from the technical home initializes
-        // an empty document. A later selection never replaces it.
-        var previousProfile = options.getProfile();
-        var source = importedSourceProfile || previousProfile;
-        if (initialize) {
-          if (targetName || targetHandle || options.workspace.getAllBlocks(false).length)
-            fail('initial context cannot replace an existing document');
-        } else {
-          // Record the actual encodable source before changing the active
-          // contract, including an edited portable import valid only there.
-          try { source = sourceOf(currentBytes()); }
-          catch (_) { /* A temporarily invalid document is still retained. */ }
-        }
+      async changeClassroomActivity(profile, transition) {
+        var source = documentSource(options.getProfile());
         var previousTransport = options.transport;
         var nextTransport = await transition();
         if (!nextTransport)
           fail('new context project transport unavailable');
-        importedSourceProfile = initialize ? null : source;
+        importedSourceProfile = source;
         // Update the execution profile and toolbox, not the live program.
         options.setProfile(profile, true);
-        if (initialize) rememberCurrent();
         // A broker-local reference cannot be transferred to another broker.
         // An unchanged browser transport keeps exactly the original handle.
         if (nextTransport !== previousTransport) targetHandle = null;

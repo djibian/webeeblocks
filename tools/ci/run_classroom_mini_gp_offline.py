@@ -33,9 +33,9 @@ def main():
     evidence = ROOT / ('ci-artifacts/progression-' + family + '-assets')
     evidence.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    # This job-local cache only avoids downloading verified identical bytes
-    # once per isolated Docker invocation. The existing lock rechecks each byte.
-    os.environ["WEBEEBLOCKS_OUTCOME_ASSET_CACHE"] = str(evidence / "cache")
+    # Share the existing lock-keyed R2025a cache across native CI jobs.
+    # The job's mounted workspace is private; the lock rechecks every byte.
+    os.environ["WEBEEBLOCKS_OUTCOME_ASSET_CACHE"] = str(ROOT / ".ci-r2025a-outcome-assets")
     with tempfile.TemporaryDirectory(prefix="wbb-classroom-assets-") as name:
         folder = Path(name)
         receipt = evidence / (scripts[0] + ".json")

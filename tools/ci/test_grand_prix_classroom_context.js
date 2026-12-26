@@ -178,6 +178,18 @@ async function proveIndependentDocument() {
     assert(listeners.beforeunload);
     if(prior)assert.equal(bytes,prior.bytes);
     const click=async id=>{controls[id].handlers.click();await flush();assert(!context.runtimeProjectPending);};
+    if(admit&&!terminal) {
+      // A context operation is not a document bootstrap. Native admission
+      // alone cannot enable the chooser before the editor is initialized.
+      classroom.editorReady=false;
+      listeners['webeeblocks-runtime-v2-outcome-settled']();
+      assert(controls.projectActivity.disabled);
+      await click('projectActivity');
+      assert.deepEqual(effects,['PRÊT']);
+      classroom.editorReady=true;
+      listeners['webeeblocks-runtime-v2-outcome-settled']();
+      assert(!controls.projectActivity.disabled);
+    }
     if(!prior&&!admit) {
       assert(controls.projectSave.disabled,'no invented target');
       await click('projectNew');
