@@ -16,7 +16,7 @@ from tools.grand_prix.package_windows_route import (
 )
 from tools.grand_prix.package_windows_u import digest, replace_once
 from tools.grand_prix.progression_courses import progression_course
-from tools.grand_prix.classroom_context import FREE_INDEX
+from tools.grand_prix.classroom_context import FREE_INDEX, require_setup_tag
 from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
 
@@ -256,6 +256,9 @@ def progression_world(activity, variant):
 
 
 def progression_launcher(launcher):
+    window = launcher.parent / "plugins/robot_windows/grand_prix_route_v2"
+    tag = require_setup_tag((window / "grand_prix_route_v2.html").read_text(encoding="utf-8"),
+                            (window / "setup.js").read_bytes())
     text = launcher.read_text(encoding="utf-8-sig")
     text = replace_once(text, "'^(?:[0-9]|10|11)$'", "'^(?:[0-9]|1[0-9]|2[0-2])$'")
     text = replace_once(text, "index 0..11, FPS 1..60", "index 0..22, FPS 1..60")
@@ -277,8 +280,9 @@ def progression_launcher(launcher):
   if ($lesson -cnotmatch '^[1-7]$') {
     throw 'Activité pédagogique absente ou invalide.'
   }
-  $tag = '<script src="setup.js?rev=20261224-context-recovery"></script>'
-  if ([regex]::Matches($html, [regex]::Escape($tag)).Count -ne 1) {
+  $tag = '__WBB_SETUP_TAG__'
+  if ([regex]::Matches($html, '<script\b[^>]*\ssrc="setup\.js(?:\?[^"]*)?"[^>]*></script>').Count -ne 1 -or
+      [regex]::Matches($html, [regex]::Escape($tag)).Count -ne 1) {
     throw 'Entrée Blockly pédagogique non conforme.'
   }
   $profileTag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
@@ -286,10 +290,10 @@ def progression_launcher(launcher):
       $html.IndexOf($profileTag) -gt $html.IndexOf($tag)) {
     throw 'Catalogue de profils Grand Prix absent ou duplique.'
   }
-  $replacement = '<script src="setup.js?rev=20261224-context-recovery" data-progression-activity="' + $lesson + '"></script>'
+  $replacement = $tag.Replace('></script>', ' data-progression-activity="' + $lesson + '"></script>')
   $html = $html.Replace($tag, $replacement)
 """
-    text = replace_once(text, anchor, anchor + insertion)
+    text = replace_once(text, anchor, anchor + insertion.replace('__WBB_SETUP_TAG__', tag))
     # Explicit browser selection stays in the host, never in the pupil project.
     start = text.index("function Get-WebeeBlocksChromeLaunch {")
     end = text.index("function Convert-RobotWindowChildUrls {", start)

@@ -243,13 +243,17 @@ def assert_controller_resolution(root):
 def rewrite_html(root, activity, token, port, offered=None):
     path = checked_file(root, PLUGIN / HTML)
     html = path.read_bytes().decode("utf-8")
-    tag = '<script src="setup.js?rev=20261224-context-recovery"></script>'
+    from tools.grand_prix.classroom_context import catalog_tag, require_setup_tag
+    setup_source = checked_file(root, PLUGIN / "setup.js").read_bytes()
+    try:
+        tag = require_setup_tag(html, setup_source)
+    except ValueError:
+        refuse("Catalogue de profils ou entrée Blockly non conforme.")
     profile = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
     if html.count(tag) != 1 or html.count(profile) != 1 or html.index(profile) > html.index(tag):
         refuse("Catalogue de profils ou entrée Blockly non conforme.")
     if offered is not None:
-        from tools.grand_prix.classroom_context import catalog_tag
-        html = catalog_tag(html, offered)
+        html = catalog_tag(html, offered, setup_source)
     elif activity != 8:
         html = html.replace(tag, tag.replace('"></script>', f'" data-progression-activity="{activity}"></script>'))
     if html.count("<head>") != 1:

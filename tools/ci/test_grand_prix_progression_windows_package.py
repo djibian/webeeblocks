@@ -5,6 +5,7 @@ from the repository and the archive. Static evidence cannot establish GUI or
 teacher acceptance.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -196,11 +197,15 @@ def verify(root, include_a8=False):
         raise ValueError("Windows teacher acceptance guide missing or incorrect")
     html = (window / "grand_prix_route_v2.html").read_text(encoding="utf-8")
     profile_tag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
-    revision = "20261224-context-recovery"
-    if not include_a8 and '<script src="setup.js?rev=20261126-portable-open"></script>' in html:
-        revision = "20261126-portable-open"
+    revision = hashlib.sha256((window / "setup.js").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    if not include_a8:
+        for legacy in ("20261224-context-recovery", "20261126-portable-open"):
+            if f'<script src="setup.js?rev={legacy}"></script>' in html:
+                revision = legacy
+                break
     setup_tag = f'<script src="setup.js?rev={revision}"></script>'
-    if (html.count(setup_tag) != 1 or html.count(profile_tag) != 1 or
+    if (re.findall(r'<script\b[^>]*\ssrc="setup\.js(?:\?[^"]*)?"[^>]*></script>', html) != [setup_tag] or
+            html.count(profile_tag) != 1 or
             html.index(profile_tag) > html.index(setup_tag) or
             'data-progression-activity' in html):
         raise ValueError("Host profile must be injected per Windows session, not global")

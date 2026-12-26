@@ -4,6 +4,7 @@ The offered entries are derived from successfully staged native resources.
 They are not READY evidence: the selected controller must attest its identity.
 No user-file access or flight authority belongs to this module.
 """
+import hashlib
 import html
 import json
 import re
@@ -13,7 +14,7 @@ from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 
 FREE_INDEX = 35
 START_WORLD = "webeeblocks-classroom-start.wbt"
-SETUP_TAG = '<script src="setup.js?rev=20261224-context-recovery"></script>'
+SETUP_TAGS = re.compile(r'<script\b[^>]*\ssrc="setup\.js(?:\?[^"]*)?"[^>]*></script>')
 
 
 def world_name(index):
@@ -61,10 +62,18 @@ def stage_contexts(worlds, choices, *, auto_open_free):
     return (worlds / START_WORLD if auto_open_free else start), offered
 
 
-def catalog_tag(page, offered):
-    if page.count(SETUP_TAG) != 1:
+def require_setup_tag(page, setup_source):
+    """Require the sole canonical setup entry, bound to the LF-normalized source."""
+    revision = hashlib.sha256(setup_source.replace(b"\r\n", b"\n")).hexdigest()
+    tag = f'<script src="setup.js?rev={revision}"></script>'
+    if SETUP_TAGS.findall(page) != [tag]:
         raise ValueError("Invalid classroom Robot Window entry point")
+    return tag
+
+
+def catalog_tag(page, offered, setup_source):
+    tag = require_setup_tag(page, setup_source)
     data = html.escape(json.dumps(offered, separators=(",", ":")), quote=True)
-    return page.replace(SETUP_TAG, SETUP_TAG.replace('></script>',
+    return page.replace(tag, tag.replace('></script>',
                         f' data-classroom-session="{secrets.token_hex(16)}" data-classroom-contexts="{data}"></script>'))
 

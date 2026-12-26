@@ -1,4 +1,5 @@
 """Verify the host's world/Robot Window binding and project lifetime."""
+import hashlib
 from pathlib import Path
 import subprocess
 import shlex
@@ -28,13 +29,15 @@ class ProgressionLaunchTests(unittest.TestCase):
                 windows = project / 'plugins/robot_windows'
                 selected = windows / launcher.ROBOT_WINDOW
                 page = (selected / (launcher.ROBOT_WINDOW + '.html')).read_text()
+                revision = hashlib.sha256((selected / 'setup.js').read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                src = f'src="setup.js?rev={revision}"'
                 if activity == 8:
                     self.assertNotIn('data-progression-activity', page)
-                    self.assertIn(launcher.SETUP_TAG, page)
+                    self.assertIn(f'<script {src}></script>', page)
                 else:
                     self.assertEqual(page.count(f'data-progression-activity="{activity}"'), 1)
                 self.assertEqual(page.count(f'<script src="../{launcher.PROFILES}"></script>'), 1)
-                self.assertLess(page.index(launcher.PROFILES), page.index('src="setup.js?rev=20261224-context-recovery"'))
+                self.assertLess(page.index(launcher.PROFILES), page.index(src))
                 self.assertTrue((windows / launcher.PROFILES).is_file())
                 # The selected student page must keep the existing shared
                 # edit, native execution, failure, stop/reset and file controls.

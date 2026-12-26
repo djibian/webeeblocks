@@ -110,6 +110,11 @@ def install_official_assets_for_native_probe(home, folder, evidence_path=None):
     return localized
 
 
+def expected_setup_tag():
+    revision = hashlib.sha256((HTML.parent / 'setup.js').read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return f'<script src="setup.js?rev={revision}"></script>'
+
+
 def prepare_project(folder, port):
     project = folder / 'project'
     (project / 'worlds').mkdir(parents=True)
@@ -125,7 +130,7 @@ def prepare_project(folder, port):
     shutil.copy2(HTML.parent / 'setup.js', route / 'setup.js')
     original = (route / 'grand_prix_route_v2.html').read_text()
     if original.count('</body>') != 1 or \
-       original.count('<script src="setup.js?rev=20261224-context-recovery"></script>') != 1 or \
+       original.count(expected_setup_tag()) != 1 or \
        'src="../blockly_v2/main.js?rev=20261224-reset-settled"' not in original:
         raise RuntimeError('Real route Blockly page no longer has canonical anchors')
     (route / 'grand_prix_route_v2.html').write_text(original.replace(
@@ -571,7 +576,7 @@ def probe_real_route_page(port, timeout=32):
                 page = response.read(180000).decode('utf8', 'replace')
             if status != 200 or 'grand_prix_pause_browser_probe.js' not in page or \
                'src="../blockly_v2/main.js?rev=20261224-reset-settled"' not in page or \
-               page.count('<script src="setup.js?rev=20261224-context-recovery"></script>') != 1:
+               page.count(expected_setup_tag()) != 1:
                 raise RuntimeError('not the genuine test-bound Grand Prix UI')
             (OUT / 'robot-window-http-preflight.json').write_text(json.dumps({
                 'url': url, 'http_status': status, 'native_webots_port': port,

@@ -1,4 +1,5 @@
 """Counterexamples for the exact native launcher orchestration (not GUI evidence)."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -21,6 +22,41 @@ spec.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_setup_revision_binds_exact_source_and_rejects_duplicate_entries(self):
+        from tools.grand_prix.classroom_context import catalog_tag, require_setup_tag
+        script = b"const revision = 1;\n"
+        revision = hashlib.sha256(script).hexdigest()
+        tag = f'<script src="setup.js?rev={revision}"></script>'
+        profile = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
+        page = "<head>" + profile + tag + "</head>"
+        self.assertEqual(require_setup_tag(page, script), tag)
+        self.assertEqual(require_setup_tag(page, script.replace(b"\n", b"\r\n")), tag)
+        self.assertIn(f'src="setup.js?rev={revision}" data-classroom-session=', catalog_tag(page, [], script))
+        for bad in (page.replace(tag, ""), page + tag,
+                    page + '<script src="setup.js"></script>',
+                    page + tag.replace(revision, "0" * 64),
+                    page.replace(revision, "0" * 64),
+                    page.replace(tag, tag.replace('></script>', ' data-classroom-session="stale"></script>'))):
+            with self.subTest(page=bad), self.assertRaises(ValueError):
+                require_setup_tag(bad, script)
+        with self.assertRaises(ValueError):
+            require_setup_tag(page, script + b";")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            window = root / launcher.PLUGIN
+            window.mkdir(parents=True)
+            profile_path = window.parent / "blockly/webeeblocks/grand_prix_progression.js"
+            profile_path.parent.mkdir(parents=True)
+            profile_path.write_text("", encoding="utf-8")
+            (window / "setup.js").write_bytes(script)
+            (window / launcher.HTML).write_text(page, encoding="utf-8")
+            result = launcher.rewrite_html(root, None, "test", 12345, [])
+            self.assertIn(f"setup.js?rev={revision}", result)
+            self.assertIn('data-classroom-contexts="[]"', result)
+            (window / "setup.js").write_bytes(script + b";")
+            with self.assertRaises((ValueError, RuntimeError)):
+                launcher.rewrite_html(root, None, "test", 12345, [])
+
     def test_selection_and_mismatch(self):
         indices = [launcher.selection(a, v) for a, count in enumerate(launcher.COUNTS, 1)
                    for v in range(1, count + 1)]

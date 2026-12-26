@@ -16,7 +16,7 @@ from tools.grand_prix.launch_linux import (
     webots_home,
 )
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
-from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts, catalog_tag
+from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts, catalog_tag, require_setup_tag
 from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.grand_prix.course_active_world_v2 import free_flight_world
 
@@ -58,7 +58,6 @@ def active_progression_activities():
 
 
 ROBOT_WINDOW = 'grand_prix_route_v2'
-SETUP_TAG = '<script src="setup.js?rev=20261224-context-recovery"></script>'
 PROFILES = 'blockly/webeeblocks/grand_prix_progression.js'
 
 # Only the teacher-facing selection menu duplicates these presentation labels.
@@ -141,15 +140,19 @@ def prepare_lesson_project(project, activity, variant=1):
     original = plugins / ROBOT_WINDOW
     page = original / (ROBOT_WINDOW + '.html')
     html = page.read_text(encoding='utf-8')
-    if html.count(SETUP_TAG) != 1 or 'data-progression-activity' in html:
+    try:
+        setup_tag = require_setup_tag(html, (original / 'setup.js').read_bytes())
+    except ValueError as exc:
+        raise RuntimeError('Point d’entrée Blockly Grand Prix incohérent') from exc
+    if 'data-progression-activity' in html:
         raise RuntimeError('Point d’entrée Blockly Grand Prix incohérent')
     profile_tag = f'<script src="../{PROFILES}"></script>'
-    if html.count(profile_tag) != 1 or html.index(profile_tag) > html.index(SETUP_TAG):
+    if html.count(profile_tag) != 1 or html.index(profile_tag) > html.index(setup_tag):
         raise RuntimeError('Catalogue de profils Grand Prix absent ou dupliqué')
     # A8 keeps its original default profile; only A1–A7 select a lesson.
     if activity != 8:
-        html = html.replace(SETUP_TAG,
-            SETUP_TAG.replace('></script>', f' data-progression-activity="{activity}"></script>'))
+        html = html.replace(setup_tag,
+            setup_tag.replace('></script>', f' data-progression-activity="{activity}"></script>'))
 
     worlds = project / 'worlds'
     worlds.mkdir()
@@ -195,7 +198,8 @@ def prepare_classroom_project(project):
     for name in ('setup.js', 'fps_settings.js', 'fps_settings.css'):
         (selected / name).symlink_to(original / name)
     page = original / (ROBOT_WINDOW + '.html')
-    (selected / page.name).write_text(catalog_tag(page.read_text(encoding='utf-8'), offered), encoding='utf-8')
+    (selected / page.name).write_text(catalog_tag(page.read_text(encoding='utf-8'), offered,
+                                                        (original / 'setup.js').read_bytes()), encoding='utf-8')
     return home
 
 
