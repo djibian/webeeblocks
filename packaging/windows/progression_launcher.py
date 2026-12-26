@@ -331,7 +331,11 @@ def asset_server(root):
                 self.close_connection = True
         def do_POST(self):
             self.send_error(405)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    # The browser can open a page's asset connections before this process
+    # is scheduled to accept them. Bound that burst above the default five.
+    class AssetServer(ThreadingHTTPServer):
+        request_queue_size = 64
+    server = AssetServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     thread.start()

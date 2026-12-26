@@ -813,21 +813,24 @@ def observe_failed_classroom_assets(opener, body, package, folder, errors):
     """
     names = ['plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js',
              'plugins/robot_windows/blockly/webeeblocks/activities.js']
-    # Contrast the failed script itself, not just independent controls. Only
-    # actual loopback script URLs listed on this staged page can be requested.
+    # Match the actual staged URLs, including revision queries and data
+    # attributes, not arbitrary URLs reported by the browser.
+    scripts = re.findall(r'<script src="(http://127\.0\.0\.1:[0-9]+/'
+                         r'(plugins/robot_windows/[A-Za-z0-9_./-]+\.js)'
+                         r'(?:\?rev=[A-Za-z0-9_-]+)?)"', body or '')
+    scripts = [(url, name) for url, name in scripts
+               if not any(part in ('', '.', '..') for part in name.split('/'))]
     for error in errors[:8]:
-        url = error.get('url', '')
-        match = re.fullmatch(r'http://127\.0\.0\.1:[0-9]+/(plugins/robot_windows/[A-Za-z0-9_./-]+\.js)', url)
-        if (error.get('kind') == 'resource-error' and match and
-                '..' not in match[1].split('/') and match[1] not in names and
-                '<script src="' + url + '">' in (body or '')):
-            names.append(match[1])
+        for url, name in scripts:
+            if (error.get('kind') == 'resource-error' and error.get('url') == url
+                    and name not in names):
+                names.append(name)
     rows = []
     for name in names:
-        urls = re.findall(r'<script src="(http://127\.0\.0\.1:[0-9]+/' +
-                          re.escape(name) + r')">', body or '')
+        urls = [url for url, path in scripts if path == name]
         row = {'path': name, 'observed_urls': len(urls)}
         if len(urls) == 1:
+            row['url'] = urls[0]
             try:
                 expected = (package / name).read_bytes()
                 with opener.open(urls[0], timeout=3) as response:

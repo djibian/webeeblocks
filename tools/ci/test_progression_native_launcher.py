@@ -1,13 +1,17 @@
 """Counterexamples for the exact native launcher orchestration (not GUI evidence)."""
+from contextlib import ExitStack
 import hashlib
+from http.client import HTTPResponse
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import socket
+import socketserver
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch, Mock
 from urllib.error import HTTPError
@@ -218,6 +222,41 @@ class LauncherTests(unittest.TestCase):
                     with self.assertRaises(HTTPError) as error:
                         launcher.OPENER.open(url + target, timeout=5)
                     self.assertEqual(error.exception.code, 404)
+
+    def test_http_accept_burst(self):
+        # Real sockets, deterministic scheduling pause: the complete asset
+        # burst must fit before the server starts to accept connections.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            css = root / "plugins/robot_windows/blockly_v2/main.css"
+            css.parent.mkdir(parents=True)
+            css.write_bytes(b"test bytes")
+            release = threading.Event()
+            serve = socketserver.BaseServer.serve_forever
+
+            def delayed_accept(server, *args, **kwargs):
+                release.wait()
+                serve(server, *args, **kwargs)
+
+            with patch.object(socketserver.BaseServer, "serve_forever", delayed_accept):
+                with launcher.asset_server(root) as port, ExitStack() as clients:
+                    pending = []
+                    try:
+                        for _ in range(32):
+                            client = clients.enter_context(socket.create_connection(
+                                ("127.0.0.1", port), timeout=2))
+                            client.sendall(b"GET /plugins/robot_windows/blockly_v2/main.css?rev=burst HTTP/1.1\r\n"
+                                           b"Host: localhost\r\nConnection: close\r\n\r\n")
+                            pending.append(client)
+                    finally:
+                        release.set()
+                    for client in pending:
+                        client.settimeout(5)
+                        with HTTPResponse(client) as reply:
+                            reply.begin()
+                            self.assertEqual(reply.status, 200)
+                            self.assertEqual(reply.read(), b"test bytes")
+                            self.assertEqual(reply.headers["Connection"], "close")
 
     def test_package_integrity_refuses_extra_or_changed_files(self):
         with tempfile.TemporaryDirectory() as temp:
