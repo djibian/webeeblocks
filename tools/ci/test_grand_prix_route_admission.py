@@ -870,7 +870,8 @@ int main(int argc,char** argv){
   now=2.144;
   const auto wrongKey=documentPrefix+"RECOVER "+documentEpoch+" "+std::string(64,'f')+" "+terminalDocument;
   assert(gp_route_recovery_message(wrongKey.c_str())==1);oldDocumentStillOwns();
-  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // not READY
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 &&
+    reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch); // capability, not READY
   assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
   assert(gp_route_recovery_message(terminalRecovery.c_str())==1);
   assert(!wbb_document::session.receive(documentFrame("RESET").c_str()).payload); // old owner revoked
@@ -899,6 +900,54 @@ int main(int argc,char** argv){
   ready();assert(gp_u_filter_raw(get.c_str())==0);
   assert(reply==prefix+epoch);
   std::printf("F2_TERMINAL_LAND_RECOVER_RESET_REQUIRED_THEN_READY\n");
+  // Same native capability, independent of the pedagogical failure cause.
+  for(bool deadline:{false,true}) {
+    admit();alive(2144);
+    if(deadline) {
+      now=212.112;
+      assert(gp_u_deadline(now,0)==1 && vehicle==timed);
+    } else {
+      assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 STOP")==1);
+      vehicle=failed;
+      assert(gp_u_deadline(now,0)==0);
+    }
+    const auto newOwner=std::string(64,deadline?'f':'d');
+    const auto rotate=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+newOwner;
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    if(!deadline)alive(2176);else now+=.032;
+    assert(gp_u_deadline(now,1)==0);gp_u_file_idle(1);
+    const auto verdict=vehicle;
+    assert(verdict==(deadline?timed:failed));
+    assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+    gp_u_file_idle(0);
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    gp_u_file_idle(1);
+    vehicle="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt=2 oracle=grand-prix-route-v2 status=not-achieved";
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    vehicle=verdict;
+    reply.clear();assert(gp_u_filter_raw(get.c_str())==0 &&
+      reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+    assert(gp_route_recovery_message(rotate.c_str())==1 && vehicle==verdict);
+    assert(!wbb_document::session.receive(documentFrame("RESET").c_str()).payload);
+    const auto newChallenge=wbb_document::session.receive((documentPrefix+"DISCOVER "+newOwner).c_str());
+    const auto newEpoch=newChallenge.reply.substr(challengePrefix.size(),32);
+    assert(newEpoch!=documentEpoch && newChallenge.reply==challengePrefix+newEpoch+" "+newOwner);
+    assert(wbb_document::session.receive((documentPrefix+"CLAIM "+newEpoch+" "+newOwner+" "+recoveryKey).c_str()).payload);
+    documentEpoch=newEpoch;documentOwner=newOwner;
+    assert(gp_u_filter_raw(get.c_str())==0 &&
+      reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+    assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+    query(0);
+    for(const char* effect:{"TAKEOFF 0.4","MOVE 0.1","LAND","STOP"}) {
+      const std::string request="WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 "+std::string(effect);
+      assert(gp_u_filter_raw(request.c_str())==0);
+    }
+    assert(vehicle==verdict);
+    assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+    fresh();reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+    ready();assert(gp_u_filter_raw(get.c_str())==0 && reply==prefix+epoch);
+    std::printf("F2_BIS_%s_RECOVER_RESET_ONLY_THEN_READY\n",deadline?"DEADLINE":"STOP");
+  }
   fresh();ready();assert(load(1,epoch)==0);
   assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
   assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");

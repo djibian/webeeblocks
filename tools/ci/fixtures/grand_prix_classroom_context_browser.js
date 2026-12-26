@@ -423,6 +423,68 @@ async function offlineDocument(c,manager) {
       resetDisabled:control('resetSimulation').disabled,contextDisabled:button().disabled});
   }
 }
+// Read-only native capability on the actual authenticated wire. STOP ACK
+// can precede physical ground confirmation; do not reload on that ACK alone.
+async function waitResetOnly(c) {
+  const wire=c.wire, nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    b=>b.toString(16).padStart(2,'0')).join('');
+  const expected='GP_CONTEXT_V1 RESET_REQUIRED nonce='+nonce+
+    ' course='+c.identity.course+' epoch='+c.identity.epoch;
+  const previous=wire.receive;
+  let observed=null;
+  function receive(value,robot) {
+    if(value===expected)observed=value;
+    else previous.call(wire,value,robot);
+  }
+  wire.receive=receive;
+  try {
+    const end=Date.now()+35000;
+    while(!observed&&!wire.transportClosed&&Date.now()<end) {
+      wire.send('GP_CONTEXT_V1 GET nonce='+nonce);
+      await delay(250);
+    }
+    requireThat(observed===expected,'terminal native RESET capability not confirmed');
+    return observed;
+  } finally {if(wire.receive===receive)wire.receive=previous;}
+}
+async function reloadTerminal(c,manager,previous,terminal,extra={}) {
+  const documentEpoch=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+'a'.repeat(32)).split(' ')[2];
+  const saved={terminal,course:c.identity.course,epoch:c.identity.epoch,
+    bytes:manager.encodeCurrent(),name:manager.currentName(),clean:manager.sessionDraft().clean,
+    target:manager.hasCurrentTarget(),documentEpoch};
+  requireThat(saved.bytes===previous.bytes&&saved.clean===previous.clean,
+    'terminal simulation changed restored document');
+  await record('TERMINAL_'+terminal+'_BEFORE_RELOAD',{...snapshot(),...saved,...extra,
+    runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled});
+  sessionStorage.setItem(reloadKey+'-document',JSON.stringify(saved));
+  sessionStorage.setItem(reloadKey,String(seq));
+  window.location.reload();
+}
+async function stopThenReload(c,manager,previous) {
+  const submit=document.getElementById('submit');
+  let admitted=false;
+  const tick=event=>{
+    const binding=window.WebeeBlocksRouteClockBinding?.();
+    const raw=event.detail?.raw||'';
+    const match=/^GP_ROUTE_CLOCK_V1 TICK nonce=([0-9a-f]{32}) attempt=([1-9][0-9]*) seconds=([1-9][0-9]*)$/.exec(raw);
+    if(binding&&match&&match[1]===binding.nonce&&Number(match[2])===binding.attempt)admitted=true;
+  };
+  window.addEventListener('webeeblocks-route-native-clock',tick);
+  try {
+    requireThat(!submit.disabled,'STOP witness program unavailable');
+    submit.click();
+    await until(()=>window.runtimeRunning&&admitted,35000);
+    requireThat(button().disabled&&!submit.disabled,'STOP witness did not enter native execution');
+    submit.click(); // real pupil STOP, not LAND or an injected terminal state
+    await until(()=>state()==='ARRÊTÉ'&&!window.runtimeRunning&&!window.runtimeOutcomePending&&
+      !window.runtimeStopPending&&!window.runtimeSafetyUnknown,35000);
+  } finally {window.removeEventListener('webeeblocks-route-native-clock',tick);}
+  const nativeResetOnly=await waitResetOnly(c);
+  requireThat(state()==='ARRÊTÉ'&&!window.runtimeSafetyUnknown&&
+    c.identity.epoch===previous.epoch&&manager.encodeCurrent()===previous.bytes&&
+    manager.hasCurrentTarget()===previous.target,'STOP lost document or native context');
+  await reloadTerminal(c,manager,previous,'STOP',{nativeResetOnly,admitted});
+}
 async function main() {
   if(firstAdmission && reloadSequence===null) {
     await until(()=>window.WebeeBlocksProjectManager && state()==='ERREUR' && document.body.dataset.projectFileMode);
@@ -505,16 +567,7 @@ async function main() {
         const observer=observeFlightWork(window.workspace,manager);
         try {await completeFreeFlight(c,manager,previous.bytes,observer);}
         finally {observer.finish();}
-        const oldDocumentEpoch=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+'a'.repeat(32)).split(' ')[2];
-        const terminal={terminal:true,course:c.identity.course,epoch:c.identity.epoch,
-          bytes:manager.encodeCurrent(),name:manager.currentName(),clean:manager.sessionDraft().clean,
-          target:manager.hasCurrentTarget(),documentEpoch:oldDocumentEpoch};
-        requireThat(terminal.bytes===previous.bytes&&terminal.clean===previous.clean,'LAND changed restored document');
-        await record('TERMINAL_LAND_BEFORE_RELOAD',{...snapshot(),...terminal,
-          runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled});
-        sessionStorage.setItem(reloadKey+'-document',JSON.stringify(terminal));
-        sessionStorage.setItem(reloadKey,String(seq));
-        window.location.reload();
+        await reloadTerminal(c,manager,previous,'LAND');
         return;
       }
       const reset=document.getElementById('resetSimulation');
@@ -528,7 +581,7 @@ async function main() {
         manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
         'terminal reload did not preserve work and grant only an explicit RESET');
       if(chromeFiles)requireThat((await chromeTarget(c)).permission==='granted','terminal reload revoked Chrome permission');
-      await record('TERMINAL_RELOAD_RECOVERED',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
+      await record(previous.terminal==='STOP'?'STOP_RELOAD_RECOVERED':'TERMINAL_RELOAD_RECOVERED',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
         clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
         runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled,
         resetEnabled:!reset.disabled,resetRequired:c.identity.kind==='RESET_REQUIRED',running:window.runtimeRunning});
@@ -540,9 +593,10 @@ async function main() {
         manager.encodeCurrent()===previous.bytes&&manager.currentName()===previous.name&&
         manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
         'terminal recovery RESET changed work or failed to admit the same native context');
-      await record('TERMINAL_RELOAD_RESET',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
+      await record(previous.terminal==='STOP'?'STOP_RELOAD_RESET':'TERMINAL_RELOAD_RESET',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
         clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
         running:window.runtimeRunning,ready:c.canChoose()});
+      if(previous.terminal==='LAND') {await stopThenReload(c,manager,previous);return;}
       if(chromeFiles||qtFiles)await offlineDocument(c,manager);
       // The existing offline Open witness ends on a clean, authorized file.
       // Make a distinct edit and leave it unsaved for the host's real close

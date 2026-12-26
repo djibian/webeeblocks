@@ -59,7 +59,10 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
                      ('FREE_AFTER_INTERRUPTION', FREE_FLIGHT_IDENTIFIER),
                      ('TERMINAL_LAND_BEFORE_RELOAD', FREE_FLIGHT_IDENTIFIER),
                      ('TERMINAL_RELOAD_RECOVERED', FREE_FLIGHT_IDENTIFIER),
-                     ('TERMINAL_RELOAD_RESET', FREE_FLIGHT_IDENTIFIER)])
+                     ('TERMINAL_RELOAD_RESET', FREE_FLIGHT_IDENTIFIER),
+                     ('TERMINAL_STOP_BEFORE_RELOAD', FREE_FLIGHT_IDENTIFIER),
+                     ('STOP_RELOAD_RECOVERED', FREE_FLIGHT_IDENTIFIER),
+                     ('STOP_RELOAD_RESET', FREE_FLIGHT_IDENTIFIER)])
     if qt_files is not None:
         expected.extend([('NATIVE_CLOSE_READY', FREE_FLIGHT_IDENTIFIER), ('NATIVE_CLOSE_RECOVERED', None)])
     if chrome_revocation:
@@ -153,21 +156,42 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
         'Contexte disponible : A4' not in recovered.get('detail','') or
         returned.get('state') != 'PRÊT' or returned.get('oldWireClosed') is not True):
         raise RuntimeError('interrupted LOAD did not recover exact request, real context and document')
-    terminal, terminal_recovered, terminal_reset = (values[s] for s in (
-        'TERMINAL_LAND_BEFORE_RELOAD', 'TERMINAL_RELOAD_RECOVERED', 'TERMINAL_RELOAD_RESET'))
-    if (any(v['epoch'] != returned['epoch'] or v.get('bytes') != returned['bytes'] or
-            v.get('name') != returned['name'] or v.get('clean') != returned['clean'] or
-            type(v.get('target')) is not bool or v['target'] != returned['target']
-            for v in (terminal, terminal_recovered, terminal_reset)) or
-        any(v.get('state') != 'TERMINÉ' or v.get('runDisabled') is not True or
-            v.get('contextDisabled') is not True for v in (terminal, terminal_recovered)) or
-        terminal_recovered.get('resetEnabled') is not True or terminal_recovered.get('resetRequired') is not True or
-        terminal_recovered.get('running') is not False or terminal_reset.get('running') is not False or
-        len(terminal.get('documentEpoch','')) != 32 or len(terminal_recovered.get('documentEpoch','')) != 32 or
-        terminal['documentEpoch'] == terminal_recovered['documentEpoch'] or
-        terminal_reset.get('documentEpoch') != terminal_recovered['documentEpoch'] or
-        terminal_reset.get('state') != 'PRÊT' or terminal_reset.get('ready') is not True):
-        raise RuntimeError('terminal LAND recovery did not require explicit RESET or preserve document authority')
+    # Same relation for successful and stopped attempts: doc/capability
+    # authority is independent of the pedagogical outcome.
+    prior=returned
+    for kind, stages, before_state in (
+        ('LAND', ('TERMINAL_LAND_BEFORE_RELOAD', 'TERMINAL_RELOAD_RECOVERED',
+                  'TERMINAL_RELOAD_RESET'), 'TERMINÉ'),
+        ('STOP', ('TERMINAL_STOP_BEFORE_RELOAD', 'STOP_RELOAD_RECOVERED',
+                  'STOP_RELOAD_RESET'), 'ARRÊTÉ'),
+    ):
+        terminal, terminal_recovered, terminal_reset = (values[s] for s in stages)
+        if (any(v['epoch'] != prior['epoch'] or v.get('bytes') != prior['bytes'] or
+                v.get('name') != prior['name'] or v.get('clean') != prior['clean'] or
+                type(v.get('target')) is not bool or v['target'] != prior['target']
+                for v in (terminal, terminal_recovered, terminal_reset)) or
+            terminal.get('state') != before_state or terminal_recovered.get('state') != 'TERMINÉ' or
+            any(v.get('runDisabled') is not True or v.get('contextDisabled') is not True
+                for v in (terminal, terminal_recovered)) or
+            terminal_recovered.get('resetEnabled') is not True or terminal_recovered.get('resetRequired') is not True or
+            terminal_recovered.get('running') is not False or terminal_reset.get('running') is not False or
+            len(terminal.get('documentEpoch','')) != 32 or len(terminal_recovered.get('documentEpoch','')) != 32 or
+            terminal['documentEpoch'] == terminal_recovered['documentEpoch'] or
+            terminal_reset.get('documentEpoch') != terminal_recovered['documentEpoch'] or
+            terminal_reset.get('state') != 'PRÊT' or terminal_reset.get('ready') is not True):
+            raise RuntimeError(kind+' terminal recovery did not require explicit RESET or preserve document authority')
+        if kind == 'STOP':
+            # Receipt of the exact native read-only capability before reload,
+            # after an observed native admitted clock tick and pupil STOP.
+            prefix='GP_CONTEXT_V1 RESET_REQUIRED nonce='
+            receipt=terminal.get('nativeResetOnly','')
+            nonce=receipt[len(prefix):len(prefix)+32]
+            if (terminal.get('admitted') is not True or
+                terminal['documentEpoch'] != prior['documentEpoch'] or
+                len(nonce)!=32 or any(ch not in '0123456789abcdef' for ch in nonce) or
+                receipt!=prefix+nonce+' course='+terminal['course']+' epoch='+terminal['epoch']):
+                raise RuntimeError('grounded native STOP before reload not established')
+        prior=terminal_reset
     # Browser-native socket closure is stronger than the logical transportClosed
     # flags. The rows are only the enumerated retired connections, not an OS
     # resource census or a garbage-collection measurement.

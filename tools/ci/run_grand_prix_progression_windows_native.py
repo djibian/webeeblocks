@@ -805,14 +805,23 @@ class ClassroomPageProbe:
             self.server.seal()
 
 
-def observe_failed_classroom_assets(opener, body, package, folder):
+def observe_failed_classroom_assets(opener, body, package, folder, errors):
     """Post-failure host-side contrast only; no retry or browser substitution.
 
     A successful host GET does not prove Chrome had access at the earlier
     failure. Bind requests to the actual staged page and immutable package.
     """
-    names = ('plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js',
-             'plugins/robot_windows/blockly/webeeblocks/activities.js')
+    names = ['plugins/robot_windows/blockly_v2/vendor/blockly_compressed.js',
+             'plugins/robot_windows/blockly/webeeblocks/activities.js']
+    # Contrast the failed script itself, not just independent controls. Only
+    # actual loopback script URLs listed on this staged page can be requested.
+    for error in errors[:8]:
+        url = error.get('url', '')
+        match = re.fullmatch(r'http://127\.0\.0\.1:[0-9]+/(plugins/robot_windows/[A-Za-z0-9_./-]+\.js)', url)
+        if (error.get('kind') == 'resource-error' and match and
+                '..' not in match[1].split('/') and match[1] not in names and
+                '<script src="' + url + '">' in (body or '')):
+            names.append(match[1])
     rows = []
     for name in names:
         urls = re.findall(r'<script src="(http://127\.0\.0\.1:[0-9]+/' +
@@ -919,7 +928,8 @@ def _restricted_public_case(package, home, folder, *, expect_welcome=False, clas
                         events = probe.snapshot()
                         if any(event['stage'] == 'FAIL' for event in events):
                             if events[-1].get('value', {}).get('startup', {}).get('errors'):
-                                observe_failed_classroom_assets(opener, probe.body, package, folder)
+                                observe_failed_classroom_assets(opener, probe.body, package, folder,
+                                                                events[-1]['value']['startup']['errors'])
                             raise RuntimeError('Windows classroom browser qualification failed: ' + str(events[-1]))
                         stages = {event['stage']: event['value'] for event in events}
                         for stage, phase, name in (('CHROME_PICKER_READY', 'save', 'chrome-reload.wbb'),

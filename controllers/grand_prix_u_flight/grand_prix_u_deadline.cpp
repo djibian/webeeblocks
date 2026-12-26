@@ -801,39 +801,58 @@ extern "C" void gp_u_file_idle(int idle) {
 #endif
 }
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
-// Success is latched by the native flight guard only after an achieved
-// outcome on the ground, before expiry. Require the same incarnation and
-// current physical idle evidence; this is NOT fresh TAKEOFF/LOAD admission.
-static bool classroomTerminal() {
-  if(classroomWorld().empty() || contextEpoch.empty() || contextRetiring ||
-     begin<0 || !success || expired || !landed || !fileIdle || routeEpoch.empty() ||
-     attempt!=routeAttempt || routePausePhase!=RoutePausePhase::IDLE || routePauseAbortLanding ||
-     routePauseAbortAdmission || routeLockedLandStop || !routeFpsPendingNonce.empty())return false;
+// The ordinary non-actuating admission query and classroom lifecycle share
+// READY evidence, but only classroom contexts carry world/transition authority.
+static bool routeReady() {
+  unsigned long long current=0;long long now=0;
+  return begin<0 && !expired && fileIdle &&
+    currentAttempt(current) && current==routeAttempt &&
+    routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
+}
+enum class ContextCapability { UNAVAILABLE, READY, RESET_ONLY };
+static ContextCapability classroomCapability(const std::string& world) {
+  if(world.empty() || contextRetiring || !fileIdle ||
+     routePausePhase!=RoutePausePhase::IDLE || routePauseAbortLanding ||
+     routePauseAbortAdmission || routeLockedLandStop || !routeFpsPendingNonce.empty())
+    return ContextCapability::UNAVAILABLE;
+  if(begin<0)
+    return routeReady()?ContextCapability::READY:ContextCapability::UNAVAILABLE;
+  // A terminal attempt must still belong to this native incarnation, with
+  // current positive ground/idle observation. Its pedagogical result is NOT
+  // the authority for RESET. A contradictory or foreign outcome stays fenced.
+  if(contextEpoch.empty() || !landed || routeEpoch.empty() || attempt!=routeAttempt)
+    return ContextCapability::UNAVAILABLE;
   std::string config;long long now=0;
   if(!currentConfig(config) || config!=routeConfig || !routeTime(wb_robot_get_time(),now) ||
-     now<begin || now<routeAlive)return false;
+     now<begin || now<routeAlive)return ContextCapability::UNAVAILABLE;
   WbFieldRef field=wb_supervisor_node_get_field(wb_supervisor_node_get_self(),"customData");
   const char *raw=field?wb_supervisor_field_get_sf_string(field):nullptr;
-  return raw && raw=="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt="+std::to_string(attempt)+
-    " oracle="+oracleName+" status=achieved";
+  const std::string prefix="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt="+std::to_string(attempt)+
+    " oracle="+oracleName+" status=";
+  if(!raw)return ContextCapability::UNAVAILABLE;
+  const std::string outcome(raw);
+  if(success)
+    return !expired && outcome==prefix+"achieved"?
+      ContextCapability::RESET_ONLY:ContextCapability::UNAVAILABLE;
+  const std::string negative=prefix+"not-achieved", reason=negative+" reason=";
+  const bool terminal=outcome==negative ||
+    (outcome.rfind(reason,0)==0 && outcome.size()>reason.size() &&
+     std::all_of(outcome.begin()+reason.size(),outcome.end(),
+       [](char ch){return (ch>='a'&&ch<='z')||ch=='-';}));
+  return terminal?ContextCapability::RESET_ONLY:ContextCapability::UNAVAILABLE;
 }
 #endif
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
 extern "C" int gp_route_recovery_message(const char *raw) {
   constexpr const char *prefix="WEBEEBLOCKS_DOCUMENT_V1 RECOVER ";
   if(!raw || std::strncmp(raw,prefix,std::strlen(prefix)))return 0;
-  // A healthy idle incarnation or a positively attested terminal landing
-  // can rotate document ownership. Neither branch starts an attempt.
-  unsigned long long current=0;long long now=0;
-  const bool ready=!classroomWorld().empty() && !contextRetiring && begin<0 && !expired &&
-     fileIdle && landed && routePausePhase==RoutePausePhase::IDLE &&
-     routeFpsPendingNonce.empty() && currentAttempt(current) && current==routeAttempt &&
-     routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
-  const bool terminal=classroomTerminal();
-  if((ready || terminal) && wbb_document::session.recover(raw)) {
-    // The world/broker incarnation does not change. Terminal recovery must
-    // never publish CURRENT or grant a flight effect before native RESET.
-    contextRecoveredTerminal=terminal;
+  const auto capability=classroomCapability(classroomWorld());
+  // Rotation authenticates the document, not a flight effect. READY
+  // recovery retains its original additional positive-ground requirement.
+  if((capability==ContextCapability::RESET_ONLY ||
+      (capability==ContextCapability::READY && landed)) &&
+     wbb_document::session.recover(raw)) {
+    contextRecoveredTerminal=capability==ContextCapability::RESET_ONLY;
     routeClockNonce.clear();routeClockLastSecond=-1;
   }
   return 1;
@@ -876,14 +895,11 @@ extern "C" int gp_u_filter_raw(const char *message) {
     const std::string world=classroomWorld();
     if(world.empty())return 0;
     const auto slash=world.find_last_of("/\\");
-    unsigned long long current=0;long long now=0;
-    const bool ready=!contextRetiring && begin<0 && !expired && fileIdle &&
-      routePausePhase==RoutePausePhase::IDLE && routeFpsPendingNonce.empty() &&
-      currentAttempt(current) && current==routeAttempt &&
-      routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
+    const auto capability=classroomCapability(world);
+    const bool ready=capability==ContextCapability::READY;
     const std::string get="GET nonce=";
     if(request.rfind(get,0)==0 && routeFpsNonce(request.substr(get.size()))) {
-      const bool resetRequired=contextRecoveredTerminal && classroomTerminal();
+      const bool resetRequired=capability==ContextCapability::RESET_ONLY;
       if(!ready && !resetRequired)return 0; // Poll only; never perform an effect.
       if(contextEpoch.empty()) {
         char token[33];if(!freshNativeToken(token))return 0;contextEpoch=token;
@@ -1028,10 +1044,9 @@ extern "C" int gp_u_filter_raw(const char *message) {
     int queryId=0;
     if(separator!=std::string::npos && query.substr(separator)==" ADMISSION" &&
        canonicalNumber(query.substr(0,separator),queryId) && queryId>0) {
-      unsigned long long current=0;long long now=0;
-      const bool available=begin<0 && !expired && fileIdle &&
-        currentAttempt(current) && current==routeAttempt &&
-        routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
+      const std::string world=classroomWorld();
+      const bool available=world.empty()?routeReady():
+        classroomCapability(world)==ContextCapability::READY;
       char reply[128];
       std::snprintf(reply,sizeof(reply),"WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d VALUE %d",
                     queryId,available?1:0);
@@ -1046,7 +1061,7 @@ extern "C" int gp_u_filter_raw(const char *message) {
   // the fresh document until the existing physical RESET has completed.
   // Read-only OUTCOME and the already guarded file operations remain safe.
   if(contextRecoveredTerminal && parsed && std::strcmp(cmd,"OUTCOME") &&
-     (std::strcmp(cmd,"RESET") || !classroomTerminal())) {
+     (std::strcmp(cmd,"RESET") || classroomCapability(classroomWorld())!=ContextCapability::RESET_ONLY)) {
     char reply[128];std::snprintf(reply,sizeof(reply),
       "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR BUSY",id);
     sendRouteText(reply);return 0;
