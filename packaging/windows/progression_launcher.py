@@ -858,13 +858,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
     source, courses = verify_package(root)
+    # All entry paths use modules from the manifest-verified package only.
+    # CPython -I deliberately excludes the script directory.
+    sys.path.insert(0, str(root))
     activity = args.activity
     if activity == 0 and not args.validate_only:
         if args.variant or args.index is not None:
             refuse("Un parcours explicite nécessite une activité explicite.")
-        # The verified package is the only module source for the isolated
-        # interpreter. Default startup needs no terminal input or activity.
-        sys.path.insert(0, str(root))
         assert_controller_resolution(root)
         webots = find_webots(args.webots_home)
         try:

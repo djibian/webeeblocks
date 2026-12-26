@@ -238,6 +238,37 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 launcher.verify_package(root)
 
+    def test_explicit_preflight_adds_only_verified_package_to_isolated_path(self):
+        fake_os = Mock(wraps=os)
+        fake_os.name = "nt"
+        course_manifest = {"course_ids": [str(i) for i in range(35)]}
+        package = str(Path(launcher.__file__).resolve().parent)
+        isolated = [entry for entry in launcher.sys.path if entry != package]
+        def verify(root):
+            self.assertEqual(str(root), package)
+            self.assertEqual(launcher.sys.path, isolated)
+            return "a"*40, course_manifest
+        def preflight(root, activity, index, fps, course_id):
+            self.assertEqual(launcher.sys.path, [package, *isolated])
+            self.assertEqual((str(root), activity, index, fps, course_id),
+                             (package, 1, 0, 20, "0"))
+        with (patch.object(launcher, "os", fake_os),
+              patch.object(launcher, "verify_package", side_effect=verify) as verify_mock,
+              patch.object(launcher, "assert_controller_resolution"),
+              patch.object(launcher, "find_webots", return_value="webots"),
+              patch.object(launcher, "preflight", side_effect=preflight) as check,
+              patch.object(launcher.sys, "path", list(isolated)),
+              patch("builtins.input", side_effect=AssertionError("unexpected terminal prompt"))):
+            self.assertEqual(launcher.main(["--activity", "1", "--variant", "1", "--validate-only"]), 0)
+            verify_mock.assert_called_once()
+            check.assert_called_once()
+        with (patch.object(launcher, "os", fake_os),
+              patch.object(launcher, "verify_package", side_effect=ValueError("invalid package")),
+              patch.object(launcher.sys, "path", list(isolated))):
+            with self.assertRaisesRegex(ValueError, "invalid package"):
+                launcher.main(["--activity", "1", "--variant", "1", "--validate-only"])
+            self.assertEqual(launcher.sys.path, isolated)
+
     def test_default_entry_does_not_prompt_or_select_a_course(self):
         fake_os = Mock(wraps=os)
         fake_os.name = "nt"
