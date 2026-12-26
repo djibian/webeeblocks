@@ -762,6 +762,9 @@
       window.WebeeBlocksProjectManager = manager;
       var recovered=false;
       if(documentAvailable) {
+        // The first authenticated document needs its ordinary editing toolbox
+        // even if native admission failed. Only activation publishes a course.
+        if(!admitted && rawDraft===null)workspace.updateToolbox(buildToolbox(runtimeProfile));
         if(rawDraft!==null) {
           // Qt references survive ONLY proven rotation of the same native
           // broker. A new process or unavailable broker can never inherit them.
@@ -786,7 +789,7 @@
         persistDraft();
       }
       supported = manager.nativeFileSystemAccess;
-      document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport.mode || 'native') : (classroom && !documentAvailable ? 'awaiting-activity' : 'unavailable');
+      document.body.dataset.projectFileMode = supported ? (classroom && transport===brokerTransport ? 'wwi' : transport===browserTransport ? 'browser-native' : transport.mode || 'native') : (classroom && !documentAvailable ? 'awaiting-activity' : 'unavailable');
       window.dispatchEvent(new CustomEvent('webeeblocks-project-files-ready', {
         detail: {nativeFileSystemAccess: supported, mode: document.body.dataset.projectFileMode}
       }));

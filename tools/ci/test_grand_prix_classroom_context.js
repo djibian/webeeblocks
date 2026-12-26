@@ -102,7 +102,7 @@ async function proveIndependentDocument() {
   async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false}={}) {
     const store=new Map(prior?[[draftKey,JSON.stringify(prior)]]:[]);
     const controls={},listeners={},effects=[];
-    let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change;
+    let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change,toolbox=null;
     const wire={transportClosed:false,documentSession:{recovered:()=>false}};
     const backend={ready:true,capabilities:{}};
     const admitted={choice:free,wire,backend,identity:{kind:terminal?'RESET_REQUIRED':'CURRENT',course:free.course}};
@@ -114,16 +114,16 @@ async function proveIndependentDocument() {
       }},activate(value){assert.equal(value,admitted);context.runtimeBackend=backend;
         this.identity=admitted.identity;context.runtimeTerminal=terminal;},
       change(){assert.fail('document activity triggered LOAD');}};
-    const transport={nativeFileSystemAccess:available,mode:'browser-native'};
+    const transport={nativeFileSystemAccess:available}; // production browser transport has no mode before admission
     const document={body:{dataset:{}},getElementById:id=>['activityVariant','projectRecoveryDialog'].includes(id)?null:
       (controls[id]||(controls[id]={dataset:{},handlers:{},addEventListener(n,f){this.handlers[n]=f;}}))};
-    const ws={setIsReadOnly(v){readOnly=v;},isReadOnly:()=>readOnly,addChangeListener(f){change=f;}};
+    const ws={updateToolbox(v){toolbox=v;},setIsReadOnly(v){readOnly=v;},isReadOnly:()=>readOnly,addChangeListener(f){change=f;}};
     const w={WebeeBlocksClassroomContexts:classroom,
       sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))},
       addEventListener:(n,f)=>{listeners[n]=f;},dispatchEvent(){},confirm:()=>true};
     const context={window:w,document,workspace:ws,runtimeProfile:profile,runtimeBackend:null,
       runtimeProjectPending:false,runtimeRunning:false,runtimeOutcomePending:false,
-      runtimeTerminal:false,runtimeSafetyUnknown:!admit,updateRuntimeActions(){},setRuntimeStatus(s){effects.push(s);},
+      runtimeTerminal:false,runtimeSafetyUnknown:!admit,buildToolbox(p){return p.id;},updateRuntimeActions(){},setRuntimeStatus(s){effects.push(s);},
       Blockly:{},WebeeBlocksActivityProfiles:{},WebeeBlocksActivities:{DOCUMENT:{activities:[profile]},PROJECT_DOCUMENT:{},BLOCK_CATALOG:{}},
       profileFieldOptions:{setProfile(){},applyWorkspace(){}},WebeeBlocksSemanticAst:{},
       WebeeBlocksActivityContract:{applyFieldBounds(){}},
@@ -147,6 +147,8 @@ async function proveIndependentDocument() {
     const editable=key&&(!refused||prior!==null||admit);
     assert.equal(!!classroom.editorReady,editable);
     assert.equal(readOnly,!editable);
+    if(!prior&&!admit)assert.equal(toolbox,editable?profile.id:null,'initial toolbox must follow document authority');
+    if(editable&&available)assert.equal(document.body.dataset.projectFileMode,'browser-native');
     assert.equal(controls.projectNew.disabled,!editable);
     assert.equal(controls.projectOpen.disabled,!(editable&&available));
     assert.equal(controls.projectSaveAs.disabled,!(editable&&available));

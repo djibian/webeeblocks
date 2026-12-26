@@ -198,6 +198,8 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
                     'runDisabled', 'resetDisabled', 'contextDisabled')) or
                 type(unavailable.get('socket')) is not int or unavailable['socket'] != 3 or
                 unavailable.get('target') is not False or
+                type(unavailable.get('toolboxItems')) is not int or unavailable['toolboxItems'] <= 0 or
+                unavailable.get('mode') != 'browser-native' or
                 json.loads(unavailable['bytes'])['workspace'].get('blocks', {}).get('blocks', []) != [] or
                 picker.get('title') != 'WebeeBlocks First Admission File Probe' or picker.get('focused') is not True or
                 picker.get('userAgent') != saved.get('userAgent') or 'Chrome/' not in saved.get('userAgent','') or

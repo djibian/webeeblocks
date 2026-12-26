@@ -431,16 +431,21 @@ async function main() {
     const available=id=>!control(id).hidden&&!control(id).disabled;
     const safe=()=>!c.identity&&!window.runtimeBackend&&!window.runtimeRunning &&
       control('submit').disabled&&control('resetSimulation').disabled&&button().disabled;
-    requireThat(firstInterrupted?.authenticated&&firstInterrupted.draftAbsent&&
-      firstInterrupted.socket instanceof WebSocket&&firstInterrupted.socket.readyState===WebSocket.CLOSED&&
-      safe()&&c.editorReady&&!ws.isReadOnly()&&!control('blocklyDiv').inert&&
-      available('projectNew')&&available('projectOpen')&&available('projectSaveAs')&&
-      !available('projectSave')&&!manager.hasCurrentTarget()&&!ws.getAllBlocks(false).length&&
-      document.body.dataset.projectFileMode==='browser-native',
-      'first legitimate document remained locked after native admission failure');
+    const firstChecks={
+      authenticated: firstInterrupted?.authenticated===true, draftAbsent:firstInterrupted?.draftAbsent===true,
+      socketClosed:firstInterrupted?.socket instanceof WebSocket&&firstInterrupted.socket.readyState===WebSocket.CLOSED,
+      safe:safe(), editorReady:c.editorReady===true, editable:!ws.isReadOnly()&&!control('blocklyDiv').inert,
+      toolboxItems:ws.getToolbox()?.getToolboxItems()?.length??0,
+      newAvailable:available('projectNew'), openAvailable:available('projectOpen'), saveAsAvailable:available('projectSaveAs'),
+      saveDisabled:!available('projectSave'), targetAbsent:!manager.hasCurrentTarget(), empty:!ws.getAllBlocks(false).length,
+      mode:document.body.dataset.projectFileMode
+    };
+    requireThat(Object.entries(firstChecks).every(([key,value])=>key==='toolboxItems'?value>0:
+      key==='mode'?value==='browser-native':value===true),
+      'first legitimate document remained locked after native admission failure: '+JSON.stringify(firstChecks));
     await record('FIRST_ADMISSION_UNAVAILABLE',{...snapshot(),documentEpoch:firstInterrupted.documentEpoch,
       draftAbsent:firstInterrupted.draftAbsent,authenticated:firstInterrupted.authenticated,
-      socket:firstInterrupted.socket.readyState,bytes:manager.encodeCurrent(),target:manager.hasCurrentTarget(),
+      toolboxItems:firstChecks.toolboxItems,mode:firstChecks.mode,socket:firstInterrupted.socket.readyState,bytes:manager.encodeCurrent(),target:manager.hasCurrentTarget(),
       newAvailable:available('projectNew'),openAvailable:available('projectOpen'),saveAsAvailable:available('projectSaveAs'),
       saveDisabled:!available('projectSave'),runDisabled:control('submit').disabled,
       resetDisabled:control('resetSimulation').disabled,contextDisabled:button().disabled});
