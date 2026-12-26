@@ -27,7 +27,7 @@ from run_grand_prix_route_pause_product_native import (
 from pause_trace_journal import trace_server
 from firefox_project_dialog_driver import XDriver, wait_chrome_window, request_webots_gui_close
 from tools.ci.classroom_context_evidence import verify_context_journal
-from classroom_render_observation import ScreenObservation, mapped_view
+from classroom_render_observation import SAMPLE_CROP, ScreenObservation, mapped_view
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, require_no_fatal_exit_statuses, require_no_terminal_crash
 
 OUT = ROOT / 'ci-artifacts/runtime-v2-project-files/classroom-context'
@@ -273,7 +273,8 @@ def main():
                 render_views.update(world_sha256=hashlib.sha256(world.read_bytes()).hexdigest(),
                                     perspective_sha256=hashlib.sha256(comparable_view.encode()).hexdigest(),
                                     display='Xvfb 1280x900x24 software GL, Webots fullscreen',
-                                    sample_crop=[320, 225, 640, 450],
+                                    sample_crop=list(SAMPLE_CROP),
+                                    hide_camera_overlays=True,
                                     cpu=os.cpu_count(),
                                     monotonic_clock=time.get_clock_info('monotonic').implementation,
                                     native_probe_clock=time.get_clock_info('perf_counter').implementation)
@@ -310,6 +311,12 @@ def main():
                 settings.parent.mkdir(parents=True, exist_ok=True)
                 values = (f'[%General]\ntelemetry=false\ntheme=webots_night.qss\n\n'
                           f'[RobotWindow]\nbrowser={browser}\nnewBrowserWindow=false\n')
+                if rendering:
+                    # R2025a's WbRenderingDevice::areOverlaysEnabled uses
+                    # this native preference. The first fullscreen launch
+                    # showed a camera overlay despite the staged perspective;
+                    # close it in both arms without disabling the camera.
+                    values += '\n[View3d]\nhideAllCameraOverlays=true\n'
                 settings.write_text(values, encoding='utf-8')
                 (out / 'webots-settings.conf').write_text(values, encoding='utf-8')
             else:

@@ -15,6 +15,12 @@ import time
 
 from firefox_project_dialog_driver import Attributes, XDriver
 
+# On the actual 1280x900 full-screen Vol libre view, the drone at rest is
+# around y=688 (verified in the original XWD pair). The original center crop
+# ended at y=675 and missed the drone on the ground. Keep the same pixel area,
+# shift it down, and exclude the top-left sensor overlay region.
+SAMPLE_CROP = (320, 360, 640, 450)
+
 
 def screen_layout(buffer):
     # XWD stores its header and color entries in network order. The pinned
@@ -34,12 +40,13 @@ def screen_layout(buffer):
 
 def central_digest(buffer, layout):
     offset, stride, width, height = layout
-    # Center of the full-screen native view; exclude title, toolbar, clock,
-    # docking and console regions. The retained XWD images verify the crop.
+    x, y, crop_width, crop_height = SAMPLE_CROP
+    if x + crop_width > width or y + crop_height > height:
+        raise RuntimeError('framebuffer crop outside screen')
     digest = hashlib.sha256()
-    for y in range(height // 4, height * 3 // 4):
-        start = offset + y * stride + width // 4 * 4
-        rgbx = buffer[start:start + width // 2 * 4]
+    for row in range(y, y + crop_height):
+        start = offset + row * stride + x * 4
+        rgbx = buffer[start:start + crop_width * 4]
         for channel in range(3):
             digest.update(rgbx[channel::4])
     return digest.hexdigest()
