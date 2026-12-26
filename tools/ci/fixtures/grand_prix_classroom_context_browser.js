@@ -404,37 +404,83 @@ async function offlineDocument(c,manager) {
 async function main() {
   if(reloadSequence!==null) {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
-    await until(()=>window.WebeeBlocksProjectManager && state()==='PRÊT' && ready());
+    await until(()=>window.WebeeBlocksProjectManager &&
+      (previous.terminal ? state()==='TERMINÉ' && !document.getElementById('resetSimulation').disabled :
+        state()==='PRÊT' && ready()));
     const c=pristine(), manager=window.WebeeBlocksProjectManager;
-    if(previous.interrupted) {
-      const fileName=manager.currentName(), detail=document.getElementById('runtimeDetail').textContent;
-      requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&
-        c.requestedChoice?.activity===0 && c.wire.documentSession.recovered() &&
-        !window.runtimeRunning && !window.runtimeOutcomePending &&
-        manager.encodeCurrent()===previous.bytes && fileName===previous.name &&
-        manager.sessionDraft().clean===previous.clean &&
-        detail.includes('Contexte demandé non confirmé : Vol libre') &&
-        detail.includes('Contexte disponible : A4'),
-        'interrupted LOAD reload did not preserve request, actual native context and document');
-      if(qtFiles)requireThat(manager.hasCurrentTarget(),'interrupted LOAD revoked same-broker Qt authorization');
-      if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
-        'interrupted LOAD revoked valid Chrome authorization');
-      await record('INTERRUPTED_RELOAD_RECOVERED',{...snapshot(),requested:c.requestedChoice.course,
-        bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
-        detail,target:manager.hasCurrentTarget(),running:window.runtimeRunning});
-      const oldWire=c.wire;
-      await choose(0,1);
-      requireThat(oldWire.transportClosed && c.identity.epoch!==previous.epoch &&
-        manager.encodeCurrent()===previous.bytes && manager.currentName()===fileName &&
-        manager.sessionDraft().clean===previous.clean && c.requestedChoice===c.choice,
-        'explicit return to free flight after interrupted LOAD failed or changed document');
-      if(qtFiles)requireThat(!manager.hasCurrentTarget(),'old broker reference survived real retirement');
-      if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
-        'world retirement changed the valid Chrome target');
-      await record('FREE_AFTER_INTERRUPTION',{...snapshot(),requested:c.requestedChoice.course,
-        bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
-        target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed,
-        sockets:await socketRetirement([oldWire],c.wire)});
+    if(previous.interrupted || previous.terminal) {
+      if(previous.interrupted) {
+        const fileName=manager.currentName(), detail=document.getElementById('runtimeDetail').textContent;
+        requireThat(c.choice?.course===previous.course && c.identity?.epoch===previous.epoch &&
+          c.requestedChoice?.activity===0 && c.wire.documentSession.recovered() &&
+          !window.runtimeRunning && !window.runtimeOutcomePending &&
+          manager.encodeCurrent()===previous.bytes && fileName===previous.name &&
+          manager.sessionDraft().clean===previous.clean &&
+          detail.includes('Contexte demandé non confirmé : Vol libre') &&
+          detail.includes('Contexte disponible : A4'),
+          'interrupted LOAD reload did not preserve request, actual native context and document');
+        if(qtFiles)requireThat(manager.hasCurrentTarget(),'interrupted LOAD revoked same-broker Qt authorization');
+        if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
+          'interrupted LOAD revoked valid Chrome authorization');
+        await record('INTERRUPTED_RELOAD_RECOVERED',{...snapshot(),requested:c.requestedChoice.course,
+          bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
+          detail,target:manager.hasCurrentTarget(),running:window.runtimeRunning});
+        const oldWire=c.wire;
+        await choose(0,1);
+        requireThat(oldWire.transportClosed && c.identity.epoch!==previous.epoch &&
+          manager.encodeCurrent()===previous.bytes && manager.currentName()===fileName &&
+          manager.sessionDraft().clean===previous.clean && c.requestedChoice===c.choice,
+          'explicit return to free flight after interrupted LOAD failed or changed document');
+        if(qtFiles)requireThat(!manager.hasCurrentTarget(),'old broker reference survived real retirement');
+        if(chromeFiles)requireThat(manager.hasCurrentTarget()&&(await chromeTarget(c)).permission==='granted',
+          'world retirement changed the valid Chrome target');
+        await record('FREE_AFTER_INTERRUPTION',{...snapshot(),requested:c.requestedChoice.course,
+          bytes:manager.encodeCurrent(),name:fileName,clean:manager.sessionDraft().clean,
+          target:manager.hasCurrentTarget(),oldWireClosed:oldWire.transportClosed,
+          sockets:await socketRetirement([oldWire],c.wire)});
+        // Exercise a new interleaving, not a second READY-only reload:
+        // complete the restored program in Vol libre, then reload BEFORE RESET.
+        const observer=observeFlightWork(window.workspace,manager);
+        try {await completeFreeFlight(c,manager,previous.bytes,observer);}
+        finally {observer.finish();}
+        const oldDocumentEpoch=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+'a'.repeat(32)).split(' ')[2];
+        const terminal={terminal:true,course:c.identity.course,epoch:c.identity.epoch,
+          bytes:manager.encodeCurrent(),name:manager.currentName(),clean:manager.sessionDraft().clean,
+          target:manager.hasCurrentTarget(),documentEpoch:oldDocumentEpoch};
+        requireThat(terminal.bytes===previous.bytes&&terminal.clean===previous.clean,'LAND changed restored document');
+        await record('TERMINAL_LAND_BEFORE_RELOAD',{...snapshot(),...terminal,
+          runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled});
+        sessionStorage.setItem(reloadKey+'-document',JSON.stringify(terminal));
+        sessionStorage.setItem(reloadKey,String(seq));
+        window.location.reload();
+        return;
+      }
+      const reset=document.getElementById('resetSimulation');
+      const documentEpoch=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+'b'.repeat(32)).split(' ')[2];
+      requireThat(c.identity?.kind==='RESET_REQUIRED'&&c.identity.epoch===previous.epoch&&
+        c.identity.course===previous.course&&c.wire.documentSession.recovered()&&
+        documentEpoch!==previous.documentEpoch&&window.runtimeTerminal&&!window.runtimeSafetyUnknown&&
+        !window.runtimeRunning&&!window.runtimeOutcomePending&&!window.runtimeResetPending&&
+        document.getElementById('submit').disabled&&button().disabled&&!reset.disabled&&!reset.hidden&&
+        manager.encodeCurrent()===previous.bytes&&manager.currentName()===previous.name&&
+        manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
+        'terminal reload did not preserve work and grant only an explicit RESET');
+      if(chromeFiles)requireThat((await chromeTarget(c)).permission==='granted','terminal reload revoked Chrome permission');
+      await record('TERMINAL_RELOAD_RECOVERED',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
+        clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
+        runDisabled:document.getElementById('submit').disabled,contextDisabled:button().disabled,
+        resetEnabled:!reset.disabled,resetRequired:c.identity.kind==='RESET_REQUIRED',running:window.runtimeRunning});
+      const terminalWire=c.wire;
+      reset.click();
+      await until(()=>ready()&&state()==='PRÊT',45000);
+      requireThat(c.wire===terminalWire&&c.identity.epoch===previous.epoch&&c.identity.kind==='CURRENT'&&
+        !window.runtimeTerminal&&!window.runtimeRunning&&!window.runtimeSafetyUnknown&&
+        manager.encodeCurrent()===previous.bytes&&manager.currentName()===previous.name&&
+        manager.sessionDraft().clean===previous.clean&&manager.hasCurrentTarget()===previous.target,
+        'terminal recovery RESET changed work or failed to admit the same native context');
+      await record('TERMINAL_RELOAD_RESET',{...snapshot(),bytes:manager.encodeCurrent(),name:manager.currentName(),
+        clean:manager.sessionDraft().clean,target:manager.hasCurrentTarget(),documentEpoch,
+        running:window.runtimeRunning,ready:c.canChoose()});
       if(chromeFiles||qtFiles)await offlineDocument(c,manager);
       // The existing offline Open witness ends on a clean, authorized file.
       // Make a distinct edit and leave it unsaved for the host's real close

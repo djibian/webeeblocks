@@ -799,10 +799,13 @@
 
       if(classroom && admitted && !admitted.wire.transportClosed) {
         if(runtimeBackend.capabilities.simulationDebug===true)document.getElementById('debugPanel').hidden=false;
-        setRuntimeStatus('PRÊT', classroom.requestedChoice!==admitted.choice ?
+        var resetRequired=admitted.identity?.kind==='RESET_REQUIRED';
+        var contextLabel=classroom.requestedChoice!==admitted.choice ?
           'Contexte demandé non confirmé : '+classroomChoiceLabel(classroom.requestedChoice)+
             '. Contexte disponible : '+classroomChoiceLabel(admitted.choice) :
-          classroomChoiceLabel(admitted.choice));
+          classroomChoiceLabel(admitted.choice);
+        setRuntimeStatus(resetRequired?'TERMINÉ':'PRÊT', contextLabel+
+          (resetRequired?' — réinitialisez la simulation avant de relancer.':''));
       }
       fileState(recovered ? (manager.currentName()?'Programme récupéré : '+manager.currentName():'Programme récupéré') :
         classroom && !admitted ? (documentAvailable ? 'Simulation indisponible. Vous pouvez travailler sur votre programme.' :

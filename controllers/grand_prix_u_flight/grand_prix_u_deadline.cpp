@@ -51,6 +51,7 @@ std::string routeConfig,routeEpoch;
 // qualification worlds continue to use their existing fixed-document policy.
 std::string contextEpoch;
 bool contextRetiring=false;
+bool contextRecoveredTerminal=false; // Only the explicit native RESET may reopen this recovery.
 std::string classroomWorld() {
   const char *path=wb_robot_get_world_path();
   const std::string world=path?path:"";
@@ -754,6 +755,7 @@ extern "C" void gp_u_reset_complete(void) {
   begin=-1;attempt=0;expired=false;landed=false;success=false;
 #ifdef WEBEEBLOCKS_GP_ROUTE_MODE
   nativeRouteDeadline=false;
+  contextRecoveredTerminal=false;
   routeClockNonce.clear();routeClockLastSecond=-1;
   resetRoutePause();routePauseLastSeq=0;
   routePauseAbortLanding=false;routePauseAbortAdmission=false;
@@ -798,20 +800,40 @@ extern "C" void gp_u_file_idle(int idle) {
   if(begin<0) {if(fileIdle)challengeRoute();else clearRouteEpoch();}
 #endif
 }
+#ifdef WEBEEBLOCKS_GP_ROUTE_MODE
+// Success is latched by the native flight guard only after an achieved
+// outcome on the ground, before expiry. Require the same incarnation and
+// current physical idle evidence; this is NOT fresh TAKEOFF/LOAD admission.
+static bool classroomTerminal() {
+  if(classroomWorld().empty() || contextEpoch.empty() || contextRetiring ||
+     begin<0 || !success || expired || !landed || !fileIdle || routeEpoch.empty() ||
+     attempt!=routeAttempt || routePausePhase!=RoutePausePhase::IDLE || routePauseAbortLanding ||
+     routePauseAbortAdmission || routeLockedLandStop || !routeFpsPendingNonce.empty())return false;
+  std::string config;long long now=0;
+  if(!currentConfig(config) || config!=routeConfig || !routeTime(wb_robot_get_time(),now) ||
+     now<begin || now<routeAlive)return false;
+  WbFieldRef field=wb_supervisor_node_get_field(wb_supervisor_node_get_self(),"customData");
+  const char *raw=field?wb_supervisor_field_get_sf_string(field):nullptr;
+  return raw && raw=="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt="+std::to_string(attempt)+
+    " oracle="+oracleName+" status=achieved";
+}
+#endif
 #if defined(WEBEEBLOCKS_GP_ROUTE_MODE) && defined(WEBEEBLOCKS_GP_BROKER_FILTER)
 extern "C" int gp_route_recovery_message(const char *raw) {
   constexpr const char *prefix="WEBEEBLOCKS_DOCUMENT_V1 RECOVER ";
   if(!raw || std::strncmp(raw,prefix,std::strlen(prefix)))return 0;
-  // First discriminating experiment: recover a healthy idle incarnation in
-  // place. Do not reopen control in an execution, RESET or uncertain state.
+  // A healthy idle incarnation or a positively attested terminal landing
+  // can rotate document ownership. Neither branch starts an attempt.
   unsigned long long current=0;long long now=0;
-  if(!classroomWorld().empty() && !contextRetiring && begin<0 && !expired &&
+  const bool ready=!classroomWorld().empty() && !contextRetiring && begin<0 && !expired &&
      fileIdle && landed && routePausePhase==RoutePausePhase::IDLE &&
      routeFpsPendingNonce.empty() && currentAttempt(current) && current==routeAttempt &&
-     routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now) &&
-     wbb_document::session.recover(raw)) {
-    // The world/broker incarnation did not change. GET still requires live
-    // native READY and a fresh request nonce; only the document epoch rotates.
+     routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
+  const bool terminal=classroomTerminal();
+  if((ready || terminal) && wbb_document::session.recover(raw)) {
+    // The world/broker incarnation does not change. Terminal recovery must
+    // never publish CURRENT or grant a flight effect before native RESET.
+    contextRecoveredTerminal=terminal;
     routeClockNonce.clear();routeClockLastSecond=-1;
   }
   return 1;
@@ -861,11 +883,12 @@ extern "C" int gp_u_filter_raw(const char *message) {
       routeTime(wb_robot_get_time(),now) && freshRouteEvidence("READY",now);
     const std::string get="GET nonce=";
     if(request.rfind(get,0)==0 && routeFpsNonce(request.substr(get.size()))) {
-      if(!ready)return 0; // READ-only readiness may be polled, never a load.
+      const bool resetRequired=contextRecoveredTerminal && classroomTerminal();
+      if(!ready && !resetRequired)return 0; // Poll only; never perform an effect.
       if(contextEpoch.empty()) {
         char token[33];if(!freshNativeToken(token))return 0;contextEpoch=token;
       }
-      const std::string reply=contextPrefix+"CURRENT nonce="+request.substr(get.size())+
+      const std::string reply=contextPrefix+(resetRequired?"RESET_REQUIRED nonce=":"CURRENT nonce=")+request.substr(get.size())+
         " course="+routeConfig+" epoch="+contextEpoch;
       sendRouteText(reply.c_str());return 0;
     }
@@ -1018,6 +1041,17 @@ extern "C" int gp_u_filter_raw(const char *message) {
 #endif
   int id=-1;char cmd[32]={0};
   const bool parsed=message && std::sscanf(message,"WEBEEBLOCKS_RUNTIME_V2 REQUEST %d %31s",&id,cmd)==2;
+#ifdef WEBEEBLOCKS_GP_ROUTE_MODE
+  // After ownership rotation, do not accept any flight-program effect from
+  // the fresh document until the existing physical RESET has completed.
+  // Read-only OUTCOME and the already guarded file operations remain safe.
+  if(contextRecoveredTerminal && parsed && std::strcmp(cmd,"OUTCOME") &&
+     (std::strcmp(cmd,"RESET") || !classroomTerminal())) {
+    char reply[128];std::snprintf(reply,sizeof(reply),
+      "WEBEEBLOCKS_RUNTIME_V2 RESPONSE %d ERR BUSY",id);
+    sendRouteText(reply);return 0;
+  }
+#endif
   // Also fence RESET after an abnormal termination before the deadline.
   // Filtering here precedes the broker's pending-reset/attempt bookkeeping.
   if(begin>=0 && parsed && !std::strcmp(cmd,"RESET") && !landed) {

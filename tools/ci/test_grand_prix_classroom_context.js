@@ -18,7 +18,7 @@ const choices=[
 
 function fixture(catalog=choices, initialCourse=free.course, tab={}) {
   let native={course:initialCourse,epoch:'a'.repeat(32)}, serial=0;
-  let outcome='switch', earlyRetirement=false, nativeReady=true;
+  let outcome='switch', earlyRetirement=false, nativeReady=true, terminal=!!tab.terminal;
   const loads=[], wires=[], states=[], discovers=[], resets=[], queries=[];
   class Wire {
     constructor(options) {
@@ -44,7 +44,7 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
       }
       const reset=/^WEBEEBLOCKS_RUNTIME_V2 REQUEST ([0-9]+) RESET$/.exec(raw);
       if(reset){
-        resets.push(Number(reset[1]));nativeReady=false;
+        resets.push(Number(reset[1]));nativeReady=false;terminal=false;
         this.receive('WEBEEBLOCKS_RUNTIME_V2 RESPONSE '+reset[1]+' OK');
         return;
       }
@@ -53,7 +53,7 @@ function fixture(catalog=choices, initialCourse=free.course, tab={}) {
         assert(this.options.documentSession,'context query must use native document authority');
         queries.push(get[1]);
         if(!nativeReady)return;
-        this.receive('GP_CONTEXT_V1 CURRENT nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
+        this.receive('GP_CONTEXT_V1 '+(terminal?'RESET_REQUIRED':'CURRENT')+' nonce='+get[1]+' course='+native.course+' epoch='+native.epoch);
         return;
       }
       const load=/^GP_CONTEXT_V1 LOAD index=([0-9]+) nonce=([0-9a-f]{32}) epoch=([0-9a-f]{32})$/.exec(raw);
@@ -99,20 +99,20 @@ async function proveIndependentDocument() {
   const storageKey='classroom-test';
   const draftKey=storageKey+'-draft';
   const profile={id:'progression-grand-prix-route-v2',brief:{visible:true,title:'Vol libre'},world:'test'};
-  async function scenario({key=true,refused=false,available=true,prior=null,admit=false}={}) {
+  async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false}={}) {
     const store=new Map(prior?[[draftKey,JSON.stringify(prior)]]:[]);
     const controls={},listeners={},effects=[];
     let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change;
     const wire={transportClosed:false,documentSession:{recovered:()=>false}};
     const backend={ready:true,capabilities:{}};
-    const admitted={choice:free,wire,backend};
+    const admitted={choice:free,wire,backend,identity:{kind:terminal?'RESET_REQUIRED':'CURRENT',course:free.course}};
     const classroom={storageKey,recoveryKey:key?'authenticated-tab':undefined,choice:null,identity:null,
-      requestedChoice:free,profile:()=>profile,canChoose:()=>admit,
+      requestedChoice:free,profile:()=>profile,canChoose:()=>admit&&!terminal,
       bootPromise:{then(resolve,reject){
         return admit?resolve(admitted):reject(Object.assign(Error('no native admission'),
           {code:refused?'DOCUMENT_IN_USE':'TRANSPORT_CLOSED'}));
       }},activate(value){assert.equal(value,admitted);context.runtimeBackend=backend;
-        this.identity={course:free.course};},
+        this.identity=admitted.identity;context.runtimeTerminal=terminal;},
       change(){assert.fail('document activity triggered LOAD');}};
     const transport={nativeFileSystemAccess:available,mode:'browser-native'};
     const document={body:{dataset:{}},getElementById:id=>['activityVariant','projectRecoveryDialog'].includes(id)?null:
@@ -150,10 +150,10 @@ async function proveIndependentDocument() {
     assert.equal(controls.projectNew.disabled,!editable);
     assert.equal(controls.projectOpen.disabled,!(editable&&available));
     assert.equal(controls.projectSaveAs.disabled,!(editable&&available));
-    assert.equal(controls.projectActivity.disabled,!admit);
+    assert.equal(controls.projectActivity.disabled,!admit||terminal);
     assert.equal(store.has(draftKey),editable||prior!==null,'foreign/refused opening must not create a recovery draft');
     assert.equal(context.runtimeBackend,admit?backend:null);
-    assert.deepEqual(effects,admit?['PRÊT']:[],'no automatic file write or simulation admission');
+    assert.deepEqual(effects,admit?[terminal?'TERMINÉ':'PRÊT']:[],'no automatic file write or simulation admission');
     if(!editable) {
       assert(!listeners.beforeunload);
       if(prior)assert.deepEqual(JSON.parse(store.get(draftKey)),prior);
@@ -184,6 +184,7 @@ async function proveIndependentDocument() {
   }
   const offline=await scenario();
   await scenario({prior:offline,admit:true}); // later authentic admission restores the same document
+  await scenario({prior:offline,admit:true,terminal:true}); // terminal file work remains available
   await scenario({key:false,refused:true,prior:offline}); // copied draft is not exposed
   await scenario({refused:true}); // definitive native refusal, no new draft
   await scenario({refused:true,prior:offline}); // existing genuine work remains editable
@@ -234,6 +235,34 @@ async function proveClassroomContext() {
   const genuine=fixture(choices,free.course,{store:new Map(f.store),name});
   await genuine.lifecycle.boot(genuine.Wire);
   assert.equal(genuine.lifecycle.recoveryKey,key,'real tab reload must retain its recovery key');
+  // F2: a native terminal attestation is not a fresh READY. The
+  // authenticated recovered document can use the existing explicit RESET
+  // exactly once; a native world transition cannot use this exception.
+  const terminal=fixture(choices,free.course,{store:new Map(f.store),name,terminal:true});
+  const term=await terminal.lifecycle.boot(terminal.Wire);
+  terminal.lifecycle.activate(term);terminal.lifecycle.choice=term.choice;
+  assert.equal(term.identity.kind,'RESET_REQUIRED');
+  assert.equal(terminal.context.runtimeTerminal,true);
+  assert.equal(terminal.lifecycle.canChoose(),false);
+  assert.deepEqual(terminal.resets,[],'no automatic RESET after reload');
+  await assert.rejects(terminal.lifecycle.change(terminal.lifecycle.catalog[0]),/occupée/);
+  assert.deepEqual(terminal.loads,[]);
+  let terminalResetSettled=false;
+  const terminalReset=term.backend.resetSimulation().then(()=>{terminalResetSettled=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(terminalResetSettled,false);
+  assert.equal(term.identity.kind,'RESET_REQUIRED');
+  assert.equal(terminal.lifecycle.canChoose(),false);
+  terminal.ready(true);await terminalReset;
+  assert.equal(term.identity.kind,'CURRENT');
+  assert.equal(terminal.resets.length,1);
+  assert.equal(terminal.lifecycle.canChoose(),false,'UI still owns the terminal guard');
+  terminal.context.runtimeTerminal=false; // main.js releases only after reset settles
+  assert.equal(terminal.lifecycle.canChoose(),true);
+  assert.deepEqual(terminal.loads,[]);
+  const unsolicited=fixture(choices,free.course,{terminal:true});
+  await assert.rejects(unsolicited.lifecycle.boot(unsolicited.Wire),/Identité.*non confirmée/);
+  assert.equal(unsolicited.lifecycle.identity,null,'ordinary startup cannot use a terminal attestation');
   // The actual document dies after recording B and before LOAD reaches
   // the native process. The recoverable healthy native context is still A.
   const interruptedStore=new Map(f.store);

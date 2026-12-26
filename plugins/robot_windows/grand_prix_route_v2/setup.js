@@ -73,10 +73,11 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
         if(error)reject(error);else resolve(value);
       }
       function receive(value,robot) {
-        const match=typeof value==='string' && /^GP_CONTEXT_V1 (CURRENT|SWITCHING|REFUSED) nonce=([0-9a-f]{32})(?: course=([A-Za-z0-9_-]+) epoch=([0-9a-f]{32}))?$/.exec(value);
+        const match=typeof value==='string' && /^GP_CONTEXT_V1 (CURRENT|RESET_REQUIRED|SWITCHING|REFUSED) nonce=([0-9a-f]{32})(?: course=([A-Za-z0-9_-]+) epoch=([0-9a-f]{32}))?$/.exec(value);
         if(!match){previous.call(wire,value,robot);return;}
-        if(match[2]!==nonce || (match[1]!==kind && match[1]!=='REFUSED'))return;
-        if(match[1]==='CURRENT' && (!match[3] || !match[4]))return;
+        if(match[2]!==nonce || (match[1]!==kind && match[1]!=='REFUSED' &&
+            !(kind==='CURRENT' && match[1]==='RESET_REQUIRED')))return;
+        if((match[1]==='CURRENT' || match[1]==='RESET_REQUIRED') && (!match[3] || !match[4]))return;
         finish(null,{kind:match[1],course:match[3],epoch:match[4]});
       }
       wire.receive=receive;
@@ -94,7 +95,8 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
       // Recovery can observe a different but catalogued READY context:
       // LOAD might not have reached native code before document destruction.
       // Never extend this exception to an ordinary world transition.
-      if(reply.kind!=='CURRENT' || !catalog.some(c=>c.course===reply.course) ||
+      if((reply.kind!=='CURRENT' && !(recovering && reply.kind==='RESET_REQUIRED')) ||
+        !catalog.some(c=>c.course===reply.course) ||
         (!recovering && reply.course!==course) || reply.epoch===oldEpoch)
         throw new Error('Identité du nouveau contexte non confirmée');
       return reply;
@@ -107,6 +109,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
   };
   context.canChoose=function() {
     return !!(!context.pending && context.wire && !context.wire.transportClosed && context.identity &&
+      context.identity.kind==='CURRENT' &&
       !window.runtimeSafetyUnknown && !window.runtimeTerminal && !window.runtimeRunning &&
       !window.runtimeOutcomePending && !window.runtimeResetPending && !window.runtimeStopPending && !window.runtimeScenePending);
   };
@@ -181,6 +184,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
           if(confirmed.epoch!==identity.epoch || context.wire!==wire ||
              context.identity!==identity || wire.transportClosed || !backend.ready)
             throw new Error('Identité du contexte après réinitialisation non confirmée');
+          identity.kind='CURRENT';
           return result;
         };
         context.wire=wire;context.backend=backend;context.identity=identity;
@@ -252,6 +256,7 @@ if (rawClassroom !== null && rawClassroom !== undefined) {
        admitted.wire.transportClosed || !admitted.backend.ready || admitted.identity!==context.identity)
       throw new Error('Contexte devenu indisponible avant activation');
     window.robotWindow=admitted.wire;window.runtimeBackend=admitted.backend;
+    if(admitted.identity.kind==='RESET_REQUIRED')window.runtimeTerminal=true;
     admitted.wire.receive=window.receiveMessage;
     admitted.wire.addCloseListener(function(){
       if(context.wire!==admitted.wire || context.pending)return;

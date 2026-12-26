@@ -846,6 +846,59 @@ int main(int argc,char** argv){
   documentEpoch=epochNew;documentOwner=foreignDocument; // harness follows fresh owner only now
   assert(gp_u_filter_raw(get.c_str())==0);
   assert(reply.rfind(prefix,0)==0 && reply.substr(prefix.size())==epoch);
+  // F2: an achieved outcome replaces ATTEMPT, but not the context/broker.
+  // Recovery is authorized only by the already latched native landing,
+  // the current idle evidence and the original document's secret.
+  admit();alive(2144);vehicle=achieved;
+  assert(gp_u_deadline(now,1)==0);gp_u_file_idle(1);
+  const std::string terminalDocument(64,'e');
+  const auto terminalRecovery=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+terminalDocument;
+  auto oldDocumentStillOwns=[&](){assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);};
+  gp_u_deadline(now,0); // no current physical grounding
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  gp_u_deadline(now,1);gp_u_file_idle(0);
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  gp_u_file_idle(1);
+  config="gp-free-flight-v1"; // different native configuration is not the attained one
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  config=canonical;
+  vehicle=failed; // current contradictory outcome must fail closed even after success latch
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  vehicle=achieved;
+  now=2.0;
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  now=2.144;
+  const auto wrongKey=documentPrefix+"RECOVER "+documentEpoch+" "+std::string(64,'f')+" "+terminalDocument;
+  assert(gp_route_recovery_message(wrongKey.c_str())==1);oldDocumentStillOwns();
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // not READY
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);
+  assert(!wbb_document::session.receive(documentFrame("RESET").c_str()).payload); // old owner revoked
+  const auto terminalChallenge=wbb_document::session.receive((documentPrefix+"DISCOVER "+terminalDocument).c_str());
+  const auto terminalEpoch=terminalChallenge.reply.substr(challengePrefix.size(),32);
+  assert(terminalEpoch!=documentEpoch && terminalChallenge.reply==challengePrefix+terminalEpoch+" "+terminalDocument);
+  assert(wbb_document::session.receive((documentPrefix+"CLAIM "+terminalEpoch+" "+terminalDocument+" "+recoveryKey).c_str()).payload);
+  documentEpoch=terminalEpoch;documentOwner=terminalDocument;
+  assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 ADMISSION")==0 &&
+    reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 99 VALUE 0");
+  for(const char* effect:{"TAKEOFF 0.4","MOVE 0.1","LAND","STOP"}) {
+    const std::string request="WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 "+std::string(effect);
+    assert(gp_u_filter_raw(request.c_str())==0 && reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 99 ERR BUSY");
+  }
+  gp_u_deadline(now,0); // loss of physical grounding after rotation
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==0);
+  gp_u_deadline(now,1);
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+  fresh(); // model only the completed native RESET; READY must still arrive
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  ready();assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply==prefix+epoch);
+  std::printf("F2_TERMINAL_LAND_RECOVER_RESET_REQUIRED_THEN_READY\n");
   fresh();ready();assert(load(1,epoch)==0);
   assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
   assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");
