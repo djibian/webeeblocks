@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools/ci'))
 from tools.grand_prix.launch_progression_linux import prepare_classroom_project, selected_course
-from tools.grand_prix.classroom_context import FREE_INDEX, world_name
+from tools.grand_prix.classroom_context import FREE_INDEX, perspective_without_window, world_name
 from tools.grand_prix.launch_linux import prepare_route_native, webots_home
 from run_grand_prix_route_pause_product_native import (
     QT_SETTINGS, BROWSER, unused_local_port, install_official_assets_for_native_probe,
@@ -27,6 +27,7 @@ from run_grand_prix_route_pause_product_native import (
 from pause_trace_journal import trace_server
 from firefox_project_dialog_driver import XDriver, wait_chrome_window, request_webots_gui_close
 from tools.ci.classroom_context_evidence import verify_context_journal
+from classroom_render_observation import ScreenObservation, mapped_view
 from grand_prix_u_log_capture import NativeLogCapture, stop_groups, require_no_fatal_exit_statuses, require_no_terminal_crash
 
 OUT = ROOT / 'ci-artifacts/runtime-v2-project-files/classroom-context'
@@ -238,6 +239,13 @@ def main():
     process = None
     gui_close = None
     browser_close = None
+    framebuffer = os.environ.get('WEBEEBLOCKS_CI_FRAMEBUFFER') if args.firefox else None
+    rendering = ScreenObservation(framebuffer, out) if framebuffer else None
+    render_views, render_due = {}, {}
+    launch_at = None
+    if rendering:
+        for path in out.glob('render-*'):
+            path.unlink()
     try:
         with tempfile.TemporaryDirectory(prefix='wbb-context-native-') as name:
             folder = Path(name)
@@ -250,6 +258,25 @@ def main():
             project = folder / 'project'
             project.mkdir()
             world = prepare_classroom_project(project)
+            if rendering:
+                # The two arms use identical native scene bytes. The single
+                # startup-only perspective difference is opening Robot Window.
+                repeat_world = world.parent / world_name(FREE_INDEX)
+                if world.read_bytes() != repeat_world.read_bytes():
+                    raise RuntimeError('nonidentical free-flight worlds')
+                def perspective(path):
+                    return path.with_name('.' + path.stem + '.wbproj').read_text()
+                comparable_view = perspective_without_window(perspective(world))
+                if comparable_view != perspective(repeat_world):
+                    raise RuntimeError('nonidentical free-flight perspectives')
+                env['WEBEEBLOCKS_GP_STEP_WALL_PROBE'] = '1'
+                render_views.update(world_sha256=hashlib.sha256(world.read_bytes()).hexdigest(),
+                                    perspective_sha256=hashlib.sha256(comparable_view.encode()).hexdigest(),
+                                    display='Xvfb 1280x900x24 software GL, Webots fullscreen',
+                                    sample_crop=[320, 225, 640, 450],
+                                    cpu=os.cpu_count(),
+                                    monotonic_clock=time.get_clock_info('monotonic').implementation,
+                                    native_probe_clock=time.get_clock_info('perf_counter').implementation)
             # A4 variant 3 is staged at index 5. Remove only this disposable
             # copy AFTER generating the catalogue, never the canonical asset.
             missing = world.parent / world_name(5)
@@ -315,8 +342,10 @@ def main():
                 record_process_census(census, folder, 'before-launch')
                 next_census = 0.0
                 with capture:
+                    launch_at = time.monotonic_ns()
                     process = subprocess.Popen(
-                        [str(home / 'webots'), '--stdout', '--stderr', '--minimize',
+                        [str(home / 'webots'), '--stdout', '--stderr',
+                         '--fullscreen' if rendering else '--minimize',
                          f'--port={unused_local_port()}', '--mode=realtime', str(world)],
                         cwd=project, env=env, stdout=capture, stderr=subprocess.STDOUT,
                         start_new_session=True)
@@ -336,6 +365,25 @@ def main():
                         events = server.snapshot()
                         if any(e['stage'] == 'FAIL' for e in events):
                             raise RuntimeError('browser qualification failed: ' + str(events[-1]))
+                        if rendering:
+                            stages = {e['stage'] for e in events}
+                            if rendering.thread is None and 'FREE_READY' in stages:
+                                rendering.start()
+                                render_views['launch_host_ns'] = launch_at
+                            for arm, stage, stem in (
+                                ('direct', 'UNAVAILABLE_REFUSED', world.stem),
+                                ('load', 'FREE_REPEAT_READY', Path(world_name(FREE_INDEX)).stem),
+                            ):
+                                if stage in stages and arm not in render_views:
+                                    render_views[arm] = mapped_view(stem)
+                                    rendering.picture(arm + '-start')
+                                    render_due[arm] = time.monotonic() + 2
+                                if arm in render_due and time.monotonic() >= render_due[arm]:
+                                    render_views[arm + '_during'] = mapped_view(stem)
+                                    rendering.picture(arm + '-during')
+                                    del render_due[arm]
+                            if 'FREE_REPEAT_COMPLETED' in stages and not rendering.stop.is_set():
+                                rendering.finish()
                         if args.firefox and gui_close is None and any(e['stage'] == 'NATIVE_CLOSE_READY' for e in events):
                             if driver is None or driver.poll() != 0:
                                 raise RuntimeError('Qt file dialogs did not finish before GUI closure')
@@ -429,22 +477,30 @@ def main():
                     raise RuntimeError('native offline Open dialog plan not completed')
             finally:
                 try:
-                    for child in (first_driver, driver, reauthorize_driver, offline_driver, reload_observer):
-                        if child is None or child.poll() is not None:
-                            continue
-                        child.terminate()
-                        try: child.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            child.kill(); child.wait()
+                    try:
+                        if rendering and not rendering.stop.is_set():
+                            rendering.finish()
+                    finally:
+                        if rendering:
+                            (out / 'render-observation.json').write_text(json.dumps(render_views, indent=2)+'\n')
                 finally:
-                    if driver_log is not None: driver_log.close()
-                    if process is not None:
-                        try:
-                            stop_groups([process], via_launcher=terminal and not args.firefox and gui_close is None)
-                            require_no_fatal_exit_statuses([process])
-                        finally:
-                            capture.finish()
-                            record_process_census(census, folder, 'after-retirement', process.pid)
+                    try:
+                        for child in (first_driver, driver, reauthorize_driver, offline_driver, reload_observer):
+                            if child is None or child.poll() is not None:
+                                continue
+                            child.terminate()
+                            try: child.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                child.kill(); child.wait()
+                    finally:
+                        if driver_log is not None: driver_log.close()
+                        if process is not None:
+                            try:
+                                stop_groups([process], via_launcher=terminal and not args.firefox and gui_close is None)
+                                require_no_fatal_exit_statuses([process])
+                            finally:
+                                capture.finish()
+                                record_process_census(census, folder, 'after-retirement', process.pid)
             if not terminal or process is None or process.returncode != 0:
                 raise RuntimeError('native classroom terminal/retirement proof missing')
     finally:
@@ -454,6 +510,9 @@ def main():
         a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier,
         qt_files=out if args.firefox else None, chrome_files=None if args.firefox else out,
         chrome_revocation=not args.firefox, first_admission=not args.firefox)
+    if rendering and (not all(k in render_views for k in ('direct', 'direct_during', 'load', 'load_during')) or
+                      not (out / 'render-frames.jsonl').is_file()):
+        raise RuntimeError('incomplete graphical observation')
     launches = (out / launch_log).read_text().splitlines()
     if len(launches) != 1 or 'grand_prix_route_v2' not in launches[0]:
         raise RuntimeError('single automatic Robot Window opening not attested')

@@ -180,8 +180,11 @@ def run_scenario(browser_image: str) -> None:
             "-w", "/workspace", browser_image, "bash", "-lc",
             'set -euo pipefail; cp -a /wbb-input/firefox /tmp/firefox; '
             'chmod +x tools/ci/webots_runtime_v2_firefox.sh; '
+            'mkdir -m 700 /tmp/wbb-classroom-framebuffer; '
+            'export WEBEEBLOCKS_CI_FRAMEBUFFER=/tmp/wbb-classroom-framebuffer/Xvfb_screen0; '
             'xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context-firefox/xvfb.log '
-            '-s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py --firefox',
+            '-s "-screen 0 1280x900x24 -fbdir /tmp/wbb-classroom-framebuffer" '
+            'python3 tools/ci/run_grand_prix_classroom_context_native.py --firefox',
         ], check=True)
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
         if result.get("status") != "FIREFOX_NATIVE_CLASSROOM_CONTEXT_QT_FILES_PASS_NOT_SCHOOL_ACCEPTANCE":
