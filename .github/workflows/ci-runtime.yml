@@ -4,6 +4,7 @@ name: CI Runtime Suite
 # RESET_REPLAY_STRICT_RETIREMENT_V1
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
+# PROJECT_FILES_OFFLINE_ASSETS_V1
 # CLASSROOM_CONTEXT_NATIVE_V1
 # WWI_HTTP_DRAIN_V1
 # CLEAN_CHECKOUT_STRICT_RETIREMENT_V1
@@ -1051,7 +1052,25 @@ jobs:
             echo "::error::Exact PR subject lacks project-file HTTP drain contract"
             exit 1
           fi
-          docker run --rm "${docker_init[@]}" \
+          asset_args=()
+          if grep -Fxq '# PROJECT_FILES_OFFLINE_ASSETS_V1' <<< "$target_workflow"; then
+            test "$strict_project" = 1 && test "$project_drain" = 1 && test "$browser_source" = locked || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.lock.json || exit 1
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            # Same verified closure and read-only mounts as the Firefox witness.
+            # Preparation is outside the unchanged native observation budget.
+            PYTHONPATH=tools/ci WEBEEBLOCKS_OUTCOME_ASSET_CACHE="$PWD/.ci-r2025a-outcome-assets" \
+              python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path("worlds/crazyflie_runtime_v2.wbt"), Path("ci-artifacts/runtime-v2-project-files/verified-official-assets.json"))' "$assets_root" || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_runtime_v2.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks offline project-file assets contract"
+            exit 1
+          fi
+          docker run --rm "${docker_init[@]}" "${asset_args[@]}" \
             -e "WEBEEBLOCKS_STRICT_PROJECT_FILES=$strict_project" \
             -e "WEBEEBLOCKS_PROJECT_HTTP_DRAIN=$project_drain" \
             -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \

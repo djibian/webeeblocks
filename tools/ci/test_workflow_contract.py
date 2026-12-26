@@ -1906,6 +1906,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify", job)
         self.assertIn("drain_args=(--drain-on-term)", job)
         self.assertIn('kill -TERM "$server"\n                wait "$server"\n                trap - EXIT', job)
+        self.assertIn('docker run --rm "${docker_init[@]}" "${asset_args[@]}"', job)
+        self.assertLess(job.index("from runtime_v2_outcome_assets import prepare"), job.index("timeout -k 5s 90s python3"))
         selector = textwrap.dedent("          target_workflow=" + job.split("          target_workflow=", 1)[1]
                                    .split("          docker run --rm", 1)[0])
         with tempfile.TemporaryDirectory() as tmp:
@@ -1914,22 +1916,40 @@ class WorkflowTests(unittest.TestCase):
             wf = root / ".github/workflows/ci-runtime.yml"
             runner = root / "tools/ci/run_runtime_v2_wwi_native.py"
             server = root / "tools/ci/runtime_wwi_event_server.py"
+            assets = root / "tools/ci/runtime_v2_outcome_assets.py"
+            lock = assets.with_suffix(".lock.json")
             wf.parent.mkdir(parents=True)
             runner.parent.mkdir(parents=True)
-            for advertised, tracked, present, drain, server_tracked, event, expected in (
-                (False, False, False, False, False, "issues", "0:0"),
-                (False, True, True, False, False, "issues", "0:0"),
-                (False, True, True, False, False, "pull_request", None),
-                (True, False, True, False, False, "issues", None),
-                (True, True, False, False, False, "issues", None),
-                (True, True, True, False, False, "issues", "1:0"),
-                (True, True, True, False, True, "pull_request", None),
-                (True, True, True, True, False, "pull_request", None),
-                (False, True, True, True, True, "issues", None),
-                (True, True, True, True, True, "pull_request", "1:1"),
+            # Stub only asset preparation; exercise the exact shell selection and mount args.
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            python = bin_dir / "python3"
+            python.write_text("#!/bin/sh\ntest \"$FAIL_PREPARE\" != 1 || exit 17\nmkdir -p \"$3/assets/projects\" && touch \"$3/assets/runtime_v2_outcome_probe.wbt\"\n")
+            python.chmod(0o755)
+            for advertised, tracked, present, drain, server_tracked, offline, assets_tracked, browser, event, expected in (
+                (False, False, False, False, False, False, False, "historical", "issues", "0:0"),
+                (False, True, True, False, False, False, False, "historical", "issues", "0:0"),
+                (False, True, True, False, False, False, False, "locked", "pull_request", None),
+                (True, False, True, False, False, False, False, "historical", "issues", None),
+                (True, True, False, False, False, False, False, "historical", "issues", None),
+                (True, True, True, False, False, False, False, "historical", "issues", "1:0"),
+                (True, True, True, False, True, False, False, "locked", "pull_request", None),
+                (True, True, True, True, False, False, False, "locked", "pull_request", None),
+                (False, True, True, True, True, False, False, "historical", "issues", None),
+                (True, True, True, True, True, False, False, "locked", "issues", "1:1"),
+                (True, True, True, True, True, False, True, "locked", "pull_request", None),
+                (True, True, True, True, True, True, False, "locked", "pull_request", None),
+                (True, True, True, True, True, True, True, "historical", "issues", None),
+                (True, True, True, True, True, True, True, "locked", "pull_request", "1:1:offline"),
+                (True, True, True, True, True, True, True, "locked-fail", "pull_request", None),
             ):
                 wf.write_text(("# PROJECT_FILES_STRICT_RETIREMENT_V1\n" if advertised else "historical\n")
-                              + ("# PROJECT_FILES_HTTP_DRAIN_V1\n" if drain else ""))
+                              + ("# PROJECT_FILES_HTTP_DRAIN_V1\n" if drain else "")
+                              + ("# PROJECT_FILES_OFFLINE_ASSETS_V1\n" if offline else ""))
+                for item in (assets, lock):
+                    item.unlink(missing_ok=True)
+                    if assets_tracked:
+                        item.write_text("# fixture\n")
                 runner.unlink(missing_ok=True)
                 server.unlink(missing_ok=True)
                 if tracked:
@@ -1944,14 +1964,24 @@ class WorkflowTests(unittest.TestCase):
                 else:
                     runner.unlink(missing_ok=True)
                 result = subprocess.run(["bash", "-o", "pipefail", "-c",
-                                         selector + '\nprintf "selected=%s:%s\\n" "$strict_project" "$project_drain"\n'],
-                                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event},
+                                         selector + '\nprintf "selected=%s:%s\\n" "$strict_project" "$project_drain"\n'
+                                         + 'printf "asset=%s\\n" "${asset_args[@]}"\n'],
+                                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event,
+                                                       "browser_source": browser.removesuffix("-fail"),
+                                                       "FAIL_PREPARE": "1" if browser.endswith("-fail") else "0",
+                                                       "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]},
                                         capture_output=True, text=True)
                 if expected is None:
                     self.assertNotEqual(result.returncode, 0)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("selected=" + expected, result.stdout)
+                    self.assertIn("selected=" + expected.removesuffix(":offline") + "\n", result.stdout)
+                    if expected.endswith(":offline"):
+                        self.assertIn("asset=--network\nasset=none\n", result.stdout)
+                        self.assertIn(":/usr/local/webots/projects:ro", result.stdout)
+                        self.assertIn(":/workspace/worlds/crazyflie_runtime_v2.wbt:ro", result.stdout)
+                    else:
+                        self.assertNotIn("asset=--network", result.stdout)
             log = "ci-artifacts/runtime-v2-project-files/webots.log"
             path = root / log
             path.parent.mkdir(parents=True)
