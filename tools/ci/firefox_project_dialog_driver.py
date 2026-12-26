@@ -526,17 +526,21 @@ def chrome_offline_open(root, timeout):
     raise RuntimeError(f'actual Chrome Open dialog did not close: {titles}')
 
 
-def chrome_session_target(root, timeout, *, reauthorize=False):
+def chrome_session_target(root, timeout, *, reauthorize=False, first_admission=False):
     """One trusted keyboard activation and one genuine Chrome Save picker."""
-    target = (root / ('chrome-reauthorized.wbb' if reauthorize else 'chrome-reload.wbb')).resolve()
+    if reauthorize and first_admission:
+        raise ValueError('conflicting Chrome picker witnesses')
+    target = (root / ('chrome-first-admission.wbb' if first_admission else
+                      'chrome-reauthorized.wbb' if reauthorize else 'chrome-reload.wbb')).resolve()
     initial = (root / 'chrome-initial.wbb').resolve()
-    paths = (target,) if reauthorize else (target, initial)
+    paths = (target,) if reauthorize or first_admission else (target, initial)
     if any('_' in str(path) or any(c.isupper() for c in str(path)) or path.exists()
            for path in paths):
         raise RuntimeError('Chrome test paths must be fresh lowercase ASCII without underscore')
     driver = XDriver()
     deadline = time.monotonic() + timeout
-    probe_title = 'WebeeBlocks Reauthorize File Probe' if reauthorize else 'WebeeBlocks Native File Probe'
+    probe_title = ('WebeeBlocks First Admission File Probe' if first_admission else
+                   'WebeeBlocks Reauthorize File Probe' if reauthorize else 'WebeeBlocks Native File Probe')
     window, titles = wait_chrome_window(driver, lambda title: title.startswith(probe_title),
         'prepared browser', min(deadline, time.monotonic()+12))
     driver.focus(window)
@@ -560,9 +564,10 @@ def chrome_session_target(root, timeout, *, reauthorize=False):
         except (OSError, ValueError):
             time.sleep(.025)
             continue
-        if not reauthorize:
+        if not reauthorize and not first_admission:
             initial.write_bytes(data)
-        print('CHROME_REAUTHORIZE_PLAN_COMPLETE' if reauthorize else
+        print('CHROME_FIRST_ADMISSION_PLAN_COMPLETE' if first_admission else
+              'CHROME_REAUTHORIZE_PLAN_COMPLETE' if reauthorize else
               'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE', flush=True)
         return 0
     raise RuntimeError('actual native Save As file was not observed')
@@ -793,6 +798,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=75.0)
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--classroom-context', action='store_true')
+    parser.add_argument('--chrome-first-admission', action='store_true')
     parser.add_argument('--chrome-session-target', action='store_true')
     parser.add_argument('--chrome-reauthorize', action='store_true')
     parser.add_argument('--chrome-offline-open', action='store_true')
@@ -803,6 +809,8 @@ def main():
         parser.error('--root is required unless --self-test is used')
     root = Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
+    if args.chrome_first_admission:
+        return chrome_session_target(root,args.timeout,first_admission=True)
     if args.chrome_session_target:
         return chrome_session_target(root,args.timeout)
     if args.chrome_reauthorize:

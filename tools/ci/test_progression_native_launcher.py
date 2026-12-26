@@ -42,7 +42,9 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             require_setup_tag(page, script + b";")
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            # main() supplies an already resolved package root. Windows TEMP
+            # may use a DOS short name that resolve() expands on child assets.
+            root = Path(temp).resolve()
             window = root / launcher.PLUGIN
             window.mkdir(parents=True)
             profile_path = window.parent / "blockly/webeeblocks/grand_prix_progression.js"

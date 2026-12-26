@@ -774,7 +774,8 @@ class ClassroomPageProbe:
         # original, then inject only test JavaScript in the session HTML.
         fixture = (ROOT / 'tools/ci/fixtures/grand_prix_classroom_context_browser.js').read_text(encoding="utf-8")
         stimulus = (fixture.replace('__TRACE_PORT__', str(self.server.server_port))
-                    .replace('__CHROME_FILES__', 'yes').replace('__QT_FILES__', 'no'))
+                    .replace('__CHROME_FILES__', 'yes').replace('__QT_FILES__', 'no')
+                    .replace('__FIRST_ADMISSION__', 'no'))
         if '</script>' in stimulus.lower():
             raise RuntimeError("Unexpected inline script boundary")
         if body.count('<head>') != 1 or '</script>' in CLASSROOM_STARTUP_OBSERVER.lower():

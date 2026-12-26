@@ -229,7 +229,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-first-admission.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -263,7 +263,8 @@ def main():
             stimulus = (FIXTURE.read_text().replace('__TRACE_PORT__', str(server.server_port))
                 .replace('__QT_FILES__', 'yes' if args.firefox else 'no')
                 .replace('__CHROME_FILES__', 'no' if args.firefox else 'yes')
-                .replace('__CHROME_REVOCATION__', 'no' if args.firefox else 'yes'))
+                .replace('__CHROME_REVOCATION__', 'no' if args.firefox else 'yes')
+                .replace('__FIRST_ADMISSION__', 'no' if args.firefox else 'yes'))
             (html.parent / 'classroom_context_probe.js').write_text(stimulus)
             html.write_text(body.replace('</body>', '<script src="classroom_context_probe.js"></script></body>'))
             for key, part in (('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
@@ -296,6 +297,7 @@ def main():
                                cwd=ROOT, env=env, check=True, timeout=12)
             capture = NativeLogCapture(out / 'webots.log')
             driver = None
+            first_driver = None
             reload_observer = None
             reload_evidence = out / 'browser-reload-dialogs.jsonl'
             offline_driver = None
@@ -323,6 +325,8 @@ def main():
                         exit_code = process.poll()
                         if exit_code is not None and (gui_close is None or exit_code != 0):
                             raise RuntimeError(f'native classroom ended early or abnormally: {exit_code}')
+                        if first_driver is not None and first_driver.poll() not in (None, 0):
+                            raise RuntimeError('first document dialog driver failed')
                         if driver is not None and driver.poll() not in (None, 0):
                             raise RuntimeError('native project dialog driver failed')
                         if offline_driver is not None and offline_driver.poll() not in (None, 0):
@@ -337,7 +341,12 @@ def main():
                                 raise RuntimeError('Qt file dialogs did not finish before GUI closure')
                             gui_close = request_webots_gui_close(owned_engine_pid(process.pid), Path(world_name(FREE_INDEX)).stem)
                             (out / 'gui-close.json').write_text(json.dumps(gui_close, indent=2)+'\n')
+                        if not args.firefox and first_driver is None and any(
+                                e['stage'] == 'FIRST_ADMISSION_PICKER_READY' for e in events):
+                            first_driver = start_driver('--chrome-first-admission', 50)
                         if not args.firefox and driver is None and any(e['stage'] == 'CHROME_PICKER_READY' for e in events):
+                            if first_driver is None or first_driver.wait(timeout=5) != 0:
+                                raise RuntimeError('first document picker did not retire')
                             picker = next(e['value'] for e in events if e['stage'] == 'CHROME_PICKER_READY')
                             reload_observer = start_beforeunload_probe(debug_profile, picker['origin'],
                                 'reload', reload_evidence, env)
@@ -409,6 +418,9 @@ def main():
                 marker = 'FIREFOX_CLASSROOM_DIALOG_PLAN_COMPLETE' if args.firefox else 'CHROME_CLASSROOM_DIALOG_PLAN_COMPLETE'
                 if driver is None or driver.wait(timeout=5) != 0 or marker not in (out / 'dialog-driver.log').read_text():
                     raise RuntimeError('native project dialog plan not completed')
+                if not args.firefox and (first_driver is None or first_driver.wait(timeout=5) != 0 or
+                        'CHROME_FIRST_ADMISSION_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
+                    raise RuntimeError('native first document picker plan not completed')
                 if not args.firefox and (not revocation_done or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0 or
                         'CHROME_REAUTHORIZE_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
                     raise RuntimeError('native Chrome revocation and reauthorization plan not completed')
@@ -417,7 +429,7 @@ def main():
                     raise RuntimeError('native offline Open dialog plan not completed')
             finally:
                 try:
-                    for child in (driver, reauthorize_driver, offline_driver, reload_observer):
+                    for child in (first_driver, driver, reauthorize_driver, offline_driver, reload_observer):
                         if child is None or child.poll() is not None:
                             continue
                         child.terminate()
@@ -441,7 +453,7 @@ def main():
     evidence = verify_context_journal(journal, a1=selected_course(1,1).identifier,
         a4v1=selected_course(4,1).identifier, a4v2=selected_course(4,2).identifier,
         qt_files=out if args.firefox else None, chrome_files=None if args.firefox else out,
-        chrome_revocation=not args.firefox)
+        chrome_revocation=not args.firefox, first_admission=not args.firefox)
     launches = (out / launch_log).read_text().splitlines()
     if len(launches) != 1 or 'grand_prix_route_v2' not in launches[0]:
         raise RuntimeError('single automatic Robot Window opening not attested')

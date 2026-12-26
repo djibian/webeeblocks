@@ -26,9 +26,12 @@ def verify_native_close_document(closing, recovered, returned):
     return hashlib.sha256(closing['bytes'].encode('utf-8')).hexdigest()
 
 
-def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None, chrome_revocation=False):
+def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_files=None,
+                           chrome_revocation=False, first_admission=False):
     if qt_files is not None and chrome_files is not None:
         raise RuntimeError('one actual browser file boundary per witness')
+    if first_admission and chrome_files is None:
+        raise RuntimeError('first document witness requires actual browser-native files')
     if chrome_revocation and chrome_files is None:
         raise RuntimeError('native Chrome revocation requires actual external files')
     events, digest = read_events(journal)
@@ -41,6 +44,10 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
                 ('A4_V1', a4v1), ('A4_DIRTY', a4v1), ('A4_V2_DOCUMENT_RETAINED', a4v2),
                 ('A1', a1), ('FREE_RETURN', FREE_FLIGHT_IDENTIFIER), ('A4_V1_RETURN', a4v1),
                 ('SAME_CONTEXT_RETAINED', a4v1), ('NEW_DOCUMENT_REFUSED', a4v1), ('NEW_DOCUMENT_CREATED', a4v1)]
+    if first_admission:
+        expected[:0] = [(stage, None) for stage in (
+            'FIRST_ADMISSION_UNAVAILABLE', 'FIRST_ADMISSION_PICKER_READY', 'FIRST_ADMISSION_FILE_SAVED')]
+        expected.insert(3, ('FIRST_ADMISSION_RECOVERED', FREE_FLIGHT_IDENTIFIER))
     if qt_files is not None:
         expected.append(('QT_FILE_REBIND', a4v1))
     expected.append(('FOREIGN_DOCUMENT_REFUSED', a4v1))
@@ -181,6 +188,37 @@ def verify_context_journal(journal, *, a1, a4v1, a4v2, qt_files=None, chrome_fil
             raise RuntimeError('actual native WebSocket retirement unproven: ' + stage)
     result = {'journal_sha256': digest, 'worlds': dict(expected),
               'observed_retired_websockets': sum(socket_counts.values())}
+    if first_admission:
+        unavailable, picker, saved, admitted = (values[stage] for stage in (
+            'FIRST_ADMISSION_UNAVAILABLE', 'FIRST_ADMISSION_PICKER_READY',
+            'FIRST_ADMISSION_FILE_SAVED', 'FIRST_ADMISSION_RECOVERED'))
+        if (any(v['epoch'] is not None or v.get('state') != 'ERREUR' for v in (unavailable, picker, saved)) or
+                any(unavailable.get(key) is not True for key in ('draftAbsent', 'authenticated',
+                    'newAvailable', 'openAvailable', 'saveAsAvailable', 'saveDisabled',
+                    'runDisabled', 'resetDisabled', 'contextDisabled')) or
+                type(unavailable.get('socket')) is not int or unavailable['socket'] != 3 or
+                unavailable.get('target') is not False or
+                json.loads(unavailable['bytes'])['workspace'].get('blocks', {}).get('blocks', []) != [] or
+                picker.get('title') != 'WebeeBlocks First Admission File Probe' or picker.get('focused') is not True or
+                picker.get('userAgent') != saved.get('userAgent') or 'Chrome/' not in saved.get('userAgent','') or
+                'HeadlessChrome/' in saved.get('userAgent','') or
+                saved.get('trusted') is not True or saved.get('name') != 'chrome-first-admission.wbb' or
+                saved.get('permission') != 'granted' or not saved.get('binding') or
+                any(saved.get(key) is not True for key in ('runDisabled','resetDisabled','contextDisabled')) or
+                not saved.get('bytes') or saved['bytes'] == unavailable['bytes'] or
+                len(json.loads(saved['bytes'])['workspace']['blocks']['blocks']) == 0 or
+                saved['bytes'] != free_bytes or
+                saved['bytes'] != saved.get('fileBytes') or saved['bytes'] != saved.get('clean') or
+                any(admitted.get(key) != saved.get(key) for key in ('bytes','fileBytes','clean','name','binding','permission')) or
+                admitted['epoch'] != epochs['FREE_READY'] or admitted.get('state') != 'PRÊT' or
+                admitted.get('recovered') is not True or admitted.get('target') is not True or admitted.get('running') is not False or
+                len(unavailable.get('documentEpoch','')) != 32 or len(admitted.get('documentEpoch','')) != 32 or
+                unavailable['documentEpoch'] == admitted['documentEpoch']):
+            raise RuntimeError('first document native interruption/file/admission continuity unproven')
+        physical = (chrome_files / 'chrome-first-admission.wbb').read_bytes()
+        if physical != saved['bytes'].encode('utf-8'):
+            raise RuntimeError('first native file differs from original saved document')
+        result['first_admission_document_sha256'] = hashlib.sha256(physical).hexdigest()
     if qt_files is not None:
         result['native_close_dirty_document_sha256'] = verify_native_close_document(
             values['NATIVE_CLOSE_READY'], values['NATIVE_CLOSE_RECOVERED'], returned)

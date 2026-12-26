@@ -8,9 +8,27 @@ const endpoint='http://127.0.0.1:__TRACE_PORT__/trace';
 const qtFiles='__QT_FILES__'==='yes';
 const chromeFiles='__CHROME_FILES__'==='yes';
 const chromeRevocation='__CHROME_REVOCATION__'==='yes';
+const firstAdmission='__FIRST_ADMISSION__'==='yes';
 const reloadKey='wbb-classroom-probe-reload-__TRACE_PORT__';
 const reloadSequence=sessionStorage.getItem(reloadKey);
 let seq=reloadSequence===null?0:Number(reloadSequence);
+const firstKey=reloadKey+'-first-admission';
+const firstPrevious=firstAdmission ? JSON.parse(sessionStorage.getItem(firstKey)) : null;
+let firstInterrupted=null;
+if(firstAdmission && reloadSequence===null) {
+  // Interrupt only the first real native connection at the initial context
+  // GET, after its tagged HELLO. Do not fabricate any reply or admit a world.
+  const send=WebSocket.prototype.send;
+  WebSocket.prototype.send=function(message) {
+    const get=typeof message==='string' && /^robot:.+:WEBEEBLOCKS_DOCUMENT_V1 DATA ([0-9a-f]{32}) [0-9a-f]{64} GP_CONTEXT_V1 GET nonce=[0-9a-f]{32}$/.exec(message);
+    if(!get)return send.call(this,message);
+    WebSocket.prototype.send=send;
+    const c=window.WebeeBlocksClassroomContexts;
+    firstInterrupted={socket:this, documentEpoch:get[1], authenticated:!!c?.recoveryKey,
+      draftAbsent:sessionStorage.getItem(c.storageKey+'-draft')===null};
+    this.close(1000,'CI first admission interruption');
+  };
+}
 async function record(stage,value) {
   await fetch(endpoint,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
     body:JSON.stringify({schema:'gp-route-native-pause-browser-v1',seq:seq++,stage,
@@ -211,34 +229,38 @@ async function chromeTarget(c) {
   return {binding:entry.id, permission:await entry.handle.queryPermission({mode:'readwrite'}),
     fileBytes:await (await entry.handle.getFile()).text()};
 }
-async function chromeSaveAs(c,manager) {
+async function chromeSaveAs(c,manager,first=false) {
+  const title=first?'WebeeBlocks First Admission File Probe':'WebeeBlocks Native File Probe';
+  const name=first?'chrome-first-admission.wbb':'chrome-reload.wbb';
   requireThat(typeof showSaveFilePicker==='function' &&
     document.body.dataset.projectFileMode==='browser-native','actual Chrome file API unavailable');
   const control=document.getElementById('projectSaveAs');
   let trusted=false;
   control.addEventListener('click',event=>{
     trusted=event.isTrusted&&navigator.userActivation.isActive;
-    document.title='WebeeBlocks Native File Probe — click '+(trusted?'trusted':'untrusted');
+    document.title=title+' — click '+(trusted?'trusted':'untrusted');
   },{once:true,capture:true});
   window.addEventListener('webeeblocks-project-file-diagnostic',event=>{
-    if(event.detail?.operation==='save-as')document.title='WebeeBlocks Native File Probe — diagnostic '+String(event.detail?.technicalMessage||'').slice(0,120);
+    if(event.detail?.operation==='save-as')document.title=title+' — diagnostic '+String(event.detail?.technicalMessage||'').slice(0,120);
   },{once:true});
   requireThat(!control.disabled,'Chrome Save As unavailable');
   control.focus();
-  document.title='WebeeBlocks Native File Probe'; // Native host sends real Enter to this focused control.
-  await record('CHROME_PICKER_READY',{...snapshot(),title:document.title,
+  document.title=title; // Native host sends real Enter to this focused control.
+  await record(first?'FIRST_ADMISSION_PICKER_READY':'CHROME_PICKER_READY',{...snapshot(),title:document.title,
     origin:location.origin,userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
   requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
     'Chrome graphical picker stimulus not ready: '+navigator.userAgent);
   await until(()=>window.runtimeProjectPending,30000);
   await until(()=>!window.runtimeProjectPending,35000);
-  requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-reload.wbb',
+  requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()===name,
     'genuine Chrome Save As did not adopt the external file');
   const actual=await chromeTarget(c);
   requireThat(actual.permission==='granted'&&actual.fileBytes===manager.encodeCurrent(),
     'Chrome picker did not establish writable external file: '+actual.permission);
-  await record('CHROME_FILE_INITIAL',{...snapshot(),...actual,trusted,bytes:manager.encodeCurrent(),
-    name:manager.currentName(),userAgent:navigator.userAgent});
+  await record(first?'FIRST_ADMISSION_FILE_SAVED':'CHROME_FILE_INITIAL',{...snapshot(),...actual,trusted,bytes:manager.encodeCurrent(),
+    name:manager.currentName(),userAgent:navigator.userAgent,
+    ...(first?{clean:manager.sessionDraft().clean,runDisabled:document.getElementById('submit').disabled,
+      resetDisabled:document.getElementById('resetSimulation').disabled,contextDisabled:button().disabled}: {})});
   return actual;
 }
 // The host revokes the exact grant through Chromium's real settings handler.
@@ -402,7 +424,42 @@ async function offlineDocument(c,manager) {
   }
 }
 async function main() {
-  if(reloadSequence!==null) {
+  if(firstAdmission && reloadSequence===null) {
+    await until(()=>window.WebeeBlocksProjectManager && state()==='ERREUR' && document.body.dataset.projectFileMode);
+    const c=pristine(), manager=window.WebeeBlocksProjectManager, ws=window.workspace;
+    const control=id=>document.getElementById(id);
+    const available=id=>!control(id).hidden&&!control(id).disabled;
+    const safe=()=>!c.identity&&!window.runtimeBackend&&!window.runtimeRunning &&
+      control('submit').disabled&&control('resetSimulation').disabled&&button().disabled;
+    requireThat(firstInterrupted?.authenticated&&firstInterrupted.draftAbsent&&
+      firstInterrupted.socket instanceof WebSocket&&firstInterrupted.socket.readyState===WebSocket.CLOSED&&
+      safe()&&c.editorReady&&!ws.isReadOnly()&&!control('blocklyDiv').inert&&
+      available('projectNew')&&available('projectOpen')&&available('projectSaveAs')&&
+      !available('projectSave')&&!manager.hasCurrentTarget()&&!ws.getAllBlocks(false).length&&
+      document.body.dataset.projectFileMode==='browser-native',
+      'first legitimate document remained locked after native admission failure');
+    await record('FIRST_ADMISSION_UNAVAILABLE',{...snapshot(),documentEpoch:firstInterrupted.documentEpoch,
+      draftAbsent:firstInterrupted.draftAbsent,authenticated:firstInterrupted.authenticated,
+      socket:firstInterrupted.socket.readyState,bytes:manager.encodeCurrent(),target:manager.hasCurrentTarget(),
+      newAvailable:available('projectNew'),openAvailable:available('projectOpen'),saveAsAvailable:available('projectSaveAs'),
+      saveDisabled:!available('projectSave'),runDisabled:control('submit').disabled,
+      resetDisabled:control('resetSimulation').disabled,contextDisabled:button().disabled});
+    control('projectNew').click();
+    await until(()=>!window.runtimeProjectPending,5000);
+    requireThat(!ws.getAllBlocks(false).length&&!manager.hasCurrentTarget()&&safe(),'first Nouveau changed native authority');
+    buildProgram(ws);
+    const bytes=manager.encodeCurrent();
+    requireThat(ws.getAllBlocks(false).length===3&&manager.isDirty()&&safe(),'first document edit not available');
+    const saved=await chromeSaveAs(c,manager,true);
+    requireThat(saved.fileBytes===bytes&&manager.encodeCurrent()===bytes&&manager.sessionDraft().clean===bytes&&safe(),
+      'first document save changed native authority or work');
+    sessionStorage.setItem(firstKey,JSON.stringify({bytes,name:manager.currentName(),binding:saved.binding,
+      documentEpoch:firstInterrupted.documentEpoch}));
+    sessionStorage.setItem(reloadKey,String(seq));
+    window.location.reload(); // clean document: no consent bypass
+    return;
+  }
+  if(reloadSequence!==null && !firstPrevious) {
     const previous=JSON.parse(sessionStorage.getItem(reloadKey+'-document'));
     await until(()=>window.WebeeBlocksProjectManager &&
       (previous.terminal ? state()==='TERMINÉ' && !document.getElementById('resetSimulation').disabled :
@@ -581,6 +638,20 @@ async function main() {
   }
   await until(()=>window.WebeeBlocksProjectManager && pristine()?.identity && ready());
   const c=pristine();
+  if(firstAdmission) {
+    const manager=window.WebeeBlocksProjectManager, target=await chromeTarget(c);
+    requireThat(firstPrevious && c.wire.documentSession.recovered() &&
+      manager.encodeCurrent()===firstPrevious.bytes&&manager.sessionDraft().clean===firstPrevious.bytes&&
+      manager.currentName()===firstPrevious.name&&manager.hasCurrentTarget()&&
+      target.binding===firstPrevious.binding&&target.permission==='granted'&&target.fileBytes===firstPrevious.bytes&&
+      !window.runtimeRunning,'first document changed or lost its target on admission');
+    const documentEpoch=c.wire.documentSession.encode('GP_CONTEXT_V1 GET nonce='+'d'.repeat(32)).split(' ')[2];
+    requireThat(documentEpoch!==firstPrevious.documentEpoch,'initial failed admission reused document authority');
+    await record('FIRST_ADMISSION_RECOVERED',{...snapshot(),...target,bytes:manager.encodeCurrent(),
+      clean:manager.sessionDraft().clean,name:manager.currentName(),documentEpoch,recovered:c.wire.documentSession.recovered(),
+      target:manager.hasCurrentTarget(),running:window.runtimeRunning});
+    sessionStorage.removeItem(firstKey);
+  }
   requireThat(state()==='PRÊT' && c.choice?.activity===0 && c.identity.course==='gp-free-flight-v1' &&
     window.runtimeBackend===c.backend && c.backend.ready && document.getElementById('activityTitle').textContent==='Vol libre',
     'startup did not admit canonical free-flight context');
@@ -623,7 +694,11 @@ async function main() {
   const observer=observeFlightWork(ws,documentManager);
   let takeoff,freeBytes,flightWork;
   try {
-    ({takeoff}=buildProgram(ws));
+    // Reuse the program created before first admission.
+    if(firstAdmission) {
+      takeoff=ws.getAllBlocks(false).find(b=>b.type==='webeeblocks_v2_takeoff');
+      requireThat(takeoff&&ws.getAllBlocks(false).length===3,'first program was not recovered');
+    } else ({takeoff}=buildProgram(ws));
     freeBytes=documentManager.encodeCurrent();
     await completeFreeFlight(c,documentManager,freeBytes,observer);
     requireThat(c.wire===homeWire&&c.identity.epoch===homeEpoch,'initial flight changed incarnation');
