@@ -1,6 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>ARCH-S02 neutral transport</title>
+<style>#action { position: fixed; inset: 25% 15%; font-size: 24px; }</style>
 <button id="action" disabled>Save neutral document</button>
 <script src="/project_files.js"></script>
 <script>
@@ -11,8 +12,19 @@ const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, documen
 const button = document.getElementById('action');
 const key = 'arch-s02-neutral-target';
 // Controlled research extension: no document lifecycle, only picker admission.
-// Both arms observe the same boundary, differing only in WHEN the button locks.
+// Both arms keep the pre-call lock and differ only in X11 input device.
 const contrast = new URLSearchParams(location.search).get('contrast');
+// Capture input in memory only, without any asynchronous operation on the
+// activation path; private CDP reads this after the driver has settled.
+const reception = window.archS02Reception = [];
+for (const type of ['keydown','keyup','pointerdown','pointerup','click']) {
+  document.addEventListener(type, event => {
+    if (reception.length < 24) reception.push({type, trusted:event.isTrusted,
+      active:navigator.userActivation.isActive,focus:document.hasFocus(),
+      onButton:event.target===button,detail:event.detail,key:event.key,
+      pointerType:event.pointerType,at:Date.now()});
+  }, true);
+}
 const name = 'chrome-reload.wbb';
 const nextName = 'chrome-reauthorized.wbb';
 const baseline = JSON.stringify({fixture:'ARCH-S02', revision:1});
@@ -38,7 +50,7 @@ async function arm(title, stage, operation) {
   button.textContent=title;
   button.addEventListener('click', event => {
     const gesture=observation(event);
-    if (contrast!=='after') button.disabled=true;
+    button.disabled=true;
     // Do not await logging before the native picker: activate synchronously.
     let outcome, beforeCall;
     try {
@@ -52,7 +64,6 @@ async function arm(title, stage, operation) {
     (async () => {
       await record(stage+'_CLICK', {...gesture,beforeCall});
       const result=await outcome;
-      if (contrast==='after') button.disabled=true;
       if (result.error) {
         await record(stage+'_ERROR', errorInfo(result.error));
         if (stage==='REAUTHORIZE' || contrast) {

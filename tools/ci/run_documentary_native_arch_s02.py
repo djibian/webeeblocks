@@ -2,6 +2,7 @@
 """ARCH-S02 one-use causal probe, never a Gate or integration oracle."""
 from __future__ import annotations
 
+import ctypes as C
 import hashlib
 import json
 import os
@@ -9,13 +10,14 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from firefox_project_dialog_driver import (
-    XDriver, chrome_save_dialog_title, chrome_session_target, wait_chrome_window,
+    Attributes, XDriver, chrome_save_dialog_title, chrome_session_target, wait_chrome_window,
 )
 
 REPO = Path('/workspace')
@@ -58,6 +60,113 @@ def cancel_picker():
             return
         time.sleep(.05)
     raise RuntimeError('native Save dialog did not close on Escape')
+
+
+def drive_first_picker(mode):
+    """Single native gesture; this process owns and closes its X11 connection."""
+    driver = XDriver()
+    driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
+    try:
+        target = FILES/'chrome-reload.wbb'
+        initial = FILES/'chrome-initial.wbb'
+        require(not target.exists() and not initial.exists(), 'nonfresh target')
+        deadline=time.monotonic()+30
+        window, titles=wait_chrome_window(driver,
+            lambda title:title.startswith('WebeeBlocks Native File Probe'),
+            'prepared browser',time.monotonic()+12)
+        before=driver.input_focus()
+        driver.focus(window)
+        require(driver.input_focus()==window,'X11 focus not established')
+        if mode=='enter':
+            driver.key(0xff0d,True)
+            driver.key(0xff0d,False)
+        elif mode=='pointer':
+            # The neutral subject places its real button over the central
+            # content region. Derive a screen point from the actual X11 window;
+            # document reception must still attest a hit on that button.
+            attrs=Attributes()
+            require(driver.x.XGetWindowAttributes(driver.display,window,C.byref(attrs)),
+                    'missing window geometry')
+            require(attrs.width>300 and attrs.height>250,'unexpected browser size')
+            x,y=C.c_int(),C.c_int()
+            child=C.c_ulong()
+            driver.bind(driver.x,'XTranslateCoordinates',C.c_int,C.c_void_p,
+                        C.c_ulong,C.c_ulong,C.c_int,C.c_int,
+                        C.POINTER(C.c_int),C.POINTER(C.c_int),C.POINTER(C.c_ulong))
+            require(driver.x.XTranslateCoordinates(driver.display,window,attrs.root,
+                    attrs.width//2,attrs.height//2,C.byref(x),C.byref(y),C.byref(child)),
+                    'X11 coordinate translation failed')
+            driver.bind(driver.xt,'XTestFakeMotionEvent',C.c_int,C.c_void_p,
+                        C.c_int,C.c_int,C.c_int,C.c_ulong)
+            driver.bind(driver.xt,'XTestFakeButtonEvent',C.c_int,C.c_void_p,
+                        C.c_uint,C.c_int,C.c_ulong)
+            require(driver.xt.XTestFakeMotionEvent(driver.display,-1,x.value,y.value,0),
+                    'native pointer move failed')
+            require(driver.xt.XTestFakeButtonEvent(driver.display,1,1,0),'native press failed')
+            require(driver.xt.XTestFakeButtonEvent(driver.display,1,0,0),'native release failed')
+            print('POINTER_SCREEN',x.value,y.value,flush=True)
+        else:
+            raise RuntimeError('invalid input mode')
+        driver.x.XSync(driver.display,0)
+        print('NATIVE_INPUT',json.dumps({'mode':mode,'window':window,'before':before,
+              'after':driver.input_focus(),'titles':titles}),flush=True)
+        dialog,titles=wait_chrome_window(driver,chrome_save_dialog_title,'native Save dialog',
+                                       min(deadline,time.monotonic()+20))
+        driver.accept_path(dialog,str(target))
+        while time.monotonic()<deadline:
+            if all(row[0]!=dialog for row in driver.mapped_titles()): break
+            time.sleep(.05)
+        else: raise RuntimeError('actual native Save dialog did not close')
+        while time.monotonic()<deadline:
+            try:
+                data=target.read_bytes()
+                json.loads(data)
+            except (OSError,ValueError):
+                time.sleep(.025)
+                continue
+            initial.write_bytes(data)
+            print('NATIVE_FILE_OBSERVED',flush=True)
+            return 0
+        raise RuntimeError('actual native file not observed')
+    finally:
+        driver.x.XCloseDisplay(driver.display)
+        print('X11_CONNECTION_CLOSED',flush=True)
+
+
+def post_issue_read(profile, origin, destination):
+    """Read only the private subject's memory after the one native attempt."""
+    code=r"""
+const fs=require('node:fs');
+(async()=>{
+  const [profile,origin]=process.argv.slice(1);
+  const port=fs.readFileSync(profile+'/DevToolsActivePort','utf8').split('\n')[0];
+  const response=await fetch('http://127.0.0.1:'+port+'/json/list');
+  const pages=(await response.json()).filter(p=>p.type==='page' && p.url.startsWith(origin+'/robot_windows/grand_prix_route_v2/'));
+  if(pages.length!==1) throw Error('ambiguous private subject');
+  const ws=new WebSocket(pages[0].webSocketDebuggerUrl);
+  const value=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('CDP timeout')),4000);
+    ws.addEventListener('open',()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{
+      expression:'({reception:window.archS02Reception,focus:document.hasFocus(),active:navigator.userActivation.isActive,buttonFocused:document.activeElement?.id==="action",title:document.title})',
+      returnByValue:true}})),{once:true});
+    ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id!==1)return;
+      clearTimeout(timer);
+      if(m.error || m.result.exceptionDetails)reject(Error(JSON.stringify(m)));
+      else resolve(m.result.result.value);
+    });
+    ws.addEventListener('error',()=>{clearTimeout(timer);reject(Error('CDP connection error'));},{once:true});
+  }).finally(()=>ws.close());
+  console.log(JSON.stringify(value));
+})().catch(e=>{console.error(e);process.exitCode=1;});
+"""
+    try:
+        result=subprocess.run(['/opt/webeeblocks-ci/node','-e',code,str(profile),origin],
+                              capture_output=True,text=True,timeout=8)
+        (destination/'post-issue-cdp.log').write_text(result.stdout+result.stderr)
+        if result.returncode==0: return json.loads(result.stdout)
+        return {'unavailable':result.stderr}
+    except Exception as error:
+        return {'unavailable':str(error)}
 
 
 def run_arm(arm, contrast=None):
@@ -131,26 +240,36 @@ def run_arm(arm, contrast=None):
                 try:
                     wait('INITIAL_READY')
                     if contrast:
-                        driver_error=None
-                        try:
-                            chrome_session_target(FILES,30)
-                        except RuntimeError as error:
-                            driver_error=str(error)
-                        done=wait('DONE',3)
-                        click=wait('INITIAL_CLICK',3)
-                        require(all(click[k] for k in ('trusted','active','focus','buttonFocused')),
-                                'gesture or initial focus not established')
-                        require(click.get('beforeCall') is not None, 'no pre-invocation observation')
+                        driver_result=subprocess.run([sys.executable,str(Path(__file__)),
+                              '--drive-first',contrast],capture_output=True,text=True,timeout=40)
+                        (destination/'native-driver.log').write_text(driver_result.stdout+driver_result.stderr)
+                        try: wait('DONE',3)
+                        except RuntimeError: pass
+                        snapshot=post_issue_read(profile,origin,destination)
+                        with lock:
+                            observed=list(records)
+                        done=next((r for r in observed if r['stage']=='DONE'),None)
+                        click=next((r for r in observed if r['stage']=='INITIAL_CLICK'),None)
                         old=FILES/'chrome-reload.wbb'
-                        if done['outcome']=='error':
-                            require(not old.exists(),'failure created target')
-                            require(driver_error is not None,'driver reported success on error')
-                            return {'arm':arm,'contrast':contrast,'status':'NATIVE_ERROR_OBSERVED',
-                                    'click':click,'done':done,'driverError':driver_error}
-                        require(driver_error is None and old.read_bytes()==BASELINE and
-                                done['permission']=='granted','real save or driver not established')
-                        return {'arm':arm,'contrast':contrast,'status':'OBSERVED_EXPECTED_CONTRAST',
-                                'click':click,'done':done}
+                        received=snapshot.get('reception',[])
+                        native_hit=any(r['type']=='click' and r['trusted'] and r['onButton']
+                            and ((contrast=='enter' and r.get('detail')==0) or
+                                 (contrast=='pointer' and r.get('pointerType')=='mouse'))
+                            for r in received)
+                        report={'arm':arm,'contrast':contrast,'driverExit':driver_result.returncode,
+                                'driverClosed':'X11_CONNECTION_CLOSED' in driver_result.stdout,
+                                'click':click,'done':done,'postIssue':snapshot,'filePresent':old.exists()}
+                        if (driver_result.returncode==0 and report['driverClosed'] and native_hit and
+                            click and all(click[k] for k in ('trusted','active','focus','buttonFocused'))
+                            and done and done['outcome']=='saved' and done['permission']=='granted'
+                            and old.read_bytes()==BASELINE and (FILES/'chrome-initial.wbb').read_bytes()==BASELINE):
+                            report['status']='OBSERVED_EXPECTED_CONTRAST'
+                        elif done and done['outcome']=='error' and native_hit and not old.exists():
+                            report['status']='NATIVE_ERROR_OBSERVED'
+                        elif 'reception' in snapshot and not received and not old.exists():
+                            report['status']='NO_DOCUMENT_INPUT_OBSERVED'
+                        else: report['status']='INCOMPLETE_OR_REFUTED'
+                        return report
                     chrome_session_target(FILES,50)
                     initial = wait('INITIAL_RESULT')
                     restore = wait('REVOKE_READY')
@@ -198,7 +317,7 @@ def run_arm(arm, contrast=None):
                         os.killpg(browser.pid,signal.SIGKILL)
                         browser.wait(timeout=5)
     except Exception as error:
-        return {'arm':arm,'status':'INCOMPLETE_OR_REFUTED','error':str(error)}
+        return {'arm':arm,'contrast':contrast,'status':'INCOMPLETE_OR_REFUTED','error':str(error)}
     finally:
         server.shutdown()
         server.server_close()
@@ -217,15 +336,17 @@ def main():
                      CI/'webots_browser/inputs.json')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    # Paired, alternating order; no retries per profile. No Webots, reload,
-    # revocation or reauthorization in this follow-up: isolate the new first
-    # picker error before rerunning document lifecycle.
-    results=[run_arm(f'picker-{i+1}-{mode}', mode)
-             for i,mode in enumerate(('before','after','after','before','before','after'))]
+    # One isolated driver process per profile; two kinds of real native input.
+    # No retry, synthetic DOM click, CDP input or overridden permission.
+    results=[run_arm(f'picker-{i+1}-{mode}',mode)
+             for i,mode in enumerate(('enter','pointer','pointer','enter','enter','pointer'))]
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
     return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' for r in results) else 1
 
 
 if __name__=='__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--drive-first':
+        require(os.environ.get('GITHUB_ACTIONS')=='true' and Path.cwd()==REPO,'private runner only')
+        raise SystemExit(drive_first_picker(sys.argv[2]))
     raise SystemExit(main())
