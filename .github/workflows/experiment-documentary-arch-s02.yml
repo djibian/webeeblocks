@@ -1,0 +1,37 @@
+# Single-use ARCH-S02 research on an isolated branch; not Candidate Evidence.
+# Never an integration decision or substitute for canonical CI Gate.
+name: ARCH-S02 isolated documentary research
+on:
+  push:
+    branches: [experiment/documentary-native-arch-s02]
+permissions:
+  contents: read
+jobs:
+  neutral-chrome:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Observe actual native file permissions and picker
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/documentary-native-arch-s02
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          docker run --rm --init --network none \
+            -e GITHUB_ACTIONS=true \
+            -v "$PWD:/workspace" -w /workspace \
+            -v "$(command -v node):/opt/webeeblocks-ci/node:ro" "$browser_image" \
+            bash -lc 'xvfb-run -a -e ci-artifacts/documentary-native-arch-s02/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_documentary_native_arch_s02.py'
+      - name: Preserve experiment evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-s02-neutral-chrome
+          path: ci-artifacts/documentary-native-arch-s02/
+          if-no-files-found: error
