@@ -3823,9 +3823,32 @@ esac
                               contact=contact), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 calls = []
+                worlds = root / "worlds"
+                worlds.mkdir()
+                for name in ("crazyflie_obstacle_direct.wbt", "crazyflie_obstacle_detour.wbt"):
+                    (worlds / name).write_bytes((ROOT / "worlds" / name).read_bytes())
+
+                def prepare_assets(directory, world, evidence):
+                    self.assertEqual(world, worlds / "crazyflie_obstacle_direct.wbt")
+                    directory.mkdir()
+                    projects = directory / "projects"
+                    projects.mkdir()
+                    localized = directory / "local.wbt"
+                    localized.write_text(world.read_text().replace(
+                        "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/", "webots://"))
+                    return localized, projects
 
                 def run(command, **_kwargs):
                     calls.append(command)
+                    self.assertEqual(command[command.index("--network") + 1], "none")
+                    self.assertTrue(any(arg.endswith(":/usr/local/webots/projects:ro") for arg in command))
+                    self.assertEqual(_kwargs["timeout"], 105)
+                    self.assertIn("timeout -k 5s 90s", command[-1])
+                    name = "crazyflie_obstacle_direct.wbt" if "obstacle_direct" in command[-1] else "crazyflie_obstacle_detour.wbt"
+                    mount = next(arg for arg in command if arg.endswith(f":/workspace/worlds/{name}:ro"))
+                    localized = Path(mount.split(":", 1)[0]).read_text()
+                    self.assertEqual(localized.replace("webots://", "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"),
+                                     (worlds / name).read_text())
                     if "obstacle_direct" in command[-1]:
                         if contact:
                             (root / subject.CONTACT_RESULT).write_text(
@@ -3839,9 +3862,11 @@ esac
                     return SimpleNamespace(returncode=detour_code, stdout=detour_log)
 
                 with patch.object(subject, "__file__", str(root / "tools/ci/run_crazyflie_first_obstacle.py")), \
+                     patch.object(subject, "prepare", side_effect=prepare_assets) as preparation, \
                      patch.object(subject.subprocess, "run", side_effect=run), \
                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     status = subject.main()
+                preparation.assert_called_once()
                 artifacts = root / "ci-artifacts/crazyflie-first-obstacle"
                 self.assertEqual(status == 0, accepted)
                 self.assertEqual(len(calls), launches)
@@ -3853,23 +3878,66 @@ esac
                     self.assertEqual(summary["direct"]["webots_exit"], direct_code)
                     self.assertEqual(summary["detour"]["webots_exit"], 0)
 
+    def test_historical_static_crazyflie_assets_fail_closed(self):
+        workflow = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
+        for job, world in (("crazyflie-square-position", "crazyflie_square_position.wbt"),
+                           ("crazyflie-square", "crazyflie_square.wbt"),
+                           ("stop-vs-chain", "crazyflie_handoff_course.wbt")):
+            section = workflow.split(f"\n  {job}:\n", 1)[1]
+            section = re.split(r"\n  [\w-]+:\n", section, maxsplit=1)[0]
+            self.assertIn("uses: actions/cache@v4", section)
+            self.assertIn('docker run --rm "${asset_args[@]}"', section)
+            preparation = section.split("          asset_args=()\n", 1)[1].split(
+                "          fi\n", 1)[0] + "          fi\n"
+            script = "asset_args=()\n" + textwrap.dedent(preparation) + 'printf "%s\\n" "${asset_args[@]}"\n'
+            for event, present, failure, accepted in (
+                    ("pull_request", True, False, True),
+                    ("pull_request", True, True, False),
+                    ("pull_request", False, False, False),
+                    ("workflow_dispatch", False, False, True)):
+                with self.subTest(job=job, event=event, present=present, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    if present:
+                        (root / "tools/ci").mkdir(parents=True)
+                        for filename in ("runtime_v2_outcome_assets.py", "runtime_v2_outcome_assets.lock.json"):
+                            (root / "tools/ci" / filename).touch()
+                    stub = "python3() { return " + ("1" if failure else "0") + "; }\n"
+                    completed = subprocess.run(["bash", "-e", "-c", stub + script], cwd=root,
+                                               env={**os.environ, "GITHUB_EVENT_NAME": event},
+                                               capture_output=True, text=True)
+                    self.assertEqual(completed.returncode == 0, accepted, completed.stderr)
+                    if accepted and present:
+                        self.assertIn("--network\nnone\n", completed.stdout)
+                        self.assertIn(":/usr/local/webots/projects:ro", completed.stdout)
+                        self.assertIn(f":/workspace/worlds/{world}:ro", completed.stdout)
+                    else:
+                        self.assertNotIn("--network", completed.stdout)
+
     def test_ab_matrix_offline_preparation_fails_closed(self):
         with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
             import run_crazyflie_ab_matrix as ab
-        job = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8").split(
-            "\n  crazyflie-ab-matrix:\n", 1)[1].split("\n  crazyflie-b-edges:\n", 1)[0]
-        self.assertIn("key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1", job)
-        self.assertIn("WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets", job)
-        self.assertLess(job.index("uses: actions/cache@v4"), job.index("python3 tools/ci/run_crazyflie_ab_matrix.py"))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with patch.object(ab, "__file__", str(root / "tools/ci/run_crazyflie_ab_matrix.py")), \
-                    patch.object(ab, "prepare", side_effect=ValueError("asset integrity failure")) as preparation, \
-                    patch.object(ab, "run_case") as launch:
-                self.assertEqual(ab.main(), 1)
-            preparation.assert_called_once()
-            launch.assert_not_called()
-            self.assertIn("asset integrity failure", (root / "ci-artifacts/crazyflie-ab-matrix/failure.txt").read_text())
+            import run_crazyflie_b_edge_matrix as edge
+            import run_crazyflie_first_obstacle as obstacle
+
+        workflow = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8")
+        for job, subject, entry, artifacts, launch_name in (
+                ("crazyflie-ab-matrix", ab, "run_crazyflie_ab_matrix", "crazyflie-ab-matrix", "run_case"),
+                ("crazyflie-b-edges", edge, "run_crazyflie_b_edge_matrix", "crazyflie-b-edge-matrix", "run_case"),
+                ("first-collision-obstacle", obstacle, "run_crazyflie_first_obstacle", "crazyflie-first-obstacle", "run_world")):
+            section = workflow.split(f"\n  {job}:\n", 1)[1]
+            section = re.split(r"\n  [\w-]+:\n", section, maxsplit=1)[0]
+            self.assertIn("key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1", section)
+            self.assertIn("WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets", section)
+            self.assertLess(section.index("uses: actions/cache@v4"), section.index(f"python3 tools/ci/{entry}.py"))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(subject, "__file__", str(root / f"tools/ci/{entry}.py")), \
+                        patch.object(subject, "prepare", side_effect=ValueError("asset integrity failure")) as preparation, \
+                        patch.object(subject, launch_name) as launch:
+                    self.assertEqual(subject.main(), 1)
+                preparation.assert_called_once()
+                launch.assert_not_called()
+                self.assertIn("asset integrity failure", (root / "ci-artifacts" / artifacts / "failure.txt").read_text())
 
     def test_native_matrix_refuses_fatal_retirement(self):
         import shutil
@@ -3894,7 +3962,7 @@ esac
              square.replace("WEBEEBLOCKS_CF_SQUARE_RESULT", "WEBEEBLOCKS_CF_POSITION_RESULT"),
              lambda root, out: ab.run_case(root, out, root / "projects", "B", "yaw_plus_5", 0.0, 0.08726646259971647)),
             (edge, "F-0.50", edge.RESULT, forward,
-             lambda root, out: edge.run_case(root, out, "F-0.50", "forward", "0.50")),
+             lambda root, out: edge.run_case(root, out, root / "projects", "F-0.50", "forward", "0.50")),
             (primitive, "A-S-ref", primitive.BACKENDS["A"]["square_result"], square,
              lambda root, out: primitive.run_case(root, out, root / "projects", "A", "S-ref", None, None)),
             (primitive, "B-T-short", primitive.BACKENDS["B"]["primitive_result"], forward,
@@ -3925,11 +3993,17 @@ esac
 
                     def run(command, **_kwargs):
                         self.assertEqual(command[0], "docker")
-                        if subject is ab:
+                        if subject in (ab, edge):
                             self.assertEqual(command[command.index("--network") + 1], "none")
                             self.assertIn(f"{root / 'projects'}:/usr/local/webots/projects:ro", command)
                             self.assertEqual(_kwargs["timeout"], 105)
                             self.assertIn("timeout -k 5s 90s", command[-1])
+                        if subject is edge:
+                            source = (root / edge.WORLD).read_text(encoding="utf-8")
+                            generated = (root / "worlds" / f".ci-b-edge-{label}.wbt").read_text(encoding="utf-8")
+                            self.assertEqual(generated.replace("webots://", "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"),
+                                             edge.render_world(source, "forward", "0.50", label))
+                        if subject is ab:
                             backend = label[0]
                             initial_yaw = 0.0 if backend == "A" else 0.08726646259971647
                             source = (root / ab.BACKENDS[backend]["world"]).read_text(encoding="utf-8")

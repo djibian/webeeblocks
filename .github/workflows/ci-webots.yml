@@ -294,7 +294,15 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/crazyflie-b-edge-matrix/build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Run four backend B edge cases
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         shell: bash
         run: |
           set -o pipefail
@@ -720,7 +728,15 @@ jobs:
               2>&1 | tee "ci-artifacts/crazyflie-first-obstacle/build-${controller}.log"
           done
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Run direct collision witness and STOP L detour
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         shell: bash
         run: |
           set -o pipefail
@@ -1369,12 +1385,34 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/crazyflie-square-position-build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Fly one measured global-target 1 m square
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         shell: bash
         run: |
+          asset_args=()
+          # Historical dispatch can target a revision preceding the asset lock.
+          # An exact PR subject must have the verified offline preparation.
+          if [ -f tools/ci/runtime_v2_outcome_assets.py ] && [ -f tools/ci/runtime_v2_outcome_assets.lock.json ]; then
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            PYTHONPATH=tools/ci python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path(sys.argv[2]), Path(sys.argv[3]))' "$assets_root" "worlds/crazyflie_square_position.wbt" "ci-artifacts/crazyflie-square-position-assets.json" || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_square_position.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks verified R2025a assets preparation"
+            exit 1
+          fi
           set +e
           set -o pipefail
-          docker run --rm \
+          docker run --rm "${asset_args[@]}" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
@@ -1448,9 +1486,31 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/crazyflie-square-build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Fly ten identical measured 1 m squares
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         shell: bash
         run: |
+          asset_args=()
+          # Historical dispatch can target a revision preceding the asset lock.
+          # An exact PR subject must have the verified offline preparation.
+          if [ -f tools/ci/runtime_v2_outcome_assets.py ] && [ -f tools/ci/runtime_v2_outcome_assets.lock.json ]; then
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            PYTHONPATH=tools/ci python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path(sys.argv[2]), Path(sys.argv[3]))' "$assets_root" "worlds/crazyflie_square.wbt" "ci-artifacts/crazyflie-repeatability/verified-official-assets.json" || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_square.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks verified R2025a assets preparation"
+            exit 1
+          fi
           set -euo pipefail
           for run in $(seq 1 10); do
             printf -v run_id '%02d' "$run"
@@ -1464,7 +1524,7 @@ jobs:
             rm -f "$RESULT_FILE"
 
             set +e
-            docker run --rm \
+            docker run --rm "${asset_args[@]}" \
               -e LIBGL_ALWAYS_SOFTWARE=true \
               -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
               -v "${{ github.workspace }}:/workspace" \
@@ -1545,14 +1605,36 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/crazyflie-handoff/build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Run identical L course with STOP and CHAIN
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
         shell: bash
         run: |
+          asset_args=()
+          # Historical dispatch can target a revision preceding the asset lock.
+          # An exact PR subject must have the verified offline preparation.
+          if [ -f tools/ci/runtime_v2_outcome_assets.py ] && [ -f tools/ci/runtime_v2_outcome_assets.lock.json ]; then
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            PYTHONPATH=tools/ci python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path(sys.argv[2]), Path(sys.argv[3]))' "$assets_root" "worlds/crazyflie_handoff_course.wbt" "ci-artifacts/crazyflie-handoff/verified-official-assets.json" || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_handoff_course.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks verified R2025a assets preparation"
+            exit 1
+          fi
           set -o pipefail
           for policy in STOP CHAIN; do
             rm -f "ci-artifacts/crazyflie-handoff-${policy}-result.txt"
             set +e
-            docker run --rm \
+            docker run --rm "${asset_args[@]}" \
               -e LIBGL_ALWAYS_SOFTWARE=true \
               -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
               -e WEBEEBLOCKS_HANDOFF_POLICY="${policy}" \
