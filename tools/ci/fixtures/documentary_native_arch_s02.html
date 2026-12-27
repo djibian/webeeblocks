@@ -10,6 +10,9 @@
 const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
 const button = document.getElementById('action');
 const key = 'arch-s02-neutral-target';
+// Controlled research extension: no document lifecycle, only picker admission.
+// Both arms observe the same boundary, differing only in WHEN the button locks.
+const contrast = new URLSearchParams(location.search).get('contrast');
 const name = 'chrome-reload.wbb';
 const nextName = 'chrome-reauthorized.wbb';
 const baseline = JSON.stringify({fixture:'ARCH-S02', revision:1});
@@ -35,22 +38,24 @@ async function arm(title, stage, operation) {
   button.textContent=title;
   button.addEventListener('click', event => {
     const gesture=observation(event);
-    button.disabled=true;
+    if (contrast!=='after') button.disabled=true;
     // Do not await logging before the native picker: activate synchronously.
-    let outcome;
+    let outcome, beforeCall;
     try {
       requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
                   'no trusted focused activation');
+      beforeCall=observation(event);
       outcome=operation();
     } catch (error) { outcome=Promise.reject(error); }
     // Attach rejection handler immediately even if the journal is delayed.
     outcome=Promise.resolve(outcome).then(value=>({value}), error=>({error}));
     (async () => {
-      await record(stage+'_CLICK', gesture);
+      await record(stage+'_CLICK', {...gesture,beforeCall});
       const result=await outcome;
+      if (contrast==='after') button.disabled=true;
       if (result.error) {
         await record(stage+'_ERROR', errorInfo(result.error));
-        if (stage==='REAUTHORIZE') {
+        if (stage==='REAUTHORIZE' || contrast) {
           await record('DONE', {outcome:'error', error:errorInfo(result.error),
             binding:history.state?.[key]?.id});
           return;
@@ -64,6 +69,11 @@ async function arm(title, stage, operation) {
       const bytes=await (await saved.handle.getFile()).text();
       if (stage==='INITIAL') {
         requireThat(saved.name===name && bytes===baseline, 'initial target/bytes mismatch');
+        if (contrast) {
+          await record('DONE',{outcome:'saved',name:saved.name,binding,
+            permission:currentPermission,bytes});
+          return;
+        }
         sessionStorage.setItem(key,binding);
         await record('INITIAL_RESULT',{name:saved.name,binding,permission:currentPermission,bytes});
         location.reload();

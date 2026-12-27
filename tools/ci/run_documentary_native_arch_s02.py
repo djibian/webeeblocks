@@ -60,7 +60,7 @@ def cancel_picker():
     raise RuntimeError('native Save dialog did not close on Escape')
 
 
-def run_arm(arm):
+def run_arm(arm, contrast=None):
     destination = OUT / arm
     destination.mkdir()
     FILES.mkdir(parents=True, exist_ok=False)
@@ -76,10 +76,11 @@ def run_arm(arm):
                 self.end_headers()
                 return
             choices = {PAGE:(NEUTRAL,'text/html'), '/project_files.js':(TRANSPORT,'text/javascript')}
-            if self.path not in choices:
+            route=self.path.split('?',1)[0]
+            if route not in choices:
                 self.send_error(404)
                 return
-            path, kind = choices[self.path]
+            path, kind = choices[route]
             data = path.read_bytes()
             self.send_response(200)
             self.send_header('Content-Type', kind)
@@ -123,11 +124,33 @@ def run_arm(arm):
                        WEBEEBLOCKS_CI_CHROME_DEBUG_PROFILE=str(profile),
                        WEBEEBLOCKS_CI_ARTIFACT_DIR=str(destination))
             with (destination/'chrome.log').open('w') as log:
-                browser = subprocess.Popen(['bash',str(CI/'webots_runtime_v2_browser.sh'),origin+PAGE],
+                subject=origin+PAGE+('?contrast='+contrast if contrast else '')
+                browser = subprocess.Popen(['bash',str(CI/'webots_runtime_v2_browser.sh'),subject],
                                            env=env,stdout=log,stderr=subprocess.STDOUT,
                                            start_new_session=True)
                 try:
                     wait('INITIAL_READY')
+                    if contrast:
+                        driver_error=None
+                        try:
+                            chrome_session_target(FILES,30)
+                        except RuntimeError as error:
+                            driver_error=str(error)
+                        done=wait('DONE',3)
+                        click=wait('INITIAL_CLICK',3)
+                        require(all(click[k] for k in ('trusted','active','focus','buttonFocused')),
+                                'gesture or initial focus not established')
+                        require(click.get('beforeCall') is not None, 'no pre-invocation observation')
+                        old=FILES/'chrome-reload.wbb'
+                        if done['outcome']=='error':
+                            require(not old.exists(),'failure created target')
+                            require(driver_error is not None,'driver reported success on error')
+                            return {'arm':arm,'contrast':contrast,'status':'NATIVE_ERROR_OBSERVED',
+                                    'click':click,'done':done,'driverError':driver_error}
+                        require(driver_error is None and old.read_bytes()==BASELINE and
+                                done['permission']=='granted','real save or driver not established')
+                        return {'arm':arm,'contrast':contrast,'status':'OBSERVED_EXPECTED_CONTRAST',
+                                'click':click,'done':done}
                     chrome_session_target(FILES,50)
                     initial = wait('INITIAL_RESULT')
                     restore = wait('REVOKE_READY')
@@ -194,7 +217,11 @@ def main():
                      CI/'webots_browser/inputs.json')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    results=[run_arm(arm) for arm in ('natural','cancel')]
+    # Paired, alternating order; no retries per profile. No Webots, reload,
+    # revocation or reauthorization in this follow-up: isolate the new first
+    # picker error before rerunning document lifecycle.
+    results=[run_arm(f'picker-{i+1}-{mode}', mode)
+             for i,mode in enumerate(('before','after','after','before','before','after'))]
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
     return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' for r in results) else 1
