@@ -3853,6 +3853,24 @@ esac
                     self.assertEqual(summary["direct"]["webots_exit"], direct_code)
                     self.assertEqual(summary["detour"]["webots_exit"], 0)
 
+    def test_ab_matrix_offline_preparation_fails_closed(self):
+        with patch.object(sys, "path", [str(ROOT / "tools/ci"), *sys.path]):
+            import run_crazyflie_ab_matrix as ab
+        job = (WORKFLOWS / "ci-webots.yml").read_text(encoding="utf-8").split(
+            "\n  crazyflie-ab-matrix:\n", 1)[1].split("\n  crazyflie-b-edges:\n", 1)[0]
+        self.assertIn("key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1", job)
+        self.assertIn("WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets", job)
+        self.assertLess(job.index("uses: actions/cache@v4"), job.index("python3 tools/ci/run_crazyflie_ab_matrix.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(ab, "__file__", str(root / "tools/ci/run_crazyflie_ab_matrix.py")), \
+                    patch.object(ab, "prepare", side_effect=ValueError("asset integrity failure")) as preparation, \
+                    patch.object(ab, "run_case") as launch:
+                self.assertEqual(ab.main(), 1)
+            preparation.assert_called_once()
+            launch.assert_not_called()
+            self.assertIn("asset integrity failure", (root / "ci-artifacts/crazyflie-ab-matrix/failure.txt").read_text())
+
     def test_native_matrix_refuses_fatal_retirement(self):
         import shutil
         from types import SimpleNamespace
@@ -3871,7 +3889,10 @@ esac
                    "longitudinal_error=-0.033407 lateral_error=0\n")
         arms = (
             (ab, "A-nominal", ab.BACKENDS["A"]["result"], square,
-             lambda root, out: ab.run_case(root, out, "A", "nominal", 0.0, 0.0)),
+             lambda root, out: ab.run_case(root, out, root / "projects", "A", "nominal", 0.0, 0.0)),
+            (ab, "B-yaw_plus_5", ab.BACKENDS["B"]["result"],
+             square.replace("WEBEEBLOCKS_CF_SQUARE_RESULT", "WEBEEBLOCKS_CF_POSITION_RESULT"),
+             lambda root, out: ab.run_case(root, out, root / "projects", "B", "yaw_plus_5", 0.0, 0.08726646259971647)),
             (edge, "F-0.50", edge.RESULT, forward,
              lambda root, out: edge.run_case(root, out, "F-0.50", "forward", "0.50")),
             (primitive, "A-S-ref", primitive.BACKENDS["A"]["square_result"], square,
@@ -3904,6 +3925,19 @@ esac
 
                     def run(command, **_kwargs):
                         self.assertEqual(command[0], "docker")
+                        if subject is ab:
+                            self.assertEqual(command[command.index("--network") + 1], "none")
+                            self.assertIn(f"{root / 'projects'}:/usr/local/webots/projects:ro", command)
+                            self.assertEqual(_kwargs["timeout"], 105)
+                            self.assertIn("timeout -k 5s 90s", command[-1])
+                            backend = label[0]
+                            initial_yaw = 0.0 if backend == "A" else 0.08726646259971647
+                            source = (root / ab.BACKENDS[backend]["world"]).read_text(encoding="utf-8")
+                            generated = (root / "worlds" / f".ci-ab-{label}.wbt").read_text(encoding="utf-8")
+                            self.assertEqual(
+                                generated.replace("webots://", "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/"),
+                                ab.render_world(source, 0.0, initial_yaw, label.replace("-", " ", 1)),
+                            )
                         self.assertFalse(result.exists())
                         if fresh:
                             result.write_text(line, encoding="utf-8")
