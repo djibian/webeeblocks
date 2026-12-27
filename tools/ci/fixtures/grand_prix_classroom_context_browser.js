@@ -298,10 +298,25 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   // Explicit Save As to a fresh external file: no implicit new permission or
   // alteration of the revoked file is acceptable. Keep the existing Open test.
   const saveAs=document.getElementById('projectSaveAs');let trusted=false;
-  saveAs.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},
-    {once:true,capture:true});
+  const title='WebeeBlocks Reauthorize File Probe';
+  // Non-gating X11-visible evidence, even if the native picker never opens.
+  // Do not await logging or synthesize the user activation.
+  saveAs.addEventListener('click',event=>{
+    trusted=event.isTrusted&&navigator.userActivation.isActive;
+    document.title=title+' — click trusted='+event.isTrusted+
+      ' active='+navigator.userActivation.isActive+' focus='+document.hasFocus();
+  },{once:true,capture:true});
+  // Registered after the production click handler: observe its synchronous
+  // admission, without waiting or wrapping the native picker.
+  saveAs.addEventListener('click',()=>{
+    document.title+=' pending='+window.runtimeProjectPending;
+  },{once:true});
+  window.addEventListener('webeeblocks-project-file-diagnostic',event=>{
+    if(event.detail?.operation==='save-as')
+      document.title+=' — diagnostic '+String(event.detail.technicalMessage||'').slice(0,120);
+  },{once:true});
   requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
-  saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
+  saveAs.focus();document.title=title;
   await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
   await until(()=>window.runtimeProjectPending,30000);
   await until(()=>!window.runtimeProjectPending,35000);
