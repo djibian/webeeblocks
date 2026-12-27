@@ -1258,7 +1258,8 @@ class WorkflowTests(unittest.TestCase):
                  "# RESET_REPLAY_STRICT_RETIREMENT_V1")):
             step = workflow.split("      - name: " + step_name + "\n", 1)[1]
             selector = textwrap.dedent("          target_workflow=" + step.split(
-                "          target_workflow=", 1)[1].split("          docker run --rm", 1)[0])
+                "          target_workflow=", 1)[1].split("          docker run --rm", 1)[0]
+                .split("          asset_args=()", 1)[0])
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -1307,6 +1308,72 @@ class WorkflowTests(unittest.TestCase):
                         else:
                             self.assertEqual(result.returncode, 0, result.stderr)
                             self.assertIn("selected=" + expected, result.stdout)
+
+    def test_reset_replay_requires_verified_offline_world_for_current_subject(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        self.assertIn("# RESET_REPLAY_OFFLINE_ASSETS_V1\n", workflow)
+        job = re.split(r"\n  [\w-]+:\n", workflow.split("\n  reset-replay-webots:\n", 1)[1], maxsplit=1)[0]
+        self.assertIn("key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1", job)
+        self.assertLess(job.index("uses: actions/cache@v4"), job.index("from runtime_v2_outcome_assets import prepare"))
+        self.assertIn('docker run --rm "${docker_init[@]}" "${asset_args[@]}"', job)
+        self.assertLess(job.index("from runtime_v2_outcome_assets import prepare"), job.index("timeout -k 5s 300s"))
+        script = textwrap.dedent("          asset_args=()" + job.split("          asset_args=()", 1)[1]
+                                 .split("          docker run --rm", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            wf.parent.mkdir(parents=True)
+            assets = root / "tools/ci/runtime_v2_outcome_assets.py"
+            lock = assets.with_suffix(".lock.json")
+            assets.parent.mkdir(parents=True)
+            # Stub only the already-qualified preparation; exercise the exact
+            # shell selection, mount args, and failure despite set +e.
+            stub = """python3() {
+                test "$FAIL_PREPARE" != 1 || return 17
+                test "$WEBEEBLOCKS_OUTCOME_ASSET_CACHE" = "$PWD/.ci-r2025a-outcome-assets" || return 18
+                [[ "$2" == *'Path("worlds/crazyflie_runtime_v2.wbt")'* ]] || return 19
+                [[ "$2" == *'ci-artifacts/runtime-v2-reset/verified-official-assets.json'* ]] || return 20
+                mkdir -p "$3/assets/projects" && touch "$3/assets/runtime_v2_outcome_probe.wbt"
+            }
+            """
+            for marker, tracked, strict, drain, browser, event, fail, expected in (
+                    (False, False, "1", "1", "locked", "issues", False, "historical"),
+                    (False, True, "1", "1", "locked", "pull_request", False, None),
+                    (True, False, "1", "1", "locked", "pull_request", False, None),
+                    (True, True, "0", "1", "locked", "pull_request", False, None),
+                    (True, True, "1", "0", "locked", "pull_request", False, None),
+                    (True, True, "1", "1", "historical", "issues", False, None),
+                    (True, True, "1", "1", "locked", "pull_request", True, None),
+                    (True, True, "1", "1", "locked", "pull_request", False, "offline")):
+                with self.subTest(marker=marker, tracked=tracked, strict=strict, drain=drain,
+                                  browser=browser, event=event, fail=fail):
+                    wf.write_text("# RESET_REPLAY_OFFLINE_ASSETS_V1\n" if marker else "historical\n")
+                    for path in (assets, lock):
+                        path.unlink(missing_ok=True)
+                        if tracked:
+                            path.touch()
+                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                    # On-disk untracked inputs cannot authorize the modern arm.
+                    for path in (assets, lock):
+                        path.touch()
+                    result = subprocess.run(
+                        ["bash", "-o", "pipefail", "-c",
+                         stub + 'set +e\ntarget_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"\n'
+                         + script + 'printf "asset=%s\\n" "${asset_args[@]}"\n'],
+                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event,
+                                       "strict_reset": strict, "reset_drain": drain, "browser_source": browser,
+                                       "FAIL_PREPARE": "1" if fail else "0"},
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
+                    if expected == "offline":
+                        self.assertIn("asset=--network\nasset=none\n", result.stdout)
+                        self.assertIn(":/usr/local/webots/projects:ro", result.stdout)
+                        self.assertIn(":/workspace/worlds/crazyflie_runtime_v2.wbt:ro", result.stdout)
+                    else:
+                        self.assertNotIn("asset=--network", result.stdout)
 
     def test_shared_wwi_drain_requires_checked_collector_retirement(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
