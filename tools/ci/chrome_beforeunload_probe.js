@@ -9,7 +9,7 @@ async function observe(profile, origin, mode, evidence) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
   assert.match(profile, /^\/tmp\/wbb-context-native-[^/]+\/chrome-profile$/);
   assert.match(origin, /^http:\/\/localhost:[0-9]+$/);
-  assert(['reload','close'].includes(mode));
+  assert(['reload','close','reauthorize'].includes(mode));
   const [port] = fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').trim().split('\n');
   assert.match(port,/^[0-9]+$/);
   const pages = await (await fetch('http://127.0.0.1:'+port+'/json/list',
@@ -57,6 +57,15 @@ async function observe(profile, origin, mode, evidence) {
   }
   try{
     await until(()=>opened,5000);
+    if(mode==='reauthorize'){
+      // Read only the completed fixture's local witness. No Page.enable,
+      // focus adjustment, input, permission operation or userGesture flag.
+      const result=await command('Runtime.evaluate',{returnByValue:true,
+        expression:'window.__ciChromeReauthorize ?? null'});
+      assert(!result.exceptionDetails);
+      record('reauthorize',{value:result.result.value});
+      return;
+    }
     await command('Page.enable');
     record('ready',{mode});
     if(mode==='reload'){
