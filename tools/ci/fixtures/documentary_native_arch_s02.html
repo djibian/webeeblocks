@@ -11,9 +11,7 @@
 const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
 const button = document.getElementById('action');
 const key = 'arch-s02-neutral-target';
-// Controlled research extension: no document lifecycle, only picker admission.
-// Both arms keep the pre-call lock and differ only in X11 input device.
-const contrast = new URLSearchParams(location.search).get('contrast');
+// Same document lifecycle in all arms; only the host's final gesture differs.
 // Capture input in memory only, without any asynchronous operation on the
 // activation path; private CDP reads this after the driver has settled.
 const reception = window.archS02Reception = [];
@@ -43,9 +41,9 @@ function requireThat(value, detail) { if (!value) throw Error(detail); }
 function observation(event) {
   return {trusted:event.isTrusted, active:navigator.userActivation.isActive,
     focus:document.hasFocus(), buttonFocused:document.activeElement===button,
-    visible:document.visibilityState};
+    visible:document.visibilityState,detail:event.detail,pointerType:event.pointerType};
 }
-async function arm(title, stage, operation) {
+async function arm(title, stage, operation, previousHandle=null) {
   button.disabled=false;
   button.textContent=title;
   button.addEventListener('click', event => {
@@ -66,9 +64,9 @@ async function arm(title, stage, operation) {
       const result=await outcome;
       if (result.error) {
         await record(stage+'_ERROR', errorInfo(result.error));
-        if (stage==='REAUTHORIZE' || contrast) {
+        if (stage==='REAUTHORIZE') {
           await record('DONE', {outcome:'error', error:errorInfo(result.error),
-            binding:history.state?.[key]?.id});
+            binding:history.state?.[key]?.id,oldPermission:await permission(previousHandle)});
           return;
         }
         throw result.error;
@@ -80,11 +78,6 @@ async function arm(title, stage, operation) {
       const bytes=await (await saved.handle.getFile()).text();
       if (stage==='INITIAL') {
         requireThat(saved.name===name && bytes===baseline, 'initial target/bytes mismatch');
-        if (contrast) {
-          await record('DONE',{outcome:'saved',name:saved.name,binding,
-            permission:currentPermission,bytes});
-          return;
-        }
         sessionStorage.setItem(key,binding);
         await record('INITIAL_RESULT',{name:saved.name,binding,permission:currentPermission,bytes});
         location.reload();
@@ -129,6 +122,6 @@ async function fail(error) { await record('FAIL',errorInfo(error)); }
   requireThat(refusal,'revoked Save unexpectedly succeeded');
   requireThat(history.state?.[key]?.id===binding,'binding changed after refused Save');
   await record('REFUSED',{binding,permission:revokedPermission,active:false,error:refusal});
-  await arm('WebeeBlocks Reauthorize File Probe','REAUTHORIZE',()=>transport.saveAs(nextName,dirty));
+  await arm('WebeeBlocks Reauthorize File Probe','REAUTHORIZE',()=>transport.saveAs(nextName,dirty),handle);
 })().catch(fail);
 </script>
