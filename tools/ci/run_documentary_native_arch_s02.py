@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from firefox_project_dialog_driver import (
-    Attributes, XDriver, chrome_save_dialog_title, wait_chrome_window,
+    XDriver, chrome_save_dialog_title, wait_chrome_window,
 )
 
 REPO = Path('/workspace')
@@ -29,7 +29,6 @@ NEUTRAL = CI / 'fixtures/documentary_native_arch_s02.html'
 TRANSPORT = REPO / 'plugins/robot_windows/blockly/webeeblocks/project_files.js'
 PAGE = '/robot_windows/grand_prix_route_v2/documentary-neutral.html'
 BASELINE = b'{"fixture":"ARCH-S02","revision":1}'
-DIRTY = b'{"fixture":"ARCH-S02","revision":2}'
 
 
 def require(condition, message):
@@ -37,73 +36,40 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def drive_picker(mode, stage):
-    """Single native gesture; this process owns and closes its X11 connection."""
-    driver = XDriver()
-    driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
+def drive_picker(mode):
+    """One native key press/release, one isolated X11 connection."""
+    driver=XDriver()
+    driver.bind(driver.x,'XCloseDisplay',C.c_int,C.c_void_p)
     try:
-        require(stage in ('initial','reauthorize','cancel'),'invalid picker stage')
-        target = FILES/('chrome-reload.wbb' if stage=='initial' else 'chrome-reauthorized.wbb')
-        initial = FILES/'chrome-initial.wbb'
-        require(not target.exists() and (stage!='initial' or not initial.exists()),'nonfresh target')
-        probe_title='WebeeBlocks Native File Probe' if stage=='initial' else 'WebeeBlocks Reauthorize File Probe'
+        require(mode in ('enter','space-fast','space-hold'),'unsupported mode')
+        target=FILES/'chrome-reload.wbb'
+        initial=FILES/'chrome-initial.wbb'
+        require(not target.exists() and not initial.exists(),'nonfresh target')
         deadline=time.monotonic()+30
-        window, titles=wait_chrome_window(driver,
-            lambda title:title.startswith(probe_title),
+        window,titles=wait_chrome_window(driver,
+            lambda title:title.startswith('WebeeBlocks Native File Probe'),
             'prepared browser',time.monotonic()+12)
         before=driver.input_focus()
         driver.focus(window)
         require(driver.input_focus()==window,'X11 focus not established')
-        if mode=='enter':
-            driver.key(0xff0d,True)
-            driver.key(0xff0d,False)
-        elif mode=='pointer':
-            # The neutral subject places its real button over the central
-            # content region. Derive a screen point from the actual X11 window;
-            # document reception must still attest a hit on that button.
-            attrs=Attributes()
-            require(driver.x.XGetWindowAttributes(driver.display,window,C.byref(attrs)),
-                    'missing window geometry')
-            require(attrs.width>300 and attrs.height>250,'unexpected browser size')
-            x,y=C.c_int(),C.c_int()
-            child=C.c_ulong()
-            driver.bind(driver.x,'XTranslateCoordinates',C.c_int,C.c_void_p,
-                        C.c_ulong,C.c_ulong,C.c_int,C.c_int,
-                        C.POINTER(C.c_int),C.POINTER(C.c_int),C.POINTER(C.c_ulong))
-            require(driver.x.XTranslateCoordinates(driver.display,window,attrs.root,
-                    attrs.width//2,attrs.height//2,C.byref(x),C.byref(y),C.byref(child)),
-                    'X11 coordinate translation failed')
-            driver.bind(driver.xt,'XTestFakeMotionEvent',C.c_int,C.c_void_p,
-                        C.c_int,C.c_int,C.c_int,C.c_ulong)
-            driver.bind(driver.xt,'XTestFakeButtonEvent',C.c_int,C.c_void_p,
-                        C.c_uint,C.c_int,C.c_ulong)
-            require(driver.xt.XTestFakeMotionEvent(driver.display,-1,x.value,y.value,0),
-                    'native pointer move failed')
-            require(driver.xt.XTestFakeButtonEvent(driver.display,1,1,0),'native press failed')
-            require(driver.xt.XTestFakeButtonEvent(driver.display,1,0,0),'native release failed')
-            print('POINTER_SCREEN',x.value,y.value,flush=True)
-        else:
-            raise RuntimeError('invalid input mode')
+        keysym=0xff0d if mode=='enter' else 0x20
+        driver.key(keysym,True)
+        if mode=='space-hold':
+            # Real key held briefly (below repeat delay), not a page timer,
+            # extra gesture, programmatic click or permission override.
+            driver.x.XSync(driver.display,0)
+            time.sleep(.15)
+        driver.key(keysym,False)
         driver.x.XSync(driver.display,0)
         print('NATIVE_INPUT',json.dumps({'mode':mode,'window':window,'before':before,
               'after':driver.input_focus(),'titles':titles}),flush=True)
         dialog,titles=wait_chrome_window(driver,chrome_save_dialog_title,'native Save dialog',
                                        min(deadline,time.monotonic()+20))
-        if stage=='cancel':
-            driver.focus(dialog)
-            driver.key(0xff1b,True)
-            driver.key(0xff1b,False)
-            driver.x.XSync(driver.display,0)
-        else:
-            driver.accept_path(dialog,str(target))
+        driver.accept_path(dialog,str(target))
         while time.monotonic()<deadline:
             if all(row[0]!=dialog for row in driver.mapped_titles()): break
             time.sleep(.05)
         else: raise RuntimeError('actual native Save dialog did not close')
-        if stage=='cancel':
-            require(not target.exists(),'cancellation created target')
-            print('NATIVE_CANCEL_DIALOG_CLOSED',flush=True)
-            return 0
         while time.monotonic()<deadline:
             try:
                 data=target.read_bytes()
@@ -111,7 +77,7 @@ def drive_picker(mode, stage):
             except (OSError,ValueError):
                 time.sleep(.025)
                 continue
-            if stage=='initial': initial.write_bytes(data)
+            initial.write_bytes(data)
             print('NATIVE_FILE_OBSERVED',flush=True)
             return 0
         raise RuntimeError('actual native file not observed')
@@ -161,16 +127,10 @@ def run_arm(arm, contrast):
     destination.mkdir()
     FILES.mkdir(parents=True, exist_ok=False)
     records = []
-    revoked = threading.Event()
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == '/revoked':
-                self.send_response(200 if revoked.is_set() else 202)
-                self.send_header('Cache-Control', 'no-store')
-                self.end_headers()
-                return
             choices = {PAGE:(NEUTRAL,'text/html'), '/project_files.js':(TRANSPORT,'text/javascript')}
             route=self.path.split('?',1)[0]
             if route not in choices:
@@ -226,38 +186,8 @@ def run_arm(arm, contrast):
                                            start_new_session=True)
                 try:
                     wait('INITIAL_READY')
-                    setup=subprocess.run([sys.executable,str(Path(__file__)),
-                          '--drive-picker','pointer','initial'],capture_output=True,text=True,timeout=40)
-                    (destination/'setup-driver.log').write_text(setup.stdout+setup.stderr)
-                    require(setup.returncode==0 and 'X11_CONNECTION_CLOSED' in setup.stdout,
-                            'initial pointer setup incomplete')
-                    initial = wait('INITIAL_RESULT')
-                    initial_click=wait('INITIAL_CLICK')
-                    require(initial_click.get('pointerType')=='mouse' and
-                            all(initial_click[k] for k in ('trusted','active','focus','buttonFocused')),
-                            'setup pointer not attested')
-
-                    restore = wait('REVOKE_READY')
-                    require(initial['binding']==restore['binding'],'binding differs after reload')
-                    old = FILES/'chrome-reload.wbb'
-                    require(old.read_bytes()==BASELINE,'initial bytes differ')
-                    require((FILES/'chrome-initial.wbb').read_bytes()==BASELINE,'baseline copy differs')
-                    result = subprocess.run(['/opt/webeeblocks-ci/node',str(CI/'revoke_chrome_file_grant.js'),
-                                             str(profile),origin,str(old)],capture_output=True,text=True,timeout=25)
-                    (destination/'revoke.log').write_text(result.stdout+result.stderr)
-                    require(result.returncode==0,'native revocation failed')
-                    revoked.set()
-                    refusal = wait('REFUSED')
-                    require(refusal['binding']==initial['binding'],'refusal changed binding')
-                    require(refusal['permission'] in ('prompt','denied') and not refusal['active'] and
-                            refusal['error']['name'] in ('SecurityError','NotAllowedError'),
-                            'native permission refusal not established')
-                    require(old.read_bytes()==BASELINE,'refused Save altered original')
-                    wait('REAUTHORIZE_READY')
-                    mode='pointer' if contrast=='cancel' else contrast.split('-',1)[1]
-                    stage='cancel' if contrast=='cancel' else 'reauthorize'
                     driver_result=subprocess.run([sys.executable,str(Path(__file__)),
-                          '--drive-picker',mode,stage],capture_output=True,text=True,timeout=40)
+                          '--drive-picker',contrast],capture_output=True,text=True,timeout=40)
                     (destination/'native-driver.log').write_text(driver_result.stdout+driver_result.stderr)
                     try: wait('DONE',3)
                     except RuntimeError: pass
@@ -265,33 +195,39 @@ def run_arm(arm, contrast):
                     with lock:
                         observed=list(records)
                     done=next((r for r in observed if r['stage']=='DONE'),None)
-                    click=next((r for r in observed if r['stage']=='REAUTHORIZE_CLICK'),None)
-                    new=FILES/'chrome-reauthorized.wbb'
+                    click=next((r for r in observed if r['stage']=='INITIAL_CLICK'),None)
+                    file=FILES/'chrome-reload.wbb'
                     received=snapshot.get('reception',[])
-                    native_hit=any(r['type']=='click' and r['trusted'] and r['onButton']
-                        and ((mode=='enter' and r.get('detail')==0) or
-                             (mode=='pointer' and r.get('pointerType')=='mouse'))
-                        for r in received)
+                    expected_key='Enter' if contrast=='enter' else ' '
+                    downs=[r for r in received if r['type']=='keydown' and r['trusted']
+                           and r['onButton'] and r.get('key')==expected_key]
+                    ups=[r for r in received if r['type']=='keyup' and r['trusted']
+                         and r.get('key')==expected_key]
+                    clicks=[r for r in received if r['type']=='click' and r['trusted']
+                            and r['onButton'] and r.get('detail')==0]
+                    # Prove the intended phase, not merely a trusted click.
+                    phase_ok=(len(downs)==len(ups)==len(clicks)==1 and
+                              (received.index(downs[0])<received.index(clicks[0])<received.index(ups[0]) if contrast=='enter'
+                               else received.index(downs[0])<received.index(ups[0])<received.index(clicks[0])))
+                    elapsed=clicks[0]['at']-downs[0]['at'] if len(downs)==len(clicks)==1 else None
+                    if contrast=='space-hold':
+                        phase_ok=phase_ok and elapsed is not None and 100<=elapsed<=1000
+                    elif contrast=='space-fast':
+                        phase_ok=phase_ok and elapsed is not None and 0<=elapsed<100
                     report={'arm':arm,'contrast':contrast,'driverExit':driver_result.returncode,
                             'driverClosed':'X11_CONNECTION_CLOSED' in driver_result.stdout,
-                            'initial':initial,'refusal':refusal,'click':click,'done':done,
-                            'postIssue':snapshot,'newFilePresent':new.exists(),
-                            'oldPreserved':old.read_bytes()==BASELINE}
-                    valid=(report['driverClosed'] and native_hit and click and
+                            'click':click,'done':done,'postIssue':snapshot,'filePresent':file.exists(),
+                            'phaseObserved':phase_ok,'downToClickMs':elapsed}
+                    valid=(report['driverClosed'] and phase_ok and click and
                            all(click[k] for k in ('trusted','active','focus','buttonFocused')) and
-                           all(click['beforeCall'][k] for k in ('trusted','active','focus')) and
-                           report['oldPreserved'])
+                           all(click['beforeCall'][k] for k in ('trusted','active','focus')))
                     if (valid and driver_result.returncode==0 and done and
-                        ((stage=='cancel' and done['outcome']=='error' and
-                          done['error']['name']=='AbortError' and done['binding']==initial['binding']
-                          and done['oldPermission'] in ('prompt','denied') and not new.exists() and 'NATIVE_CANCEL_DIALOG_CLOSED' in driver_result.stdout) or
-                         (stage=='reauthorize' and done['outcome']=='saved' and
-                          done['permission']=='granted' and done['binding']!=initial['binding'] and
-                          new.read_bytes()==DIRTY))):
+                        done['outcome']=='saved' and done['permission']=='granted' and
+                        file.read_bytes()==BASELINE and (FILES/'chrome-initial.wbb').read_bytes()==BASELINE):
                         report['status']='OBSERVED_EXPECTED_CONTRAST'
-                    elif valid and done and done['outcome']=='error' and not new.exists():
+                    elif valid and done and done['outcome']=='error' and not file.exists():
                         report['status']='NATIVE_ERROR_OBSERVED'
-                    elif 'reception' in snapshot and not received and report['oldPreserved'] and not new.exists():
+                    elif 'reception' in snapshot and not received and not file.exists():
                         report['status']='NO_DOCUMENT_INPUT_OBSERVED'
                     else: report['status']='INCOMPLETE_OR_REFUTED'
                     return report
@@ -324,18 +260,17 @@ def main():
                      CI/'webots_browser/inputs.json')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    # Initial admission uses one real pointer gesture. Contrast only the
-    # reauthorization device after the same effective revocation/refusal.
-    # A separate cancellation tests the real native AbortError.
-    results=[run_arm(f'picker-{i+1}-{mode}',mode)
-             for i,mode in enumerate(('reauth-enter','reauth-pointer','reauth-pointer','reauth-enter','cancel'))]
+    # Three alternating triplets; no retry or document lifecycle duplication.
+    results=[run_arm(f'picker-{i+1}-{mode}',mode) for i,mode in enumerate(
+        ('enter','space-fast','space-hold','space-hold','enter','space-fast',
+         'space-fast','space-hold','enter'))]
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
     return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' for r in results) else 1
 
 
 if __name__=='__main__':
-    if len(sys.argv)==4 and sys.argv[1]=='--drive-picker':
+    if len(sys.argv)==3 and sys.argv[1]=='--drive-picker':
         require(os.environ.get('GITHUB_ACTIONS')=='true' and Path.cwd()==REPO,'private runner only')
-        raise SystemExit(drive_picker(sys.argv[2],sys.argv[3]))
+        raise SystemExit(drive_picker(sys.argv[2]))
     raise SystemExit(main())

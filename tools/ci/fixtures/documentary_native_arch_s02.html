@@ -11,7 +11,7 @@
 const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
 const button = document.getElementById('action');
 const key = 'arch-s02-neutral-target';
-// Same document lifecycle in all arms; only the host's final gesture differs.
+// First picker only; native keyboard activation on press vs release.
 // Capture input in memory only, without any asynchronous operation on the
 // activation path; private CDP reads this after the driver has settled.
 const reception = window.archS02Reception = [];
@@ -24,10 +24,7 @@ for (const type of ['keydown','keyup','pointerdown','pointerup','click']) {
   }, true);
 }
 const name = 'chrome-reload.wbb';
-const nextName = 'chrome-reauthorized.wbb';
 const baseline = JSON.stringify({fixture:'ARCH-S02', revision:1});
-const dirty = JSON.stringify({fixture:'ARCH-S02', revision:2});
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const permission = handle => handle.queryPermission({mode:'readwrite'});
 const errorInfo = error => ({name:error.name, message:error.message});
 async function record(stage, detail={}) {
@@ -43,7 +40,7 @@ function observation(event) {
     focus:document.hasFocus(), buttonFocused:document.activeElement===button,
     visible:document.visibilityState,detail:event.detail,pointerType:event.pointerType};
 }
-async function arm(title, stage, operation, previousHandle=null) {
+async function arm(title, stage, operation) {
   button.disabled=false;
   button.textContent=title;
   button.addEventListener('click', event => {
@@ -64,29 +61,17 @@ async function arm(title, stage, operation, previousHandle=null) {
       const result=await outcome;
       if (result.error) {
         await record(stage+'_ERROR', errorInfo(result.error));
-        if (stage==='REAUTHORIZE') {
-          await record('DONE', {outcome:'error', error:errorInfo(result.error),
-            binding:history.state?.[key]?.id,oldPermission:await permission(previousHandle)});
-          return;
-        }
-        throw result.error;
+        await record('DONE',{outcome:'error',error:errorInfo(result.error)});
+        return;
       }
       const saved=result.value;
       const binding=transport.rememberSessionTarget(key,saved.handle);
       const currentPermission=await permission(saved.handle);
       requireThat(binding && currentPermission==='granted', 'binding or permission missing');
       const bytes=await (await saved.handle.getFile()).text();
-      if (stage==='INITIAL') {
-        requireThat(saved.name===name && bytes===baseline, 'initial target/bytes mismatch');
-        sessionStorage.setItem(key,binding);
-        await record('INITIAL_RESULT',{name:saved.name,binding,permission:currentPermission,bytes});
-        location.reload();
-      } else {
-        requireThat(saved.name===nextName && bytes===dirty, 'reauthorized target/bytes mismatch');
-        requireThat(binding!==sessionStorage.getItem(key), 'binding not replaced');
-        await record('DONE',{outcome:'saved',name:saved.name,binding,
-          permission:currentPermission,bytes});
-      }
+      requireThat(saved.name===name && bytes===baseline,'initial target/bytes mismatch');
+      await record('DONE',{outcome:'saved',name:saved.name,binding,
+        permission:currentPermission,bytes});
     })().catch(fail);
   }, {once:true});
   button.focus();
@@ -97,31 +82,6 @@ async function arm(title, stage, operation, previousHandle=null) {
 async function fail(error) { await record('FAIL',errorInfo(error)); }
 (async () => {
   requireThat(transport.nativeFileSystemAccess,'native filesystem API unavailable');
-  const binding=sessionStorage.getItem(key);
-  if (!binding) {
-    await arm('WebeeBlocks Native File Probe','INITIAL',()=>transport.saveAs(name,baseline));
-    return;
-  }
-  const handle=transport.restoreSessionTarget(key,binding,name);
-  requireThat(handle,'history target not restored');
-  const restoredPermission=await permission(handle);
-  requireThat(restoredPermission==='granted','restored permission differs: '+restoredPermission);
-  requireThat(await (await handle.getFile()).text()===baseline,'restored bytes differ');
-  const expiry=Date.now()+8000;
-  while(navigator.userActivation.isActive && Date.now()<expiry) await sleep(50);
-  requireThat(!navigator.userActivation.isActive,'transient activation not expired');
-  await record('REVOKE_READY',{binding,permission:restoredPermission,active:false});
-  const deadline=Date.now()+30000;
-  while ((await fetch('/revoked')).status===202 && Date.now()<deadline) await sleep(100);
-  const revokedPermission=await permission(handle);
-  requireThat(revokedPermission!=='granted' && !navigator.userActivation.isActive,
-              'revocation/activation contrast not established: '+revokedPermission);
-  let refusal;
-  try { await transport.save(handle,name,dirty); }
-  catch(error) { refusal=errorInfo(error); }
-  requireThat(refusal,'revoked Save unexpectedly succeeded');
-  requireThat(history.state?.[key]?.id===binding,'binding changed after refused Save');
-  await record('REFUSED',{binding,permission:revokedPermission,active:false,error:refusal});
-  await arm('WebeeBlocks Reauthorize File Probe','REAUTHORIZE',()=>transport.saveAs(nextName,dirty),handle);
+  await arm('WebeeBlocks Native File Probe','INITIAL',()=>transport.saveAs(name,baseline));
 })().catch(fail);
 </script>
