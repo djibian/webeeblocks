@@ -319,6 +319,35 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   window.addEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
   try {
     requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
+    // Separate controlled negative: a genuine Enter on an inert fixture target.
+    // The nominal arm is not a retry and is never armed if this negative fails.
+    const negative=observation.negative={input:null,result:null};
+    const sink=document.createElement('div');
+    sink.tabIndex=-1;
+    sink.style.cssText='position:fixed;width:1px;height:1px';
+    document.body.append(sink);
+    try {
+      sink.addEventListener('keyup',event=>{
+        if(event.key==='Enter') negative.input={trusted:event.isTrusted,
+          active:navigator.userActivation.isActive,focus:document.activeElement===sink&&document.hasFocus()};
+      });
+      sink.focus();
+      requireThat(document.activeElement===sink,'negative focus not established');
+      document.title='WebeeBlocks Reauthorize Negative Probe';
+      await until(()=>negative.input,12000);
+      // Do not carry transient activation from the negative into the positive.
+      await until(()=>!navigator.userActivation.isActive,8000);
+      negative.result={click:observation.click,admission:observation.admission,
+        diagnostic:observation.diagnostic,pending:window.runtimeProjectPending,
+        permission:await permission(),unchanged:manager.hasCurrentTarget()&&
+          manager.currentName()===name&&manager.encodeCurrent()===bytes&&
+          manager.sessionDraft().clean===clean&&history.state?.[key]?.id===entry.id&&
+          status.dataset.error==='true'&&safe()};
+      requireThat(negative.input.trusted&&negative.input.active&&negative.input.focus&&
+        negative.result.click===null&&negative.result.admission===null&&negative.result.diagnostic===null&&
+        !negative.result.pending&&negative.result.permission===current&&negative.result.unchanged,
+        'controlled negative did not preserve the revoked document or reached Save As');
+    } finally {sink.remove();}
     saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
     await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
     await until(()=>window.runtimeProjectPending,30000);

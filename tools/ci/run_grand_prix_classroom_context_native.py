@@ -151,6 +151,28 @@ def wait_probe_event(process, evidence, event, timeout=10):
     raise RuntimeError(f'browser dialogue observer timed out before {event}')
 
 
+def send_reauthorization_negative(driver_log):
+    """One real Enter to the fixture's distinct inert target, not a Save retry."""
+    driver = XDriver()
+    try:
+        window, _ = wait_chrome_window(driver,
+            lambda title: title.startswith('WebeeBlocks Reauthorize Negative Probe'),
+            'controlled negative', time.monotonic() + 12)
+        driver.focus(window)
+        before = driver.input_focus()
+        if before != window:
+            raise RuntimeError('controlled negative X11 focus unproven')
+        driver.key(0xff0d, True)
+        driver.key(0xff0d, False)
+        driver.x.XSync(driver.display, 0)
+        driver_log.write(('CHROME_REAUTHORIZE_NEGATIVE_X11 '+json.dumps({
+            'browser': window, 'before': before, 'after': driver.input_focus()})+'\n').encode())
+        driver_log.flush()
+    finally:
+        driver.bind(driver.x, 'XCloseDisplay', C.c_int, C.c_void_p)
+        driver.x.XCloseDisplay(driver.display)
+
+
 def observe_dirty_browser_close(out, event, profile, env):
     """Actual Ctrl+W, native dialog cancellation, exact retained document,
     then a separate actual Ctrl+W and visibly completed consented closure."""
@@ -338,6 +360,7 @@ def main():
             reauthorize_driver = None
             revocation_done = False
             reauthorize_origin = None
+            negative_sent = False
             reauthorize_observed = False
             driver_log = None
             def observe_reauthorization():
@@ -456,13 +479,21 @@ def main():
                                     raise RuntimeError('native Chrome settings revocation failed: ' + response.stderr)
                                 (out / 'chrome-revocation.json').write_text(response.stdout, encoding='utf-8')
                                 revocation_done = True
-                        if not args.firefox and reauthorize_driver is None and any(
-                                e['stage'] == 'CHROME_REAUTHORIZE_READY' for e in events):
-                            refused = next((e['value'] for e in events if e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED'), None)
-                            if not revocation_done or refused is None or (out / 'chrome-reload.wbb').read_bytes() != refused['clean'].encode('utf-8'):
+                        if not args.firefox and not negative_sent and any(
+                                e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED' for e in events):
+                            refused = next(e['value'] for e in events if e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED')
+                            if not revocation_done or (out / 'chrome-reload.wbb').read_bytes() != refused['clean'].encode('utf-8'):
                                 raise RuntimeError('native file changed after revoked Save')
                             reauthorize_origin = next(e['value']['origin'] for e in events
                                 if e['stage'] == 'CHROME_REVOKE_READY')
+                            send_reauthorization_negative(driver_log)
+                            negative_sent = True
+                        if not args.firefox and reauthorize_driver is None and any(
+                                e['stage'] == 'CHROME_REAUTHORIZE_READY' for e in events):
+                            refused = next(e['value'] for e in events if e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED')
+                            if (not negative_sent or (out / 'chrome-reload.wbb').read_bytes() != refused['clean'].encode('utf-8')
+                                    or (out / 'chrome-reauthorized.wbb').exists()):
+                                raise RuntimeError('controlled negative altered the native target')
                             reauthorize_driver = start_driver('--chrome-reauthorize', 50)
                         if not args.firefox and offline_driver is None and any(e['stage'] == 'CHROME_OFFLINE_OPEN_READY' for e in events):
                             if driver is None or driver.poll() != 0 or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0:
