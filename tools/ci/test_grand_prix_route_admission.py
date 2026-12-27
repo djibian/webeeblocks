@@ -27,6 +27,7 @@ class VariableNativeAdmissionTests(unittest.TestCase):
             base = Path(tmp)
             (base / 'webots/plugins/robot_window').mkdir(parents=True)
             (base / 'webots/robot.h').write_text(
+                'extern "C" const char* wb_robot_get_world_path();\n'
                 'extern "C" double wb_robot_get_time();\n'
                 'extern "C" double wb_robot_get_basic_time_step();\n'
                 'extern "C" void wb_robot_wwi_send_text(const char*);\n'
@@ -50,6 +51,7 @@ extern "C" const char* wb_supervisor_field_get_mf_string(WbFieldRef,int);
 #define WB_SUPERVISOR_SIMULATION_MODE_REAL_TIME 1
 extern "C" void wb_supervisor_simulation_set_mode(int);
 extern "C" int wb_supervisor_simulation_get_mode();
+extern "C" void wb_supervisor_world_load(const char*);
 ''')
             test = base / 'test.cpp'
             test.write_text(r'''#include <webots/supervisor.h>
@@ -64,6 +66,9 @@ extern "C" int wb_supervisor_simulation_get_mode();
 #include "grand_prix_u_hook.h"
 #include "document_session.h"
 std::string vehicle, request, evidence, config, reply, sample;
+std::string worldPath="fixed.wbt", loadedWorld;
+extern "C" const char* wb_robot_get_world_path(){return worldPath.c_str();}
+extern "C" void wb_supervisor_world_load(const char* path){assert(loadedWorld.empty());loadedWorld=path;}
 const std::string canonical="gp-route-v2-L2000-2500-3000-TGD-s17-H2";
 int argsCount=1; double now=2.112; bool present=true, description=true;
 // The WorldInfo.FPS fake mimics Webots' deferred write between actual steps.
@@ -79,7 +84,7 @@ extern "C" void gp_route_test_age_pause_heartbeat_ms(int);
 std::deque<std::string> messages;std::string delivered;
 std::vector<std::string> sent,wireRefusals;
 const std::string documentPrefix="WEBEEBLOCKS_DOCUMENT_V1 ";
-const std::string documentOwner(64,'a'),foreignDocument(64,'b');
+std::string documentOwner(64,'a');const std::string foreignDocument(64,'b');
 std::string documentEpoch,oldDocumentEpoch;
 std::string documentFrame(const std::string& payload,
                           const std::string& doc=documentOwner,
@@ -198,7 +203,8 @@ void query(int expected){
  assert(reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 91 VALUE "+std::to_string(expected));
  assert(request==beforeRequest && evidence==beforeEvidence && sample==beforeSample);
 }
-int main(){
+int main(int argc,char** argv){
+ assert(argc==2);
   // Model admission at the normal broker seam, then test the real native
   // paused WWI pump with both production selectors and the same Session.
   const auto discover=wbb_document::session.receive((documentPrefix+"DISCOVER "+documentOwner).c_str());
@@ -210,7 +216,8 @@ int main(){
   assert(discover.reply==challengePrefix+documentEpoch+" "+documentOwner);
   oldDocumentEpoch=documentEpoch;
   oldDocumentEpoch[0]=oldDocumentEpoch[0]=='0'?'1':'0';
-  const auto claim=wbb_document::session.receive((documentPrefix+"CLAIM "+documentEpoch+" "+documentOwner).c_str());
+  const std::string recoveryKey(64,'c');
+  const auto claim=wbb_document::session.receive((documentPrefix+"CLAIM "+documentEpoch+" "+documentOwner+" "+recoveryKey).c_str());
   assert(claim.reply.empty() && claim.payload && !std::strcmp(claim.payload,"WEBEEBLOCKS_RUNTIME_V2 HELLO"));
 
   // Forced-LAND velocity braking is admitted only for a FAILED native A6
@@ -245,6 +252,15 @@ int main(){
   assert(gp_route_a6_forced_land()==0);
   evidence=response("TERMINAL","2176")+" reason=envelope-contact";
   assert(gp_route_a6_envelope_contact(now)==0);
+  gp_u_reset_complete();
+
+  // Free flight is a separate context, not a ninth progression route.
+  fresh("gp-free-flight-v1");ready();query(1);
+  config="gp-free-flight-v2";query(0);
+  config="gp-progression-v1-a1-v1";query(0);
+  fresh("gp-free-flight-v1");ready();assert(gp_u_start(now)==1);
+  alive(2144);assert(gp_u_deadline(now,0)==0);
+  now=2.176;oneLand();
   gp_u_reset_complete();
 
   // A1 shares admission, epoch freshness, and exact deadline with A8.
@@ -785,6 +801,159 @@ int main(){
   assert(gp_u_filter_raw("GP_ROUTE_FPS_V1 GET nonce=invalid")==0);
   assert(reply.empty()); // Noncanonical nonce never grants an API operation.
  }
+ // Real compiled world lifecycle admission, in a controlled Supervisor fake.
+ // Execute the retiring case last: no subsequent Runtime command may run.
+ {
+  const std::string nonce(32,'d');
+  const std::string get="GP_CONTEXT_V1 GET nonce="+nonce;
+  fresh();ready();reply.clear();
+  assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // old fixed CLI
+  worldPath=std::string(argv[1])+"/webeeblocks-classroom-start.wbt";
+  assert(gp_u_filter_raw(get.c_str())==0 && reply.empty()); // alias with a different course
+  fresh("gp-free-flight-v1");ready();
+  assert(gp_u_filter_raw(get.c_str())==0);
+  const std::string startupPrefix="GP_CONTEXT_V1 CURRENT nonce="+nonce+" course=gp-free-flight-v1 epoch=";
+  assert(reply.rfind(startupPrefix,0)==0 && reply.size()==startupPrefix.size()+32);
+  fresh();ready();
+  worldPath=std::string(argv[1])+"/webeeblocks-course-00.wbt";
+  assert(gp_u_filter_raw(get.c_str())==0);
+  const std::string prefix="GP_CONTEXT_V1 CURRENT nonce="+nonce+" course="+canonical+" epoch=";
+  assert(reply.rfind(prefix,0)==0 && reply.size()==prefix.size()+32);
+  const std::string epoch=reply.substr(prefix.size());
+  auto load=[&](int index,const std::string& token){
+    return gp_u_filter_raw(("GP_CONTEXT_V1 LOAD index="+std::to_string(index)+" nonce="+nonce+" epoch="+token).c_str());
+  };
+  const std::string refused="GP_CONTEXT_V1 REFUSED nonce="+nonce;
+  assert(load(1,std::string(32,'a'))==0 && reply==refused && loadedWorld.empty());
+  assert(load(35,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(load(36,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(load(2,epoch)==0 && reply==refused && loadedWorld.empty());
+  admit();assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  const auto recover=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+foreignDocument;
+  assert(gp_route_recovery_message(recover.c_str())==1); // active attempt must refuse
+  assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  fresh();ready();gp_u_deadline(now,0);
+  assert(gp_route_recovery_message(recover.c_str())==1); // no proven ground
+  assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  gp_u_deadline(now,1);reply.clear();
+  assert(gp_route_recovery_message(recover.c_str())==1);
+  assert(!wbb_document::session.receive(documentFrame("STOP").c_str()).payload);
+  assert(loadedWorld.empty()); // native context remains, but old document fenced
+  const auto challengeNew=wbb_document::session.receive((documentPrefix+"DISCOVER "+foreignDocument).c_str());
+  const auto epochNew=challengeNew.reply.substr(challengePrefix.size(),32);
+  assert(epochNew!=documentEpoch && challengeNew.reply==challengePrefix+epochNew+" "+foreignDocument);
+  assert(wbb_document::session.receive((documentPrefix+"CLAIM "+epochNew+" "+foreignDocument+" "+recoveryKey).c_str()).payload);
+  documentEpoch=epochNew;documentOwner=foreignDocument; // harness follows fresh owner only now
+  assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply.rfind(prefix,0)==0 && reply.substr(prefix.size())==epoch);
+  // F2: an achieved outcome replaces ATTEMPT, but not the context/broker.
+  // Recovery is authorized only by the already latched native landing,
+  // the current idle evidence and the original document's secret.
+  admit();alive(2144);vehicle=achieved;
+  assert(gp_u_deadline(now,1)==0);gp_u_file_idle(1);
+  const std::string terminalDocument(64,'e');
+  const auto terminalRecovery=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+terminalDocument;
+  auto oldDocumentStillOwns=[&](){assert(wbb_document::session.receive(documentFrame("STOP").c_str()).payload);};
+  gp_u_deadline(now,0); // no current physical grounding
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  gp_u_deadline(now,1);gp_u_file_idle(0);
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  gp_u_file_idle(1);
+  config="gp-free-flight-v1"; // different native configuration is not the attained one
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  config=canonical;
+  vehicle=failed; // current contradictory outcome must fail closed even after success latch
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  vehicle=achieved;
+  now=2.0;
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);oldDocumentStillOwns();
+  now=2.144;
+  const auto wrongKey=documentPrefix+"RECOVER "+documentEpoch+" "+std::string(64,'f')+" "+terminalDocument;
+  assert(gp_route_recovery_message(wrongKey.c_str())==1);oldDocumentStillOwns();
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 &&
+    reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch); // capability, not READY
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(gp_route_recovery_message(terminalRecovery.c_str())==1);
+  assert(!wbb_document::session.receive(documentFrame("RESET").c_str()).payload); // old owner revoked
+  const auto terminalChallenge=wbb_document::session.receive((documentPrefix+"DISCOVER "+terminalDocument).c_str());
+  const auto terminalEpoch=terminalChallenge.reply.substr(challengePrefix.size(),32);
+  assert(terminalEpoch!=documentEpoch && terminalChallenge.reply==challengePrefix+terminalEpoch+" "+terminalDocument);
+  assert(wbb_document::session.receive((documentPrefix+"CLAIM "+terminalEpoch+" "+terminalDocument+" "+recoveryKey).c_str()).payload);
+  documentEpoch=terminalEpoch;documentOwner=terminalDocument;
+  assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 ADMISSION")==0 &&
+    reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 99 VALUE 0");
+  for(const char* effect:{"TAKEOFF 0.4","MOVE 0.1","LAND","STOP"}) {
+    const std::string request="WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 "+std::string(effect);
+    assert(gp_u_filter_raw(request.c_str())==0 && reply=="WEBEEBLOCKS_RUNTIME_V2 RESPONSE 99 ERR BUSY");
+  }
+  gp_u_deadline(now,0); // loss of physical grounding after rotation
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==0);
+  gp_u_deadline(now,1);
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+  fresh(); // model only the completed native RESET; READY must still arrive
+  reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+  assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+  ready();assert(gp_u_filter_raw(get.c_str())==0);
+  assert(reply==prefix+epoch);
+  std::printf("F2_TERMINAL_LAND_RECOVER_RESET_REQUIRED_THEN_READY\n");
+  // Same native capability, independent of the pedagogical failure cause.
+  for(bool deadline:{false,true}) {
+    admit();alive(2144);
+    if(deadline) {
+      now=212.112;
+      assert(gp_u_deadline(now,0)==1 && vehicle==timed);
+    } else {
+      assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 STOP")==1);
+      vehicle=failed;
+      assert(gp_u_deadline(now,0)==0);
+    }
+    const auto newOwner=std::string(64,deadline?'f':'d');
+    const auto rotate=documentPrefix+"RECOVER "+documentEpoch+" "+recoveryKey+" "+newOwner;
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    if(!deadline)alive(2176);else now+=.032;
+    assert(gp_u_deadline(now,1)==0);gp_u_file_idle(1);
+    const auto verdict=vehicle;
+    assert(verdict==(deadline?timed:failed));
+    assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+    gp_u_file_idle(0);
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    gp_u_file_idle(1);
+    vehicle="WEBEEBLOCKS_ACTIVITY_OUTCOME_V1 attempt=2 oracle=grand-prix-route-v2 status=not-achieved";
+    assert(gp_route_recovery_message(rotate.c_str())==1);oldDocumentStillOwns();
+    vehicle=verdict;
+    reply.clear();assert(gp_u_filter_raw(get.c_str())==0 &&
+      reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+    assert(gp_route_recovery_message(rotate.c_str())==1 && vehicle==verdict);
+    assert(!wbb_document::session.receive(documentFrame("RESET").c_str()).payload);
+    const auto newChallenge=wbb_document::session.receive((documentPrefix+"DISCOVER "+newOwner).c_str());
+    const auto newEpoch=newChallenge.reply.substr(challengePrefix.size(),32);
+    assert(newEpoch!=documentEpoch && newChallenge.reply==challengePrefix+newEpoch+" "+newOwner);
+    assert(wbb_document::session.receive((documentPrefix+"CLAIM "+newEpoch+" "+newOwner+" "+recoveryKey).c_str()).payload);
+    documentEpoch=newEpoch;documentOwner=newOwner;
+    assert(gp_u_filter_raw(get.c_str())==0 &&
+      reply=="GP_CONTEXT_V1 RESET_REQUIRED nonce="+nonce+" course="+canonical+" epoch="+epoch);
+    assert(load(1,epoch)==0 && reply==refused && loadedWorld.empty());
+    query(0);
+    for(const char* effect:{"TAKEOFF 0.4","MOVE 0.1","LAND","STOP"}) {
+      const std::string request="WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 "+std::string(effect);
+      assert(gp_u_filter_raw(request.c_str())==0);
+    }
+    assert(vehicle==verdict);
+    assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 RESET")==1);
+    fresh();reply.clear();assert(gp_u_filter_raw(get.c_str())==0 && reply.empty());
+    ready();assert(gp_u_filter_raw(get.c_str())==0 && reply==prefix+epoch);
+    std::printf("F2_BIS_%s_RECOVER_RESET_ONLY_THEN_READY\n",deadline?"DEADLINE":"STOP");
+  }
+  fresh();ready();assert(load(1,epoch)==0);
+  assert(reply=="GP_CONTEXT_V1 SWITCHING nonce="+nonce);
+  assert(loadedWorld==std::string(argv[1])+"/webeeblocks-course-01.wbt");
+  reply.clear();assert(load(1,epoch)==0&&reply.empty());
+  assert(gp_u_filter_raw("WEBEEBLOCKS_RUNTIME_V2 REQUEST 99 TAKEOFF")==0&&reply.empty());
+ }
 }
 ''')
             binary = base / 'test'
@@ -795,7 +964,8 @@ int main(){
                 str(test), str(ROOT / 'controllers/grand_prix_u_flight/grand_prix_u_deadline.cpp'),
                 '-o', str(binary),
             ], check=True)
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+            (base / 'webeeblocks-course-01.wbt').touch()
+            result = subprocess.run([str(binary), str(base)], capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr)
             from tools.grand_prix.route_evaluator_wire_v2 import parse_flight_channel
             from tools.grand_prix.route_flight_observation_v2 import parse_flight_observation

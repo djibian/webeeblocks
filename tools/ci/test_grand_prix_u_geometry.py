@@ -333,10 +333,17 @@ class Tests(unittest.TestCase):
             if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
                     and call.func.id == "run_case"):
                 mode = ast.literal_eval(call.args[2])
+                free = [kw for kw in call.keywords if kw.arg == "free_flight"]
+                if free:
+                    self.assertEqual(mode, "flight-reset")
+                    self.assertEqual(len(call.args), 3)
+                    self.assertEqual({kw.arg: ast.literal_eval(kw.value)
+                                      for kw in call.keywords}, {"free_flight": True})
+                    mode = "free-flight-reset"
                 self.assertNotIn(mode, cases)
                 cases[mode] = call
         self.assertEqual(set(cases), {
-            "idle", "flight-reset", "classroom-startup", "classroom-switch",
+            "idle", "flight-reset", "free-flight-reset", "classroom-startup", "classroom-switch",
             "classroom-switch-invalid", "classroom-invalid", "session-benchmark",
             "flight-course-negative", "flight-vertical-preflight", "flight-window",
         })

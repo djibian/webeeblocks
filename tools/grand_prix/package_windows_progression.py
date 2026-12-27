@@ -12,10 +12,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_route import (
     DEFAULT_FPS, PR970_SHA, exact_sha, route_world, seal_route_tree,
-    stage_route_payload, windows_course_world, write_starter, write_world,
+    stage_route_payload, windows_course_world, windows_free_flight_world, write_starter, write_world,
 )
 from tools.grand_prix.package_windows_u import digest, replace_once
 from tools.grand_prix.progression_courses import progression_course
+from tools.grand_prix.classroom_context import FREE_INDEX, require_setup_tag
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.grand_prix.route_courses_v2 import active_course_from_identifier, reference_course
 
 COUNTS = (1, 1, 1, 3, 5, 5, 7)
@@ -254,6 +256,9 @@ def progression_world(activity, variant):
 
 
 def progression_launcher(launcher):
+    window = launcher.parent / "plugins/robot_windows/grand_prix_route_v2"
+    tag = require_setup_tag((window / "grand_prix_route_v2.html").read_text(encoding="utf-8"),
+                            (window / "setup.js").read_bytes())
     text = launcher.read_text(encoding="utf-8-sig")
     text = replace_once(text, "'^(?:[0-9]|10|11)$'", "'^(?:[0-9]|1[0-9]|2[0-2])$'")
     text = replace_once(text, "index 0..11, FPS 1..60", "index 0..22, FPS 1..60")
@@ -275,8 +280,9 @@ def progression_launcher(launcher):
   if ($lesson -cnotmatch '^[1-7]$') {
     throw 'Activité pédagogique absente ou invalide.'
   }
-  $tag = '<script src="setup.js?rev=20261126-portable-open"></script>'
-  if ([regex]::Matches($html, [regex]::Escape($tag)).Count -ne 1) {
+  $tag = '__WBB_SETUP_TAG__'
+  if ([regex]::Matches($html, '<script\b[^>]*\ssrc="setup\.js(?:\?[^"]*)?"[^>]*></script>').Count -ne 1 -or
+      [regex]::Matches($html, [regex]::Escape($tag)).Count -ne 1) {
     throw 'Entrée Blockly pédagogique non conforme.'
   }
   $profileTag = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
@@ -284,10 +290,10 @@ def progression_launcher(launcher):
       $html.IndexOf($profileTag) -gt $html.IndexOf($tag)) {
     throw 'Catalogue de profils Grand Prix absent ou duplique.'
   }
-  $replacement = '<script src="setup.js?rev=20261126-portable-open" data-progression-activity="' + $lesson + '"></script>'
+  $replacement = $tag.Replace('></script>', ' data-progression-activity="' + $lesson + '"></script>')
   $html = $html.Replace($tag, $replacement)
 """
-    text = replace_once(text, anchor, anchor + insertion)
+    text = replace_once(text, anchor, anchor + insertion.replace('__WBB_SETUP_TAG__', tag))
     # Explicit browser selection stays in the host, never in the pupil project.
     start = text.index("function Get-WebeeBlocksChromeLaunch {")
     end = text.index("function Convert-RobotWindowChildUrls {", start)
@@ -422,8 +428,9 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
                 raise ValueError("A8 world differs from the canonical course inventory")
             write_world(worlds, index, DEFAULT_FPS, scene)
             index += 1
-        if index != len(ALL_COURSE_IDS):
+        if index != len(ALL_COURSE_IDS) or index != FREE_INDEX:
             raise ValueError("Incomplete unified course inventory")
+        write_world(worlds, FREE_INDEX, DEFAULT_FPS, windows_free_flight_world(DEFAULT_FPS))
 
     profiles = output / "plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js"
     if profiles.read_bytes() != PROFILES.read_bytes():
@@ -439,20 +446,21 @@ def finish_progression(output, provenance, *, include_a8, starter=None):
         "profile": "progression-grand-prix-a1-a8-v1" if include_a8 else "progression-grand-prix-a1-a7-v1",
         "course_ids": list(ALL_COURSE_IDS if include_a8 else COURSE_IDS),
         "variant_counts": list(ALL_COUNTS if include_a8 else COUNTS), "physics_step_ms": 8,
-        "fps_default": 20, "gui_pass": "UNPROVEN"
+        "fps_default": 20, "gui_pass": "UNPROVEN",
+        **({"free_flight_id": FREE_FLIGHT_IDENTIFIER} if include_a8 else {})
     }, indent=2) + "\n", encoding="utf-8")
     provenance["delivery"] = "progression-a1-a8" if include_a8 else "progression-a1-a7"
     provenance["qualification"] = (
-        "DRAFT: 35 native routes and Windows teacher GUI require separate evidence" if include_a8
+        "DRAFT: 35 native routes, free flight and Windows teacher GUI require separate evidence" if include_a8
         else "DRAFT: 23 native routes and Windows teacher GUI require separate evidence")
     (output / "COMPOSITION.json").write_text(
         json.dumps(provenance, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     if include_a8:
         (output / "README-WINDOWS.md").write_text(
             "# WebeeBlocks — progression A1–A8 (qualification uniquement)\n\n"
-            "Lancer-Progression.exe : choisir explicitement A1 à A8, puis le parcours et le navigateur autorisé. "
+            "Lancer-Progression.exe : WebeeBlocks démarre en Vol libre. Dans WebeeBlocks, choisir une activité A1 à A8 et son parcours, ou revenir au Vol libre. "
             "Les variantes A8 1 à 12 correspondent aux indices canoniques 0 à 11. "
-            "Enregistrer le .wbb avant de quitter, puis relancer l'activité voulue. "
+            "Enregistrer le .wbb avant de quitter. Changer de contexte conserve le programme ; Nouveau demande confirmation si le document a été modifié. "
             "Ouvrir un projet ne sélectionne pas la scène. Le préflight de l'activité reste obligatoire.\n\n"
             "Même ZIP portable ou administré : extraire dans un dossier local autorisé ; "
             "si nécessaire l'administrateur déploie dans un emplacement protégé et autorise explicitement "

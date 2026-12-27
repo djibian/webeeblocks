@@ -4,9 +4,12 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from grand_prix_u_log_capture import require_no_terminal_crash
+from localize_webots_world import localize_text
+from runtime_v2_outcome_assets import prepare
 
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 SCENARIOS = [
@@ -59,10 +62,10 @@ def parse_result(line: str, prefix: str) -> dict:
     return parsed
 
 
-def run_case(root: Path, artifacts: Path, backend: str, scenario: str, y_offset: float, yaw: float) -> dict:
+def run_case(root: Path, artifacts: Path, webots_projects: Path, backend: str, scenario: str, y_offset: float, yaw: float) -> dict:
     cfg = BACKENDS[backend]
     source_path = root / cfg["world"]
-    source = source_path.read_text(encoding="utf-8")
+    source = localize_text(source_path.read_text(encoding="utf-8"), expected=4, source=source_path)
     generated = root / "worlds" / f".ci-ab-{backend}-{scenario}.wbt"
     generated.write_text(render_world(source, y_offset, yaw, f"{backend} {scenario}"), encoding="utf-8")
 
@@ -75,7 +78,8 @@ def run_case(root: Path, artifacts: Path, backend: str, scenario: str, y_offset:
         f"/workspace/{relative_world}"
     )
     command = [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", "--network", "none",
+        "-v", f"{webots_projects}:/usr/local/webots/projects:ro",
         "-e", "LIBGL_ALWAYS_SOFTWARE=true",
         "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
         "-v", f"{root}:/workspace",
@@ -162,13 +166,19 @@ def main() -> int:
     rows = []
     generated_worlds = []
     try:
-        for scenario, y_offset, yaw in SCENARIOS:
-            for backend in ("A", "B"):
-                generated_worlds.append(root / "worlds" / f".ci-ab-{backend}-{scenario}.wbt")
-                print(f"=== {backend} / {scenario} ===", flush=True)
-                row = run_case(root, artifacts, backend, scenario, y_offset, yaw)
-                rows.append(row)
-                print(json.dumps(row, sort_keys=True), flush=True)
+        # Verify the shared official closure once, before any native deadline.
+        with tempfile.TemporaryDirectory(prefix="crazyflie-ab-assets-") as tmp:
+            _, webots_projects = prepare(
+                Path(tmp) / "assets", root / BACKENDS["A"]["world"],
+                artifacts / "verified-official-assets.json",
+            )
+            for scenario, y_offset, yaw in SCENARIOS:
+                for backend in ("A", "B"):
+                    generated_worlds.append(root / "worlds" / f".ci-ab-{backend}-{scenario}.wbt")
+                    print(f"=== {backend} / {scenario} ===", flush=True)
+                    row = run_case(root, artifacts, webots_projects, backend, scenario, y_offset, yaw)
+                    rows.append(row)
+                    print(json.dumps(row, sort_keys=True), flush=True)
     except Exception as exc:
         (artifacts / "failure.txt").write_text(str(exc) + "\n", encoding="utf-8")
         print(f"ERROR: {exc}", file=sys.stderr)

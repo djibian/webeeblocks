@@ -11,6 +11,7 @@ from tools.grand_prix import evaluator_publisher_v2 as publisher
 from tools.grand_prix.evaluator_publisher_v2 import (
     NativeRouteEvaluator, SCENE_POLICY_CLASSROOM_STATIC, SCENE_POLICY_CONTINUOUS)
 from tools.grand_prix.route_courses_v2 import reference_course
+from tools.grand_prix.free_flight import FREE_FLIGHT
 from tools.grand_prix.route_solid_v2 import corner_boxes
 
 
@@ -23,7 +24,8 @@ def witness():
                 stage_file.is_file())
     index = int(os.environ['GP_ROUTE_SWITCH_INDEX'] if switched else
                 os.environ.get('GP_ROUTE_EVALUATOR_INDEX', '5'))
-    course = reference_course(index)
+    course = (FREE_FLIGHT if os.environ.get('GP_ROUTE_PILOT_COURSE_ID') == FREE_FLIGHT.identifier
+              else reference_course(index))
     output = Path(os.environ['GP_ROUTE_EVALUATOR_OUT'])
     trace = output.with_suffix('.trace')
     mode = os.environ['GP_ROUTE_EVALUATOR_MODE']
@@ -32,12 +34,14 @@ def witness():
                     'classroom-switch', 'classroom-switch-invalid',
                     'flight-course-negative', 'flight-vertical-preflight'):
         raise RuntimeError('unknown native evaluator probe mode')
+    if course is FREE_FLIGHT and mode != 'flight-reset':
+        raise RuntimeError('unexpected free-flight probe mode')
     ack_path = Path(os.environ['GP_ROUTE_PILOT_ACK_OUT'])
     ready_path = Path(os.environ['GP_ROUTE_PILOT_NATIVE_READY_OUT'])
-    body = robot.getFromDef(corner_boxes(course.route)[0].name)
-    translation = body.getField('translation')
-    original = list(translation.getSFVec3f())
     if mode == 'idle':
+        body = robot.getFromDef(corner_boxes(course.route)[0].name)
+        translation = body.getField('translation')
+        original = list(translation.getSFVec3f())
         # Prepare two real scene states. loadState() later applies the moved
         # pose after step() has returned, without advancing the native clock.
         body.saveState('canonical')

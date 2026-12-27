@@ -115,6 +115,9 @@ def verify_package(root):
         refuse("Provenance du paquet invalide.")
     composition = json.loads(checked_file(root, "COMPOSITION.json").read_text(encoding="utf-8"))
     courses = json.loads(checked_file(root, "COURSES.json").read_text(encoding="utf-8"))
+    # Literal identity at the isolated launcher boundary, before any package
+    # Python modules are imported. The package verifier binds it to the source.
+    free_id = "gp-free-flight-v1"
     if (composition.get("source_sha") != source or composition.get("webots") != "R2025a"
             or composition.get("delivery") != "progression-a1-a8"
             or composition.get("scene_policy") != "classroom-static-v1"
@@ -122,7 +125,9 @@ def verify_package(root):
             or courses.get("variant_counts") != list(COUNTS)
             or courses.get("physics_step_ms") != 8 or courses.get("fps_default") != 20
             or len(courses.get("course_ids", [])) != 35
-            or len(set(courses["course_ids"])) != 35):
+            or len(set(courses["course_ids"])) != 35
+            or courses.get("free_flight_id") != free_id
+            or free_id in courses["course_ids"]):
         refuse("Profil du paquet invalide.")
     return source, courses
 
@@ -235,14 +240,21 @@ def assert_controller_resolution(root):
             refuse("Sortie de compilation inattendue dans le paquet distribué.")
 
 
-def rewrite_html(root, activity, token, port):
+def rewrite_html(root, activity, token, port, offered=None):
     path = checked_file(root, PLUGIN / HTML)
     html = path.read_bytes().decode("utf-8")
-    tag = '<script src="setup.js?rev=20261126-portable-open"></script>'
+    from tools.grand_prix.classroom_context import catalog_tag, require_setup_tag
+    setup_source = checked_file(root, PLUGIN / "setup.js").read_bytes()
+    try:
+        tag = require_setup_tag(html, setup_source)
+    except ValueError:
+        refuse("Catalogue de profils ou entrée Blockly non conforme.")
     profile = '<script src="../blockly/webeeblocks/grand_prix_progression.js"></script>'
     if html.count(tag) != 1 or html.count(profile) != 1 or html.index(profile) > html.index(tag):
         refuse("Catalogue de profils ou entrée Blockly non conforme.")
-    if activity != 8:
+    if offered is not None:
+        html = catalog_tag(html, offered, setup_source)
+    elif activity != 8:
         html = html.replace(tag, tag.replace('"></script>', f'" data-progression-activity="{activity}"></script>'))
     if html.count("<head>") != 1:
         refuse("Robot Window canonique non conforme.")
@@ -319,7 +331,11 @@ def asset_server(root):
                 self.close_connection = True
         def do_POST(self):
             self.send_error(405)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    # The browser can open a page's asset connections before this process
+    # is scheduled to accept them. Bound that burst above the default five.
+    class AssetServer(ThreadingHTTPServer):
+        request_queue_size = 64
+    server = AssetServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     thread.start()
@@ -332,18 +348,37 @@ def asset_server(root):
 
 
 class Session:
-    def __init__(self, root, activity, index, fps, course_id, port):
+    def __init__(self, root, activity, index, fps, course_id, port, courses=None):
         self.base = session_base()
         self.token = uuid4().hex[:12]
         self.path = self.base / f"._gp_route_session_{os.getpid()}_{self.token}"
         self.path.mkdir()
         self.process = None
         try:
-            stem, world, view = canonical_world(root, index, course_id)
+            if courses is None:
+                stem, world, view = canonical_world(root, index, course_id)
             shutil.copytree(root / "protos", self.path / "protos")
             (self.path / "worlds").mkdir()
             (self.path / PLUGIN).mkdir(parents=True)
             self.html = self.path / PLUGIN / HTML
+            if courses is not None:
+                from tools.grand_prix.classroom_context import FREE_INDEX, stage_contexts
+                choices = []
+                indexed = []
+                for a, count in enumerate(COUNTS, 1):
+                    for v in range(1, count + 1):
+                        i = selection(a, v, fps)
+                        indexed.append((a, v, i, courses["course_ids"][i]))
+                indexed.append((0, 1, FREE_INDEX, courses["free_flight_id"]))
+                for a, v, i, identifier in indexed:
+                    _, text, perspective = canonical_world(root, i, identifier)
+                    adjusted = text.replace(ANCHOR, ANCHOR.replace(" FPS 20 ", f" FPS {fps} "))
+                    if adjusted.count(f"FPS {fps} ") != 1:
+                        refuse("Modification FPS strictement bornée non vérifiée.")
+                    choices.append((a, v, i, identifier, adjusted, perspective))
+                self.world, offered = stage_contexts(self.path / "worlds", choices, auto_open_free=False)
+                self.html.write_bytes(rewrite_html(root, None, self.token, port, offered).encode("utf-8"))
+                return
             self.html.write_bytes(rewrite_html(root, activity, self.token, port).encode("utf-8"))
             stem = stem.removesuffix("_fps20") + f"_fps{fps}"
             self.world = self.path / "worlds" / (stem + ".wbt")
@@ -642,7 +677,7 @@ class Journal:
                 browser_ready="not-observed-by-launcher"))
             self.path.write_text(json.dumps(dict(source_sha=self.source, course_index=self.index,
                 fps=self.fps, samples=self.samples), indent=2) + "\n", encoding="utf-8")
-            if phase == "startup-observation" and not self.ready:
+            if phase == "startup-observation" and not self.ready and self.index is not None:
                 print(f"READY natif non observé : pilote={categories['flight']} ; "
                       f"évaluateur={categories['evaluator']}. Cause non établie. Consultez le journal local.")
         except Exception:
@@ -742,18 +777,20 @@ def drain_native(stream, target):
         print("Capture native indisponible : diagnostic incomplet.", file=sys.stderr)
 
 
-def launch(root, source, activity, index, fps, course_id, webots, browser):
+def launch(root, source, activity, index, fps, course_id, webots, browser, courses=None):
     assert_no_webots()
     with asset_server(root) as port:
-        session = Session(root, activity, index, fps, course_id, port)
+        session = (Session(root, activity, index, fps, course_id, port) if courses is None
+                   else Session(root, activity, index, fps, course_id, port, courses))
         journal = None
         try:
             journal = Journal(root, session, source, index, fps)
             print(f"Diagnostic local : {journal.path}")
             env = dict(os.environ, WEBOTS_HOME=str(webots.parents[3]), WEBOTS_EXTRA_PROJECT_PATH=str(root),
                        WEBEEBLOCKS_GP_PYTHON_DIR=str(root / "runtime/python"),
-                       WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_INDEX=str(index),
-                       WEBEEBLOCKS_GP_ACTIVITY=str(activity), WEBEEBLOCKS_GP_FPS=str(fps))
+                       WEBEEBLOCKS_GP_STARTUP_CLOCK="1", WEBEEBLOCKS_GP_FPS=str(fps))
+            if activity is not None:
+                env.update(WEBEEBLOCKS_GP_INDEX=str(index), WEBEEBLOCKS_GP_ACTIVITY=str(activity))
             requested = webots_port()
             print("Si Webots affiche son écran de bienvenue, choisissez vos préférences. "
                   "En cas de délai dépassé, fermez Webots puis relancez.", flush=True)
@@ -825,12 +862,25 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
     source, courses = verify_package(root)
+    # All entry paths use modules from the manifest-verified package only.
+    # CPython -I deliberately excludes the script directory.
+    sys.path.insert(0, str(root))
     activity = args.activity
+    if activity == 0 and not args.validate_only:
+        if args.variant or args.index is not None:
+            refuse("Un parcours explicite nécessite une activité explicite.")
+        assert_controller_resolution(root)
+        webots = find_webots(args.webots_home)
+        try:
+            browser = browser_arguments(args.browser or "Chrome")
+        except ValueError as error:
+            if args.browser is not None or not str(error).startswith("Chrome introuvable"):
+                raise
+            browser = browser_arguments("Firefox")
+        launch(root, source, None, None, args.fps, None, webots, browser, courses)
+        return 0
     if activity == 0:
-        print("WebeeBlocks — choisir une activité")
-        for i, (name, count) in enumerate(zip(NAMES, COUNTS), 1):
-            print(f"A{i} — {name} ({count} parcours)")
-        activity = int(input("Activité (1 à 8) : "))
+        refuse("La qualification explicite exige une activité.")
     if not 1 <= activity <= 8:
         refuse("Activité invalide (1 à 8).")
     variant = args.variant

@@ -1,4 +1,5 @@
 """Verify the host's world/Robot Window binding and project lifetime."""
+import hashlib
 from pathlib import Path
 import subprocess
 import shlex
@@ -28,13 +29,15 @@ class ProgressionLaunchTests(unittest.TestCase):
                 windows = project / 'plugins/robot_windows'
                 selected = windows / launcher.ROBOT_WINDOW
                 page = (selected / (launcher.ROBOT_WINDOW + '.html')).read_text()
+                revision = hashlib.sha256((selected / 'setup.js').read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                src = f'src="setup.js?rev={revision}"'
                 if activity == 8:
                     self.assertNotIn('data-progression-activity', page)
-                    self.assertIn(launcher.SETUP_TAG, page)
+                    self.assertIn(f'<script {src}></script>', page)
                 else:
                     self.assertEqual(page.count(f'data-progression-activity="{activity}"'), 1)
                 self.assertEqual(page.count(f'<script src="../{launcher.PROFILES}"></script>'), 1)
-                self.assertLess(page.index(launcher.PROFILES), page.index('src="setup.js?rev=20261126-portable-open"'))
+                self.assertLess(page.index(launcher.PROFILES), page.index(src))
                 self.assertTrue((windows / launcher.PROFILES).is_file())
                 # The selected student page must keep the existing shared
                 # edit, native execution, failure, stop/reset and file controls.
@@ -300,6 +303,52 @@ class ProgressionLaunchTests(unittest.TestCase):
                 with self.subTest(selection=selection), self.assertRaises(ValueError):
                     launcher.prepare_lesson_project(project, *selection)
             self.assertEqual(list(project.iterdir()), [])
+
+    def test_integrated_start_stages_free_flight_and_all_admitted_contexts(self):
+        import html
+        import json
+        import re
+        from tools.grand_prix.classroom_context import FREE_INDEX, START_WORLD, world_name
+        from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+        from tools.grand_prix.course_active_world_v2 import free_flight_world
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            home = launcher.prepare_classroom_project(project)
+            self.assertEqual(home.name, START_WORLD)
+            self.assertEqual(home.read_text(), free_flight_world())
+            self.assertIn('robotWindow:', home.with_name('.'+home.stem+'.wbproj').read_text())
+            page = project / 'plugins/robot_windows' / launcher.ROBOT_WINDOW / (launcher.ROBOT_WINDOW+'.html')
+            offered = json.loads(html.unescape(re.search(r'data-classroom-contexts="([^"]+)"', page.read_text())[1]))
+            expected = [(a, v) for a in launcher.active_progression_activities()
+                        for v in launcher.admitted_variants(a)]
+            self.assertEqual(len(expected), 35)
+            self.assertEqual([(o['activity'], o['variant']) for o in offered], expected + [(0, 1)])
+            self.assertEqual(offered[-1], dict(activity=0, variant=1, index=FREE_INDEX, course=FREE_FLIGHT_IDENTIFIER))
+            # The startup perspective is one-shot. Every offered LOAD target,
+            # including free flight, must be free of auto-open instructions.
+            self.assertEqual(len(list(home.parent.glob('*.wbt'))), 37)
+            free = home.parent / world_name(FREE_INDEX)
+            self.assertEqual(free.read_bytes(), home.read_bytes())
+            self.assertNotIn('robotWindow:', free.with_name('.'+free.stem+'.wbproj').read_text())
+            for item in offered[:-1]:
+                course = launcher.selected_course(item['activity'], item['variant'])
+                world = home.parent / world_name(item['index'])
+                self.assertEqual(item['course'], course.identifier)
+                self.assertEqual(world.read_text(), launcher.render_route(course))
+                self.assertNotIn('robotWindow:', world.with_name('.'+world.stem+'.wbproj').read_text())
+
+    def test_integrated_staging_refuses_missing_or_misidentified_free_flight(self):
+        from tools.grand_prix.classroom_context import stage_contexts, FREE_INDEX, world_name
+        from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
+        from tools.grand_prix.course_active_world_v2 import free_flight_world
+        perspective = launcher.classroom_perspective(launcher.ROOT)
+        for choices in ([], [(1, 1, FREE_INDEX, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective)],
+                        [(0, 1, 0, FREE_FLIGHT_IDENTIFIER, free_flight_world(), perspective)],
+                        [(0, 1, FREE_INDEX, 'unknown', free_flight_world(), perspective)]):
+            with tempfile.TemporaryDirectory() as temp, self.assertRaises(ValueError):
+                stage_contexts(Path(temp), choices, auto_open_free=False)
+        with self.assertRaises(ValueError):
+            world_name(FREE_INDEX + 1)
 
     def test_normal_entry_point_opens_and_retires_its_project(self):
         launched = []

@@ -2,16 +2,19 @@
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from grand_prix_u_log_capture import require_no_terminal_crash
+from localize_webots_world import localize
+from runtime_v2_outcome_assets import prepare
 
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 CONTACT_RESULT = "ci-artifacts/crazyflie-obstacle-contact.txt"
 L_RESULT = "ci-artifacts/crazyflie-l-course-result.txt"
 
 
-def run_world(root: Path, artifacts: Path, label: str, world: str) -> tuple[int, str]:
+def run_world(root: Path, artifacts: Path, label: str, world: str, projects: Path, localized: Path) -> tuple[int, str]:
     log_path = artifacts / f"{label}.log"
     # Explicit, private authorization lifetime rather than xvfb-run's implicit
     # temporary-directory ownership. Preserve both child and wrapper exits.
@@ -32,7 +35,9 @@ if test "$child" != "$wrapper"; then exit 1; fi
 exit "$wrapper"
 """
     command = [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", "--network", "none",
+        "-v", f"{projects}:/usr/local/webots/projects:ro",
+        "-v", f"{localized}:/workspace/{world}:ro",
         "-e", "LIBGL_ALWAYS_SOFTWARE=true",
         "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
         "-v", f"{root}:/workspace",
@@ -85,12 +90,20 @@ def main() -> int:
         }
     }
 
+    assets = tempfile.TemporaryDirectory(prefix="crazyflie-obstacle-assets-")
     try:
+        asset_root = Path(assets.name)
+        direct_world, projects = prepare(
+            asset_root / "assets", root / "worlds/crazyflie_obstacle_direct.wbt",
+            artifacts / "verified-official-assets.json",
+        )
+        detour_world = asset_root / "detour.wbt"
+        localize(root / "worlds/crazyflie_obstacle_detour.wbt", detour_world, expected=4)
         # Witness: a characterized 2 m forward primitive must hit the obstacle.
         contact.unlink(missing_ok=True)
         l_result.unlink(missing_ok=True)
         direct_code, direct_log = run_world(
-            root, artifacts, "direct", "worlds/crazyflie_obstacle_direct.wbt"
+            root, artifacts, "direct", "worlds/crazyflie_obstacle_direct.wbt", projects, direct_world
         )
         if direct_code == 124:
             raise RuntimeError("direct witness timed out before collision")
@@ -123,7 +136,7 @@ def main() -> int:
         contact.unlink(missing_ok=True)
         l_result.unlink(missing_ok=True)
         detour_code, detour_log = run_world(
-            root, artifacts, "detour", "worlds/crazyflie_obstacle_detour.wbt"
+            root, artifacts, "detour", "worlds/crazyflie_obstacle_detour.wbt", projects, detour_world
         )
         if detour_code != 0:
             raise RuntimeError(f"detour Webots exit={detour_code}; see detour.log")
@@ -149,6 +162,8 @@ def main() -> int:
         (artifacts / "failure.txt").write_text(str(exc) + "\n", encoding="utf-8")
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    finally:
+        assets.cleanup()
 
     (artifacts / "summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"

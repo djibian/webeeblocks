@@ -17,7 +17,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools.grand_prix.package_windows_u import verified_files, digest, replace_once
-from tools.grand_prix.course_active_world_v2 import active_course_world
+from tools.grand_prix.course_active_world_v2 import active_course_world, free_flight_world
+from tools.grand_prix.free_flight import FREE_FLIGHT_IDENTIFIER
 from tools.grand_prix.route_courses_v2 import reference_course
 
 # #970 was squash-merged: this *integrated commit* is the main ancestor,
@@ -36,13 +37,13 @@ WEBOTS_SOURCE_SHA = "c6793d8f7230a311c4bc2a3101d9f1a8bc0aa01b"
 # Native evaluator entry point plus its transitive Python dependencies.
 # Includes lazy progression admission and the optional step-wall diagnostic.
 EVALUATOR_MODULES = (
-    "a7_retreat", "corridor_sweep_v2", "course_footprint_v2",
+    "a7_retreat", "classroom_context", "corridor_sweep_v2", "course_footprint_v2",
     "evaluator_live_data_v2", "evaluator_native_contacts_v2",
     "evaluator_native_kinematics_v2", "evaluator_observation_v2",
-    "evaluator_publisher_v2", "evaluator_scene_identity_v2",
+    "evaluator_publisher_v2", "evaluator_scene_identity_v2", "free_flight",
     "native_collider_contract_v2", "native_field_lookup_v2",
     "native_scene_snapshot_v2", "native_sfbbool_v2", "oracle_attempt_v2",
-    "oracle_course_progress_v2", "oracle_gate_progress_v2", "oracle_leg_cursor_v2",
+    "oracle_course_progress_v2", "oracle_free_flight", "oracle_gate_progress_v2", "oracle_leg_cursor_v2",
     "oracle_low_v2", "oracle_terminal_dwell_v2", "oracle_u", "progression_courses",
     "route_courses_v2", "route_evaluator_wire_v2", "route_flight_observation_v2",
     "route_open_h_v2", "route_solid_v2", "route_terminal_v2", "route_v2",
@@ -215,7 +216,13 @@ def configure_windows_route_fps(scene, fps):
 
 
 def windows_course_world(course, fps):
-    scene = configure_windows_route_fps(active_course_world(course), fps)
+    return windows_context_world(active_course_world(course), course.identifier, fps)
+
+def windows_free_flight_world(fps):
+    return windows_context_world(free_flight_world(), FREE_FLIGHT_IDENTIFIER, fps)
+
+def windows_context_world(source, identifier, fps):
+    scene = configure_windows_route_fps(source, fps)
     # Keep every original PROTO node and its geometry. Only bind imports to
     # pinned, verified local R2025a copies, instead of absent installer projects.
     external = {
@@ -233,7 +240,7 @@ def windows_course_world(course, fps):
     if (scene.count('controller "grand_prix_route_flight"') != 1 or
             scene.count('controller "grand_prix_route_evaluator"') != 1 or
             scene.count('window "grand_prix_route_v2"') != 1 or
-            scene.count('controllerArgs [ "' + course.identifier + '" ]') != 2 or
+            scene.count('controllerArgs [ "' + identifier + '" ]') != 2 or
             scene.count("basicTimeStep 8") != 1 or
             scene.count("FPS " + str(fps) + " ") != 1):
         raise ValueError("Variable-route native scene identity/timestep altered")

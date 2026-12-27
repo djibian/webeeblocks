@@ -163,6 +163,10 @@
   window.addEventListener('webeeblocks-runtime-v2', function (event) {
     state = event && event.detail && event.detail.state || 'INITIALISATION';
     if (!mounted) mount();
+    if (window.WebeeBlocksClassroomContexts && state === 'INITIALISATION' && !window.runtimeBackend) {
+      clearPending();
+      uncertain = true;
+    }
     if (mounted && window.runtimeBackend && window.runtimeBackend.robotWindow &&
         window.runtimeBackend.robotWindow.transportClosed) {
       clearPending();

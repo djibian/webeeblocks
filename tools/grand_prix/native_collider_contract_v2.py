@@ -13,6 +13,7 @@ from tools.grand_prix.route_solid_v2 import corner_boxes, HEIGHT as CORNER_HEIGH
 from tools.grand_prix.route_open_h_v2 import open_h_boxes
 from tools.grand_prix.route_terminal_v2 import terminal_boxes
 from tools.grand_prix.course_footprint_v2 import course_rectangles
+from tools.grand_prix.free_flight import FREE_FLIGHT, FREE_FLIGHT_HALF_EXTENT
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,12 @@ def _verify_floor(node, route, fields):
     if (not isinstance(size, (list, tuple)) or len(size) != 2 or
             any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in size)):
         raise RuntimeError('invalid native floor extent')
+    if route is FREE_FLIGHT:
+        # Exact free practice support, not course coverage and not any Plane.
+        if (abs(position[0]) > 1e-9 or abs(position[1]) > 1e-9 or
+                any(abs(v - 2*FREE_FLIGHT_HALF_EXTENT) > 1e-9 for v in size)):
+            raise RuntimeError('noncanonical native free-flight floor')
+        return
     for xmin, ymin, xmax, ymax in course_rectangles(route):
         if not (position[0]-size[0]/2 <= xmin <= xmax <= position[0]+size[0]/2 and
                 position[1]-size[1]/2 <= ymin <= ymax <= position[1]+size[1]/2):

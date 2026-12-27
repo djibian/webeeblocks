@@ -29,7 +29,7 @@ from tools.grand_prix.route_courses_v2 import reference_course
 from tools.grand_prix.run_product_vertical_native import compile_native
 from tools.grand_prix.launch_linux import ensure_webots_assets, ensure_blockly_assets
 sys.path.insert(0, str(ROOT / 'tools/ci'))
-from runtime_v2_outcome_assets import prepare as prepare_pinned_assets
+from runtime_v2_outcome_assets import prepare as prepare_pinned_assets, install_verified_projects
 from pause_trace_journal import trace_server, read_events, require_terminal_event
 from grand_prix_u_log_capture import (
     NativeLogCapture, stop_groups, owned_process_group_state,
@@ -75,7 +75,7 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def install_official_assets_for_native_probe(home, folder):
+def install_official_assets_for_native_probe(home, folder, evidence_path=None):
     """Populate only missing official R2025a files in this disposable CI container.
 
     The pinned source, each size/SHA256/Git blob, and the exact localized
@@ -101,24 +101,18 @@ def install_official_assets_for_native_probe(home, folder):
     original.write_text(reconstructed)
     localized, projects = prepare_pinned_assets(
         folder / 'verified-official-assets', original,
-        OUT / 'verified-official-assets.json')
+        evidence_path or OUT / 'verified-official-assets.json')
     if localized.read_text() != canonical:
         raise RuntimeError('pinned official localization changed Grand Prix route scene')
-    for source in projects.rglob('*'):
-        if not source.is_file():
-            continue
-        destination = home / 'projects' / source.relative_to(projects)
-        if destination.is_symlink():
-            raise RuntimeError('untrusted Webots asset symlink: ' + str(destination))
-        if destination.exists():
-            if not destination.is_file() or sha(destination) != sha(source):
-                raise RuntimeError('mismatching installed R2025a asset: ' + str(destination))
-        else:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
+    install_verified_projects(home, projects)
     ensure_webots_assets(home)
     ensure_blockly_assets()
     return localized
+
+
+def expected_setup_tag():
+    revision = hashlib.sha256((HTML.parent / 'setup.js').read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return f'<script src="setup.js?rev={revision}"></script>'
 
 
 def prepare_project(folder, port):
@@ -136,8 +130,8 @@ def prepare_project(folder, port):
     shutil.copy2(HTML.parent / 'setup.js', route / 'setup.js')
     original = (route / 'grand_prix_route_v2.html').read_text()
     if original.count('</body>') != 1 or \
-       original.count('<script src="setup.js?rev=20261126-portable-open"></script>') != 1 or \
-       'src="../blockly_v2/main.js?rev=20261211-document-session"' not in original:
+       original.count(expected_setup_tag()) != 1 or \
+       'src="../blockly_v2/main.js?rev=20261224-reset-settled"' not in original:
         raise RuntimeError('Real route Blockly page no longer has canonical anchors')
     (route / 'grand_prix_route_v2.html').write_text(original.replace(
         '</body>', '<script src="grand_prix_pause_browser_probe.js"></script>\n</body>'))
@@ -581,8 +575,8 @@ def probe_real_route_page(port, timeout=32):
                 status = response.status
                 page = response.read(180000).decode('utf8', 'replace')
             if status != 200 or 'grand_prix_pause_browser_probe.js' not in page or \
-               'src="../blockly_v2/main.js?rev=20261211-document-session"' not in page or \
-               page.count('<script src="setup.js?rev=20261126-portable-open"></script>') != 1:
+               'src="../blockly_v2/main.js?rev=20261224-reset-settled"' not in page or \
+               page.count(expected_setup_tag()) != 1:
                 raise RuntimeError('not the genuine test-bound Grand Prix UI')
             (OUT / 'robot-window-http-preflight.json').write_text(json.dumps({
                 'url': url, 'http_status': status, 'native_webots_port': port,

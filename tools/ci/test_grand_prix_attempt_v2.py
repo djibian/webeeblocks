@@ -67,6 +67,46 @@ def dwell(state, duration_ms):
 
 
 class PureVariableAttemptTests(unittest.TestCase):
+    def test_free_flight_can_land_away_from_start_without_course_mission(self):
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        from tools.grand_prix.oracle_free_flight import start_free_attempt, observe_free_attempt
+        s = start_free_attempt(FREE_FLIGHT, 1, .015, 0)
+        def advance(s, target):
+            start = s.pose
+            n = max(1, math.ceil(math.dist(start,target)/.04))
+            for i in range(1,n+1):
+                p = tuple(a+(b-a)*i/n for a,b in zip(start,target))
+                s = observe_free_attempt(s,1,s.last_ms+8,p,(0.,0.,0.),contacts=())
+                self.assertIsNone(s.result)
+            return s
+        s = advance(s,(0.,0.,.415))
+        s = advance(s,(.7,-.8,.415))
+        s = advance(s,(.7,-.8,.015))
+        for i in range(64):
+            s = observe_free_attempt(s,1,s.last_ms+8,s.pose,(0.,0.,0.),contacts=(),completed=(i==0))
+            if i<63: self.assertIsNone(s.result)
+        self.assertEqual(s.result.status,'achieved')
+
+    def test_free_flight_retains_general_sample_and_completion_refusals(self):
+        from dataclasses import replace
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        from tools.grand_prix.oracle_free_flight import start_free_attempt, observe_free_attempt
+        state = start_free_attempt(FREE_FLIGHT,1,.015,0)
+        for case, s, at, now, pose, velocity, contacts, completed in (
+            ('invalid-attempt-clock',state,2,8,state.pose,(0.,0.,0.),(),False),
+            ('time-limit',state,1,210000,state.pose,(0.,0.,0.),(),False),
+            ('invalid-sample',state,1,8,(float('nan'),0.,.015),(0.,0.,0.),(),False),
+            ('device-contact',state,1,8,state.pose,(0.,0.,0.),[(0.,0.,.1)],False),
+            ('sample-displacement',state,1,8,(.1,0.,.015),(0.,0.,0.),(),False),
+            ('altitude',replace(state,pose=(0.,0.,1.16)),1,8,(0.,0.,1.17),(0.,0.,0.),(),False),
+            ('course-boundary',replace(state,pose=(1.9,0.,.4)),1,8,(1.92,0.,.4),(0.,0.,0.),(),False),
+            ('wrong-landing',replace(state,completion_ms=8,last_ms=1500),1,1508,state.pose,(0.,0.,0.),(),True),
+        ):
+            with self.subTest(case=case):
+                failed=observe_free_attempt(s,at,now,pose,velocity,contacts=contacts,completed=completed)
+                self.assertEqual(failed.result.reason,case)
+                self.assertIs(observe_free_attempt(failed,1,now+8,state.pose,(0.,0.,0.),contacts=()),failed)
+
     def test_progression_attempts_require_their_directed_legs_gates_and_pad(self):
         for activity, count in enumerate((1, 1, 1, 3, 5, 5, 7), start=1):
             for variant in range(1, count+1):

@@ -114,7 +114,7 @@
     });
   };
 
-  WwiProjectFileTransport.prototype.waitUntilReady = function() {
+  WwiProjectFileTransport.prototype.waitUntilReady = function(retryBusy) {
     if (this.robotWindow.transportClosed) return Promise.reject(new BrokerError('TRANSPORT_CLOSED'));
     if (this.readyPromise) return this.readyPromise;
     var self = this;
@@ -130,7 +130,7 @@
         // BUSY is a temporary native control fence, including RESET. Keep
         // bootstrap pending until rest without entering a provider in flight.
         // Retry only discovery: refused OPEN/SAVE effects are never replayed.
-        if (!error || error.code !== 'BUSY') throw error;
+        if (!error || error.code !== 'BUSY' || retryBusy === false) throw error;
         return new Promise(function(resolve) { setTimeout(resolve, 250); }).then(discover);
       });
     }
@@ -216,7 +216,9 @@
     var self = this;
     if (!target || target.kind !== 'wwi' || !TOKEN.test(target.reference || ''))
       return Promise.reject(new BrokerError('TARGET_UNAVAILABLE'));
-    return this.waitUntilReady().then(function(capabilities) {
+    // Best-effort cleanup must not make Nouveau wait for the physical RESET
+    // that the native broker may require before it permits any file effects.
+    return this.waitUntilReady(false).then(function(capabilities) {
       // Older brokers did not expose explicit reference release. Treat their
       // absence as a compatibility no-op; current brokers advertise and honor
       // this session-lifetime cleanup capability.

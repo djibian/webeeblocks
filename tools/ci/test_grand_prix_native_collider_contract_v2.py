@@ -102,6 +102,29 @@ def _vehicle():
 
 
 class NativeColliderContractTests(unittest.TestCase):
+    def test_free_context_requires_exact_floor_and_no_extra_physics(self):
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        from tools.grand_prix.native_collider_contract_v2 import _read_scene_boxes
+        from tools.grand_prix.native_field_lookup_v2 import NativeFieldLookup
+        for change in (None, 'size', 'position', 'raised', 'unlocked', 'extra', 'missing'):
+            with self.subTest(change=change):
+                floor = _floor()
+                floor.fields['_base_fields']['boundingObject'].fields['size'] = (4.,4.)
+                roots = [floor, _vehicle()]
+                if change == 'size':
+                    floor.fields['_base_fields']['boundingObject'].fields['size'] = (3.99,4.)
+                elif change == 'position': floor.position = (.1,0.,0.)
+                elif change == 'raised': floor.position = (0.,0.,.1)
+                elif change == 'unlocked': floor.fields['_base_fields']['locked'] = False
+                elif change == 'extra':
+                    roots.append(_Supervisor.solid(NativeBox('EXTRA', (0.,0.,.5), (.1,.1,1.))))
+                elif change == 'missing': roots.remove(floor)
+                if change is None:
+                    self.assertEqual(_read_scene_boxes(roots,set(),FREE_FLIGHT,NativeFieldLookup()), {})
+                else:
+                    with self.assertRaises(RuntimeError):
+                        _read_scene_boxes(roots,set(),FREE_FLIGHT,NativeFieldLookup())
+
     def test_unreserved_physics_and_proto_wrappers_cannot_escape_inventory(self):
         plan, boxes = _plan_and_manifest()
         for placement in ('root', 'group', 'pose', 'slot', 'switch',

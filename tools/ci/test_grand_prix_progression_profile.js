@@ -860,9 +860,126 @@ async function proveDocumentSessionSeparation() {
   console.log('PASS modern Grand Prix document/native session separation: before READY, timeout, late READY, same target and unknown STOP; broker still fail-closed');
 }
 
+async function proveClassroomDocumentTransition() {
+  const entry = pages[1], next = pages[2];
+  const live = new Blockly.Workspace();
+  const originalActivities=entry.options.activitiesDocument.activities;
+  let active = entry.profile, consent = false, effects = 0, writes = 0, confirmations = 0;
+  const program = portableProgram(entry, 2);
+  const target = {};
+  const browser = {nativeFileSystemAccess:true, async open() {
+    return {name:'work.wbb', handle:target, text:program.text};
+  }, async save(handle,name,text) {
+    assert.equal(handle,target); assert.equal(name,'work.wbb');
+    assert.equal(Projects.parseProject(text).activity.id,entry.profile.id);
+    writes++;return {handle,name};
+  }};
+  const broker = {nativeFileSystemAccess:true};
+  const manager = Projects.createManager({...entry.options, workspace:live,
+    getProfile:()=>active, setProfile:p=>{active=p;}, preserveDocumentProfile:true, confirmDiscard:()=>{confirmations++;return consent;},
+    transport:browser});
+  try {
+    await manager.openIntoCurrentActivity();
+    const original=manager.encodeCurrent();
+    const clean=manager.sessionDraft().clean;
+    const before=JSON.stringify(Blockly.serialization.workspaces.save(live));
+    const same=await manager.changeClassroomActivity(next.profile,async()=>browser);
+    assert.equal(same.retainedTarget,true);
+    assert.equal(active.id,next.profile.id);
+    assert.equal(manager.encodeCurrent(),original,'compatible choice must not retag the file');
+    assert.equal(manager.sessionDraft().clean,clean,'choice must not change cleanliness baseline');
+    assert.equal(JSON.stringify(Blockly.serialization.workspaces.save(live)),before);
+    await manager.save();
+    assert.equal(writes,1);
+    // Return to the original profile and edit an unsaved value.
+    await manager.changeClassroomActivity(entry.profile,async()=>browser);
+
+    const block=live.getAllBlocks(false).find(b=>b.type==='webeeblocks_v2_takeoff').getInputTargetBlock('HEIGHT');
+    block.setFieldValue(.6,'NUM');
+    const changed=manager.encodeCurrent();
+    assert.notEqual(changed,original);
+    const draft=JSON.parse(JSON.stringify(manager.sessionDraft()));
+    const recoveredWorkspace=new Blockly.Workspace();let recoveredProfile=entry.profile;
+    try {
+      const restored=Projects.createManager({...entry.options,workspace:recoveredWorkspace,
+        getProfile:()=>recoveredProfile,setProfile:p=>{recoveredProfile=p;},preserveDocumentProfile:true,confirmDiscard:()=>false,transport:browser});
+      restored.restoreSessionDraft(draft,entry.profile,false);
+      assert.equal(restored.encodeCurrent(),changed);
+      assert.equal(restored.currentName(),'work.wbb');
+      assert.equal(restored.hasCurrentTarget(),false,'browser handle not falsely restored');
+      await assert.rejects(restored.openTemplateText(entry.profile.id+'.wbb',Projects.createStarterText(entry.profile.id)),/cancelled/);
+      const epoch='1'.repeat(32), otherEpoch='2'.repeat(32);
+      const wwi={...draft,reference:'native-reference',brokerEpoch:epoch};
+      restored.restoreSessionDraft(wwi,entry.profile,true);
+      assert.equal(restored.hasCurrentTarget(),false,'browser transport never inherits native target');
+      const native=Projects.createManager({...entry.options,workspace:recoveredWorkspace,
+        getProfile:()=>recoveredProfile,setProfile:p=>{recoveredProfile=p;},preserveDocumentProfile:true,confirmDiscard:()=>false,
+        transport:{nativeFileSystemAccess:true,brokerEpoch:epoch}});
+      native.restoreSessionDraft(wwi,entry.profile,false);
+      assert.equal(native.hasCurrentTarget(),false,'unconfirmed broker never inherits target');
+      native.restoreSessionDraft({...wwi,brokerEpoch:otherEpoch},entry.profile,true);
+      assert.equal(native.hasCurrentTarget(),false,'different native incarnation never inherits target');
+      native.restoreSessionDraft(wwi,entry.profile,true);
+      assert.equal(native.hasCurrentTarget(),true,'confirmed retained native broker can keep reference');
+      assert.equal(native.sessionDraft().brokerEpoch,epoch);
+      await native.changeClassroomActivity(entry.profile,async()=>{
+        assert.equal(native.sessionDraft().brokerEpoch,epoch,'pending admission cannot relabel target');
+        return {nativeFileSystemAccess:true,brokerEpoch:otherEpoch};
+      });
+      assert.equal(native.sessionDraft().reference,null,'retired broker reference is not inherited');
+      assert.equal(native.sessionDraft().brokerEpoch,null);
+    } finally {recoveredWorkspace.dispose();}
+
+    const confirmationCount=confirmations, originalState=JSON.stringify(Blockly.serialization.workspaces.save(live));
+    await assert.rejects(manager.changeClassroomActivity(next.profile,async()=>{
+      effects++;throw new Error('native unavailable');
+    }),/native unavailable/);
+    assert.equal(active,entry.profile);
+    assert.equal(manager.encodeCurrent(),changed);
+    assert.equal(manager.currentName(),'work.wbb');
+    assert.equal(manager.hasCurrentTarget(),true);
+    assert.equal(effects,1);
+    const incompatible=pages[0];
+    const moved=await manager.changeClassroomActivity(incompatible.profile,async()=>browser);
+    assert.equal(moved.retainedTarget,true);
+    assert.equal(active.id,incompatible.profile.id);
+    assert.throws(()=>Contract.preflightWorkspace(active,live),/forbidden by profile|unavailable in profile/);
+    assert.equal(manager.encodeCurrent(),changed,'foreign activity must not convert program');
+    assert.equal(JSON.stringify(Blockly.serialization.workspaces.save(live)),originalState);
+    const crossDraft=JSON.parse(JSON.stringify(manager.sessionDraft()));
+    const crossWorkspace=new Blockly.Workspace();
+    try {
+      const restored=Projects.createManager({...entry.options,workspace:crossWorkspace,
+        getProfile:()=>active,setProfile:p=>{active=p;},preserveDocumentProfile:true,
+        confirmDiscard:()=>false,transport:browser});
+      restored.restoreSessionDraft(crossDraft,incompatible.profile,false);
+      assert.equal(restored.encodeCurrent(),changed);
+      assert.equal(restored.currentName(),'work.wbb');
+      assert.equal(restored.sessionDraft().clean,clean);
+      assert.throws(()=>Contract.preflightWorkspace(incompatible.profile,crossWorkspace),/forbidden by profile|unavailable in profile/);
+    } finally {crossWorkspace.dispose();}
+    const fresh=await manager.changeClassroomActivity(next.profile,async()=>broker);
+    assert.equal(fresh.retainedTarget,false);
+    assert.equal(manager.currentName(),'work.wbb');
+    assert.equal(manager.encodeCurrent(),changed);
+    assert.equal(confirmations,confirmationCount,'context changes must not ask for document discard');
+    assert.equal(writes,1,'context changes must not write a project');
+    // Replacement consent remains enforced by explicit Nouveau.
+    entry.options.activitiesDocument.activities=[next.profile];
+    await assert.rejects(manager.openTemplateText(next.profile.id+'.wbb',Projects.createStarterText(next.profile.id)),/cancelled/);
+    assert.equal(manager.encodeCurrent(),changed);
+    consent=true;
+    await manager.openTemplateText(next.profile.id+'.wbb',Projects.createStarterText(next.profile.id));
+    assert.equal(active.id,next.profile.id);
+    assert.equal(live.getAllBlocks(false).length,0);
+    assert.equal(manager.currentName(),null);
+  } finally {live.dispose();entry.options.activitiesDocument.activities=originalActivities;}
+  console.log('PASS classroom context continuity: clean and dirty bytes, explicit new, incompatible preflight, cross-context recovery, no implicit Save and fresh broker');
+}
+
 // An unresolved Promise alone does not keep Node alive. Require suite completion.
 process.exitCode = 1;
-proveDocumentSessionSeparation().then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
+require('./test_grand_prix_classroom_context')().then(proveClassroomDocumentTransition).then(proveDocumentSessionSeparation).then(provePortableGrandPrixCatalog).then(provePortableNonemptyMatrix).then(provePupilVocabulary).then(proveBilateralConjunction).then(() => {
   console.log('PASS seven Grand Prix vocabulary profiles, A4 sensor arithmetic, A5 conditionals, A7 OR/UNTIL, loop safety diagnostic and A8 unchanged');
   process.exitCode = 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

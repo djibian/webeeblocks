@@ -11,10 +11,10 @@ Depuis la racine :
 ```bash
 export WEBOTS_HOME=/usr/local/webots # adapter
 python3 tools/grand_prix/launch_progression_linux.py --activity 1 --variant 1 --preflight-only
-python3 tools/grand_prix/launch_progression_linux.py --menu
+python3 tools/grand_prix/launch_progression_linux.py
 ```
 
-Pour choisir directement, par exemple :
+Le lancement sans option ouvre le contexte Vol libre du candidat #1312. Les modes enseignant explicites restent possibles : `--menu` ou, par exemple :
 
 ```bash
 python3 tools/grand_prix/launch_progression_linux.py --activity 8 --variant 1
@@ -24,9 +24,9 @@ Les variantes admises sont contrôlées par le lanceur natif ; A8/V1 à V12 corr
 
 ## Utiliser
 
-Suivre le [guide utilisateur](GUIDE_UTILISATEUR.md) pour programmer, observer, arrêter, réinitialiser et enregistrer. Fermer Webots avant de relancer une autre variante et rouvrir le même .wbb. La sélection hôte ne doit pas changer le fichier ni divulguer une variante à son AST. Conserver SHA, commande, parcours et diagnostics en cas de problème.
+Suivre le [guide utilisateur](GUIDE_UTILISATEUR.md) pour programmer, observer, arrêter, réinitialiser et enregistrer. Dans le mode intégré, changer de contexte au repos depuis WebeeBlocks, sans remplacer le programme ; après une exécution, réinitialiser avant de choisir un autre contexte. Nouveau et Ouvrir sont des actions documentaires distinctes. En mode enseignant explicite (hors accueil intégré), fermer Webots avant de relancer une autre variante. La sélection hôte ne doit pas changer le fichier ni divulguer une variante à son AST. Conserver SHA, commande, parcours et diagnostics en cas de problème.
 
-La qualification graphique Linux réelle reste distincte des tests du lanceur et des preuves Windows. Les règles natives, la physique 8 ms, STOP/RESET/LAND et la limite 210 s sont inchangées.
+Le mode intégré reste à qualifier avant intégration ou livraison. La qualification graphique Linux réelle reste distincte des tests du lanceur et des preuves Windows. Les règles natives, la physique 8 ms, STOP/RESET/LAND et la limite 210 s sont inchangées.
 
 ## Historique et qualification
 

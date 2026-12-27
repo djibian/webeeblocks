@@ -4,9 +4,12 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from grand_prix_u_log_capture import require_no_terminal_crash
+from localize_webots_world import localize_text
+from runtime_v2_outcome_assets import prepare
 
 IMAGE = "cyberbotics/webots:R2025a-ubuntu22.04"
 WORLD = "worlds/crazyflie_square_position.wbt"
@@ -115,8 +118,8 @@ def result_row(label: str, kind: str, pairs: dict) -> dict:
     return row
 
 
-def run_case(root: Path, artifacts: Path, label: str, kind: str, value: str) -> dict:
-    source = (root / WORLD).read_text(encoding="utf-8")
+def run_case(root: Path, artifacts: Path, webots_projects: Path, label: str, kind: str, value: str) -> dict:
+    source = localize_text((root / WORLD).read_text(encoding="utf-8"), expected=4, source=root / WORLD)
     generated = root / "worlds" / f".ci-b-edge-{label}.wbt"
     generated.write_text(render_world(source, kind, value, label), encoding="utf-8")
     result_path = root / RESULT
@@ -128,7 +131,8 @@ def run_case(root: Path, artifacts: Path, label: str, kind: str, value: str) -> 
         f"/workspace/{relative_world}"
     )
     command = [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", "--network", "none",
+        "-v", f"{webots_projects}:/usr/local/webots/projects:ro",
         "-e", "LIBGL_ALWAYS_SOFTWARE=true",
         "-e", "WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true",
         "-v", f"{root}:/workspace",
@@ -191,11 +195,21 @@ def main() -> int:
     artifacts = root / "ci-artifacts" / "crazyflie-b-edge-matrix"
     artifacts.mkdir(parents=True, exist_ok=True)
     rows = []
-    for label, kind, value in CASES:
-        print(f"=== B / {label} ===", flush=True)
-        row = run_case(root, artifacts, label, kind, value)
-        rows.append(row)
-        print(json.dumps(row, sort_keys=True), flush=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="crazyflie-b-edge-assets-") as tmp:
+            _, webots_projects = prepare(
+                Path(tmp) / "assets", root / WORLD,
+                artifacts / "verified-official-assets.json",
+            )
+            for label, kind, value in CASES:
+                print(f"=== B / {label} ===", flush=True)
+                row = run_case(root, artifacts, webots_projects, label, kind, value)
+                rows.append(row)
+                print(json.dumps(row, sort_keys=True), flush=True)
+    except Exception as exc:
+        (artifacts / "failure.txt").write_text(str(exc) + "\n", encoding="utf-8")
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     payload = {"rows": rows}
     (artifacts / "matrix.json").write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")

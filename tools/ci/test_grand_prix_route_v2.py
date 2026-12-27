@@ -461,7 +461,7 @@ class VariableRouteTests(unittest.TestCase):
         if result.errors or result.failures:
             self.fail('Active host scene counterexamples failed: ' +
                       repr(result.errors + result.failures))
-        self.assertEqual(result.testsRun, 4)
+        self.assertEqual(result.testsRun, 5)
 
     def test_physical_open_h_geometry_matrix(self):
         from tools.ci.test_grand_prix_open_h_v2 import VariableOpenHTests

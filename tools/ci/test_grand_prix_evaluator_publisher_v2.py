@@ -96,6 +96,33 @@ class NativePublisherTests(unittest.TestCase):
         self.assertIn('GP_ROUTE_ALIVE_V1 ', self.tick())
         self.assertEqual(self.evaluator.phase, 'active', self.evaluator.last_error)
 
+    def test_free_context_fresh_admission_and_completion_without_route_target(self):
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        self.course = FREE_FLIGHT
+        for node in (self.native.vehicle,self.native.evaluator):
+            node.fields['controllerArgs'] = [FREE_FLIGHT.identifier]
+        self.evaluator = NativeRouteEvaluator(self.native,FREE_FLIGHT.identifier,
+                                              scene_policy=SCENE_POLICY_CLASSROOM_STATIC)
+        self.admitted()
+        self.ground = False
+        for target in ((0.,0.,.415),(.7,-.8,.415),(.7,-.8,.015)):
+            import math
+            start=tuple(self.pose)
+            n=math.ceil(math.dist(start,target)/.04)
+            for i in range(1,n+1):
+                self.pose[:]=[a+(b-a)*i/n for a,b in zip(start,target)]
+                self.assertIn('GP_ROUTE_ALIVE_V1 ',self.tick())
+        self.ground=True
+        self.native.vehicle.fields['customData'] = f'WEBEEBLOCKS_ACTIVITY_COMPLETION_V1 attempt=1 oracle={ORACLE}'
+        for i in range(64):
+            self.tick()
+            if i<63: self.assertFalse(self.evaluator._positive_written)
+        self.assertEqual(self.evaluator.phase,'result-published',self.evaluator.last_error)
+        self.assertEqual(self.native.vehicle.fields['customData'],self.evaluator._outcome('achieved'))
+        self.ground=False
+        self.assertEqual(self.tick(),'')
+        self.assertEqual(self.evaluator.last_error,'native-landing-evidence-lost')
+
     def test_real_readers_require_continuous_ground_and_bound_context(self):
         self.assertEqual(self.native.evaluator.fields['description'], '')
         for _ in range(63):
@@ -839,6 +866,12 @@ int main(){
         # API-shaped record only. The native runner additionally requires the
         # original C guard's LAND/ACK/RESET stdout and exact generated sources.
         check_native(good)
+        from tools.grand_prix.free_flight import FREE_FLIGHT
+        free = dict(good, configuration=FREE_FLIGHT.identifier)
+        check_native(free, free_flight=True)
+        with self.assertRaises(RuntimeError): check_native(free)
+        with self.assertRaises(RuntimeError): check_native(good, free_flight=True)
+        with self.assertRaises(RuntimeError): check_native(dict(free, fresh_epoch=False), free_flight=True)
         for mutation in ('no-acks', 'land-before-failure', 'old-epoch', 'old-window', 'not-airborne',
                          'bad-clock', 'no-second-takeoff', 'stale-second-start', 'second-ack-in-future',
                          'second-not-airborne'):

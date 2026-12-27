@@ -341,6 +341,61 @@
     if (!browserWindow || !documentObject) fail('browser transport requires window and document');
     var nativeAccess = typeof browserWindow.showOpenFilePicker === 'function' &&
       typeof browserWindow.showSaveFilePicker === 'function';
+    var rememberedTarget = null;
+
+    // History is scoped to the current navigation entry, unlike an origin-wide
+    // database. The browser clones the actual capability; a JSON draft can
+    // carry only its opaque binding, never the handle or a path. The caller
+    // must authenticate the classroom tab before using either method.
+    function isFileHandle(handle) {
+      return typeof browserWindow.FileSystemFileHandle === 'function' &&
+        handle instanceof browserWindow.FileSystemFileHandle;
+    }
+    function rememberSessionTarget(key, handle) {
+      if (!nativeAccess) return null;
+      try {
+        var history = browserWindow.history;
+        var state = history.state || {};
+        var prior = state[key];
+        if (!isFileHandle(handle)) {
+          rememberedTarget = null;
+          if (prior) {
+            var cleared = Object.assign({}, state);
+            delete cleared[key];
+            history.replaceState(cleared, '');
+          }
+          return null;
+        }
+        // Do not call replaceState on every Blockly event: browsers rate-limit
+        // it. A different handle (even with the same name) needs a new binding.
+        if (rememberedTarget && rememberedTarget.key === key &&
+            rememberedTarget.handle === handle && prior?.id === rememberedTarget.id)
+          return rememberedTarget.id;
+        var id = browserWindow.crypto.randomUUID();
+        history.replaceState(Object.assign({}, state, {[key]:{id:id,handle:handle}}), '');
+        rememberedTarget = {key:key,id:id,handle:handle};
+        return id;
+      } catch (error) {
+        // Storage/clone failure cannot prevent recovery of the pupil's bytes.
+        // A missing binding cannot authorize even a same-named old handle.
+        rememberedTarget = null;
+        console.warn('WebeeBlocks session file target not retained', error);
+        return null;
+      }
+    }
+    function restoreSessionTarget(key, id, name) {
+      if (!nativeAccess || typeof id !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return null;
+      try {
+        var entry = browserWindow.history.state?.[key];
+        if (!entry || entry.id !== id || !isFileHandle(entry.handle) ||
+            preserveSelectedName(entry.handle.name) !== name) return null;
+        rememberedTarget = {key:key,id:id,handle:entry.handle};
+        // This is a target, not a permission grant. Only an explicit Save can
+        // use it; createWritable still enforces the browser's current rights.
+        return entry.handle;
+      } catch (_) { return null; }
+    }
 
     function openPickerOptions() {
       return {
@@ -383,6 +438,8 @@
     }
     return {
       nativeFileSystemAccess: nativeAccess,
+      rememberSessionTarget: rememberSessionTarget,
+      restoreSessionTarget: restoreSessionTarget,
       async open() {
         requireNative();
         var handles = await browserWindow.showOpenFilePicker(openPickerOptions());
@@ -429,8 +486,7 @@
         activityContract: options.activityContract
       };
     }
-    function currentBytes() {
-      var current = options.getProfile();
+    function encodeDocument(current) {
       var deps = dependencies();
       if (!importedSourceProfile) return encodeProject(current, options.workspace, deps);
 
@@ -447,6 +503,17 @@
         return text;
       }
 
+      // In an integrated classroom session a simulation choice is not a
+      // document edit. Preserve the document's own activity whenever it
+      // still describes the edited program. Fixed-scene portable Open keeps
+      // its historical preference for the active profile.
+      if (options.preserveDocumentProfile) {
+        try { return portableBytes(importedSourceProfile); }
+        catch (error) {
+          if (importedSourceProfile.id === current.id) throw error;
+          return portableBytes(current);
+        }
+      }
       try { return portableBytes(current); }
       catch (error) {
         // Preserve the source only if the edited project is still valid there.
@@ -455,17 +522,33 @@
         return portableBytes(importedSourceProfile);
       }
     }
+    function currentBytes() {
+      return encodeDocument(options.getProfile());
+    }
+    function sourceOf(text) {
+      return options.profiles.resolveById(options.portableActivitiesDocument || options.activitiesDocument,
+        parseProject(text).activity.id, options.blockCatalog);
+    }
+    // Keep the contract under which the document was actually encodable.
+    // Incomplete or temporarily invalid edits still retain their raw state.
+    function documentSource(profile) {
+      try { return sourceOf(encodeDocument(profile)); }
+      catch (_) { return importedSourceProfile || profile; }
+    }
     function rememberCurrent() {
       if (typeof options.confirmDiscard !== 'function') return;
       try { cleanBytes = currentBytes(); }
       catch (_) { cleanBytes = null; } // Unknown is never clean.
     }
-    function requireReplacementConsent() {
-      if (typeof options.confirmDiscard !== 'function') return;
+    function isDirty() {
       if (cleanBytes !== null) {
-        try { if (currentBytes() === cleanBytes) return; }
+        try { return currentBytes() !== cleanBytes; }
         catch (_) { /* A document that cannot be encoded is not clean. */ }
       }
+      return true;
+    }
+    function requireReplacementConsent() {
+      if (typeof options.confirmDiscard !== 'function' || !isDirty()) return;
       if (options.confirmDiscard() !== true) {
         var error = new Error('document replacement cancelled');
         error.name = 'AbortError';
@@ -478,13 +561,64 @@
         typeof a.reference === 'string' && a.reference.length > 0 && a.reference === b.reference);
     }
     function snapshot() {
-      return {profile: options.getProfile(), workspace: options.Blockly.serialization.workspaces.save(options.workspace)};
+      return {profile: options.getProfile(), source: importedSourceProfile,
+        workspace: options.Blockly.serialization.workspaces.save(options.workspace)};
     }
     function restore(saved) {
       options.setProfile(saved.profile);
       options.workspace.clear();
-      loadWorkspaceWithProfile(saved.profile, saved.workspace, options.workspace, dependencies());
-      options.activityContract.applyFieldBounds(saved.profile, options.workspace);
+      loadWorkspaceWithProfile(saved.source || saved.profile, saved.workspace, options.workspace, dependencies());
+      if (saved.source) preservePortableFields(saved.source, saved.workspace, options.workspace, options.Blockly);
+      else options.activityContract.applyFieldBounds(saved.profile, options.workspace);
+      importedSourceProfile = saved.source;
+    }
+    // A tab draft is not a .wbb save or an authority token. It includes the
+    // raw Blockly state so incomplete edits (even temporarily unsaveable ones)
+    // survive reload. A name alone is only a Save As suggestion; a browser
+    // target additionally requires its matching history capability.
+    function sessionDraft(browserStorageKey) {
+      var reference=targetHandle && targetHandle.kind==='wwi' ? targetHandle.reference : null;
+      var browserTarget=browserStorageKey && typeof options.transport.rememberSessionTarget==='function' ?
+        options.transport.rememberSessionTarget(browserStorageKey,targetHandle) : null;
+      return {version:1, profile:options.getProfile().id,
+        source:importedSourceProfile && importedSourceProfile.id,
+        workspace:options.Blockly.serialization.workspaces.save(options.workspace),
+        name:targetName, clean:cleanBytes, reference:reference,
+        brokerEpoch:reference ? options.transport.brokerEpoch || null : null,
+        browserTarget:browserTarget};
+    }
+    function restoreDraft(draft, activeProfile) {
+      if (!draft || draft.version!==1 || !isObject(draft.workspace))
+        fail('invalid session draft');
+      var catalogue=options.portableActivitiesDocument || options.activitiesDocument;
+      var resolve=id=>options.profiles.resolveById(catalogue,id,options.blockCatalog);
+      var savedProfile=resolve(draft.profile);
+      var source=draft.source ? resolve(draft.source) : savedProfile;
+      var next=activeProfile || savedProfile;
+      var previous=snapshot(), previousSource=importedSourceProfile;
+      applying=true;
+      try {
+        options.setProfile(next);
+        options.workspace.clear();
+        loadWorkspaceWithProfile(source,draft.workspace,options.workspace,dependencies());
+        if (draft.source || source.id!==next.id)
+          preservePortableFields(source,draft.workspace,options.workspace,options.Blockly);
+        importedSourceProfile=(draft.source || source.id!==next.id)?source:null;
+        // The recovered world may be the result of a LOAD whose original
+        // document never settled. Resolve under the draft's editing profile,
+        // not under the newly admitted execution profile.
+        if (options.preserveDocumentProfile && savedProfile.id!==next.id)
+          importedSourceProfile=documentSource(savedProfile);
+      } catch(error) {
+        importedSourceProfile=previousSource;
+        try {
+          options.setProfile(previous.profile);
+          options.workspace.clear();
+          loadWorkspaceWithProfile(previousSource||previous.profile,previous.workspace,options.workspace,dependencies());
+          if(previousSource)preservePortableFields(previousSource,previous.workspace,options.workspace,options.Blockly);
+        } catch(rollbackError) { error=noteFailure(error,'rollbackError',rollbackError); }
+        throw error;
+      } finally {applying=false;}
     }
     async function releaseTarget(handle) {
       if (!handle || typeof options.transport.release !== 'function') return;
@@ -592,6 +726,34 @@
       cleanBytes = typeof options.initialCleanBytes === 'string' ? options.initialCleanBytes : null;
     } else rememberCurrent();
     return {
+      sessionDraft: sessionDraft,
+      restoreSessionDraft(draft, activeProfile, recoveredNativeBroker, browserStorageKey) {
+        restoreDraft(draft,activeProfile);
+        targetHandle=recoveredNativeBroker && typeof draft.brokerEpoch==='string' &&
+          /^[0-9a-f]{32}$/.test(draft.brokerEpoch) && options.transport.brokerEpoch===draft.brokerEpoch &&
+          typeof draft.reference==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(draft.reference) ?
+          {kind:'wwi',reference:draft.reference} : null;
+        targetName=typeof draft.name==='string' && draft.name.trim()?preserveSelectedName(draft.name):null;
+        if (!targetHandle && browserStorageKey && targetName &&
+            typeof options.transport.restoreSessionTarget==='function')
+          targetHandle=options.transport.restoreSessionTarget(browserStorageKey,draft.browserTarget,targetName);
+        cleanBytes=typeof draft.clean==='string'?draft.clean:null;
+      },
+      async changeClassroomActivity(profile, transition) {
+        var source = documentSource(options.getProfile());
+        var previousTransport = options.transport;
+        var nextTransport = await transition();
+        if (!nextTransport)
+          fail('new context project transport unavailable');
+        importedSourceProfile = source;
+        // Update the execution profile and toolbox, not the live program.
+        options.setProfile(profile, true);
+        // A broker-local reference cannot be transferred to another broker.
+        // An unchanged browser transport keeps exactly the original handle.
+        if (nextTransport !== previousTransport) targetHandle = null;
+        options.transport = nextTransport;
+        return {name: targetName, retainedTarget: !!targetHandle};
+      },
       async openIntoCurrentActivity() {
         var opened = await options.transport.open();
         var handle = opened.handle || null;
@@ -656,6 +818,7 @@
       async saveAs(name) {
         var proposal = normalizeName(name || targetName || options.getProfile().id);
         var text = currentBytes();
+        var writtenProfile = options.preserveDocumentProfile ? sourceOf(text) : null;
         var result = await options.transport.saveAs(proposal, text);
         var nextHandle = result.handle || null;
         var nextName;
@@ -667,6 +830,7 @@
         var previousHandle = targetHandle;
         targetHandle = nextHandle;
         targetName = nextName;
+        if (writtenProfile) importedSourceProfile = writtenProfile;
         if (typeof options.confirmDiscard === 'function') cleanBytes = text;
         if (previousHandle && !sameTarget(previousHandle, targetHandle)) await releaseTarget(previousHandle);
         return {name: targetName, mode: result.mode || null};
@@ -674,17 +838,20 @@
       async save() {
         if (!targetHandle || !targetName) projectFail('no current file; use Save As', 'Utilisez « Enregistrer sous » pour choisir un fichier.');
         var text = currentBytes();
+        var writtenProfile = options.preserveDocumentProfile ? sourceOf(text) : null;
         var result = await options.transport.save(targetHandle, targetName, text);
         targetHandle = result.handle || targetHandle;
         targetName = preserveSelectedName(result.name || targetName);
+        if (writtenProfile) importedSourceProfile = writtenProfile;
         if (typeof options.confirmDiscard === 'function') cleanBytes = text;
         return {name: targetName, mode: result.mode || null};
       },
       currentName: function() { return targetName; },
       hasCurrentTarget: function() { return !!targetHandle && !!targetName; },
       isApplying: function() { return applying; },
+      isDirty: isDirty,
       hasPortableImport: function() { return importedSourceProfile !== null; },
-      nativeFileSystemAccess: !!options.transport.nativeFileSystemAccess,
+      get nativeFileSystemAccess() { return !!options.transport.nativeFileSystemAccess; },
       encodeCurrent: currentBytes
     };
   }

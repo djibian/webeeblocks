@@ -22,7 +22,9 @@ from tools.grand_prix.oracle_attempt_v2 import (
     start_pure_attempt, observe_pure_attempt, fail_pure_attempt,
 )
 from tools.grand_prix.oracle_u import DEADLINE_MS, RADIUS
-from tools.grand_prix.route_courses_v2 import active_course_from_identifier
+from tools.grand_prix.route_courses_v2 import active_context_from_identifier
+from tools.grand_prix.free_flight import FREE_FLIGHT
+from tools.grand_prix.oracle_free_flight import start_free_attempt, observe_free_attempt, fail_free_attempt, supported
 from tools.grand_prix.route_evaluator_wire_v2 import Challenge, EvaluatorHandshake, parse_flight_channel
 from tools.grand_prix.route_flight_observation_v2 import parse_flight_observation
 from tools.grand_prix.route_terminal_v2 import LANDING_TILE
@@ -47,7 +49,8 @@ class NativeRouteEvaluator:
             raise ValueError('unknown native evaluator scene policy')
         self._scene_policy = scene_policy
         self._robot = robot
-        self.course = active_course_from_identifier(identifier)
+        self.course = active_context_from_identifier(identifier)
+        self._free = self.course is FREE_FLIGHT
         own = robot.getSelf()
         self._reply = own.getField('description') if own is not None else None
         if self._reply is None:
@@ -58,7 +61,7 @@ class NativeRouteEvaluator:
         # per-tick signature/cache. Historical continuous policy is retained
         # strictly for engineering comparisons and negative-mutation tests.
         self._scene_snapshot = (NativeSceneSnapshot(self.course)
-                                if scene_policy == SCENE_POLICY_CONTINUOUS else None)
+                                if scene_policy == SCENE_POLICY_CONTINUOUS and not self._free else None)
         self._vehicle = read_native_evaluator_scene(
             robot, self.course, self._scene_fields, self._scene_snapshot)
         self._self_id = own.getId()
@@ -99,7 +102,7 @@ class NativeRouteEvaluator:
         self._active = None
         self._start_ms = None
         self._positive_written = False
-        self._a3_trace_path = (os.environ.get('WEBEEBLOCKS_GP_A3_TRACE')
+        self._a3_trace_path = (None if self._free else os.environ.get('WEBEEBLOCKS_GP_A3_TRACE')
                                if self.course.progression == (3, 1) else
                                os.environ.get('WEBEEBLOCKS_GP_A8_TRACE')
                                if self.course.progression is None else None)
@@ -121,7 +124,7 @@ class NativeRouteEvaluator:
         self._ready = False
         self._ground_since = None
         if self._active is not None and not self._positive_written:
-            self._active = fail_pure_attempt(self._active,
+            self._active = (fail_free_attempt if self._free else fail_pure_attempt)(self._active,
                 max(now, self._active.last_ms), reason)
             # The pilot alone publishes negative vehicle.customData outcomes.
             # This evaluator only attests a bounded cause on its own private
@@ -151,7 +154,7 @@ class NativeRouteEvaluator:
         # A2 native CI: discriminate a terminal-pad footprint miss from a
         # premature descent. This post-refusal witness is strictly diagnostic:
         # it cannot change the latched reason, oracle, 8-ms step or flight.
-        if (reason == 'low-outside-zone' and self.course.progression == (2, 1)
+        if (reason == 'low-outside-zone' and not self._free and self.course.progression == (2, 1)
                 and self._context is not None and self._active is not None
                 and self.observation is not None):
             previous = self._active.progress.pose
@@ -234,7 +237,7 @@ class NativeRouteEvaluator:
         pitch = math.asin(max(-1., min(1., -m[6])))
         yaw = math.atan2(m[3], m[0])
         return (observation.flight.ground_confirmed and
-            math.dist(p[:2], self.course.route.legs[0].start) < .03 and
+            math.dist(p[:2], (0., 0.) if self._free else self.course.route.legs[0].start) < .03 and
             0 <= p[2] and abs(p[2] - self._origin_z) < .05 and
             math.hypot(*v[:2]) < .12 and abs(v[2]) < .15 and
             max(abs(w) for w in v[3:]) < .10 and
@@ -244,9 +247,9 @@ class NativeRouteEvaluator:
     def _landed(self, observation):
         p, v = observation.kinematics.position, observation.kinematics.velocity
         m = observation.kinematics.orientation
-        target = self.course.landing_goal()
+        target = None if self._free else self.course.landing_goal()
         return (observation.flight.ground_confirmed and
-            abs(p[0] - target[0]) <= .14 and abs(p[1] - target[1]) <= .14 and
+            (supported(p) if self._free else abs(p[0] - target[0]) <= .14 and abs(p[1] - target[1]) <= .14) and
             self._origin_z - .02 <= p[2] <= self._origin_z + .07 and
             math.hypot(*v[:2]) <= .12 and abs(v[2]) <= .12 and
             max(abs(w) for w in v[3:]) < .10 and
@@ -384,7 +387,7 @@ class NativeRouteEvaluator:
             if self._active is None:
                 if not self._ready or event.start_ms > now or now - event.start_ms > 32:
                     raise RuntimeError('native start without fresh admission')
-                self._active = start_pure_attempt(self.course, context.attempt,
+                self._active = (start_free_attempt if self._free else start_pure_attempt)(self.course, context.attempt,
                                                   self._origin_z, event.start_ms)
                 self._start_ms = event.start_ms
             elif event.start_ms != self._start_ms:
@@ -410,7 +413,7 @@ class NativeRouteEvaluator:
                 raise RuntimeError('native liveness wire refused')
             if not self._positive_written:
                 before = self._active
-                self._active = observe_pure_attempt(self._active, context.attempt, now,
+                self._active = (observe_free_attempt if self._free else observe_pure_attempt)(self._active, context.attempt, now,
                     observation.kinematics.position, observation.kinematics.velocity[:3],
                     contacts=[point.point for point in observation.contacts.points], completed=completed)
                 if self._a3_trace is not None and context.attempt == 1:
