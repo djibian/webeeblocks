@@ -1,0 +1,42 @@
+# One-use ARCH-S02/P1 research, never a Gate or integration oracle.
+name: ARCH-S02 documentary presentation research
+on:
+  push:
+    branches: [experiment/documentary-p1-presentation]
+permissions:
+  contents: read
+jobs:
+  documentary-presentation:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact Blockly vendor
+        working-directory: plugins/robot_windows/blockly_v2
+        run: |
+          npm ci
+          node prepare_blockly_vendor.js
+      - name: Contrast storage failure and real document UI in locked Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/arch-p1
+          git rev-parse HEAD > ci-artifacts/arch-p1/head.txt
+          git hash-object plugins/robot_windows/blockly_v2/project_ui.js plugins/robot_windows/blockly/webeeblocks/project_files.js plugins/robot_windows/grand_prix_route_v2/setup.js plugins/robot_windows/blockly_v2/main.js > ci-artifacts/arch-p1/subject-blobs.txt
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          docker run --rm --init --network none \
+            -e GITHUB_ACTIONS=true \
+            -v "$PWD:/workspace" -w /workspace "$browser_image" \
+            bash -lc 'xvfb-run -a -e ci-artifacts/arch-p1/xvfb.log -s "-screen 0 1280x900x24" python3 tools/ci/run_documentary_p1_browser.py'
+      - name: Preserve bounded observation even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-p1-presentation
+          path: ci-artifacts/arch-p1/
+          if-no-files-found: error
