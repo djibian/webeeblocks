@@ -186,11 +186,33 @@ def run_arm(arm, contrast):
                                            start_new_session=True)
                 try:
                     wait('INITIAL_READY')
-                    driver_result=subprocess.run([sys.executable,str(Path(__file__)),
-                          '--drive-picker',contrast],capture_output=True,text=True,timeout=40)
-                    (destination/'native-driver.log').write_text(driver_result.stdout+driver_result.stderr)
-                    try: wait('DONE',3)
-                    except RuntimeError: pass
+                    # Start passive browser-level tracing before the sole native gesture.
+                    # Never touch browser activation or authorization with CDP.
+                    with (destination/'ipc-driver.log').open('w') as trace_log:
+                        trace = subprocess.Popen(['/opt/webeeblocks-ci/node',
+                            str(CI/'trace_documentary_activation_ipc.js'),str(profile),str(destination)],
+                            stdin=subprocess.PIPE,stdout=trace_log,stderr=subprocess.STDOUT)
+                        try:
+                            deadline=time.monotonic()+15
+                            while not (destination/'ipc-trace-ready').exists():
+                                require(trace.poll() is None and time.monotonic()<deadline,'trace start failed')
+                                time.sleep(.025)
+                            driver_result=subprocess.run([sys.executable,str(Path(__file__)),
+                                  '--drive-picker',contrast],capture_output=True,text=True,timeout=40)
+                            (destination/'native-driver.log').write_text(driver_result.stdout+driver_result.stderr)
+                            try: wait('DONE',3)
+                            except RuntimeError: pass
+                        finally:
+                            if trace.poll() is None:
+                                trace.stdin.write(b'stop\n')
+                                trace.stdin.flush()
+                                try: trace.wait(timeout=30)
+                                except subprocess.TimeoutExpired:
+                                    trace.kill()
+                                    trace.wait(timeout=5)
+                        require(trace.returncode==0 and (destination/'activation-ipc.json').is_file(),
+                                'trace unavailable; do not conclude on IPC')
+                    ipc=json.loads((destination/'activation-ipc.json').read_text())
                     snapshot=post_issue_read(profile,origin,destination)
                     with lock:
                         observed=list(records)
@@ -217,7 +239,8 @@ def run_arm(arm, contrast):
                     report={'arm':arm,'contrast':contrast,'driverExit':driver_result.returncode,
                             'driverClosed':'X11_CONNECTION_CLOSED' in driver_result.stdout,
                             'click':click,'done':done,'postIssue':snapshot,'filePresent':file.exists(),
-                            'phaseObserved':phase_ok,'downToClickMs':elapsed}
+                            'phaseObserved':phase_ok,'downToClickMs':elapsed,
+                            'traceSummary':{k:v for k,v in ipc.items() if k!='events'}}
                     valid=(report['driverClosed'] and phase_ok and click and
                            all(click[k] for k in ('trusted','active','focus','buttonFocused')) and
                            all(click['beforeCall'][k] for k in ('trusted','active','focus')))
@@ -257,16 +280,17 @@ def main():
         str(path.relative_to(REPO)):hashlib.sha256(path.read_bytes()).hexdigest()
         for path in (TRANSPORT, NEUTRAL, Path(__file__), CI/'firefox_project_dialog_driver.py',
                      CI/'revoke_chrome_file_grant.js',CI/'webots_runtime_v2_browser.sh',
-                     CI/'webots_browser/inputs.json')
+                     CI/'webots_browser/inputs.json', CI/'trace_documentary_activation_ipc.js')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    # Three alternating triplets; no retry or document lifecycle duplication.
-    results=[run_arm(f'picker-{i+1}-{mode}',mode) for i,mode in enumerate(
-        ('enter','space-fast','space-hold','space-hold','enter','space-fast',
-         'space-fast','space-hold','enter'))]
+    # Two profiles only: establish passive IPC observability, not a rate.
+    results=[run_arm(f'picker-{i+1}-{mode}',mode) for i,mode in enumerate(('enter','space-fast'))]
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
-    return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' for r in results) else 1
+    return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' and
+                    not r.get('traceSummary',{}).get('dataLossOccurred',True) and
+                    not r.get('traceSummary',{}).get('truncated',True)
+                    for r in results) else 1
 
 
 if __name__=='__main__':

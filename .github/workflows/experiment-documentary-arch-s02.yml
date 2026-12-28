@@ -1,9 +1,9 @@
 # Single-use ARCH-S02 research on an isolated branch; not Candidate Evidence.
 # Never an integration decision or substitute for canonical CI Gate.
-name: ARCH-S02 isolated documentary research
+name: ARCH-S02 browser activation IPC research
 on:
   push:
-    branches: [experiment/documentary-native-arch-s02]
+    branches: [experiment/documentary-activation-ipc]
 permissions:
   contents: read
 jobs:
