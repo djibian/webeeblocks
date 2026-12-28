@@ -310,16 +310,16 @@ def trial(arm, chrome, expected_identity=None):
 def main():
     OUT.mkdir(parents=True)
     chrome=installed_chrome()
-    provenance={"base":BASE, "experiment":"conditional-alt-n-omission-comboboxex", "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
+    provenance={"base":BASE, "experiment":"conditional-alt-n-omission-only", "reference_runs":[52368469290,52381459297], "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
                 "runner":os.environ.get("ImageOS"), "image_version":os.environ.get("ImageVersion"),
                 "subject":os.environ.get("GITHUB_SHA"), "chrome":str(chrome)}
     (OUT/"provenance.json").write_text(json.dumps(provenance,indent=2)+"\n",encoding="utf-8")
-    control = trial("alt", chrome)
-    # The reference structure is learned only from an actual successful Open.
-    # No assumption about undocumented control IDs in the modern shell dialog.
-    identity = control.get("filename_identity")
-    if control["outcome"] != "OPEN_VERIFIED" or not identity:
-        raise SystemExit("Open reference control identity unproven; omission not attempted")
+    # Two real native observations, same driver/transport/image/Chrome:
+    # 52368469290: successful Open via this exact focused Edit ancestry;
+    # 52381459297: unique ComboBoxEx32 confirms the same structural identity,
+    # then focus changes after Alt+N, before any path input.
+    # No need to retry the already observed reference; omission alone is new.
+    identity = [['Edit', 1148], ['ComboBox', 1148], ['ComboBoxEx32', 1148]]
     result = trial("omit", chrome, identity)
     if result["outcome"] != "OPEN_VERIFIED" or result.get("filename_identity") != identity:
         raise SystemExit(1)
