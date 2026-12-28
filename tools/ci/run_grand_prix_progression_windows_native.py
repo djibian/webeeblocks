@@ -477,9 +477,6 @@ def native_chrome_picker(pid, phase, path, journal_path):
         raise RuntimeError('native picker identity changed at discovery')
     record('dialog-identified', hwnd=dialog, pid=dialog_pid, owner=page, owner_pid=pid)
     focus(dialog, dialog_authorized)
-    # English common file dialog on the hosted runner: Alt+N selects filename.
-    send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
-
     def filename_edit(hwnd):
         nonlocal last_filename
         info = _PickerThreadInfo()
@@ -529,15 +526,53 @@ def native_chrome_picker(pid, phase, path, journal_path):
         record('pending-dialog-census', reason=reason, rows=windows(diagnostic=True))
         capture_pending(reason)
 
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
+    def preselected_filename():
+        # Hosted English Open dialog: the uniquely identified filename
+        # ComboBoxEx32 (control 1148) must itself attest the focused Edit.
+        # CBEM_GETEDITCONTROL returns a handle, not a cross-process pointer.
         edit = filename_edit(dialog)
-        if edit:
-            break
-        time.sleep(.05)
+        if not edit or owner(edit) != (dialog_pid, dialog_thread) or not u.IsWindowVisible(edit):
+            return None
+        u.EnumChildWindows.argtypes = [wintypes.HWND, cb, wintypes.LPARAM]
+        u.EnumChildWindows.restype = wintypes.BOOL
+        u.GetDlgCtrlID.argtypes = [wintypes.HWND]
+        u.GetDlgCtrlID.restype = ctypes.c_int
+        matches = []
+        @cb
+        def visit(hwnd, _):
+            if (title_or_class(hwnd, u.GetClassNameW) == 'ComboBoxEx32'
+                    and u.GetDlgCtrlID(hwnd) == 1148):
+                matches.append(hwnd)
+            return True
+        u.EnumChildWindows(dialog, visit, 0)
+        if len(matches) != 1:
+            return None
+        combo = matches[0]
+        if (owner(combo) != (dialog_pid, dialog_thread) or not u.IsWindowVisible(combo)
+                or not u.IsChild(combo, edit)):
+            return None
+        handle = ctypes.c_size_t()
+        if (u.SendMessageTimeoutW(combo, 0x0407, 0, 0, 0x0002, 200, ctypes.byref(handle))
+                and handle.value == edit and filename_edit(dialog) == edit):
+            return edit
+        return None
+
+    edit = preselected_filename() if phase == 'open' else None
+    if edit:
+        # Keep this exact HWND for every existing input/submit guard.
+        record('filename-alt-n-omitted', hwnd=edit)
     else:
-        observe_pending('filename-focus')
-        raise RuntimeError('owned native filename Edit did not receive focus')
+        # Original selection for Save or an unproven preselected Open.
+        send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            edit = filename_edit(dialog)
+            if edit:
+                break
+            time.sleep(.05)
+        else:
+            observe_pending('filename-focus')
+            raise RuntimeError('owned native filename Edit did not receive focus')
 
     def filename_authorized(hwnd):
         return filename_edit(hwnd) == edit
