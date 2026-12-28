@@ -227,8 +227,8 @@
       var draft=manager.sessionDraft(classroom.storageKey+'-target');
       // The manager owns the target's broker identity even when the WWI
       // connection has already closed or a different context is being admitted.
-      var previous=JSON.parse(window.sessionStorage.getItem(classroom.storageKey+'-draft')||'null');
       if(!classroom.identity && !manager.hasCurrentTarget() && draft.name) {
+        var previous=JSON.parse(window.sessionStorage.getItem(classroom.storageKey+'-draft')||'null');
         // A failed admission establishes nothing about the previous broker.
         // Preserve the unconfirmed reference but never expose it to Save.
         if(previous && previous.name===draft.name && previous.reference) {
