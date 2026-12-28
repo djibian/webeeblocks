@@ -544,12 +544,26 @@ def chrome_session_target(root, timeout, *, reauthorize=False, first_admission=F
     window, titles = wait_chrome_window(driver, lambda title: title.startswith(probe_title),
         'prepared browser', min(deadline, time.monotonic()+12))
     driver.focus(window)
+    if reauthorize:
+        print('CHROME_REAUTHORIZE_X11_FOCUS '+json.dumps({
+            'browser': window, 'before': driver.input_focus()}), flush=True)
     driver.key(0xff0d, True)
     driver.key(0xff0d, False)
     driver.x.XSync(driver.display, 0)
     print('CHROME_TRUSTED_INPUT '+json.dumps(titles), flush=True)
-    window, titles = wait_chrome_window(driver, chrome_save_dialog_title,
-        'native Save dialog', min(deadline, time.monotonic()+20))
+    if reauthorize:
+        print('CHROME_REAUTHORIZE_X11_AFTER '+json.dumps({
+            'browser': window, 'after': driver.input_focus()}), flush=True)
+    try:
+        window, titles = wait_chrome_window(driver, chrome_save_dialog_title,
+            'native Save dialog', min(deadline, time.monotonic()+20))
+    except RuntimeError:
+        if reauthorize:
+            try:
+                qt_observation('capture', root / 'chrome-reauthorize-pending.png')
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                print('CHROME_REAUTHORIZE_CAPTURE_FAILED '+str(exc), flush=True)
+        raise
     driver.accept_path(window, str(target))
     while time.monotonic() < deadline:
         if all(record[0] != window for record in driver.mapped_titles()):
