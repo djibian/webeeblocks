@@ -26,13 +26,6 @@ NAMES = {"_PickerKey", "_PickerMouse", "_PickerInputData", "_PickerInput",
          "_PickerThreadInfo", "picker_keys", "capture_windows_desktop", "native_chrome_picker"}
 # Structural observation is confined to Open in the disposable experiment.
 # The same Save and the original Open guards/oracles are used in each arm.
-class ComboBoxInfo(ctypes.Structure):
-    _fields_ = [('size', ctypes.c_uint32), ('item_rect', wintypes.RECT),
-                ('button_rect', wintypes.RECT), ('state_button', ctypes.c_uint32),
-                ('combo', wintypes.HWND), ('item', wintypes.HWND),
-                ('list', wintypes.HWND)]
-
-
 def driver(arm=None, expected=None, observed=None):
     source = DRIVER.read_text(encoding="utf-8")
     if arm is not None:
@@ -58,8 +51,8 @@ def driver(arm=None, expected=None, observed=None):
     u.GetParent.restype = wintypes.HWND
     u.GetDlgCtrlID.argtypes = [wintypes.HWND]
     u.GetDlgCtrlID.restype = ctypes.c_int
-    u.GetComboBoxInfo.argtypes = [wintypes.HWND, ctypes.POINTER(ComboBoxInfo)]
-    u.GetComboBoxInfo.restype = wintypes.BOOL
+    u.EnumChildWindows.argtypes = [wintypes.HWND, cb, wintypes.LPARAM]
+    u.EnumChildWindows.restype = wintypes.BOOL
 
     def snapshot(stage):
         selected = filename_edit(dialog)  # existing fail-closed focus guard
@@ -75,19 +68,33 @@ def driver(arm=None, expected=None, observed=None):
             chain.append({'hwnd':cursor, 'class':title_or_class(cursor, u.GetClassNameW),
                           'id':u.GetDlgCtrlID(cursor)})
             cursor = u.GetParent(cursor)
-        combos = [node for node in chain if node['class'] == 'ComboBox']
+        combos = [node for node in chain if node['class'] == 'ComboBoxEx32']
         combo_info = None
         identity = None
-        if cursor == dialog and len(combos) == 1:
+        if (cursor == dialog and len(combos) == 1 and selected
+                and selected == focused and chain[0]['class'] == 'Edit'):
             combo = combos[0]['hwnd']
-            info = ComboBoxInfo()
-            info.size = ctypes.sizeof(info)
-            if u.GetComboBoxInfo(combo, ctypes.byref(info)):
-                combo_info = {'combo':info.combo, 'item':info.item, 'list':info.list}
-                if (selected and selected == focused and info.combo == combo
-                        and info.item == selected and u.IsChild(combo, selected)
-                        and chain[0]['class'] == 'Edit'):
-                    identity = [[node['class'], node['id']] for node in chain]
+            matches = []
+            @cb
+            def visit(hwnd, _):
+                if (title_or_class(hwnd, u.GetClassNameW) == 'ComboBoxEx32'
+                        and u.GetDlgCtrlID(hwnd) == combos[0]['id']):
+                    matches.append(hwnd)
+                return True
+            u.EnumChildWindows(dialog, visit, 0)
+            # CBEM_GETEDITCONTROL: WM_USER + 7, read-only handle result.
+            # No cross-process pointer parameter, no synthetic focus/input.
+            edit_handle = ctypes.c_size_t()
+            ctypes.set_last_error(0)
+            ok = u.SendMessageTimeoutW(combo, 0x0407, 0, 0, 0x0002, 200,
+                                       ctypes.byref(edit_handle))
+            combo_info = {'combo_ex':combo, 'ok':bool(ok), 'edit':edit_handle.value,
+                          'error':ctypes.get_last_error() if not ok else None,
+                          'matching_combo_ex':matches}
+            if (matches == [combo] and ok and edit_handle.value == selected
+                    and u.IsChild(combo, selected)
+                    and filename_edit(dialog) == selected):
+                identity = [[node['class'], node['id']] for node in chain]
         record('focus-structure', stage=stage, check=check, chain=chain,
                combo_info=combo_info, identity=identity, selected_edit=selected)
         return selected, identity
@@ -303,7 +310,7 @@ def trial(arm, chrome, expected_identity=None):
 def main():
     OUT.mkdir(parents=True)
     chrome=installed_chrome()
-    provenance={"base":BASE, "experiment":"conditional-alt-n-omission", "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
+    provenance={"base":BASE, "experiment":"conditional-alt-n-omission-comboboxex", "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
                 "runner":os.environ.get("ImageOS"), "image_version":os.environ.get("ImageVersion"),
                 "subject":os.environ.get("GITHUB_SHA"), "chrome":str(chrome)}
     (OUT/"provenance.json").write_text(json.dumps(provenance,indent=2)+"\n",encoding="utf-8")
