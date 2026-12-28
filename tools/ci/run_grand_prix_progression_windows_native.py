@@ -400,8 +400,20 @@ def native_chrome_picker(pid, phase, path, journal_path):
             u.SetForegroundWindow(hwnd)
         if u.GetForegroundWindow() != hwnd:
             raise RuntimeError('Chrome picker window not foreground; no blind input')
+    last_filename = None
     def send(hwnd, events, authorized):
-        if not authorized(hwnd) or u.GetForegroundWindow() != hwnd:
+        allowed = bool(authorized(hwnd))
+        foreground = u.GetForegroundWindow() if allowed else None
+        if not allowed or foreground != hwnd:
+            # Decision values first; the extra census/capture is strictly after
+            # refusal and cannot authorize or retry any input.
+            record('input-refused', hwnd=hwnd, guard=authorized.__name__,
+                   allowed=allowed, foreground_at_send=foreground,
+                   last_filename_check=last_filename, event_count=len(events),
+                   first_input_type=events[0].type,
+                   first_key=events[0].data.key.vk if events[0].type == 1 else None)
+            record('refusal-dialog-census', rows=windows(diagnostic=True))
+            capture_pending('input-refused')
             raise RuntimeError('owned Chrome foreground changed; no blind input')
         data = (_PickerInput * len(events))(*events)
         if u.SendInput(len(events), data, ctypes.sizeof(_PickerInput)) != len(events):
@@ -469,12 +481,31 @@ def native_chrome_picker(pid, phase, path, journal_path):
     send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
 
     def filename_edit(hwnd):
+        nonlocal last_filename
         info = _PickerThreadInfo()
         info.size = ctypes.sizeof(info)
-        if (dialog_authorized(hwnd) and u.GetForegroundWindow() == hwnd
-                and u.GetGUIThreadInfo(dialog_thread, ctypes.byref(info)) and info.focus
-                and u.IsChild(hwnd, info.focus) and owner(info.focus)[0] == dialog_pid
-                and title_or_class(info.focus, u.GetClassNameW) == 'Edit'):
+        check = {'dialog': hwnd, 'dialog_authorized': bool(dialog_authorized(hwnd))}
+        last_filename = check
+        if not check['dialog_authorized']:
+            return None
+        check['foreground'] = u.GetForegroundWindow()
+        if check['foreground'] != hwnd:
+            return None
+        check['thread_info'] = bool(u.GetGUIThreadInfo(dialog_thread, ctypes.byref(info)))
+        if not check['thread_info']:
+            return None
+        check.update(active=info.active, focus=info.focus, menu_owner=info.menu_owner,
+                     capture=info.capture, flags=info.flags)
+        if not info.focus:
+            return None
+        check['is_child'] = bool(u.IsChild(hwnd, info.focus))
+        if not check['is_child']:
+            return None
+        check['focus_pid'], check['focus_thread'] = owner(info.focus)
+        if check['focus_pid'] != dialog_pid:
+            return None
+        check['focus_class'] = title_or_class(info.focus, u.GetClassNameW)
+        if check['focus_class'] == 'Edit':
             return info.focus
         return None
 
@@ -512,9 +543,23 @@ def native_chrome_picker(pid, phase, path, journal_path):
         return filename_edit(hwnd) == edit
 
     target = str(path.resolve())
-    record('filename-focus', hwnd=edit, before=observe_edit(edit), target=target)
-    send(dialog, picker_keys(ord('A'), modifier=0x11), filename_authorized)
-    send(dialog, picker_keys(text=target), filename_authorized)
+    initial = observe_edit(edit)
+    skip_empty = phase == 'open' and initial.get('text') == ''
+    record('filename-focus', hwnd=edit, before=initial, target=target,
+           selection_mode='skip-empty' if skip_empty else 'ctrl-a')
+    # A verified empty Open Edit needs no selection gesture. Recheck the
+    # empty state at input authorization; otherwise refuse without fallback.
+    if skip_empty:
+        def empty_filename_authorized(hwnd):
+            if not filename_authorized(hwnd):
+                return False
+            observed = observe_edit(edit)
+            last_filename['empty_observation'] = observed
+            return observed.get('text') == ''
+        send(dialog, picker_keys(text=target), empty_filename_authorized)
+    else:
+        send(dialog, picker_keys(ord('A'), modifier=0x11), filename_authorized)
+        send(dialog, picker_keys(text=target), filename_authorized)
     # SendInput reports queued keystrokes, not their processing by the
     # shell dialog. Wait for the intended name in the *same* Edit before
     # submitting once; no retries of input or acceptance of another field.
