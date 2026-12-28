@@ -10,6 +10,7 @@ const activities=require(root+'activities');
 const progression=require(root+'grand_prix_progression');
 const Backend=require(root+'wwi_backend');
 const FileTransport=require(root+'project_file_wwi_transport');
+const ProjectFiles=require(root+'project_files');
 const source=fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js','utf8');
 const free={activity:0,variant:1,index:35,course:'gp-free-flight-v1'};
 const choices=[
@@ -103,10 +104,12 @@ async function proveIndependentDocument() {
   const storageKey='classroom-test';
   const draftKey=storageKey+'-draft';
   const profile={id:'progression-grand-prix-route-v2',brief:{visible:true,title:'Vol libre'},world:'test'};
-  async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false,nativeBroker=false,brokerBusy=true,retireBeforeReset=false}={}) {
+  async function scenario({key=true,refused=false,available=true,prior=null,admit=false,terminal=false,nativeBroker=false,brokerBusy=true,retireBeforeReset=false,statusContrast=false}={}) {
     const store=new Map(prior?[[draftKey,JSON.stringify(prior)]]:[]);
     const controls={},listeners={},effects=[];
     let bytes='initial',target=null,clean=bytes,readOnly=true,manager,change,toolbox=null;
+    let draftFails=statusContrast, saveFails=false;
+    const diagnostics=[];
     const requests=[],closeListeners=[];
     const wire={transportClosed:false,preserveDocument:true,documentSession:{recovered:()=>nativeBroker},
       addCloseListener(fn){closeListeners.push(fn);},receive(){},
@@ -131,9 +134,14 @@ async function proveIndependentDocument() {
       (controls[id]||(controls[id]={dataset:{},handlers:{},addEventListener(n,f){this.handlers[n]=f;}}))};
     const ws={updateToolbox(v){toolbox=v;},setIsReadOnly(v){readOnly=v;},isReadOnly:()=>readOnly,addChangeListener(f){change=f;}};
     const w={WebeeBlocksClassroomContexts:classroom,
-      sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))},
+      sessionStorage:{getItem:k=>store.get(k)??null,setItem(k,v){
+        if(k===draftKey&&draftFails)throw Object.assign(Error('quota exceeded'),{name:'QuotaExceededError'});
+        store.set(k,String(v));
+      }},
       addEventListener:(n,f)=>{listeners[n]=f;},removeEventListener:(n,f)=>{if(listeners[n]===f)delete listeners[n];},
-      WebeeBlocksProjectFileWwiTransport:FileTransport,dispatchEvent(){},confirm:()=>true};
+      WebeeBlocksProjectFileWwiTransport:FileTransport,dispatchEvent(e){
+        if(e.type==='webeeblocks-project-file-diagnostic')diagnostics.push(e.detail.operation);
+      },confirm:()=>true};
     const context={window:w,document,workspace:ws,runtimeProfile:profile,runtimeBackend:null,
       runtimeProjectPending:false,runtimeRunning:false,runtimeOutcomePending:false,
       runtimeTerminal:false,runtimeSafetyUnknown:!admit,buildToolbox(p){return p.id;},updateRuntimeActions(){},setRuntimeStatus(s){effects.push(s);},
@@ -141,7 +149,8 @@ async function proveIndependentDocument() {
       profileFieldOptions:{setProfile(){},applyWorkspace(){}},WebeeBlocksSemanticAst:{},
       WebeeBlocksActivityContract:{applyFieldBounds(){}},
       WebeeBlocksProjectFiles:{encodeProject:()=>bytes,createBrowserTransport:()=>transport,
-        createStarterText:()=> 'new',normalizeName:n=>n,createManager(options){
+        createStarterText:()=> 'new',normalizeName:n=>n,
+        classifyFailure:ProjectFiles.classifyFailure,isCancellation:ProjectFiles.isCancellation,createManager(options){
           manager={nativeFileSystemAccess:options.transport.nativeFileSystemAccess,
             hasCurrentTarget:()=>target!==null,currentName:()=>target||'',isApplying:()=>false,isDirty:()=>bytes!==clean,
             sessionDraft:()=>({bytes,clean,name:target}),restoreSessionDraft(d,p,reuse){
@@ -149,9 +158,11 @@ async function proveIndependentDocument() {
             async openTemplateText(n,v){effects.push('new');bytes=v;target=null;clean=v;},
             async openIntoCurrentActivity(){effects.push('open');bytes='opened';clean=bytes;target='pupil.wbb';return {name:target};},
             async saveAs(){effects.push('save-as');target='pupil.wbb';clean=bytes;return {name:target};},
-            async save(){effects.push('save');clean=bytes;return {name:target};}};
+            async save(){effects.push('save');
+              if(saveFails)throw Object.assign(Error('uncertain save'),{abortError:Error('abort uncertain')});
+              clean=bytes;return {name:target};}};
           return manager;}},
-      CustomEvent:function(){},console:{error(){},warn(){}}};
+      CustomEvent:function(type,options){this.type=type;this.detail=options?.detail;},console:{error(){},warn(){}}};
     vm.runInNewContext(ui,context);
     listeners.load();
     const flush=async()=>{for(let i=0;i<50;i++)await Promise.resolve();};
@@ -178,6 +189,41 @@ async function proveIndependentDocument() {
     assert(listeners.beforeunload);
     if(prior)assert.equal(bytes,prior.bytes);
     const click=async id=>{controls[id].handlers.click();await flush();assert(!context.runtimeProjectPending);};
+    if(statusContrast) {
+      const file=controls.projectFileState;
+      const warning=/Récupération automatique indisponible/;
+      const critical=/l’état du projet doit être vérifié/;
+      const nominal=/Programme récupéré : pupil\.wbb/;
+      const checkStatus=(message,unprotected,error)=>{
+        assert.match(file.textContent,message);
+        assert.equal(warning.test(file.textContent),unprotected);
+        assert.equal(file.dataset.error,error?'true':'false');
+      };
+      // The actual browser reproduced a stale warning after a successful
+      // draft write. Test both independent facts and every recovery edge.
+      checkStatus(nominal,true,true);
+      draftFails=false;bytes='edit 1';change({isUiEvent:false});
+      assert.equal(JSON.parse(store.get(draftKey)).bytes,bytes);
+      checkStatus(nominal,false,false);
+      draftFails=true;bytes='edit 2';change({isUiEvent:false});
+      assert.notEqual(JSON.parse(store.get(draftKey)).bytes,bytes);
+      checkStatus(nominal,true,true);
+      saveFails=true;await click('projectSave');
+      checkStatus(critical,true,true);
+      assert(!/enregistrez votre programme/.test(file.textContent),'uncertain Save must not advise another Save');
+      assert(!controls.projectSave.disabled);
+      assert(manager.isDirty());
+      draftFails=false;bytes='edit 3';change({isUiEvent:false});
+      assert.equal(JSON.parse(store.get(draftKey)).bytes,bytes);
+      checkStatus(critical,false,true);
+      assert.deepEqual(diagnostics,['classroom-recovery','session-draft','session-draft','session-draft','save','session-draft']);
+      assert.deepEqual(effects,['save'],'no automatic file effects');
+      saveFails=false;await click('projectSave');
+      checkStatus(/Projet : pupil\.wbb/,false,false);
+      assert.deepEqual(effects,['save','save']);
+      assert(!manager.isDirty());
+      return JSON.parse(store.get(draftKey));
+    }
     if(admit&&!terminal) {
       // A context operation is not a document bootstrap. Native admission
       // alone cannot enable the chooser before the editor is initialized.
@@ -249,6 +295,7 @@ async function proveIndependentDocument() {
   await scenario({refused:true}); // definitive native refusal, no new draft
   await scenario({refused:true,prior:offline}); // existing genuine work remains editable
   await scenario({available:false}); // no invented filesystem support (Qt broker absent)
+  await scenario({prior:{...offline,name:'pupil.wbb'},statusContrast:true});
   console.log('PASS classroom initial document: independent of native admission, authentic recovery, foreign refusal and file capability');
 }
 

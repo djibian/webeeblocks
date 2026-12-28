@@ -8,17 +8,39 @@
   var classroom = window.WebeeBlocksClassroomContexts;
   var classroomBrowserTransport = null;
   var draftEnabled=false;
+  var documentState = null;
+  var draftUnavailable = false;
 
   function classroomChoiceLabel(choice) {
     return choice.activity===0?'Vol libre':'A'+choice.activity+' — parcours '+choice.variant;
   }
 
-  function fileState(text, error) {
+  // A file outcome and the last recovery write are independent facts.
+  // Project them in the existing status, without advising a retry after
+  // an error whose consequences are not confirmed.
+  function renderFileState() {
     var target = document.getElementById('projectFileState');
-    if (target) {
-      target.textContent = text;
-      target.dataset.error = error ? 'true' : 'false';
+    if (!target) return;
+    var text = documentState ? documentState.text : '';
+    var error = documentState && documentState.error;
+    if (draftUnavailable) {
+      var warning = 'Récupération automatique indisponible' +
+        (error ? '.' : ' : enregistrez votre programme.');
+      text = text ? text + ' — ' + warning : warning;
     }
+    target.textContent = text;
+    target.dataset.error = error || draftUnavailable ? 'true' : 'false';
+  }
+
+  function fileState(text, error) {
+    documentState = {text:text, error:!!error};
+    renderFileState();
+  }
+
+  function setDraftUnavailable(value) {
+    if (draftUnavailable === value) return;
+    draftUnavailable = value;
+    renderFileState();
   }
 
   function diagnostic(operation, error) {
@@ -214,8 +236,9 @@
         }
       }
       window.sessionStorage.setItem(classroom.storageKey+'-draft',JSON.stringify(draft));
+      setDraftUnavailable(false);
     }
-    catch(error) { diagnostic('session-draft',error);fileState('Récupération automatique indisponible : enregistrez votre programme.',true); }
+    catch(error) { diagnostic('session-draft',error);setDraftUnavailable(true); }
   }
   function setRuntimeLocked(locked) {
     runtimeLocked = locked === true;
