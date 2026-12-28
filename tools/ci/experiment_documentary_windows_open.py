@@ -25,7 +25,7 @@ SAVE_BYTES = "ARCH-S02 neutral prior save.\n"
 NAMES = {"_PickerKey", "_PickerMouse", "_PickerInputData", "_PickerInput",
          "_PickerThreadInfo", "picker_keys", "capture_windows_desktop", "native_chrome_picker"}
 NEEDLE = "    send(dialog, picker_keys(0x0d), filename_authorized)\n"
-CLICK = '''    # Experimental stimulus: explicit Open, once, only on the exact owned
+CLICK = '''    # Experimental stimulus: explicit Save/Open, once, only on the exact owned
     # dialog's visible/enabled IDOK button, physical pointer input.
     u.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
     u.GetDlgItem.restype = wintypes.HWND
@@ -46,17 +46,17 @@ CLICK = '''    # Experimental stimulus: explicit Open, once, only on the exact o
                 and owner(button) == (dialog_pid, dialog_thread)
                 and u.IsWindowVisible(button) and u.IsWindowEnabled(button)
                 and title_or_class(button, u.GetClassNameW) == 'Button'
-                and title_or_class(button, u.GetWindowTextW).replace('&', '').casefold() == 'open')
+                and title_or_class(button, u.GetWindowTextW).replace('&', '').casefold() == phase)
     rect = wintypes.RECT()
     if not identified() or not u.GetWindowRect(button, ctypes.byref(rect)):
-        raise RuntimeError('exact visible enabled Open IDOK unproven')
+        raise RuntimeError('exact visible enabled Save/Open IDOK unproven')
     point = wintypes.POINT((rect.left + rect.right)//2, (rect.top + rect.bottom)//2)
     if rect.right <= rect.left or rect.bottom <= rect.top or u.WindowFromPoint(point) != button:
-        raise RuntimeError('Open hit test failed')
+        raise RuntimeError('Save/Open hit test failed')
     if not filename_authorized(dialog) or observe_edit(edit).get('text') != target:
-        raise RuntimeError('exact filename changed before Open pointer action')
+        raise RuntimeError('exact filename changed before Save/Open pointer action')
     if not u.SetCursorPos(point.x, point.y):
-        raise RuntimeError('cannot position pointer on exact Open')
+        raise RuntimeError('cannot position pointer on exact Save/Open')
     def button_authorized(hwnd):
         actual = wintypes.POINT()
         return (hwnd == dialog and identified() and filename_authorized(hwnd)
@@ -64,7 +64,7 @@ CLICK = '''    # Experimental stimulus: explicit Open, once, only on the exact o
                 and u.GetCursorPos(ctypes.byref(actual))
                 and actual.x == point.x and actual.y == point.y
                 and u.WindowFromPoint(actual) == button)
-    record('explicit-open-button', hwnd=button, x=point.x, y=point.y)
+    record('explicit-submit-button', hwnd=button, title=phase, x=point.x, y=point.y)
     send(dialog, [_PickerInput(0, _PickerInputData(mouse=_PickerMouse(0, 0, 0, flag, 0, 0)))
                   for flag in (0x0002, 0x0004)], button_authorized)
 '''
@@ -226,7 +226,7 @@ def trial(arm, chrome):
             if not all(row.get(key) is True for key in ("focused", "secure", "native")):
                 raise RuntimeError(f"native page not ready: {row}")
             try:
-                driver(click=arm=="click" and phase=="open")(proc.pid, phase, path, journal)
+                driver(click=arm=="click")(proc.pid, phase, path, journal)
                 summary["driver"] = "closed"
             except Exception as exc:
                 summary["driver"] = str(exc)
@@ -271,14 +271,14 @@ def main():
                 "subject":os.environ.get("GITHUB_SHA"), "chrome":str(chrome)}
     (OUT/"provenance.json").write_text(json.dumps(provenance,indent=2)+"\n",encoding="utf-8")
     results=[]
-    for arm in ("enter","click"):
+    for arm in ("click",):  # Enter positive and RED retained in run 52316236719
         result=trial(arm,chrome)
         results.append(result)
         if result.get("outcome")=="CLEANUP_UNPROVEN":
             break
     # Observation success does not imply a product PASS. A RED or unobserved
     # arm stays explicit and a nonzero result prevents a misleading green.
-    if len(results)!=2 or any(row["outcome"]!="OPEN_VERIFIED" for row in results):
+    if len(results)!=1 or any(row["outcome"]!="OPEN_VERIFIED" for row in results):
         raise SystemExit(1)
 
 

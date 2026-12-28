@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Native Chrome, one Enter and one explicit Open contrast
+      - name: Native Chrome, one explicit Save and Open contrast
         run: python tools/ci/experiment_documentary_windows_open.py
       - name: Retain observations only (not browser profiles)
         if: always()
