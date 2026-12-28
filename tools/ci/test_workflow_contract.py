@@ -1375,6 +1375,67 @@ class WorkflowTests(unittest.TestCase):
                     else:
                         self.assertNotIn("asset=--network", result.stdout)
 
+    def test_student_ui_requires_verified_offline_world_for_current_subject(self):
+        workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
+        self.assertIn("# STUDENT_UI_OFFLINE_ASSETS_V1\n", workflow)
+        job = re.split(r"\n  [\w-]+:\n", workflow.split("\n  student-ui:\n", 1)[1], maxsplit=1)[0]
+        self.assertLess(job.index("uses: actions/cache@v4"), job.index("from runtime_v2_outcome_assets import prepare"))
+        self.assertIn('docker run --rm "${asset_args[@]}"', job)
+        script = textwrap.dedent("          asset_args=()" + job.split("          asset_args=()", 1)[1]
+                                 .split("          docker run --rm", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            wf = root / ".github/workflows/ci-runtime.yml"
+            wf.parent.mkdir(parents=True)
+            paths = [root / "tools/ci" / name for name in (
+                "prepare_webots_browser.py", "runtime_v2_outcome_assets.py", "runtime_v2_outcome_assets.lock.json")]
+            paths[0].parent.mkdir(parents=True)
+            evidence = root / "ci-artifacts/runtime-v2-student-ui/verified-official-assets.json"
+            evidence.parent.mkdir(parents=True)
+            stub = """python3() {
+                test "$FAIL_PREPARE" != 1 || return 17
+                test "$WEBEEBLOCKS_OUTCOME_ASSET_CACHE" = "$PWD/.ci-r2025a-outcome-assets" || return 18
+                [[ "$2" == *'Path("worlds/crazyflie_runtime_v2.wbt")'* ]] || return 19
+                [[ "$2" == *'ci-artifacts/runtime-v2-student-ui/verified-official-assets.json'* ]] || return 20
+                mkdir -p "$3/assets/projects" && touch "$3/assets/runtime_v2_outcome_probe.wbt"
+                test "$NO_EVIDENCE" = 1 || echo '{}' > ci-artifacts/runtime-v2-student-ui/verified-official-assets.json
+            }
+            """
+            for marker, tracked, event, fail, no_evidence, expected in (
+                    (False, False, "issues", False, False, "historical"),
+                    (False, True, "pull_request", False, False, None),
+                    (True, False, "pull_request", False, False, None),
+                    (True, True, "pull_request", True, False, None),
+                    (True, True, "pull_request", False, True, None),
+                    (True, True, "pull_request", False, False, "offline")):
+                with self.subTest(marker=marker, tracked=tracked, event=event, fail=fail, no_evidence=no_evidence):
+                    wf.write_text("# STUDENT_UI_OFFLINE_ASSETS_V1\n" if marker else "historical\n")
+                    evidence.unlink(missing_ok=True)
+                    for path in paths:
+                        path.unlink(missing_ok=True)
+                        if tracked:
+                            path.touch()
+                    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                    subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                    "commit", "-qm", "subject", "--allow-empty"], cwd=root, check=True)
+                    for path in paths:
+                        path.touch()
+                    result = subprocess.run(
+                        ["bash", "-o", "pipefail", "-c",
+                         stub + 'set +e\n' + script + 'printf "asset=%s\\n" "${asset_args[@]}"\n'],
+                        cwd=root, env={**os.environ, "GITHUB_EVENT_NAME": event,
+                                       "FAIL_PREPARE": "1" if fail else "0",
+                                       "NO_EVIDENCE": "1" if no_evidence else "0"},
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, expected is not None, result.stderr)
+                    if expected == "offline":
+                        self.assertIn("asset=--network\nasset=none\n", result.stdout)
+                        self.assertIn(":/usr/local/webots/projects:ro", result.stdout)
+                        self.assertIn(":/workspace/worlds/crazyflie_runtime_v2.wbt:ro", result.stdout)
+                    else:
+                        self.assertNotIn("asset=--network", result.stdout)
+
     def test_shared_wwi_drain_requires_checked_collector_retirement(self):
         workflow = (WORKFLOWS / "ci-runtime.yml").read_text(encoding="utf-8")
         outcome = (ROOT / "tools/ci/run_runtime_v2_outcome_freshness.py").read_text(encoding="utf-8")

@@ -3,6 +3,7 @@ name: CI Runtime Suite
 # ROUTE_PAUSE_STRICT_SEAL_V1
 # RESET_REPLAY_STRICT_RETIREMENT_V1
 # RESET_REPLAY_OFFLINE_ASSETS_V1
+# STUDENT_UI_OFFLINE_ASSETS_V1
 # PROJECT_FILES_STRICT_RETIREMENT_V1
 # PROJECT_FILES_HTTP_DRAIN_V1
 # PROJECT_FILES_OFFLINE_ASSETS_V1
@@ -2103,6 +2104,13 @@ jobs:
             bash -lc 'make clean && make' \
             2>&1 | tee ci-artifacts/runtime-v2-student-ui/build.log
 
+      - name: Restore or save verified R2025a outcome asset cache
+        if: ${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') != '' }}
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
       - name: Run styled Zelos UI in real Runtime v2 Robot Window
         shell: bash
         run: |
@@ -2114,7 +2122,26 @@ jobs:
             echo "::error::Exact PR subject is missing its locked Webots browser preparation"
             exit 1
           fi
-          docker run --rm \
+          asset_args=()
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          if grep -Fxq '# STUDENT_UI_OFFLINE_ASSETS_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/prepare_webots_browser.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.lock.json || exit 1
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            # Reuse the verified closure without changing the native UI oracle.
+            PYTHONPATH=tools/ci WEBEEBLOCKS_OUTCOME_ASSET_CACHE="$PWD/.ci-r2025a-outcome-assets" \
+              python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path("worlds/crazyflie_runtime_v2.wbt"), Path("ci-artifacts/runtime-v2-student-ui/verified-official-assets.json"))' "$assets_root" || exit 1
+            test -s ci-artifacts/runtime-v2-student-ui/verified-official-assets.json || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_runtime_v2.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks offline student UI assets contract"
+            exit 1
+          fi
+          docker run --rm "${asset_args[@]}" \
             -e LIBGL_ALWAYS_SOFTWARE=true \
             -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
             -v "${{ github.workspace }}:/workspace" \
