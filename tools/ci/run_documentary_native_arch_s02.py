@@ -274,7 +274,10 @@ def run_arm(arm, contrast):
                             'browserIpc':summarize_browser_ipc(ipc)}
                     valid=(report['driverClosed'] and phase_ok and click and
                            all(click[k] for k in ('trusted','active','focus','buttonFocused')) and
-                           all(click['beforeCall'][k] for k in ('trusted','active','focus')))
+                           all((click.get('beforeCall') or {}).get(k) for k in ('trusted','active','focus')) and
+                           click.get('issuePhase')=='next-animation-frame' and
+                           isinstance(click.get('issuedAfterMs'),(int,float)) and
+                           0<=click['issuedAfterMs']<=1000)
                     if (valid and driver_result.returncode==0 and done and
                         done['outcome']=='saved' and done['permission']=='granted' and
                         file.read_bytes()==BASELINE and (FILES/'chrome-initial.wbb').read_bytes()==BASELINE):
@@ -314,18 +317,18 @@ def main():
                      CI/'webots_browser/inputs.json', CI/'trace_documentary_activation_ipc.js')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    # Positive trace baselines already exist; seek one *negative* trace only.
-    # Never retry a profile or alter its gesture/permissions. Stop on any
-    # negative or incomplete trace. Six fresh profiles is a hard budget.
+    # Test the next rendering callback against the archived immediate RED.
+    # No new immediate controls, no retry; stop on first refutation/incomplete.
     results=[]
     for i in range(6):
-        result=run_arm(f'picker-{i+1}-enter','enter')
+        result=run_arm(f'frame-{i+1}-enter','enter')
         results.append(result)
         (OUT/'result.json').write_text(json.dumps(results,indent=2))
         observation=result.get('browserIpc',{})
         if (result['status']!='OBSERVED_EXPECTED_CONTRAST' or
             not observation.get('traceComplete') or not observation.get('received',{}).get('picker') or
-            not observation.get('received',{}).get('activation')):
+            not observation.get('received',{}).get('activation') or
+            not observation.get('activationBeforePicker')):
             break
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
@@ -334,7 +337,8 @@ def main():
                     not r.get('traceSummary',{}).get('truncated',True) and
                     r.get('browserIpc',{}).get('traceComplete') and
                     r.get('browserIpc',{}).get('received',{}).get('activation') and
-                    r.get('browserIpc',{}).get('received',{}).get('picker')
+                    r.get('browserIpc',{}).get('received',{}).get('picker') and
+                    r.get('browserIpc',{}).get('activationBeforePicker')
                     for r in results) else 1
 
 

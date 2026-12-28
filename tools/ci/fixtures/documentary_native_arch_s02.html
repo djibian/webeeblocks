@@ -11,9 +11,8 @@
 const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
 const button = document.getElementById('action');
 const key = 'arch-s02-neutral-target';
-// First picker only; native keyboard activation on press vs release.
-// Capture input in memory only, without any asynchronous operation on the
-// activation path; private CDP reads this after the driver has settled.
+// Research contrast: issue the native picker in the next rendering callback.
+// The sole trusted gesture remains mandatory; no retry or permission override.
 const reception = window.archS02Reception = [];
 for (const type of ['keydown','keyup','pointerdown','pointerup','click']) {
   document.addEventListener(type, event => {
@@ -46,18 +45,30 @@ async function arm(title, stage, operation) {
   button.addEventListener('click', event => {
     const gesture=observation(event);
     button.disabled=true;
-    // Do not await logging before the native picker: activate synchronously.
-    let outcome, beforeCall;
-    try {
-      requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
-                  'no trusted focused activation');
-      beforeCall=observation(event);
-      outcome=operation();
-    } catch (error) { outcome=Promise.reject(error); }
-    // Attach rejection handler immediately even if the journal is delayed.
-    outcome=Promise.resolve(outcome).then(value=>({value}), error=>({error}));
+    const gestureAt=performance.now();
+    // Exactly one rendering callback after the native click. This is a
+    // temporal hypothesis, not a browser acknowledgement or an authorization.
+    // No diagnostic awaits before issuing the actual picker.
+    const issued=new Promise(resolve => {
+      requestAnimationFrame(() => {
+        let beforeCall, issuedAfterMs, operationResult;
+        try {
+          requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
+                      'no trusted focused activation');
+          beforeCall=observation(event);
+          issuedAfterMs=performance.now()-gestureAt;
+          requireThat(beforeCall.active && beforeCall.focus && beforeCall.visible==='visible'
+                      && issuedAfterMs>=0 && issuedAfterMs<=1000,
+                      'activation or visibility lost before rendering callback');
+          operationResult=operation();
+        } catch (error) { operationResult=Promise.reject(error); }
+        const outcome=Promise.resolve(operationResult).then(value=>({value}),error=>({error}));
+        resolve({beforeCall,issuedAfterMs,outcome});
+      });
+    });
     (async () => {
-      await record(stage+'_CLICK', {...gesture,beforeCall});
+      const {beforeCall,issuedAfterMs,outcome}=await issued;
+      await record(stage+'_CLICK', {...gesture,beforeCall,issuedAfterMs,issuePhase:'next-animation-frame'});
       const result=await outcome;
       if (result.error) {
         await record(stage+'_ERROR', errorInfo(result.error));
