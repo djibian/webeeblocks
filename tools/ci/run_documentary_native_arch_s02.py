@@ -122,6 +122,36 @@ const fs=require('node:fs');
         return {'unavailable':str(error)}
 
 
+def summarize_browser_ipc(ipc):
+    """Match Chromium 159 generator's stable hash, not a guessed event name."""
+    signatures = {
+        'activation': ('blink.mojom.LocalFrameHost',
+                       'blink::mojom::LocalFrameHost::UpdateUserActivationState'),
+        'picker': ('blink.mojom.FileSystemAccessManager',
+                   'blink::mojom::FileSystemAccessManager::ChooseEntries')
+    }
+    hashes = {kind: (interface, int(hashlib.sha256(method.encode()).hexdigest()[:8],16))
+              for kind,(interface,method) in signatures.items()}
+    browser = sorted({e['pid'] for e in ipc['events'] if e.get('name')=='process_name'
+                      and e.get('args',{}).get('name')=='Browser'})
+    received = {kind: [] for kind in hashes}
+    for e in sorted(ipc['events'], key=lambda e:e.get('ts',0)):
+        if e.get('name')!='Receive mojo message' or e.get('pid') not in browser:
+            continue
+        info=e.get('args',{}).get('chrome_mojo_event_info',{})
+        for kind,(interface,code) in hashes.items():
+            if info.get('mojo_interface_tag')==interface and info.get('ipc_hash')==code:
+                received[kind].append({k:e[k] for k in ('pid','tid','ts','dur') if k in e})
+    first=received['picker'][0]['ts'] if received['picker'] else None
+    before=[e for e in received['activation'] if first is not None and e['ts']<first]
+    return {'browserPids':browser,'received':received,
+            'traceComplete':len(browser)==1 and not ipc['truncated'] and not ipc['dataLossOccurred'],
+            'activationBeforePicker':len(before),
+            'lastActivationToPickerUs':first-before[-1]['ts'] if before else None,
+            # Method receipt does not establish activation payload, frame or authorization.
+            'payloadObserved':False}
+
+
 def run_arm(arm, contrast):
     destination = OUT / arm
     destination.mkdir()
@@ -240,7 +270,8 @@ def run_arm(arm, contrast):
                             'driverClosed':'X11_CONNECTION_CLOSED' in driver_result.stdout,
                             'click':click,'done':done,'postIssue':snapshot,'filePresent':file.exists(),
                             'phaseObserved':phase_ok,'downToClickMs':elapsed,
-                            'traceSummary':{k:v for k,v in ipc.items() if k!='events'}}
+                            'traceSummary':{k:v for k,v in ipc.items() if k!='events'},
+                            'browserIpc':summarize_browser_ipc(ipc)}
                     valid=(report['driverClosed'] and phase_ok and click and
                            all(click[k] for k in ('trusted','active','focus','buttonFocused')) and
                            all(click['beforeCall'][k] for k in ('trusted','active','focus')))
@@ -283,13 +314,27 @@ def main():
                      CI/'webots_browser/inputs.json', CI/'trace_documentary_activation_ipc.js')
     }
     (OUT/'provenance.json').write_text(json.dumps(provenance,indent=2))
-    # Two profiles only: establish passive IPC observability, not a rate.
-    results=[run_arm(f'picker-{i+1}-{mode}',mode) for i,mode in enumerate(('enter','space-fast'))]
+    # Positive trace baselines already exist; seek one *negative* trace only.
+    # Never retry a profile or alter its gesture/permissions. Stop on any
+    # negative or incomplete trace. Six fresh profiles is a hard budget.
+    results=[]
+    for i in range(6):
+        result=run_arm(f'picker-{i+1}-enter','enter')
+        results.append(result)
+        (OUT/'result.json').write_text(json.dumps(results,indent=2))
+        observation=result.get('browserIpc',{})
+        if (result['status']!='OBSERVED_EXPECTED_CONTRAST' or
+            not observation.get('traceComplete') or not observation.get('received',{}).get('picker') or
+            not observation.get('received',{}).get('activation')):
+            break
     (OUT/'result.json').write_text(json.dumps(results,indent=2))
     print(json.dumps(results,indent=2),flush=True)
     return 0 if all(r['status']=='OBSERVED_EXPECTED_CONTRAST' and
                     not r.get('traceSummary',{}).get('dataLossOccurred',True) and
-                    not r.get('traceSummary',{}).get('truncated',True)
+                    not r.get('traceSummary',{}).get('truncated',True) and
+                    r.get('browserIpc',{}).get('traceComplete') and
+                    r.get('browserIpc',{}).get('received',{}).get('activation') and
+                    r.get('browserIpc',{}).get('received',{}).get('picker')
                     for r in results) else 1
 
 
