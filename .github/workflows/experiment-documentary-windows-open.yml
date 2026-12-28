@@ -1,4 +1,4 @@
-name: ARCH-S02 Windows Open submission (non-decision)
+name: ARCH-S02 Windows empty Edit preparation (non-decision)
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Native Chrome, one explicit Save and Open contrast
+      - name: Native Chrome, one Ctrl+A versus empty Edit contrast
         run: python tools/ci/experiment_documentary_windows_open.py
       - name: Retain observations only (not browser profiles)
         if: always()
