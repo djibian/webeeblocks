@@ -220,14 +220,23 @@ async function qtFileRebind(c) {
     userAgent:navigator.userAgent,mode:document.body.dataset.projectFileMode,
     sockets:await socketRetirement([oldBroker.robotWindow,newBroker.robotWindow],c.wire)});
 }
-async function chromeTarget(c) {
+async function chromeTarget(c,settled=null) {
   const key=c.storageKey+'-target';
   const entry=history.state?.[key];
   const draft=JSON.parse(sessionStorage.getItem(c.storageKey+'-draft'));
+  if(settled) Object.assign(settled,{binding:entry?.id??null,draftBinding:draft?.browserTarget??null,
+    handleName:entry?.handle?.name??null});
   requireThat(entry?.handle instanceof FileSystemFileHandle && entry.id===draft?.browserTarget,
     'actual Chrome FileSystemFileHandle not bound to the session draft');
-  return {binding:entry.id, permission:await entry.handle.queryPermission({mode:'readwrite'}),
-    fileBytes:await (await entry.handle.getFile()).text()};
+  const permission=await entry.handle.queryPermission({mode:'readwrite'});
+  if(settled) {
+    settled.permission=permission;
+    // The old handle may still be bound but genuinely revoked. Do not mask
+    // an unsuccessful Save As with the subsequent getFile rejection.
+    requireThat(entry.id!==settled.originalBinding&&permission==='granted'&&
+      settled.name==='chrome-reauthorized.wbb','explicit Save As did not adopt a fresh writable target');
+  }
+  return {binding:entry.id,permission,fileBytes:await (await entry.handle.getFile()).text()};
 }
 async function chromeSaveAs(c,manager,first=false) {
   const title=first?'WebeeBlocks First Admission File Probe':'WebeeBlocks Native File Probe';
@@ -298,14 +307,46 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   // Explicit Save As to a fresh external file: no implicit new permission or
   // alteration of the revoked file is acceptable. Keep the existing Open test.
   const saveAs=document.getElementById('projectSaveAs');let trusted=false;
-  saveAs.addEventListener('click',event=>{trusted=event.isTrusted&&navigator.userActivation.isActive;},
-    {once:true,capture:true});
-  requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
-  saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
-  await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
-  await until(()=>window.runtimeProjectPending,30000);
-  await until(()=>!window.runtimeProjectPending,35000);
-  const actual=await chromeTarget(c);
+  // Disposable fixture only. Retain observations locally; read them via the
+  // private host CDP connection after the outcome, never during activation.
+  const observation=window.__ciChromeReauthorize={click:null,admission:null,diagnostic:null,
+    pendingObserved:false,settled:null};
+  const onClick=event=>{
+    const active=navigator.userActivation.isActive;
+    trusted=event.isTrusted&&active;
+    observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
+  };
+  const onAdmission=()=>{observation.admission={pending:window.runtimeProjectPending};};
+  const onSaveDiagnostic=event=>{
+    if(event.detail?.operation==='save-as'){
+      observation.diagnostic=String(event.detail.technicalMessage||'').slice(0,240);
+      window.removeEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
+    }
+  };
+  saveAs.addEventListener('click',onClick,{once:true,capture:true});
+  // Registered after the production listener, observe synchronous admission.
+  saveAs.addEventListener('click',onAdmission,{once:true});
+  window.addEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
+  try {
+    requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
+    saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
+    await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
+    await until(()=>window.runtimeProjectPending,30000);
+    observation.pendingObserved=true;
+    await until(()=>!window.runtimeProjectPending,35000);
+  } finally {
+    saveAs.removeEventListener('click',onClick,true);
+    saveAs.removeEventListener('click',onAdmission);
+    window.removeEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
+  }
+  // The actual operation has settled: no extra stimulus or work on its
+  // activation path. Keep this witness even if the native read later fails.
+  const baseline=manager.sessionDraft().clean;
+  const settled=observation.settled={originalBinding:entry.id,permission:null,
+    name:manager.currentName(),target:manager.hasCurrentTarget(),pending:window.runtimeProjectPending,
+    error:status.dataset.error,message:status.textContent,workPreserved:manager.encodeCurrent()===bytes,
+    baselineUnchanged:baseline===clean,baselineMatchesWork:baseline===bytes,safe:safe()};
+  const actual=await chromeTarget(c,settled);
   requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()==='chrome-reauthorized.wbb'&&
     actual.permission==='granted'&&actual.binding!==entry.id&&actual.fileBytes===bytes&&
     manager.encodeCurrent()===bytes&&manager.sessionDraft().clean===bytes&&status.dataset.error==='false'&&safe(),

@@ -230,7 +230,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-first-admission.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-first-admission.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'chrome-reauthorize-observation.jsonl', 'chrome-reauthorize-pending.png', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -337,7 +337,29 @@ def main():
             offline_driver = None
             reauthorize_driver = None
             revocation_done = False
+            reauthorize_origin = None
+            reauthorize_observed = False
             driver_log = None
+            def observe_reauthorization():
+                nonlocal reauthorize_observed
+                if reauthorize_origin is None or reauthorize_observed:
+                    return
+                reauthorize_observed = True
+                path = out / 'chrome-reauthorize-observation.jsonl'
+                try:
+                    response = subprocess.run(['/opt/webeeblocks-ci/node',
+                        str(ROOT / 'tools/ci/chrome_beforeunload_probe.js'),
+                        str(debug_profile), reauthorize_origin, 'reauthorize', str(path)],
+                        env=env, capture_output=True, text=True, timeout=12)
+                    if response.returncode != 0:
+                        raise RuntimeError('private read failed: ' + response.stderr[:500])
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    # Missing evidence is unknown, never evidence of no click.
+                    print('CHROME_REAUTHORIZE_OBSERVATION_UNKNOWN ' + str(error), flush=True)
+                    try:
+                        path.write_text(json.dumps({'event': 'unknown'}) + '\n', encoding='utf-8')
+                    except OSError as write_error:
+                        print('CHROME_REAUTHORIZE_OBSERVATION_WRITE_FAILED ' + str(write_error), flush=True)
             try:
                 driver_log = (out / 'dialog-driver.log').open('wb')
                 def start_driver(mode, timeout):
@@ -439,6 +461,8 @@ def main():
                             refused = next((e['value'] for e in events if e['stage'] == 'CHROME_REVOKED_SAVE_REFUSED'), None)
                             if not revocation_done or refused is None or (out / 'chrome-reload.wbb').read_bytes() != refused['clean'].encode('utf-8'):
                                 raise RuntimeError('native file changed after revoked Save')
+                            reauthorize_origin = next(e['value']['origin'] for e in events
+                                if e['stage'] == 'CHROME_REVOKE_READY')
                             reauthorize_driver = start_driver('--chrome-reauthorize', 50)
                         if not args.firefox and offline_driver is None and any(e['stage'] == 'CHROME_OFFLINE_OPEN_READY' for e in events):
                             if driver is None or driver.poll() != 0 or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0:
@@ -461,6 +485,7 @@ def main():
                                 if reload_observer is None or reload_observer.wait(timeout=5) != 0 or not any(
                                         row['event'] == 'decision' and row.get('accept') is True for row in probe_rows(reload_evidence)):
                                     raise RuntimeError('intentional dirty reload consent unproven')
+                                observe_reauthorization()
                                 browser_close = observe_dirty_browser_close(out, events[-1], debug_profile, env)
                                 # The separate Firefox witness proves ordinary Webots GUI close.
                                 # Use the established launcher retirement here, not a second GUI-close
@@ -483,6 +508,9 @@ def main():
                         'CHROME_OFFLINE_OPEN_PLAN_COMPLETE' not in (out / 'dialog-driver.log').read_text()):
                     raise RuntimeError('native offline Open dialog plan not completed')
             finally:
+                # The failed driver/browser outcome already exists; observe
+                # before terminating the private browser, without retrying it.
+                observe_reauthorization()
                 try:
                     try:
                         if rendering and not rendering.stop.is_set():
