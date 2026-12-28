@@ -1,0 +1,33 @@
+name: ARCH-S02 Windows Open submission (non-decision)
+on:
+  push:
+    branches:
+      - experiment/documentary-windows-open-submit
+    paths:
+      - .github/workflows/experiment-documentary-windows-open.yml
+      - tools/ci/experiment_documentary_windows_open.py
+permissions:
+  contents: read
+jobs:
+  contrast:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native Chrome, one Enter and one explicit Open contrast
+        run: python tools/ci/experiment_documentary_windows_open.py
+      - name: Retain observations only (not browser profiles)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-s02-windows-open-submit
+          path: |
+            ci-artifacts/documentary-windows-open-submit/provenance.json
+            ci-artifacts/documentary-windows-open-submit/*/summary.json
+            ci-artifacts/documentary-windows-open-submit/*/browser-events.jsonl
+            ci-artifacts/documentary-windows-open-submit/*/native-picker.jsonl
+            ci-artifacts/documentary-windows-open-submit/*/native-picker-*.png
+          if-no-files-found: error
+          retention-days: 30
