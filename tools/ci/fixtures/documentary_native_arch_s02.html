@@ -1,87 +1,159 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>ARCH-S02 neutral transport</title>
-<style>#action { position: fixed; inset: 25% 15%; font-size: 24px; }</style>
+<title>ARCH-S02 actual manager</title>
+<style>#action { position: fixed; inset:25% 15%; font-size:24px; }</style>
 <button id="action" disabled>Save neutral document</button>
-<script src="/project_files.js"></script>
+<script src="/vendor/blockly_compressed.js"></script>
+<script src="/vendor/blocks_compressed.js"></script>
+<script src="/vendor/msg/fr.js"></script>
+<script src="/product/crazyflie_v2.js"></script>
+<script src="/product/activity_profiles.js"></script>
+<script src="/product/activities.js"></script>
+<script src="/product/semantic_ast.js"></script>
+<script src="/product/activity_contract.js"></script>
+<script src="/product/project_files.js"></script>
 <script>
 'use strict';
-// Research only: the production transport, real browser history and real
-// permission system. Not the manager, Blockly, pupil UI or integrated Gate.
-const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
-const button = document.getElementById('action');
-const key = 'arch-s02-neutral-target';
-// First picker only; native keyboard activation on press vs release.
-// Capture input in memory only, without any asynchronous operation on the
-// activation path; private CDP reads this after the driver has settled.
-const reception = window.archS02Reception = [];
-for (const type of ['keydown','keyup','pointerdown','pointerup','click']) {
-  document.addEventListener(type, event => {
-    if (reception.length < 24) reception.push({type, trusted:event.isTrusted,
+// Research: real manager, Blockly workspace, transport, permission and files.
+// A neutral caller, not project_ui or a simulation/WWI admission.
+const F=WebeeBlocksProjectFiles, A=WebeeBlocksActivities, P=WebeeBlocksActivityProfiles;
+const transport=F.createBrowserTransport(window,document);
+const workspace=new Blockly.Workspace();
+let profile=P.resolveById(A.DOCUMENT,'reactive-obstacle-v2',A.BLOCK_CATALOG);
+const manager=F.createManager({Blockly,profiles:P,activitiesDocument:A.DOCUMENT,
+  portableActivitiesDocument:A.DOCUMENT,blockCatalog:A.BLOCK_CATALOG,
+  semanticAst:WebeeBlocksSemanticAst,activityContract:WebeeBlocksActivityContract,
+  workspace,getProfile:()=>profile,setProfile:p=>{profile=p;},
+  preserveDocumentProfile:true,confirmDiscard:()=>{throw Error('unexpected document replacement');},
+  transport});
+const button=document.getElementById('action');
+const key='arch-s02-neutral-target', draftKey='arch-s02-neutral-draft';
+const oldName='chrome-reload.wbb', newName='chrome-reauthorized.wbb';
+const reception=window.archS02Reception=[];
+for (const type of ['keydown','keyup','pointerdown','pointerup','click'])
+  document.addEventListener(type,event=>{
+    if(reception.length<24) reception.push({type,trusted:event.isTrusted,
       active:navigator.userActivation.isActive,focus:document.hasFocus(),
       onButton:event.target===button,detail:event.detail,key:event.key,
       pointerType:event.pointerType,at:Date.now()});
-  }, true);
+  },true);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const errorInfo=e=>({name:e.name,message:e.message});
+function requireThat(value,detail){if(!value)throw Error(detail);}
+async function record(stage,detail={}){
+  const r=await fetch('/trace',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({stage,at:Date.now(),...detail})});
+  requireThat(r.ok,'trace unavailable');
 }
-const name = 'chrome-reload.wbb';
-const baseline = JSON.stringify({fixture:'ARCH-S02', revision:1});
-const permission = handle => handle.queryPermission({mode:'readwrite'});
-const errorInfo = error => ({name:error.name, message:error.message});
-async function record(stage, detail={}) {
-  const response = await fetch('/trace', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({stage, at:Date.now(), ...detail})
+async function fail(e){await record('FAIL',errorInfo(e));}
+function persist(){
+  const draft=manager.sessionDraft(key);
+  sessionStorage.setItem(draftKey,JSON.stringify(draft));
+  return draft;
+}
+async function observeTarget(){
+  const draft=JSON.parse(sessionStorage.getItem(draftKey));
+  const entry=history.state?.[key];
+  requireThat(entry?.handle instanceof FileSystemFileHandle && entry.id===draft?.browserTarget,
+    'actual Chrome FileSystemFileHandle not bound to the session draft');
+  return {binding:entry.id,name:manager.currentName(),handleName:entry.handle.name,
+    permission:await entry.handle.queryPermission({mode:'readwrite'}),
+    bytes:manager.encodeCurrent(),clean:draft.clean,dirty:manager.isDirty(),
+    target:manager.hasCurrentTarget()};
+}
+function build(){
+  const takeoff=workspace.newBlock('webeeblocks_v2_takeoff');
+  const land=workspace.newBlock('webeeblocks_v2_land');
+  const height=workspace.newBlock('math_number');
+  height.setFieldValue('0.8','NUM');
+  takeoff.getInput('HEIGHT').connection.connect(height.outputConnection);
+  takeoff.nextConnection.connect(land.previousConnection);
+}
+function gesture(e){return {trusted:e.isTrusted,active:navigator.userActivation.isActive,
+  focus:document.hasFocus(),buttonFocused:document.activeElement===button,pointerType:e.pointerType};}
+async function arm(stage,title,operation,settle){
+  button.disabled=false; button.textContent=title;
+  button.addEventListener('click',e=>{
+    const click=gesture(e); button.disabled=true;
+    let pending,beforeCall;
+    try{
+      requireThat(click.trusted&&click.active&&click.focus&&click.buttonFocused&&
+        click.pointerType==='mouse','untrusted native pointer');
+      beforeCall=gesture(e);
+      pending=operation(); // direct synchronous invocation; no await on activation path
+    }catch(error){pending=Promise.reject(error);}
+    pending=Promise.resolve(pending).then(value=>({value}),error=>({error}));
+    (async()=>{await record(stage+'_CLICK',{...click,beforeCall});await settle(await pending);})().catch(fail);
+  },{once:true});
+  button.focus();document.title=title;
+  await record(stage+'_READY',{focus:document.hasFocus(),buttonFocused:document.activeElement===button});
+}
+(async()=>{
+  requireThat(transport.nativeFileSystemAccess,'native transport unavailable');
+  const raw=sessionStorage.getItem(draftKey);
+  if(raw===null){
+    build();
+    await arm('INITIAL','WebeeBlocks Native File Probe',()=>manager.saveAs(oldName),async result=>{
+      if(result.error)throw result.error;
+      persist();
+      const state=await observeTarget();
+      requireThat(state.permission==='granted'&&state.name===oldName&&state.clean===state.bytes&&!state.dirty,'initial save differs');
+      await record('INITIAL_RESULT',state);
+      location.reload();
+    });
+    return;
+  }
+  manager.restoreSessionDraft(JSON.parse(raw),profile,false,key);
+  persist();
+  const restored=await observeTarget();
+  requireThat(restored.permission==='granted'&&restored.clean===restored.bytes&&!restored.dirty,
+    'manager reload differs');
+  const height=workspace.getAllBlocks(false).find(b=>b.type==='math_number');
+  requireThat(height,'missing actual number block');
+  height.setFieldValue('0.6','NUM');
+  persist();
+  const dirty=manager.encodeCurrent();
+  requireThat(dirty!==restored.bytes&&manager.isDirty(),'neutral edit not dirty');
+  const expiry=Date.now()+8000;
+  while(navigator.userActivation.isActive&&Date.now()<expiry)await sleep(50);
+  requireThat(!navigator.userActivation.isActive,'activation not expired');
+  await record('REVOKE_READY',{...restored,dirtyBytes:dirty});
+  const deadline=Date.now()+30000;
+  while((await fetch('/revoked')).status===202&&Date.now()<deadline)await sleep(100);
+  const revoked=await observeTarget();
+  requireThat(revoked.permission!=='granted'&&!navigator.userActivation.isActive,'grant not revoked');
+  let refusal;
+  const activeAtRefusal=navigator.userActivation.isActive;
+  try{await manager.save();}catch(e){refusal=errorInfo(e);}
+  requireThat(refusal&&['SecurityError','NotAllowedError'].includes(refusal.name),'expected native Save refusal');
+  persist();
+  const refused=await observeTarget();
+  requireThat(refused.binding===restored.binding&&refused.bytes===dirty&&refused.clean===restored.bytes&&refused.dirty,'refused Save lost work');
+  await record('REFUSED',{...refused,error:refusal,active:activeAtRefusal});
+  await arm('CANCEL','WebeeBlocks Reauthorize File Probe',()=>manager.saveAs(newName),async result=>{
+    requireThat(result.error&&result.error.name==='AbortError'&&F.isCancellation(result.error),'real cancellation not observed');
+    persist();
+    const cancelled=await observeTarget();
+    requireThat(cancelled.binding===restored.binding&&cancelled.name===oldName&&cancelled.permission!=='granted'&&
+      cancelled.bytes===dirty&&cancelled.clean===restored.bytes&&cancelled.target&&cancelled.dirty,'cancellation lost work');
+    // Historical fixture chromeTarget reads the bound handle immediately after
+    // pending settles. Observe its exact permission/getFile ordering once.
+    // This is a diagnostic only, never a success assertion or new authorization.
+    const entry=history.state[key];
+    let historicalRead;
+    const activeAtRead=navigator.userActivation.isActive;
+    try{historicalRead={outcome:'read',bytes:await(await entry.handle.getFile()).text()};}
+    catch(e){historicalRead={outcome:'error',error:errorInfo(e)};}
+    await record('CANCELLED',{...cancelled,error:errorInfo(result.error),historicalRead,activeAtRead,
+      readPermission:await entry.handle.queryPermission({mode:'read'})});
+    await arm('RECOVERY','WebeeBlocks Reauthorize File Probe',()=>manager.saveAs(newName),async recovered=>{
+      if(recovered.error)throw recovered.error;
+      persist();
+      const state=await observeTarget();
+      requireThat(state.binding!==restored.binding&&state.name===newName&&state.permission==='granted'&&
+        state.bytes===dirty&&state.clean===dirty&&!state.dirty,'recovery mismatch');
+      await record('DONE',state);
+    });
   });
-  if (!response.ok) throw Error('trace failed: ' + response.status);
-}
-function requireThat(value, detail) { if (!value) throw Error(detail); }
-function observation(event) {
-  return {trusted:event.isTrusted, active:navigator.userActivation.isActive,
-    focus:document.hasFocus(), buttonFocused:document.activeElement===button,
-    visible:document.visibilityState,detail:event.detail,pointerType:event.pointerType};
-}
-async function arm(title, stage, operation) {
-  button.disabled=false;
-  button.textContent=title;
-  button.addEventListener('click', event => {
-    const gesture=observation(event);
-    button.disabled=true;
-    // Do not await logging before the native picker: activate synchronously.
-    let outcome, beforeCall;
-    try {
-      requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
-                  'no trusted focused activation');
-      beforeCall=observation(event);
-      outcome=operation();
-    } catch (error) { outcome=Promise.reject(error); }
-    // Attach rejection handler immediately even if the journal is delayed.
-    outcome=Promise.resolve(outcome).then(value=>({value}), error=>({error}));
-    (async () => {
-      await record(stage+'_CLICK', {...gesture,beforeCall});
-      const result=await outcome;
-      if (result.error) {
-        await record(stage+'_ERROR', errorInfo(result.error));
-        await record('DONE',{outcome:'error',error:errorInfo(result.error)});
-        return;
-      }
-      const saved=result.value;
-      const binding=transport.rememberSessionTarget(key,saved.handle);
-      const currentPermission=await permission(saved.handle);
-      requireThat(binding && currentPermission==='granted', 'binding or permission missing');
-      const bytes=await (await saved.handle.getFile()).text();
-      requireThat(saved.name===name && bytes===baseline,'initial target/bytes mismatch');
-      await record('DONE',{outcome:'saved',name:saved.name,binding,
-        permission:currentPermission,bytes});
-    })().catch(fail);
-  }, {once:true});
-  button.focus();
-  document.title=title;
-  await record(stage+'_READY', {buttonFocused:document.activeElement===button,
-    active:navigator.userActivation.isActive,focus:document.hasFocus(),visible:document.visibilityState});
-}
-async function fail(error) { await record('FAIL',errorInfo(error)); }
-(async () => {
-  requireThat(transport.nativeFileSystemAccess,'native filesystem API unavailable');
-  await arm('WebeeBlocks Native File Probe','INITIAL',()=>transport.saveAs(name,baseline));
 })().catch(fail);
 </script>
