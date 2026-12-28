@@ -1,4 +1,4 @@
-"""Disposable ARCH-S02 contrast: Windows focus transition after Alt+N."""
+"""Disposable ARCH-S02 contrast: Windows filename focus without redundant Alt+N."""
 import ast
 import ctypes
 from ctypes import wintypes
@@ -24,81 +24,100 @@ SAVE_BYTES = "ARCH-S02 neutral prior save.\n"
 # no mock or replacement of browser, native file API or native permission.
 NAMES = {"_PickerKey", "_PickerMouse", "_PickerInputData", "_PickerInput",
          "_PickerThreadInfo", "picker_keys", "capture_windows_desktop", "native_chrome_picker"}
-# The witness uses the integrated driver verbatim. Only the Open phase of
-# the observed arm adds read-only timing measurements; its input guards,
-# actual submission and file oracles are not replaced.
-def driver(observe=False):
+# Structural observation is confined to Open in the disposable experiment.
+# The same Save and the original Open guards/oracles are used in each arm.
+class ComboBoxInfo(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('item_rect', wintypes.RECT),
+                ('button_rect', wintypes.RECT), ('state_button', ctypes.c_uint32),
+                ('combo', wintypes.HWND), ('item', wintypes.HWND),
+                ('list', wintypes.HWND)]
+
+
+def driver(arm=None, expected=None, observed=None):
     source = DRIVER.read_text(encoding="utf-8")
-    trace = []
-    if observe:
+    if arm is not None:
+        if arm not in ("alt", "omit") or observed is None or (arm == "omit" and not expected):
+            raise RuntimeError("unproven experiment configuration")
+
         def replace_once(old, new):
             nonlocal source
             if source.count(old) != 1:
                 raise RuntimeError("exact observation point changed")
             source = source.replace(old, new, 1)
 
+        # Move the existing stimulus after the existing focus inspection
+        # definitions so both arms can observe BEFORE it. No alternate input.
         alt = "    send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)\n"
-        replace_once(alt,
-            "    FOCUS_TRACE.append({'event':'alt-n-before', 'ns':time.monotonic_ns()})\n"
-            + alt +
-            "    FOCUS_TRACE.append({'event':'alt-n-queued', 'ns':time.monotonic_ns()})\n")
-        anchor = "    def observe_edit(edit):\n"
-        replace_once(anchor, '''    # Observation only: keep the exact original guard and its return value.
-    u.GetParent.argtypes = [wintypes.HWND]
-    u.GetParent.restype = wintypes.HWND
-    exact_filename_edit = filename_edit
-    focus_period = 'passive'
-    def filename_edit(hwnd):
-        started = time.monotonic_ns()
-        selected = exact_filename_edit(hwnd)
-        ended = time.monotonic_ns()
-        check = dict(last_filename)
-        # An HWND may disappear between snapshots; no parent observation
-        # can authorize a different control or change the guard result.
-        parent = None
-        if check.get('focus_pid') == dialog_pid and check.get('is_child') and check.get('focus'):
-            parent = u.GetParent(check['focus'])
-        FOCUS_TRACE.append({'event':'focus-check', 'period':focus_period,
-                            'start_ns':started, 'end_ns':ended, 'check':check,
-                            'selected_edit':selected, 'focus_parent':parent})
-        return selected
-
-''' + anchor)
+        replace_once(alt, "")
         anchor = ("    deadline = time.monotonic() + 2\n"
                   "    while time.monotonic() < deadline:\n"
                   "        edit = filename_edit(dialog)\n")
-        replace_once(anchor, '''    # Fixed observation window, not a readiness test or a product delay.
-    # No key/mouse input, WM_GETTEXT, or attempt to change the focus here.
-    FOCUS_TRACE.append({'event':'passive-start', 'ns':time.monotonic_ns()})
-    passive_deadline = time.monotonic_ns() + 500_000_000
-    while time.monotonic_ns() < passive_deadline:
-        filename_edit(dialog)
-        time.sleep(.005)
-    FOCUS_TRACE.append({'event':'passive-end', 'ns':time.monotonic_ns()})
-    focus_period = 'original'
+        replace_once(anchor, '''    if phase != 'open':
+        raise RuntimeError('structural observation restricted to Open')
+    u.GetParent.argtypes = [wintypes.HWND]
+    u.GetParent.restype = wintypes.HWND
+    u.GetDlgCtrlID.argtypes = [wintypes.HWND]
+    u.GetDlgCtrlID.restype = ctypes.c_int
+    u.GetComboBoxInfo.argtypes = [wintypes.HWND, ctypes.POINTER(ComboBoxInfo)]
+    u.GetComboBoxInfo.restype = wintypes.BOOL
+
+    def snapshot(stage):
+        selected = filename_edit(dialog)  # existing fail-closed focus guard
+        check = dict(last_filename)
+        focused = check.get('focus')
+        chain = []
+        cursor = focused
+        # Measure ancestry in this exact owned dialog, never a global lookup.
+        while cursor and cursor != dialog and len(chain) < 12:
+            if (not u.IsChild(dialog, cursor) or owner(cursor) != (dialog_pid, dialog_thread)
+                    or not u.IsWindowVisible(cursor)):
+                break
+            chain.append({'hwnd':cursor, 'class':title_or_class(cursor, u.GetClassNameW),
+                          'id':u.GetDlgCtrlID(cursor)})
+            cursor = u.GetParent(cursor)
+        combos = [node for node in chain if node['class'] == 'ComboBox']
+        combo_info = None
+        identity = None
+        if cursor == dialog and len(combos) == 1:
+            combo = combos[0]['hwnd']
+            info = ComboBoxInfo()
+            info.size = ctypes.sizeof(info)
+            if u.GetComboBoxInfo(combo, ctypes.byref(info)):
+                combo_info = {'combo':info.combo, 'item':info.item, 'list':info.list}
+                if (selected and selected == focused and info.combo == combo
+                        and info.item == selected and u.IsChild(combo, selected)
+                        and chain[0]['class'] == 'Edit'):
+                    identity = [[node['class'], node['id']] for node in chain]
+        record('focus-structure', stage=stage, check=check, chain=chain,
+               combo_info=combo_info, identity=identity, selected_edit=selected)
+        return selected, identity
+
+    initial_edit, initial_identity = snapshot('before-alt-n')
+    if EXPERIMENT_ARM == 'omit':
+        if not initial_edit or initial_identity != EXPECTED_IDENTITY:
+            raise RuntimeError('pre-existing exact filename Edit unproven; no Alt+N or path input')
+        record('alt-n-omitted', hwnd=initial_edit, identity=initial_identity)
+    else:
+        send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)
+        record('alt-n-sent')
+''' + anchor)
+        anchor = "    def filename_authorized(hwnd):\n"
+        replace_once(anchor, '''    observed_edit, identity = snapshot('after-selection')
+    if EXPERIMENT_ARM == 'omit' and (edit != initial_edit or observed_edit != edit
+                                      or identity != EXPECTED_IDENTITY):
+        raise RuntimeError('pre-existing filename Edit changed; no path input')
+    if observed_edit == edit:
+        OBSERVED_IDENTITY['identity'] = identity
 ''' + anchor)
 
     tree = ast.parse(source, filename=str(DRIVER))
     selected = [node for node in tree.body if getattr(node, "name", None) in NAMES]
     if {node.name for node in selected} != NAMES:
         raise RuntimeError("baseline definitions changed")
-    symbols = dict(globals(), FOCUS_TRACE=trace)
+    symbols = dict(globals(), EXPERIMENT_ARM=arm, EXPECTED_IDENTITY=expected,
+                   OBSERVED_IDENTITY=observed)
     exec(compile(ast.Module(body=selected, type_ignores=[]), str(DRIVER), "exec"), symbols)
-    picker = symbols["native_chrome_picker"]
-    if not observe:
-        return picker
-
-    def observed_picker(pid, phase, path, journal):
-        if phase != "open":
-            raise RuntimeError("focus observation restricted to Open")
-        try:
-            return picker(pid, phase, path, journal)
-        finally:
-            # Buffer in memory during the measurement, then publish the trace.
-            with journal.with_name("focus-open.jsonl").open("w", encoding="utf-8") as file:
-                for row in trace:
-                    file.write(json.dumps(row)+"\n")
-    return observed_picker
+    return symbols["native_chrome_picker"]
 
 
 PAGE = r"""<!doctype html><html lang="en"><meta charset="utf-8">
@@ -167,7 +186,7 @@ def installed_chrome():
     raise RuntimeError("installed Chrome not found")
 
 
-def trial(arm, chrome):
+def trial(arm, chrome, expected_identity=None):
     folder = OUT / arm
     folder.mkdir()
     target_name = "chrome-initial.wbb"
@@ -184,6 +203,7 @@ def trial(arm, chrome):
     before = sha(target)
     events = queue.Queue()
     observations = []
+    observed_identity = {}
     summary = {"arm": arm, "target": str(target.resolve()), "path_chars": len(str(target.resolve())),
                "before_sha256": before, "chrome": str(chrome), "driver": None}
     class Handler(BaseHTTPRequestHandler):
@@ -242,7 +262,7 @@ def trial(arm, chrome):
             if not all(row.get(key) is True for key in ("focused", "secure", "native")):
                 raise RuntimeError(f"native page not ready: {row}")
             try:
-                driver(observe=arm=="observe" and phase=="open")(proc.pid, phase, path, journal)
+                driver(arm if phase=="open" else None, expected_identity, observed_identity)(proc.pid, phase, path, journal)
                 summary["driver"] = "closed"
             except Exception as exc:
                 summary["driver"] = str(exc)
@@ -274,6 +294,7 @@ def trial(arm, chrome):
         if target.read_bytes() != NEUTRAL.encode():
             summary["outcome"]="SOURCE_CHANGED"
         summary["observations"]=observations
+        summary["filename_identity"]=observed_identity.get("identity")
         (folder/"summary.json").write_text(json.dumps(summary,indent=2)+"\n", encoding="utf-8")
         print(json.dumps(summary),flush=True)
     return summary
@@ -282,19 +303,18 @@ def trial(arm, chrome):
 def main():
     OUT.mkdir(parents=True)
     chrome=installed_chrome()
-    provenance={"base":BASE, "experiment":"focus-after-alt-n", "passive_window_ms":500, "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
+    provenance={"base":BASE, "experiment":"conditional-alt-n-omission", "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
                 "runner":os.environ.get("ImageOS"), "image_version":os.environ.get("ImageVersion"),
                 "subject":os.environ.get("GITHUB_SHA"), "chrome":str(chrome)}
     (OUT/"provenance.json").write_text(json.dumps(provenance,indent=2)+"\n",encoding="utf-8")
-    results=[]
-    for arm in ("exact","observe"):  # one pair, exact Save in both
-        result=trial(arm,chrome)
-        results.append(result)
-        if result.get("outcome")=="CLEANUP_UNPROVEN":
-            break
-    # Observation success does not imply a product PASS. A RED or unobserved
-    # arm stays explicit and a nonzero result prevents a misleading green.
-    if len(results)!=2 or any(row["outcome"]!="OPEN_VERIFIED" for row in results):
+    control = trial("alt", chrome)
+    # The reference structure is learned only from an actual successful Open.
+    # No assumption about undocumented control IDs in the modern shell dialog.
+    identity = control.get("filename_identity")
+    if control["outcome"] != "OPEN_VERIFIED" or not identity:
+        raise SystemExit("Open reference control identity unproven; omission not attempted")
+    result = trial("omit", chrome, identity)
+    if result["outcome"] != "OPEN_VERIFIED" or result.get("filename_identity") != identity:
         raise SystemExit(1)
 
 
