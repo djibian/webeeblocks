@@ -1,4 +1,4 @@
-name: ARCH-S02 Windows empty Edit preparation (non-decision)
+name: ARCH-S02 Windows focus transition (non-decision)
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Native Chrome, one Ctrl+A versus empty Edit contrast
+      - name: Native Chrome, exact versus passive focus observation
         run: python tools/ci/experiment_documentary_windows_open.py
       - name: Retain observations only (not browser profiles)
         if: always()
@@ -28,6 +28,7 @@ jobs:
             ci-artifacts/documentary-windows-open-submit/*/summary.json
             ci-artifacts/documentary-windows-open-submit/*/browser-events.jsonl
             ci-artifacts/documentary-windows-open-submit/*/native-picker.jsonl
+            ci-artifacts/documentary-windows-open-submit/*/focus-*.jsonl
             ci-artifacts/documentary-windows-open-submit/*/native-picker-*.png
           if-no-files-found: error
           retention-days: 30

@@ -1,4 +1,4 @@
-"""Disposable ARCH-S02 contrast: Windows empty Edit preparation and guard decision."""
+"""Disposable ARCH-S02 contrast: Windows focus transition after Alt+N."""
 import ast
 import ctypes
 from ctypes import wintypes
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "tools/ci/run_grand_prix_progression_windows_native.py"
 TRANSPORT = ROOT / "plugins/robot_windows/blockly/webeeblocks/project_files.js"
 OUT = ROOT / "ci-artifacts/documentary-windows-open-submit"
-BASE = "201bcfedbae59e46dd3059aa8fc4c012290fbb73"
+BASE = "3296e24fa94874d9bfa148fe52ee47057c776107"
 NEUTRAL = "ARCH-S02 neutral payload, not a student document.\n"
 SAVE_BYTES = "ARCH-S02 neutral prior save.\n"
 
@@ -24,145 +24,81 @@ SAVE_BYTES = "ARCH-S02 neutral prior save.\n"
 # no mock or replacement of browser, native file API or native permission.
 NAMES = {"_PickerKey", "_PickerMouse", "_PickerInputData", "_PickerInput",
          "_PickerThreadInfo", "picker_keys", "capture_windows_desktop", "native_chrome_picker"}
-NEEDLE = "    send(dialog, picker_keys(0x0d), filename_authorized)\n"
-CLICK = '''    # Experimental stimulus: explicit Save/Open, once, only on the exact owned
-    # dialog's visible/enabled IDOK button, physical pointer input.
-    u.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
-    u.GetDlgItem.restype = wintypes.HWND
-    u.IsWindowEnabled.argtypes = [wintypes.HWND]
-    u.IsWindowEnabled.restype = wintypes.BOOL
-    u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-    u.GetWindowRect.restype = wintypes.BOOL
-    u.WindowFromPoint.argtypes = [wintypes.POINT]
-    u.WindowFromPoint.restype = wintypes.HWND
-    u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
-    u.GetCursorPos.restype = wintypes.BOOL
-    u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
-    u.SetCursorPos.restype = wintypes.BOOL
-    button = u.GetDlgItem(dialog, 1)
-    def identified():
-        return (button and u.GetDlgItem(dialog, 1) == button
-                and dialog_authorized(dialog) and u.IsChild(dialog, button)
-                and owner(button) == (dialog_pid, dialog_thread)
-                and u.IsWindowVisible(button) and u.IsWindowEnabled(button)
-                and title_or_class(button, u.GetClassNameW) == 'Button'
-                and title_or_class(button, u.GetWindowTextW).replace('&', '').casefold() == phase)
-    rect = wintypes.RECT()
-    if not identified() or not u.GetWindowRect(button, ctypes.byref(rect)):
-        raise RuntimeError('exact visible enabled Save/Open IDOK unproven')
-    point = wintypes.POINT((rect.left + rect.right)//2, (rect.top + rect.bottom)//2)
-    if rect.right <= rect.left or rect.bottom <= rect.top or u.WindowFromPoint(point) != button:
-        raise RuntimeError('Save/Open hit test failed')
-    if not filename_authorized(dialog) or observe_edit(edit).get('text') != target:
-        raise RuntimeError('exact filename changed before Save/Open pointer action')
-    if not u.SetCursorPos(point.x, point.y):
-        raise RuntimeError('cannot position pointer on exact Save/Open')
-    def button_authorized(hwnd):
-        actual = wintypes.POINT()
-        return (hwnd == dialog and identified() and filename_authorized(hwnd)
-                and observe_edit(edit).get('text') == target
-                and u.GetCursorPos(ctypes.byref(actual))
-                and actual.x == point.x and actual.y == point.y
-                and u.WindowFromPoint(actual) == button)
-    record('explicit-submit-button', hwnd=button, title=phase, x=point.x, y=point.y)
-    send(dialog, [_PickerInput(0, _PickerInputData(mouse=_PickerMouse(0, 0, 0, flag, 0, 0)))
-                  for flag in (0x0002, 0x0004)], button_authorized)
-'''
-
-
-# All additional observation is confined to this disposable investigator.
-DIAG_SEND = '''    last_filename = None
-    def send(hwnd, events, authorized):
-        allowed = bool(authorized(hwnd))
-        foreground = u.GetForegroundWindow() if allowed else None
-        if not allowed or foreground != hwnd:
-            # Decision values first; the extra census/capture is strictly after
-            # refusal and cannot authorize or retry any input.
-            record('input-refused', hwnd=hwnd, guard=authorized.__name__,
-                   allowed=allowed, foreground_at_send=foreground,
-                   last_filename_check=last_filename, event_count=len(events),
-                   first_input_type=events[0].type,
-                   first_key=events[0].data.key.vk if events[0].type == 1 else None)
-            record('refusal-dialog-census', rows=windows(diagnostic=True))
-            capture_pending('input-refused')
-            raise RuntimeError('owned Chrome foreground changed; no blind input')
-        data = (_PickerInput * len(events))(*events)
-        if u.SendInput(len(events), data, ctypes.sizeof(_PickerInput)) != len(events):
-            raise RuntimeError('partial Windows native picker input; no retry')
-''' 
-DIAG_EDIT = '''    def filename_edit(hwnd):
-        nonlocal last_filename
-        info = _PickerThreadInfo()
-        info.size = ctypes.sizeof(info)
-        check = {'dialog': hwnd, 'dialog_authorized': bool(dialog_authorized(hwnd))}
-        last_filename = check
-        if not check['dialog_authorized']:
-            return None
-        check['foreground'] = u.GetForegroundWindow()
-        if check['foreground'] != hwnd:
-            return None
-        check['thread_info'] = bool(u.GetGUIThreadInfo(dialog_thread, ctypes.byref(info)))
-        if not check['thread_info']:
-            return None
-        check.update(active=info.active, focus=info.focus, menu_owner=info.menu_owner,
-                     capture=info.capture, flags=info.flags)
-        if not info.focus:
-            return None
-        check['is_child'] = bool(u.IsChild(hwnd, info.focus))
-        if not check['is_child']:
-            return None
-        check['focus_pid'], check['focus_thread'] = owner(info.focus)
-        if check['focus_pid'] != dialog_pid:
-            return None
-        check['focus_class'] = title_or_class(info.focus, u.GetClassNameW)
-        if check['focus_class'] == 'Edit':
-            return info.focus
-        return None
-
-'''
-EMPTY_CONTRAST = '''    initial = observe_edit(edit)
-    record('filename-focus', hwnd=edit, before=initial, target=target,
-           selection_mode='skip-empty' if phase == 'open' and SKIP_EMPTY else 'ctrl-a')
-    if phase == 'open' and initial.get('text') != '':
-        raise RuntimeError('Open empty Edit precondition unobserved')
-    if phase == 'open' and SKIP_EMPTY:
-        def empty_filename_authorized(hwnd):
-            if not filename_authorized(hwnd):
-                return False
-            observed = observe_edit(edit)
-            last_filename['empty_observation'] = observed
-            return observed.get('text') == ''
-        send(dialog, picker_keys(text=target), empty_filename_authorized)
-    else:
-        send(dialog, picker_keys(ord('A'), modifier=0x11), filename_authorized)
-        send(dialog, picker_keys(text=target), filename_authorized)
-'''
-
-def driver(skip_empty=False):
+# The witness uses the integrated driver verbatim. Only the Open phase of
+# the observed arm adds read-only timing measurements; its input guards,
+# actual submission and file oracles are not replaced.
+def driver(observe=False):
     source = DRIVER.read_text(encoding="utf-8")
-    if source.count(NEEDLE) != 1:
-        raise RuntimeError("baseline submission point changed")
-    source = source.replace(NEEDLE, CLICK, 1)
-    # Exact #1339 stimulus; only decision observability and one empty-field
-    # preparation contrast. Preserve short-circuit order, no retry/delay.
-    def replace_section(start, end, replacement):
-        nonlocal source
-        if source.count(start) != 1 or source.count(end) != 1:
-            raise RuntimeError("exact observation point changed")
-        i = source.index(start)
-        j = source.index(end, i)
-        source = source[:i] + replacement + source[j:]
-    replace_section("    def send(hwnd, events, authorized):\n", "    prefix = 'WebeeBlocks Native File Probe'", DIAG_SEND)
-    replace_section("    def filename_edit(hwnd):\n", "    def observe_edit(edit):\n", DIAG_EDIT)
-    replace_section("    record('filename-focus', hwnd=edit, before=observe_edit(edit), target=target)\n",
-                    "    # SendInput reports queued keystrokes", EMPTY_CONTRAST)
+    trace = []
+    if observe:
+        def replace_once(old, new):
+            nonlocal source
+            if source.count(old) != 1:
+                raise RuntimeError("exact observation point changed")
+            source = source.replace(old, new, 1)
+
+        alt = "    send(dialog, picker_keys(ord('N'), modifier=0x12), dialog_authorized)\n"
+        replace_once(alt,
+            "    FOCUS_TRACE.append({'event':'alt-n-before', 'ns':time.monotonic_ns()})\n"
+            + alt +
+            "    FOCUS_TRACE.append({'event':'alt-n-queued', 'ns':time.monotonic_ns()})\n")
+        anchor = "    def observe_edit(edit):\n"
+        replace_once(anchor, '''    # Observation only: keep the exact original guard and its return value.
+    u.GetParent.argtypes = [wintypes.HWND]
+    u.GetParent.restype = wintypes.HWND
+    exact_filename_edit = filename_edit
+    focus_period = 'passive'
+    def filename_edit(hwnd):
+        started = time.monotonic_ns()
+        selected = exact_filename_edit(hwnd)
+        ended = time.monotonic_ns()
+        check = dict(last_filename)
+        # An HWND may disappear between snapshots; no parent observation
+        # can authorize a different control or change the guard result.
+        parent = None
+        if check.get('focus_pid') == dialog_pid and check.get('is_child') and check.get('focus'):
+            parent = u.GetParent(check['focus'])
+        FOCUS_TRACE.append({'event':'focus-check', 'period':focus_period,
+                            'start_ns':started, 'end_ns':ended, 'check':check,
+                            'selected_edit':selected, 'focus_parent':parent})
+        return selected
+
+''' + anchor)
+        anchor = ("    deadline = time.monotonic() + 2\n"
+                  "    while time.monotonic() < deadline:\n"
+                  "        edit = filename_edit(dialog)\n")
+        replace_once(anchor, '''    # Fixed observation window, not a readiness test or a product delay.
+    # No key/mouse input, WM_GETTEXT, or attempt to change the focus here.
+    FOCUS_TRACE.append({'event':'passive-start', 'ns':time.monotonic_ns()})
+    passive_deadline = time.monotonic_ns() + 500_000_000
+    while time.monotonic_ns() < passive_deadline:
+        filename_edit(dialog)
+        time.sleep(.005)
+    FOCUS_TRACE.append({'event':'passive-end', 'ns':time.monotonic_ns()})
+    focus_period = 'original'
+''' + anchor)
+
     tree = ast.parse(source, filename=str(DRIVER))
     selected = [node for node in tree.body if getattr(node, "name", None) in NAMES]
     if {node.name for node in selected} != NAMES:
         raise RuntimeError("baseline definitions changed")
-    symbols = dict(globals(), SKIP_EMPTY=skip_empty)
+    symbols = dict(globals(), FOCUS_TRACE=trace)
     exec(compile(ast.Module(body=selected, type_ignores=[]), str(DRIVER), "exec"), symbols)
-    return symbols["native_chrome_picker"]
+    picker = symbols["native_chrome_picker"]
+    if not observe:
+        return picker
+
+    def observed_picker(pid, phase, path, journal):
+        if phase != "open":
+            raise RuntimeError("focus observation restricted to Open")
+        try:
+            return picker(pid, phase, path, journal)
+        finally:
+            # Buffer in memory during the measurement, then publish the trace.
+            with journal.with_name("focus-open.jsonl").open("w", encoding="utf-8") as file:
+                for row in trace:
+                    file.write(json.dumps(row)+"\n")
+    return observed_picker
 
 
 PAGE = r"""<!doctype html><html lang="en"><meta charset="utf-8">
@@ -306,7 +242,7 @@ def trial(arm, chrome):
             if not all(row.get(key) is True for key in ("focused", "secure", "native")):
                 raise RuntimeError(f"native page not ready: {row}")
             try:
-                driver(skip_empty=arm=="skip")(proc.pid, phase, path, journal)
+                driver(observe=arm=="observe" and phase=="open")(proc.pid, phase, path, journal)
                 summary["driver"] = "closed"
             except Exception as exc:
                 summary["driver"] = str(exc)
@@ -346,12 +282,12 @@ def trial(arm, chrome):
 def main():
     OUT.mkdir(parents=True)
     chrome=installed_chrome()
-    provenance={"base":BASE, "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
+    provenance={"base":BASE, "experiment":"focus-after-alt-n", "passive_window_ms":500, "driver_sha256":sha(DRIVER), "transport_sha256":sha(TRANSPORT),
                 "runner":os.environ.get("ImageOS"), "image_version":os.environ.get("ImageVersion"),
                 "subject":os.environ.get("GITHUB_SHA"), "chrome":str(chrome)}
     (OUT/"provenance.json").write_text(json.dumps(provenance,indent=2)+"\n",encoding="utf-8")
     results=[]
-    for arm in ("ctrl","skip"):  # exactly one pair, prior submission results retained
+    for arm in ("exact","observe"):  # one pair, exact Save in both
         result=trial(arm,chrome)
         results.append(result)
         if result.get("outcome")=="CLEANUP_UNPROVEN":
