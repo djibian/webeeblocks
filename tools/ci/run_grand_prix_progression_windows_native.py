@@ -531,7 +531,48 @@ def native_chrome_picker(pid, phase, path, journal_path):
     else:
         observe_pending('filename-unconfirmed')
         raise RuntimeError('native picker did not receive exact filename; no submission')
-    send(dialog, picker_keys(0x0d), filename_authorized)
+    # Actuate the exact Save/Open button, rather than relying on the Edit
+    # control to interpret Enter as native dialog submission.
+    u.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+    u.GetDlgItem.restype = wintypes.HWND
+    u.IsWindowEnabled.argtypes = [wintypes.HWND]
+    u.IsWindowEnabled.restype = wintypes.BOOL
+    u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    u.GetWindowRect.restype = wintypes.BOOL
+    u.WindowFromPoint.argtypes = [wintypes.POINT]
+    u.WindowFromPoint.restype = wintypes.HWND
+    u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    u.GetCursorPos.restype = wintypes.BOOL
+    u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    u.SetCursorPos.restype = wintypes.BOOL
+    button = u.GetDlgItem(dialog, 1)
+    def identified():
+        return (button and u.GetDlgItem(dialog, 1) == button
+                and dialog_authorized(dialog) and u.IsChild(dialog, button)
+                and owner(button) == (dialog_pid, dialog_thread)
+                and u.IsWindowVisible(button) and u.IsWindowEnabled(button)
+                and title_or_class(button, u.GetClassNameW) == 'Button'
+                and title_or_class(button, u.GetWindowTextW).replace('&', '').casefold() == phase)
+    rect = wintypes.RECT()
+    if not identified() or not u.GetWindowRect(button, ctypes.byref(rect)):
+        raise RuntimeError('exact visible enabled Save/Open IDOK unproven')
+    point = wintypes.POINT((rect.left + rect.right)//2, (rect.top + rect.bottom)//2)
+    if rect.right <= rect.left or rect.bottom <= rect.top or u.WindowFromPoint(point) != button:
+        raise RuntimeError('Save/Open hit test failed')
+    if not filename_authorized(dialog) or observe_edit(edit).get('text') != target:
+        raise RuntimeError('exact filename changed before Save/Open pointer action')
+    if not u.SetCursorPos(point.x, point.y):
+        raise RuntimeError('cannot position pointer on exact Save/Open')
+    def button_authorized(hwnd):
+        actual = wintypes.POINT()
+        return (hwnd == dialog and identified() and filename_authorized(hwnd)
+                and observe_edit(edit).get('text') == target
+                and u.GetCursorPos(ctypes.byref(actual))
+                and actual.x == point.x and actual.y == point.y
+                and u.WindowFromPoint(actual) == button)
+    record('explicit-submit-button', hwnd=button, title=phase, x=point.x, y=point.y)
+    send(dialog, [_PickerInput(0, _PickerInputData(mouse=_PickerMouse(0, 0, 0, flag, 0, 0)))
+                  for flag in (0x0002, 0x0004)], button_authorized)
     record('filename-submitted', hwnd=edit)
     deadline = time.monotonic() + 10
     previous = None
