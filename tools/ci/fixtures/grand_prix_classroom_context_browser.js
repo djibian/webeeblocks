@@ -245,29 +245,55 @@ async function chromeSaveAs(c,manager,first=false) {
     document.body.dataset.projectFileMode==='browser-native','actual Chrome file API unavailable');
   const control=document.getElementById('projectSaveAs');
   let trusted=false;
-  control.addEventListener('click',event=>{
-    trusted=event.isTrusted&&navigator.userActivation.isActive;
-    document.title=title+' — click '+(trusted?'trusted':'untrusted');
-  },{once:true,capture:true});
-  window.addEventListener('webeeblocks-project-file-diagnostic',event=>{
-    if(event.detail?.operation==='save-as')document.title=title+' — diagnostic '+String(event.detail?.technicalMessage||'').slice(0,120);
-  },{once:true});
-  requireThat(!control.disabled,'Chrome Save As unavailable');
-  control.focus();
-  document.title=title; // Native host sends real Enter to this focused control.
-  await record(first?'FIRST_ADMISSION_PICKER_READY':'CHROME_PICKER_READY',{...snapshot(),title:document.title,
-    origin:location.origin,userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
-  requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
-    'Chrome graphical picker stimulus not ready: '+navigator.userAgent);
-  await until(()=>window.runtimeProjectPending,30000);
-  await until(()=>!window.runtimeProjectPending,35000);
+  // Same local, post-outcome observation as for reauthorization. Do not
+  // publish or await anything from the activation path.
+  const observation=window.__ciChromeSaveAs={first,click:null,admission:null,
+    diagnostic:null,pendingObserved:false,settled:null};
+  const onClick=event=>{
+    const active=navigator.userActivation.isActive;
+    trusted=event.isTrusted&&active;
+    observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
+  };
+  // After the production listener: pending is admission, not proof of picker
+  // invocation; activation may already have been consumed.
+  const onAdmission=()=>{observation.admission={pending:window.runtimeProjectPending,
+    activeAfterListener:navigator.userActivation.isActive};};
+  const onDiagnostic=event=>{
+    if(event.detail?.operation==='save-as'){
+      observation.diagnostic=String(event.detail.technicalMessage||'').slice(0,240);
+      document.title=title+' — diagnostic '+observation.diagnostic.slice(0,120);
+      window.removeEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);
+    }
+  };
+  control.addEventListener('click',onClick,{once:true,capture:true});
+  control.addEventListener('click',onAdmission,{once:true});
+  window.addEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);
+  try {
+    requireThat(!control.disabled,'Chrome Save As unavailable');
+    control.focus();
+    document.title=title; // Native host sends real Enter to this focused control.
+    await record(first?'FIRST_ADMISSION_PICKER_READY':'CHROME_PICKER_READY',{...snapshot(),title:document.title,
+      origin:location.origin,userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
+    requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
+      'Chrome graphical picker stimulus not ready: '+navigator.userAgent);
+    await until(()=>window.runtimeProjectPending,30000);
+    observation.pendingObserved=true;
+    await until(()=>!window.runtimeProjectPending,35000);
+    const status=document.getElementById('projectFileState');
+    observation.settled={name:manager.currentName(),target:manager.hasCurrentTarget(),
+      pending:window.runtimeProjectPending,error:status?.dataset.error??null};
+  } finally {
+    control.removeEventListener('click',onClick,true);
+    control.removeEventListener('click',onAdmission);
+    window.removeEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);
+  }
   requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()===name,
     'genuine Chrome Save As did not adopt the external file');
   const actual=await chromeTarget(c);
   requireThat(actual.permission==='granted'&&actual.fileBytes===manager.encodeCurrent(),
     'Chrome picker did not establish writable external file: '+actual.permission);
   await record(first?'FIRST_ADMISSION_FILE_SAVED':'CHROME_FILE_INITIAL',{...snapshot(),...actual,trusted,bytes:manager.encodeCurrent(),
-    name:manager.currentName(),userAgent:navigator.userAgent,
+    name:manager.currentName(),userAgent:navigator.userAgent,saveAsObservation:observation,
     ...(first?{clean:manager.sessionDraft().clean,runDisabled:document.getElementById('submit').disabled,
       resetDisabled:document.getElementById('resetSimulation').disabled,contextDisabled:button().disabled}: {})});
   return actual;

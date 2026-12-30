@@ -230,7 +230,7 @@ def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or not os.environ.get('DISPLAY'):
         raise RuntimeError('disposable graphical CI required')
     out.mkdir(parents=True, exist_ok=True)
-    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-first-admission.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'chrome-reauthorize-observation.jsonl', 'chrome-reauthorize-pending.png', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
+    for name in ('webots.log', 'result.json', launch_log, 'first.wbb', 'second.wbb', 'reload.wbb', 'chrome-first-admission.wbb', 'chrome-initial.wbb', 'chrome-recovered.wbb', 'chrome-reload.wbb', 'chrome-reauthorized.wbb', 'chrome-revocation.json', 'chrome-reauthorize-observation.jsonl', 'chrome-save-as-observation.jsonl', 'chrome-reauthorize-pending.png', 'dialog-driver.log', 'webots-settings.conf', 'chrome-file-picker-mode.log', 'gui-close.json', 'browser-close.json', 'pre-close-result.json', 'browser-close-dialogs.jsonl', 'browser-reload-dialogs.jsonl', 'browser-close-dialogs.jsonl.armed', 'browser-reload-dialogs.jsonl.armed'):
         (out / name).unlink(missing_ok=True)
     census = out / 'process-census.jsonl'
     census.unlink(missing_ok=True)
@@ -340,26 +340,52 @@ def main():
             reauthorize_origin = None
             reauthorize_observed = False
             driver_log = None
-            def observe_reauthorization():
-                nonlocal reauthorize_observed
-                if reauthorize_origin is None or reauthorize_observed:
-                    return
-                reauthorize_observed = True
-                path = out / 'chrome-reauthorize-observation.jsonl'
+            def observe_chrome_file_action(origin, mode):
+                path = out / f'chrome-{mode}-observation.jsonl'
+                label = 'CHROME_' + mode.upper().replace('-', '_') + '_OBSERVATION'
                 try:
                     response = subprocess.run(['/opt/webeeblocks-ci/node',
                         str(ROOT / 'tools/ci/chrome_beforeunload_probe.js'),
-                        str(debug_profile), reauthorize_origin, 'reauthorize', str(path)],
+                        str(debug_profile), origin, mode, str(path)],
                         env=env, capture_output=True, text=True, timeout=12)
                     if response.returncode != 0:
                         raise RuntimeError('private read failed: ' + response.stderr[:500])
                 except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                     # Missing evidence is unknown, never evidence of no click.
-                    print('CHROME_REAUTHORIZE_OBSERVATION_UNKNOWN ' + str(error), flush=True)
+                    print(label + '_UNKNOWN ' + str(error), flush=True)
                     try:
                         path.write_text(json.dumps({'event': 'unknown'}) + '\n', encoding='utf-8')
                     except OSError as write_error:
-                        print('CHROME_REAUTHORIZE_OBSERVATION_WRITE_FAILED ' + str(write_error), flush=True)
+                        print(label + '_WRITE_FAILED ' + str(write_error), flush=True)
+
+            def observe_reauthorization():
+                nonlocal reauthorize_observed
+                if reauthorize_origin is None or reauthorize_observed:
+                    return
+                reauthorize_observed = True
+                observe_chrome_file_action(reauthorize_origin, 'reauthorize')
+
+            def observe_incomplete_save_as():
+                if args.firefox:
+                    return
+                # Success records already carry the observation before the
+                # next navigation. Only read an incomplete attempt on exit.
+                try:
+                    stages = {e['stage']: e.get('value') for e in server.snapshot()}
+                except (OSError, RuntimeError, ValueError) as error:
+                    print('CHROME_SAVE_AS_OBSERVATION_UNKNOWN ' + str(error), flush=True)
+                    return
+                for ready_stage, saved_stage in (
+                        ('CHROME_PICKER_READY', 'CHROME_FILE_INITIAL'),
+                        ('FIRST_ADMISSION_PICKER_READY', 'FIRST_ADMISSION_FILE_SAVED')):
+                    if ready_stage in stages and saved_stage not in stages:
+                        value = stages[ready_stage]
+                        origin = value.get('origin') if isinstance(value, dict) else None
+                        if isinstance(origin, str):
+                            observe_chrome_file_action(origin, 'save-as')
+                        else:
+                            print('CHROME_SAVE_AS_OBSERVATION_UNKNOWN invalid origin', flush=True)
+                        return
             try:
                 driver_log = (out / 'dialog-driver.log').open('wb')
                 def start_driver(mode, timeout):
@@ -510,6 +536,8 @@ def main():
             finally:
                 # The failed driver/browser outcome already exists; observe
                 # before terminating the private browser, without retrying it.
+                if not terminal:
+                    observe_incomplete_save_as()
                 observe_reauthorization()
                 try:
                     try:
