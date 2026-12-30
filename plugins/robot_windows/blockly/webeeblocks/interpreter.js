@@ -312,27 +312,32 @@
       || (node.then&&containsElapsedTime(node.then))
       || (node.else&&containsElapsedTime(node.else));});
   }
-  async function run(ast,backend,options){
-    validateProgram(ast);
+  function validateBackendCapabilities(ast,backend){
     if(containsElapsedTime(ast.program)
         && !(backend&&backend.capabilities&&backend.capabilities.elapsedSimulationTime===true
              && typeof backend.readElapsedTime==='function'))
       fail('elapsed simulation time unavailable on this backend');
-    if(containsConditionalLoop(ast.program)
+    var conditionalLoops=containsConditionalLoop(ast.program);
+    if(conditionalLoops
         && !(backend&&backend.capabilities&&backend.capabilities.conditionalLoops===true))
       fail('conditional loops unavailable on this backend');
     var procedures=containsProcedureCall(ast.program);
     if(procedures
         && !(backend&&backend.capabilities&&backend.capabilities.procedures===true))
       fail('procedures unavailable on this backend');
+    return procedures||conditionalLoops;
+  }
+  async function run(ast,backend,options){
+    validateProgram(ast);
+    var requiresStaticBudget=validateBackendCapabilities(ast,backend);
     var maxSteps=options&&Number.isInteger(options.maxSteps)?options.maxSteps:1000;
     if(maxSteps<1||maxSteps>100000)
       fail('invalid execution budget');
-    if(procedures||containsConditionalLoop(ast.program))
+    if(requiresStaticBudget)
       validateExecutionBudget(ast,maxSteps);
     var budget={remaining:maxSteps},env=environment();
     await executeSequence(ast.program,backend,budget,0,options||{},['program'],env);
     return{remainingBudget:budget.remaining,variables:snapshot(env)};
   }
-  return{run:run,evaluate:evaluate,validateProgram:validateProgram,validateExecutionBudget:validateExecutionBudget};
+  return{run:run,evaluate:evaluate,validateProgram:validateProgram,validateExecutionBudget:validateExecutionBudget,validateBackendCapabilities:validateBackendCapabilities};
 });
