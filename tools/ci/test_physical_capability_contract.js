@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('assert');
 const PhysicalCapabilities = require('../../plugins/robot_windows/blockly/webeeblocks/physical_capability_contract.js');
+const SemanticAst = require('../../plugins/robot_windows/blockly/webeeblocks/semantic_ast.js');
 const Profiles = require('../../plugins/robot_windows/blockly/webeeblocks/activity_profiles.js');
 const Activities = require('../../plugins/robot_windows/blockly/webeeblocks/activities.js');
 
@@ -336,6 +337,47 @@ process.exitCode = 1;
     error => error && error.code === 'PHYSICAL_CAPABILITY_MISMATCH' && /range capability unavailable: front/.test(error.message),
     'used Multi-ranger capability must fail closed when freshly observed descriptor lacks it'
   );
+
+  // Use the real compiler: a number socket becomes a literal, a computed
+  // distance remains an AST expression. Capability derivation must see both
+  // sensor dependencies, independently of physical envelope admission.
+  const block = (type, fields={}, inputs={}) => ({
+    type, getFieldValue: name => fields[name], getInputTargetBlock: name => inputs[name]
+  });
+  const range = direction => block('webeeblocks_v2_range', {DIRECTION: direction});
+  const computed = block('math_arithmetic', {OP:'ADD'}, {
+    A: range('front'),
+    B: block('math_arithmetic', {OP:'MINUS'}, {
+      A: range('right'), B: block('math_number', {NUM: 0.1})
+    })
+  });
+  const motion = SemanticAst.compileStatement(
+    block('webeeblocks_v2_move', {DIRECTION:'forward'}, {DISTANCE: computed})
+  );
+  const computedMove = ast([{kind:'takeoff', height_m:0.8}, motion, {kind:'land'}]);
+  assert.deepStrictEqual([...PhysicalCapabilities.deriveFacts(computedMove).ranges].sort(), ['front','right']);
+  assert.throws(() => PhysicalCapabilities.preflightAst(reactiveProfile, computedMove, descriptor),
+    /physical range capability unavailable: right/);
+  const twoRanges = JSON.parse(JSON.stringify(descriptor));
+  twoRanges.capabilities.rangeDirections.push('right');
+  const computedTicket = PhysicalCapabilities.preflightAst(reactiveProfile, computedMove, twoRanges);
+  assert.strictEqual(computedTicket.compatible, true);
+  assert.strictEqual(computedTicket.executionAuthority, false);
+  assert.strictEqual(PhysicalCapabilities.assertPreflightAst(computedTicket, computedMove), true);
+  // Height and vertical distance use the same compiler expression boundary.
+  // This tests facts only: their calculated values are NOT physically admitted.
+  for (const statement of [
+    SemanticAst.compileStatement(block('webeeblocks_v2_takeoff', {}, {HEIGHT: range('up')})),
+    SemanticAst.compileStatement(block('webeeblocks_v2_vertical', {DIRECTION:'up'}, {DISTANCE: range('up')}))
+  ]) {
+    assert.deepStrictEqual([...PhysicalCapabilities.deriveFacts(ast([statement])).ranges], ['up']);
+  }
+  assert.throws(() => PhysicalCapabilities.deriveFacts(ast([
+    {kind:'move', direction:'forward', distance_m:{kind:'elapsed_time', unit:'s'}}
+  ])), /unsupported AST expression kind: elapsed_time/);
+  assert.throws(() => PhysicalCapabilities.deriveFacts(ast([
+    {kind:'move', direction:'forward'}
+  ])), /malformed AST expression/);
 
   const forwardOnly = JSON.parse(JSON.stringify(flowOnly));
   forwardOnly.capabilities.moveDirections = ['forward'];

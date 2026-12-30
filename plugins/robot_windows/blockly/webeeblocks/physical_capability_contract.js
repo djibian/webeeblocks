@@ -228,6 +228,14 @@
     fail('unsupported AST expression kind: ' + expression.kind);
   }
 
+  // The shared compiler flattens literal motion operands to numbers, but
+  // leaves computed operands as expression trees. Derive their requirements
+  // without evaluating values or granting physical execution authority.
+  function visitMotionOperand(value, facts) {
+    if (!Number.isFinite(value))
+      visitExpression(value, facts);
+  }
+
   function visitSequence(sequence, facts) {
     if (!Array.isArray(sequence))
       fail('AST statement sequence must be an array');
@@ -237,12 +245,16 @@
       var kind = statement.kind;
       facts.statements.add(kind);
       if (ACTION_KINDS.indexOf(kind) >= 0) {
-        if (kind === 'move') {
+        if (kind === 'takeoff') {
+          visitMotionOperand(statement.height_m, facts);
+        } else if (kind === 'move') {
           requireString(statement.direction, 'AST move direction');
           facts.moveDirections.add(statement.direction);
+          visitMotionOperand(statement.distance_m, facts);
         } else if (kind === 'vertical') {
           requireString(statement.direction, 'AST vertical direction');
           facts.verticalDirections.add(statement.direction);
+          visitMotionOperand(statement.distance_m, facts);
         }
         return;
       }
