@@ -238,6 +238,31 @@ async function chromeTarget(c,settled=null) {
   }
   return {binding:entry.id,permission,fileBytes:await (await entry.handle.getFile()).text()};
 }
+// Experimental observation only. The native call still receives exactly the
+// original receiver and arguments; no awaited work, new permission or gesture.
+function observeNativeSavePicker(observation) {
+  // Experimental fixture only: time and renderer activation at the actual
+  // native call, preserving receiver, arguments, return value and exception.
+  const nativePicker=window.showSaveFilePicker;
+  const pickerDescriptor=Object.getOwnPropertyDescriptor(window,'showSaveFilePicker');
+  let clickedAt=null;
+  function observedPicker(...args) {
+    const at=performance.now();
+    const focus=document.hasFocus();
+    const active=navigator.userActivation.isActive;
+    observation.pickerCalls.push({afterClickMs:clickedAt===null?null:at-clickedAt,focus,active});
+    return Reflect.apply(nativePicker,this,args);
+  }
+  window.showSaveFilePicker=observedPicker;
+  requireThat(window.showSaveFilePicker===observedPicker,'picker observation unavailable');
+  return {
+    clicked(){clickedAt=performance.now();},
+    restore(){
+      if(pickerDescriptor)Object.defineProperty(window,'showSaveFilePicker',pickerDescriptor);
+      else delete window.showSaveFilePicker;
+    }
+  };
+}
 async function chromeSaveAs(c,manager,first=false) {
   const title=first?'WebeeBlocks First Admission File Probe':'WebeeBlocks Native File Probe';
   const name=first?'chrome-first-admission.wbb':'chrome-reload.wbb';
@@ -248,8 +273,10 @@ async function chromeSaveAs(c,manager,first=false) {
   // Same local, post-outcome observation as for reauthorization. Do not
   // publish or await anything from the activation path.
   const observation=window.__ciChromeSaveAs={first,click:null,admission:null,
-    diagnostic:null,pendingObserved:false,settled:null};
+    diagnostic:null,pendingObserved:false,settled:null,pickerCalls:[]};
+  const pickerProbe=observeNativeSavePicker(observation);
   const onClick=event=>{
+    pickerProbe.clicked();
     const active=navigator.userActivation.isActive;
     trusted=event.isTrusted&&active;
     observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
@@ -286,6 +313,7 @@ async function chromeSaveAs(c,manager,first=false) {
     control.removeEventListener('click',onClick,true);
     control.removeEventListener('click',onAdmission);
     window.removeEventListener('webeeblocks-project-file-diagnostic',onDiagnostic);
+    pickerProbe.restore();
   }
   requireThat(trusted&&manager.hasCurrentTarget()&&manager.currentName()===name,
     'genuine Chrome Save As did not adopt the external file');
@@ -336,8 +364,10 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   // Disposable fixture only. Retain observations locally; read them via the
   // private host CDP connection after the outcome, never during activation.
   const observation=window.__ciChromeReauthorize={click:null,admission:null,diagnostic:null,
-    pendingObserved:false,settled:null};
+    pendingObserved:false,settled:null,pickerCalls:[]};
+  const pickerProbe=observeNativeSavePicker(observation);
   const onClick=event=>{
+    pickerProbe.clicked();
     const active=navigator.userActivation.isActive;
     trusted=event.isTrusted&&active;
     observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
@@ -364,6 +394,7 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
     saveAs.removeEventListener('click',onClick,true);
     saveAs.removeEventListener('click',onAdmission);
     window.removeEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
+    pickerProbe.restore();
   }
   // The actual operation has settled: no extra stimulus or work on its
   // activation path. Keep this witness even if the native read later fails.
