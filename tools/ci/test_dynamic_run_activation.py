@@ -21,6 +21,7 @@ import dynamic_physical_backend as backend_module  # noqa: E402
 import dynamic_run_activation as activation  # noqa: E402
 import physical_dynamic_preflight  # noqa: E402
 import physical_run_dispatch as dispatch  # noqa: E402
+from teacher_run_authorization import PhysicalRunBinding
 import takeoff_command  # noqa: E402
 import test_physical_host_activation as base  # noqa: E402
 import test_physical_host_inflight_sequence as host  # noqa: E402
@@ -319,12 +320,12 @@ def test_dispatch_preserves_static_path_and_routes_only_dynamic_ast() -> None:
     dispatch.activate_validated_dynamic_run = dynamic
     try:
         result = dispatch.activate_validated_run(
-            staged_binding=SimpleNamespace(ast_binding=flat_ast())
+            staged_binding=PhysicalRunBinding("reactive-obstacle-v2", flat_ast(), "epoch")
         )
         require(result == "static" and calls == ["static"], "flat exact program left static path")
         calls.clear()
         result = dispatch.activate_validated_run(
-            staged_binding=SimpleNamespace(ast_binding=dynamic_ast())
+            staged_binding=PhysicalRunBinding("reactive-obstacle-v2", dynamic_ast(), "epoch")
         )
         require(
             result == "dynamic" and calls == ["dynamic"],
@@ -333,6 +334,58 @@ def test_dispatch_preserves_static_path_and_routes_only_dynamic_ast() -> None:
     finally:
         dispatch.activate_validated_static_run = original_static
         dispatch.activate_validated_dynamic_run = original_dynamic
+
+
+def test_stock_activity_contract_precedes_both_activation_paths() -> None:
+    from shared_interpreter_host import validate_bound_activity_profile
+
+    profiles = [
+        f"progression-grand-prix-a{stage}-v1" for stage in range(1, 8)
+    ] + ["progression-grand-prix-route-v2"]
+    for profile in profiles:
+        validate_bound_activity_profile(profile, flat_ast())
+    for profile in profiles[4:]:
+        validate_bound_activity_profile(profile, dynamic_ast())
+
+    vertical = host.vertical_ast()
+    lateral = canonical([
+        {"kind": "takeoff", "height_m": 0.8},
+        {"kind": "move", "direction": "left", "distance_m": 0.2},
+        {"kind": "land"},
+    ])
+    overbound = canonical([
+        {"kind": "takeoff", "height_m": 1.1},
+        {"kind": "land"},
+    ])
+    for profile, ast, expected in [
+        (profiles[0], vertical, "statement forbidden"),
+        (profiles[2], lateral, "move direction unavailable"),
+        (profiles[3], dynamic_ast(), "statement forbidden"),
+        (profiles[-1], overbound, "outside profile bounds"),
+        ("progression-grand-prix-a8-v1", flat_ast(), "activity id must resolve exactly once"),
+    ]:
+        base.EVENTS.clear()
+        install_dynamic_fakes()
+        replies = host.run_host_sequence(ast, steps=1, profile_id=profile)
+        require(replies[0]["ok"] is True, "staging must remain non-authority")
+        require(replies[2]["ok"] is False, "profile-invalid AST reached activation")
+        diagnostic = replies[2]["diagnostic"]
+        require(diagnostic["bindingStage"] == "staged", "profile rejection mislabeled")
+        require(any(expected in cause["message"] for cause in diagnostic["causes"]),
+                "profile rejection did not report its actual cause")
+        require("power-cycle" not in base.EVENTS, "profile-invalid AST reached reset")
+        require(not any(isinstance(event, tuple) and event[0] in
+                        {"bridge-begin", "transport-send"} for event in base.EVENTS),
+                "profile-invalid AST reached physical activation")
+
+    # Profile admission does not override the existing conservative physical
+    # interpreter budget; it also does not install that budget on the flat path.
+    long_flat = canonical(
+        [{"kind": "takeoff", "height_m": 0.8}]
+        + [{"kind": "move", "direction": "forward", "distance_m": 0.1}] * 1001
+        + [{"kind": "land"}]
+    )
+    validate_bound_activity_profile(profiles[0], long_flat)
 
 
 def test_production_host_runs_one_dynamic_program_from_fresh_range() -> None:
@@ -522,6 +575,7 @@ def test_causal_host_log_survives_lost_execution_reply() -> None:
 def main() -> int:
     test_causal_host_log_survives_lost_execution_reply()
     test_dispatch_preserves_static_path_and_routes_only_dynamic_ast()
+    test_stock_activity_contract_precedes_both_activation_paths()
     test_production_host_runs_one_dynamic_program_from_fresh_range()
     test_post_takeoff_range_failure_enters_terminal_recovery()
     test_shared_language_invalidity_fails_before_reset_or_takeoff()

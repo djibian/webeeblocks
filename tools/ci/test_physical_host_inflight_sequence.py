@@ -222,6 +222,7 @@ def run_host_sequence(
     ast_binding: str | None = None,
     *,
     steps: int = 3,
+    profile_id: str = "reactive-obstacle-v2",
     discard_execution_reply: bool = False,
     disconnect_when_waiting: Event | None = None,
 ) -> list[dict[str, object]]:
@@ -264,7 +265,7 @@ def run_host_sequence(
         {
             "op": "validate-run-context",
             "requestId": "validate-1",
-            "profileId": "activity-1",
+            "profileId": profile_id,
             "astBinding": canonical_ast() if ast_binding is None else ast_binding,
             "connectionEpoch": "epoch-before",
         },

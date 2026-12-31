@@ -233,7 +233,7 @@ def run_host(*, teacher_mode: str | None, expected_teardown_error: bool = False)
     request = {
         "op": "validate-run-context",
         "requestId": "request-1",
-        "profileId": "activity-1",
+        "profileId": "reactive-obstacle-v2",
         "astBinding": base.canonical_ast(),
         "connectionEpoch": "epoch-before",
     }
@@ -334,7 +334,7 @@ def test_real_teacher_and_execution_authority_reach_causal_effect() -> None:
 
     proposal = result["teacher"].get("proposal")
     require(isinstance(proposal, dict), "trusted teacher proposal missing")
-    require(proposal["profileId"] == "activity-1", "teacher proposal profile changed")
+    require(proposal["profileId"] == "reactive-obstacle-v2", "teacher proposal profile changed")
     require(
         proposal["astBinding"] == base.canonical_ast(),
         "teacher proposal canonical AST changed",

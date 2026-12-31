@@ -52,6 +52,29 @@ function exactKeys(value, expected) {
   return keys.length === wanted.length && keys.every((key, index) => key === wanted[index]);
 }
 
+// Resolve only stock profile IDs; never accept a caller-provided capability table.
+function validateActivityProfile(profileId, ast) {
+  const product = '../../plugins/robot_windows/blockly/webeeblocks/';
+  const Activities = require(path.resolve(__dirname, product, 'activities.js'));
+  const Progression = require(path.resolve(__dirname, product, 'grand_prix_progression.js'));
+  const Profiles = require(path.resolve(__dirname, product, 'activity_profiles.js'));
+  const Contract = require(path.resolve(__dirname, product, 'activity_contract.js'));
+  if (typeof profileId !== 'string')
+    throw new Error('exact activity profile ID is unavailable');
+  const stage = /^progression-grand-prix-a([1-7])-v1$/.exec(profileId);
+  const catalog = Activities.BLOCK_CATALOG;
+  let profile;
+  if (stage || profileId === 'progression-grand-prix-route-v2') {
+    const grandPrix = Activities.grandPrixRouteProfile(catalog);
+    profile = Profiles.resolveProfile(
+      stage ? Progression.profileFor(Number(stage[1]), grandPrix) : grandPrix, catalog);
+  } else {
+    profile = Profiles.resolveById(Activities.DOCUMENT, profileId, catalog);
+  }
+  if (profile.id !== profileId) throw new Error('activity profile identity mismatch');
+  Contract.preflightAst(profile, ast);
+}
+
 let nextCallId = 1;
 let site = null;
 async function rpc(method, args) {
@@ -75,13 +98,22 @@ async function rpc(method, args) {
       throw new Error('shared interpreter worker accepts no arguments');
     const startup = JSON.parse(readLineSync());
     if (
-      !exactKeys(startup, ['op', 'astBinding']) ||
-      (startup.op !== 'run-bound-program' && startup.op !== 'validate-bound-program')
+      !(exactKeys(startup, ['op', 'astBinding']) &&
+        (startup.op === 'run-bound-program' || startup.op === 'validate-bound-program')) &&
+      !(exactKeys(startup, ['op', 'astBinding', 'profileId']) &&
+        startup.op === 'validate-bound-profile')
     )
       throw new Error('malformed shared interpreter startup');
     if (typeof startup.astBinding !== 'string' || !startup.astBinding.trim() || startup.astBinding !== startup.astBinding.trim())
       throw new Error('exact AST binding is unavailable');
     const ast = JSON.parse(startup.astBinding);
+    if (startup.op === 'validate-bound-profile') {
+      Interpreter.validateProgram(ast);
+      validateActivityProfile(startup.profileId, ast);
+      send({type: 'validated', ok: true});
+      return;
+    }
+
     Interpreter.validateExecutionBudget(ast);
 
     const backend = {

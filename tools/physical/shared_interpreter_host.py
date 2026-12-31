@@ -472,6 +472,22 @@ def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope
     """
 
     safety = validate_bound_dynamic_program(ast_binding)
+    _validate_worker(
+        {"op": "validate-bound-program", "astBinding": ast_binding},
+        "shared interpreter language validation failed closed",
+    )
+    return safety
+
+
+def validate_bound_activity_profile(profile_id: str, ast_binding: str) -> None:
+    """Check the exact stock activity's AST contract, without any backend."""
+    _validate_worker(
+        {"op": "validate-bound-profile", "astBinding": ast_binding, "profileId": profile_id},
+        "activity profile validation failed closed",
+    )
+
+
+def _validate_worker(startup: dict, error_prefix: str) -> None:
     if not _WORKER.is_file():
         raise SharedInterpreterHostError("shared interpreter worker is unavailable")
     try:
@@ -497,14 +513,10 @@ def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope
     pump = _LinePump(process.stdout)
     stderr = _StderrTail(process.stderr)
     try:
-        BoundSharedInterpreter._write(
-            process,
-            {"op": "validate-bound-program", "astBinding": ast_binding},
-        )
+        BoundSharedInterpreter._write(process, startup)
         message = BoundSharedInterpreter._read(pump)
         if message != {"type": "validated", "ok": True}:
-            raise _worker_failure(message.get("error"),
-                                  "shared interpreter language validation failed closed")
+            raise _worker_failure(message.get("error"), error_prefix)
         try:
             exit_code = process.wait(timeout=_PROTOCOL_IDLE_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired as exc:
@@ -515,7 +527,6 @@ def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope
             raise SharedInterpreterHostError(
                 "shared interpreter validation exited unsuccessfully"
             )
-        return safety
     except Exception as exc:
         observed_exit = process.poll()
         BoundSharedInterpreter._terminate(process)

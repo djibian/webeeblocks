@@ -16,11 +16,18 @@ from __future__ import annotations
 from dynamic_run_activation import activate_validated_dynamic_run
 from physical_program_sequence import PhysicalProgramSequence, PhysicalProgramSequenceError
 from physical_run_activation import activate_validated_run as activate_validated_static_run
+from shared_interpreter_host import SharedInterpreterHostError, validate_bound_activity_profile
+from teacher_run_authorization import PhysicalRunBinding
 
 
 def activate_validated_run(**kwargs):
     staged_binding = kwargs.get("staged_binding")
-    ast_binding = getattr(staged_binding, "ast_binding", None)
+    if type(staged_binding) is not PhysicalRunBinding:
+        raise SharedInterpreterHostError("exact host-staged physical binding is unavailable")
+    ast_binding = staged_binding.ast_binding
+    # Neither activation path may acquire flight authority for an AST outside its
+    # stock activity. Existing static/dynamic physical validators remain required.
+    validate_bound_activity_profile(staged_binding.profile_id, ast_binding)
     try:
         PhysicalProgramSequence(ast_binding)
     except PhysicalProgramSequenceError:
