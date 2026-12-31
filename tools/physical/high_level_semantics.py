@@ -33,9 +33,12 @@ class RelativeHighLevelTarget:
 
 
 def _finite(value: object, name: str) -> float:
+    # AST motion operands and live yaw are numeric data, not coercible values.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise HighLevelSemanticError(f"{name} must be a finite number")
     try:
         number = float(value)
-    except (TypeError, ValueError) as exc:
+    except (OverflowError, TypeError, ValueError) as exc:
         raise HighLevelSemanticError(f"{name} must be finite") from exc
     if not math.isfinite(number):
         raise HighLevelSemanticError(f"{name} must be finite")
