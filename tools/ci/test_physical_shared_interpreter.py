@@ -214,6 +214,38 @@ def test_validation_only_preflight_reuses_shared_language_contract_before_effect
             raise AssertionError(label + " reached a causal-effect-capable phase")
 
 
+def test_backend_capabilities_are_validated_before_causal_effect() -> None:
+    ast = {
+        "version": 1,
+        "semantics": "webeeblocks-ast-v1",
+        "program": [
+            {"kind": "takeoff", "height_m": 0.5},
+            {
+                "kind": "set_variable",
+                "variable": VARIABLE,
+                "value": {"kind": "elapsed_time", "unit": "s"},
+            },
+            {"kind": "land"},
+        ],
+    }
+    exact = binding(ast)
+    backend = FakeBackend()
+    for validate in (
+        lambda: subject.validate_bound_shared_program(exact),
+        lambda: BoundSharedInterpreter(exact, backend).run(),
+    ):
+        try:
+            validate()
+        except SharedInterpreterHostError as exc:
+            require(
+                "elapsed simulation time unavailable on this backend" in str(exc),
+                "backend capability rejection failed for wrong reason",
+            )
+        else:
+            raise AssertionError("unsupported elapsed time passed backend capability validation")
+    require(backend.trace == [], "unsupported capability emitted a backend call")
+
+
 def test_dynamic_safety_and_language_validation_precede_backend_use() -> None:
     unsafe = {
         "version": 1,
@@ -528,6 +560,7 @@ def main() -> int:
     test_large_worker_stderr_is_drained_and_bounded()
     test_real_shared_interpreter_owns_control_flow_and_sensor_demand()
     test_validation_only_preflight_reuses_shared_language_contract_before_effect()
+    test_backend_capabilities_are_validated_before_causal_effect()
     test_dynamic_safety_and_language_validation_precede_backend_use()
     test_range_data_and_backend_failure_fail_closed()
     test_backend_failure_preserves_cause_and_exact_ast_location()

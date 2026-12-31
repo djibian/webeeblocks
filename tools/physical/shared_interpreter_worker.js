@@ -84,11 +84,6 @@ async function rpc(method, args) {
     const ast = JSON.parse(startup.astBinding);
     Interpreter.validateExecutionBudget(ast);
 
-    if (startup.op === 'validate-bound-program') {
-      send({type: 'validated', ok: true});
-      return;
-    }
-
     const backend = {
       takeoff: (height) => rpc('takeoff', [height]),
       land: () => rpc('land', []),
@@ -100,6 +95,11 @@ async function rpc(method, args) {
       setLight: (color) => rpc('setLight', [color]),
       readRange: (direction) => rpc('readRange', [direction])
     };
+    if (startup.op === 'validate-bound-program') {
+      Interpreter.validateBackendCapabilities(ast, backend);
+      send({type: 'validated', ok: true});
+      return;
+    }
     const result = await Interpreter.run(ast, backend, {hooks: {
       beforeStep: (context) => {
         site = {path: context.path, kind: context.node.kind, role: context.role};
