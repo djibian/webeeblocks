@@ -336,8 +336,23 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   // Disposable fixture only. Retain observations locally; read them via the
   // private host CDP connection after the outcome, never during activation.
   const observation=window.__ciChromeReauthorize={click:null,admission:null,diagnostic:null,
-    pendingObserved:false,settled:null};
+    pendingObserved:false,settled:null,pickerCalls:[]};
+  // Experimental fixture only: time and renderer activation at the actual
+  // native call, preserving receiver, arguments, return value and exception.
+  const nativePicker=window.showSaveFilePicker;
+  const pickerDescriptor=Object.getOwnPropertyDescriptor(window,'showSaveFilePicker');
+  let clickedAt=null;
+  function observedPicker(...args) {
+    const at=performance.now();
+    const focus=document.hasFocus();
+    const active=navigator.userActivation.isActive;
+    observation.pickerCalls.push({afterClickMs:clickedAt===null?null:at-clickedAt,focus,active});
+    return Reflect.apply(nativePicker,this,args);
+  }
+  window.showSaveFilePicker=observedPicker;
+  requireThat(window.showSaveFilePicker===observedPicker,'picker observation unavailable');
   const onClick=event=>{
+    clickedAt=performance.now();
     const active=navigator.userActivation.isActive;
     trusted=event.isTrusted&&active;
     observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
@@ -364,6 +379,8 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
     saveAs.removeEventListener('click',onClick,true);
     saveAs.removeEventListener('click',onAdmission);
     window.removeEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
+    if(pickerDescriptor)Object.defineProperty(window,'showSaveFilePicker',pickerDescriptor);
+    else delete window.showSaveFilePicker;
   }
   // The actual operation has settled: no extra stimulus or work on its
   // activation path. Keep this witness even if the native read later fails.
