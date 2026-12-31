@@ -62,7 +62,7 @@ class FakeDomain:
 class FakeAuthorization:
     def __init__(self, ast_binding: str) -> None:
         self.binding = SimpleNamespace(
-            profile_id="activity-physical",
+            profile_id="reactive-obstacle-v2",
             ast_binding=ast_binding,
             connection_epoch="epoch-live",
         )
@@ -274,7 +274,7 @@ def test_real_shared_interpreter_drives_fresh_range_and_existing_consumers() -> 
     EVENTS.clear()
     backend, domain, _run, _epoch, _transport, _color, timing = make_backend(range_value=0.4)
     try:
-        result = BoundSharedInterpreter(backend.ast_binding, backend).run()
+        result = BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run()
         require(result.variables == {"distance": 0.4}, "range value did not remain interpreter data")
         require(domain.phase == INACTIVE, "terminal controlled landing did not establish inactive")
         require(timing.speed == 0.25, "interpreter-selected speed state was not consumed")
@@ -310,6 +310,23 @@ def test_range_observation_is_exclusion_held_and_reasserted_around_sample() -> N
     require(enter < factory < opened < read < closed < exit_, "fresh range escaped observation exclusion")
     require(trace.count("current-program") >= 2, "current-program provenance was not reasserted around observation")
     require(trace.count("watchdog-live") >= 2, "watchdog provenance was not reasserted around observation")
+
+
+def test_profile_identity_is_bound_to_active_authorization() -> None:
+    EVENTS.clear()
+    backend, _domain, run, _epoch, _transport, _color, _timing = make_backend()
+    require(backend.profile_id == "reactive-obstacle-v2", "active profile was not retained")
+    backend.takeoff(0.8)
+    run.teacher_authorization.binding.profile_id = "progression-grand-prix-a1-v1"
+    try:
+        backend.readRange("front")
+    except DynamicPhysicalBackendError as exc:
+        require("profile binding changed" in str(exc.__cause__),
+                "substitution failed for unrelated reason")
+    else:
+        raise AssertionError("changed authorization profile was permitted")
+    require(backend.profile_id == "reactive-obstacle-v2", "bound profile changed with authorization")
+    require(("range-read", "front") not in EVENTS, "substitution reached fresh range consumer")
 
 
 def test_takeoff_is_verification_only_and_cannot_repeat() -> None:
@@ -411,6 +428,7 @@ def main() -> int:
     test_real_shared_interpreter_drives_fresh_range_and_existing_consumers()
     test_range_observation_is_exclusion_held_and_reasserted_around_sample()
     test_takeoff_is_verification_only_and_cannot_repeat()
+    test_profile_identity_is_bound_to_active_authorization()
     test_initial_altitude_has_no_auxiliary_authority_root()
     test_stale_epoch_and_unavailable_range_fail_before_progression()
     test_observer_teardown_uncertainty_and_action_rejection_fail_closed()

@@ -25,9 +25,6 @@ def activate_validated_run(**kwargs):
     if type(staged_binding) is not PhysicalRunBinding:
         raise SharedInterpreterHostError("exact host-staged physical binding is unavailable")
     ast_binding = staged_binding.ast_binding
-    # Neither activation path may acquire flight authority for an AST outside its
-    # stock activity. Existing static/dynamic physical validators remain required.
-    validate_bound_activity_profile(staged_binding.profile_id, ast_binding)
     try:
         PhysicalProgramSequence(ast_binding)
     except PhysicalProgramSequenceError:
@@ -40,5 +37,9 @@ def activate_validated_run(**kwargs):
     # Leave the expected static-cursor exception context before activation:
     # otherwise a later dynamic error reports that dispatch decision as a cause.
     if dynamic:
+        # The existing pre-effect shared-program validation also checks the
+        # stock activity. No additional worker is needed for this path.
         return activate_validated_dynamic_run(**kwargs)
+    # The static cursor has no worker; check the same stock AST contract here.
+    validate_bound_activity_profile(staged_binding.profile_id, ast_binding)
     return activate_validated_static_run(**kwargs)

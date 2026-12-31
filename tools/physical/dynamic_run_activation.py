@@ -94,7 +94,9 @@ def activate_validated_dynamic_run(
     # existing JS product validator and conservative dynamic physical envelope,
     # but no backend/effect surface.
     try:
-        safety = validate_bound_shared_program(staged_binding.ast_binding)
+        safety = validate_bound_shared_program(
+            staged_binding.ast_binding, profile_id=staged_binding.profile_id
+        )
     except Exception as exc:
         if isinstance(exc, (SharedInterpreterHostError, RuntimeError)):
             raise DynamicRunActivationError(

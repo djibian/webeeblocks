@@ -49,7 +49,9 @@ class BoundDynamicPhysicalRun:
             raise DynamicPhysicalRunError("bound dynamic physical run is one-shot")
         self._used = True
         try:
-            BoundSharedInterpreter(self._backend.ast_binding, self._backend).run()
+            BoundSharedInterpreter(
+                self._backend.ast_binding, self._backend, profile_id=self._backend.profile_id
+            ).run()
         except Exception as exc:
             if isinstance(exc, DynamicPhysicalRunError):
                 raise

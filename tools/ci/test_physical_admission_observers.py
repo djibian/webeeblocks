@@ -180,7 +180,7 @@ class NativeAdmissionTests(unittest.TestCase):
         backend, dynamic = self.hover_backend()
         out = StringIO()
         with redirect_stderr(out):
-            result = dynamic.BoundSharedInterpreter(backend.ast_binding, backend).run()
+            result = dynamic.BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run()
         self.assertEqual(result.variables, {"distance": 1.0})
         self.assertEqual(dynamic.EVENTS.count("land"), 1)
         self.assertFalse(any(isinstance(e, tuple) and e[0] in ("move", "turn", "vertical", "light")
@@ -197,7 +197,7 @@ class NativeAdmissionTests(unittest.TestCase):
         self.burst = [(200, 32766), (300, 1000)]
         out = StringIO()
         with redirect_stderr(out), self.assertRaises(Exception):
-            dynamic.BoundSharedInterpreter(backend.ast_binding, backend).run()
+            dynamic.BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run()
         record = self.range_record(out)
         self.assertEqual(record["rawMm"], 32766)
         self.assertFalse(record["backendReadAccepted"])
@@ -209,7 +209,7 @@ class NativeAdmissionTests(unittest.TestCase):
         self.delete_mode = "missing"
         out = StringIO()
         with redirect_stderr(out), self.assertRaises(Exception) as caught:
-            dynamic.BoundSharedInterpreter(backend.ast_binding, backend).run()
+            dynamic.BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run()
         self.assertIn("teardown", str(caught.exception.__cause__))
         record = self.range_record(out)
         self.assertEqual(record["rawMm"], 1000)
@@ -295,7 +295,7 @@ class NativeAdmissionTests(unittest.TestCase):
                 done, outcomes = Event(), []
                 def run():
                     try:
-                        outcomes.append(dynamic.BoundSharedInterpreter(backend.ast_binding, backend).run())
+                        outcomes.append(dynamic.BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run())
                     except Exception as exc:
                         outcomes.append(exc)
                     finally:
@@ -440,7 +440,7 @@ class NativeAdmissionTests(unittest.TestCase):
         def run():
             try:
                 backend, dynamic = self.hover_backend()
-                result = dynamic.BoundSharedInterpreter(backend.ast_binding, backend).run()
+                result = dynamic.BoundSharedInterpreter(backend.ast_binding, backend, profile_id=backend.profile_id).run()
                 self.assertEqual(result.variables, {"distance": 1.0})
                 self.assertIn("land", dynamic.EVENTS)
                 backend, _ = self.hover_backend()

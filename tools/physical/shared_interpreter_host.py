@@ -194,11 +194,14 @@ def _exact_string(value: object, allowed: frozenset[str], label: str) -> str:
 class BoundSharedInterpreter:
     """One exact-AST interpreter execution with no caller-selected semantics."""
 
-    def __init__(self, ast_binding: str, backend: PhysicalInterpreterBackend) -> None:
+    def __init__(self, ast_binding: str, backend: PhysicalInterpreterBackend, *, profile_id: str) -> None:
         self._safety: ReachablePhysicalEnvelope = validate_bound_dynamic_program(
             ast_binding
         )
+        if not isinstance(profile_id, str) or not profile_id or profile_id != profile_id.strip():
+            raise SharedInterpreterHostError("exact stock activity profile identity is unavailable")
         self._ast_binding = ast_binding
+        self._profile_id = profile_id
         self._backend = backend
         self._used = False
 
@@ -361,7 +364,7 @@ class BoundSharedInterpreter:
         try:
             self._write(
                 process,
-                {"op": "run-bound-program", "astBinding": self._ast_binding},
+                {"op": "run-bound-program", "astBinding": self._ast_binding, "profileId": self._profile_id},
             )
             while True:
                 message = self._read(pump)
@@ -461,11 +464,11 @@ class BoundSharedInterpreter:
             self._terminate(process)
 
 
-def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope:
+def validate_bound_shared_program(ast_binding: str, *, profile_id: str) -> ReachablePhysicalEnvelope:
     """Validate one exact bound AST through the shared product interpreter only.
 
     The conservative physical envelope is reconstructed first, then the existing
-    JavaScript ``Interpreter.validateProgram()`` contract runs in a backend-free
+    JavaScript language and stock activity AST contracts run in a backend-free
     worker mode. No range value is read, no branch is evaluated and no physical
     consumer can be called. The returned envelope is therefore pre-effect safety
     evidence bound to the same exact canonical AST.
@@ -473,7 +476,7 @@ def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope
 
     safety = validate_bound_dynamic_program(ast_binding)
     _validate_worker(
-        {"op": "validate-bound-program", "astBinding": ast_binding},
+        {"op": "validate-bound-program", "astBinding": ast_binding, "profileId": profile_id},
         "shared interpreter language validation failed closed",
     )
     return safety

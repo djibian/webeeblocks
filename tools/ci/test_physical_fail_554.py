@@ -35,17 +35,17 @@ class Backend:
 def main():
     assert sha256(BINDING.encode()).hexdigest() == HASH, 'historical AST identity changed'
     assert execution_request_count(BINDING) == 1, 'step 1 is the whole dynamic program'
-    assert validate_bound_shared_program(BINDING).ast_binding == BINDING
+    assert validate_bound_shared_program(BINDING, profile_id="reactive-obstacle-v2").ast_binding == BINDING
     prefix = [('takeoff', 0.5), ('setSpeed', 0.2), ('wait', 1), ('readRange', 'front')]
     suffix = [('turn', 45), ('vertical', 'up', 0.2), ('vertical', 'down', 0.2), ('land',)]
     for raw, branch in ((1000, ('move', 'forward', 0.2)), (800, ('wait', 1)), (500, ('wait', 1))):
         backend = Backend(raw)
-        BoundSharedInterpreter(BINDING, backend).run()
+        BoundSharedInterpreter(BINDING, backend, profile_id="reactive-obstacle-v2").run()
         assert backend.trace == prefix + [branch] + suffix, backend.trace
     for raw in (8000, 8190, 65535):
         backend = Backend(raw)
         try:
-            BoundSharedInterpreter(BINDING, backend).run()
+            BoundSharedInterpreter(BINDING, backend, profile_id="reactive-obstacle-v2").run()
         except SharedInterpreterHostError:
             pass
         else:
@@ -53,7 +53,7 @@ def main():
         assert backend.trace == prefix, 'failure continued to another program effect'
     for failed_call in range(1, 10):
         backend = Backend(fail_at=failed_call)
-        host = BoundSharedInterpreter(BINDING, backend)
+        host = BoundSharedInterpreter(BINDING, backend, profile_id="reactive-obstacle-v2")
         try:
             host.run()
         except SharedInterpreterHostError:

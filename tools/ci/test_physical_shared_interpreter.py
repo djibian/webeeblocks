@@ -25,6 +25,7 @@ def binding(ast: dict[str, object]) -> str:
     return takeoff_command._canonical_json(ast)
 
 
+PROFILE = "reactive-obstacle-v2"
 VARIABLE = {"id": "distance", "name": "distance-é"}
 
 
@@ -143,7 +144,7 @@ class FakeBackend:
 def test_real_shared_interpreter_owns_control_flow_and_sensor_demand() -> None:
     backend = FakeBackend()
     exact = binding(representative_ast())
-    host = BoundSharedInterpreter(exact, backend)
+    host = BoundSharedInterpreter(exact, backend, profile_id=PROFILE)
     require(host.safety_evidence.ast_binding == exact, "exact AST safety binding changed")
     result = host.run()
     require(
@@ -178,7 +179,7 @@ def test_real_shared_interpreter_owns_control_flow_and_sensor_demand() -> None:
 
 def test_validation_only_preflight_reuses_shared_language_contract_before_effect() -> None:
     exact = binding(representative_ast())
-    safety = subject.validate_bound_shared_program(exact)
+    safety = subject.validate_bound_shared_program(exact, profile_id=PROFILE)
     require(safety.ast_binding == exact, "validation-only preflight changed exact AST identity")
 
     read_before_assignment = representative_ast()
@@ -204,7 +205,7 @@ def test_validation_only_preflight_reuses_shared_language_contract_before_effect
         (unsupported_arithmetic, "unsupported arithmetic"),
     ):
         try:
-            subject.validate_bound_shared_program(binding(invalid))
+            subject.validate_bound_shared_program(binding(invalid), profile_id=PROFILE)
         except SharedInterpreterHostError as exc:
             require(
                 "language validation failed closed" in str(exc),
@@ -231,8 +232,8 @@ def test_backend_capabilities_are_validated_before_causal_effect() -> None:
     exact = binding(ast)
     backend = FakeBackend()
     for validate in (
-        lambda: subject.validate_bound_shared_program(exact),
-        lambda: BoundSharedInterpreter(exact, backend).run(),
+        lambda: subject.validate_bound_shared_program(exact, profile_id=PROFILE),
+        lambda: BoundSharedInterpreter(exact, backend, profile_id=PROFILE).run(),
     ):
         try:
             validate()
@@ -244,6 +245,73 @@ def test_backend_capabilities_are_validated_before_causal_effect() -> None:
         else:
             raise AssertionError("unsupported elapsed time passed backend capability validation")
     require(backend.trace == [], "unsupported capability emitted a backend call")
+
+
+def test_worker_uses_bound_stock_motion_limits_without_admitting_computed_ast() -> None:
+    import json
+    import subprocess
+
+    def computed_program(direction):
+        return {
+            "version": 1, "semantics": "webeeblocks-ast-v1", "program": [
+                {"kind": "takeoff", "height_m": 0.8},
+                {"kind": "move", "direction": direction,
+                 "distance_m": {"kind": "range", "direction": "front", "unit": "m"}},
+                {"kind": "land"},
+            ],
+        }
+
+    # Exercise the actual private worker with a synthetic RPC peer only. The
+    # production preflight still forbids every computed-motion AST before takeoff.
+    def worker(startup, measure):
+        responses = [
+            {"type": "return", "id": 1, "ok": True, "value": None},
+            {"type": "return", "id": 2, "ok": True, "value": measure},
+            {"type": "return", "id": 3, "ok": True, "value": None},
+            {"type": "return", "id": 4, "ok": True, "value": None},
+        ]
+        result = subprocess.run(
+            ["node", str(subject._WORKER)],
+            input="".join(json.dumps(message) + "\n" for message in [startup, *responses]),
+            capture_output=True, text=True, timeout=5,
+        )
+        records = [json.loads(line) for line in result.stdout.splitlines()]
+        require(records and records[-1]["type"] == "done", "worker omitted terminal outcome")
+        require((result.returncode == 0) == records[-1]["ok"], "worker exit disagreed with outcome")
+        return [r["method"] for r in records if r["type"] == "call"], records[-1]
+
+    profile = "progression-grand-prix-a4-v1"
+    for direction, measure, accepted in [
+        ("forward", 0.5, True), ("left", 0.5, True),
+        ("forward", 1.95, False), ("left", 0.8, False),
+    ]:
+        exact = binding(computed_program(direction))
+        startup = {"op": "run-bound-program", "astBinding": exact, "profileId": profile}
+        calls, terminal = worker(startup, measure)
+        require(terminal["ok"] is accepted, "computed operand ignored the bound profile")
+        require(calls == (["takeoff", "readRange", "move", "land"] if accepted else
+                          ["takeoff", "readRange"]), "profile refusal crossed the move RPC boundary")
+        if not accepted:
+            require("out-of-bounds distance_m" in terminal["error"]["message"],
+                    "wrong cause for evaluated motion refusal")
+        backend = FakeBackend()
+        try:
+            BoundSharedInterpreter(exact, backend, profile_id=profile).run()
+        except DynamicPhysicalPreflightError:
+            require(not backend.trace, "computed AST reached physical host backend")
+        else:
+            raise AssertionError("profile enforcement expanded the existing physical domain")
+
+    exact = binding(computed_program("forward"))
+    for startup in [
+        {"op": "run-bound-program", "astBinding": exact},
+        {"op": "run-bound-program", "astBinding": exact, "profileId": "not-stock"},
+        {"op": "run-bound-program", "astBinding": exact, "profileId": profile,
+         "motionBounds": {"move.distance_m": {"min": 0, "max": 10}}},
+    ]:
+        calls, terminal = worker(startup, 0.5)
+        require(not calls and terminal["ok"] is False,
+                "missing/unknown profile or caller-supplied bounds reached RPC")
 
 
 def test_dynamic_safety_and_language_validation_precede_backend_use() -> None:
@@ -263,7 +331,7 @@ def test_dynamic_safety_and_language_validation_precede_backend_use() -> None:
     }
     backend = FakeBackend()
     try:
-        BoundSharedInterpreter(binding(unsafe), backend)
+        BoundSharedInterpreter(binding(unsafe), backend, profile_id=PROFILE)
     except DynamicPhysicalPreflightError as exc:
         require("nominal-altitude" in str(exc), "unsafe path failed for wrong reason")
     else:
@@ -278,7 +346,7 @@ def test_dynamic_safety_and_language_validation_precede_backend_use() -> None:
     }
     backend = FakeBackend()
     try:
-        BoundSharedInterpreter(binding(invalid), backend).run()
+        BoundSharedInterpreter(binding(invalid), backend, profile_id=PROFILE).run()
     except SharedInterpreterHostError as exc:
         require("failed closed" in str(exc), "JS validation failed for wrong reason")
     else:
@@ -296,7 +364,7 @@ def test_range_data_and_backend_failure_fail_closed() -> None:
 
     backend = BadRange()
     try:
-        BoundSharedInterpreter(exact, backend).run()
+        BoundSharedInterpreter(exact, backend, profile_id=PROFILE).run()
     except SharedInterpreterHostError as exc:
         require("range result" in str(exc), "non-finite range failed for wrong reason")
     else:
@@ -316,7 +384,7 @@ def _run_with_fake_worker(source: str, backend: FakeBackend, timeout: float = 0.
         subject._WORKER = worker
         subject._PROTOCOL_IDLE_TIMEOUT_SECONDS = timeout
         try:
-            BoundSharedInterpreter(binding(representative_ast()), backend).run()
+            BoundSharedInterpreter(binding(representative_ast()), backend, profile_id=PROFILE).run()
         except SharedInterpreterHostError as exc:
             return str(exc)
         finally:
@@ -383,7 +451,7 @@ def test_backend_failure_preserves_cause_and_exact_ast_location() -> None:
             raise ValueError("range.front raw_mm=8190 firmware_timestamp_ms=314")
 
     try:
-        BoundSharedInterpreter(binding(representative_ast()), BrokenRange()).run()
+        BoundSharedInterpreter(binding(representative_ast()), BrokenRange(), profile_id=PROFILE).run()
     except SharedInterpreterHostError as exc:
         evidence = failure_evidence(exc)
         require(evidence["causes"][-1]["type"] == "ValueError", "root exception was masked")
@@ -407,9 +475,9 @@ def test_fatal_worker_stderr_and_validation_causes_survive():
             for validate_only in (False, True):
                 try:
                     if validate_only:
-                        subject.validate_bound_shared_program(binding(representative_ast()))
+                        subject.validate_bound_shared_program(binding(representative_ast()), profile_id=PROFILE)
                     else:
-                        BoundSharedInterpreter(binding(representative_ast()), FakeBackend()).run()
+                        BoundSharedInterpreter(binding(representative_ast()), FakeBackend(), profile_id=PROFILE).run()
                 except SharedInterpreterHostError as exc:
                     detail = failure_evidence(exc)["causes"][0]["worker"]
                     require("FATAL sentinel" in detail["stderrTail"], "fatal Node diagnostic discarded")
@@ -423,7 +491,7 @@ def test_fatal_worker_stderr_and_validation_causes_survive():
                                       "left": {"kind": "number", "value": 1},
                                       "right": {"kind": "number", "value": 2}}
     try:
-        subject.validate_bound_shared_program(binding(ast))
+        subject.validate_bound_shared_program(binding(ast), profile_id=PROFILE)
     except SharedInterpreterHostError as exc:
         require("unsupported arithmetic operation POWER" in str(exc), "validation cause was masked")
     else:
@@ -439,7 +507,7 @@ def test_large_worker_stderr_is_drained_and_bounded():
         subject._WORKER = worker
         try:
             try:
-                BoundSharedInterpreter(binding(representative_ast()), FakeBackend()).run()
+                BoundSharedInterpreter(binding(representative_ast()), FakeBackend(), profile_id=PROFILE).run()
             except SharedInterpreterHostError as exc:
                 detail = failure_evidence(exc)["causes"][0]["worker"]
                 require(detail["stderrTruncated"] and len(detail["stderrTail"]) <= 4096, "unbounded stderr capture")
@@ -486,7 +554,7 @@ def test_runtime_budget_is_rejected_before_takeoff():
     ast = {"version": 1, "semantics": "webeeblocks-ast-v1", "program": [
         {"kind": "takeoff", "height_m": 0.5}, *body, {"kind": "land"}]}
     try:
-        subject.validate_bound_shared_program(binding(ast))
+        subject.validate_bound_shared_program(binding(ast), profile_id=PROFILE)
     except subject.SharedInterpreterHostError:
         pass
     else:
@@ -513,7 +581,7 @@ def test_exact_hover_companion_ast_is_executed_by_shared_interpreter() -> None:
     )
 
     backend = FakeBackend()
-    result = BoundSharedInterpreter(exact, backend).run()
+    result = BoundSharedInterpreter(exact, backend, profile_id=PROFILE).run()
     require(
         backend.trace == [
             ("takeoff", 0.5),
@@ -535,7 +603,7 @@ def test_exact_hover_companion_ast_is_executed_by_shared_interpreter() -> None:
 
     unavailable = UnavailableFront()
     try:
-        BoundSharedInterpreter(exact, unavailable).run()
+        BoundSharedInterpreter(exact, unavailable, profile_id=PROFILE).run()
     except SharedInterpreterHostError as exc:
         require("range result" in str(exc),
                 "unavailable front sample failed for an unrelated reason")
@@ -561,6 +629,7 @@ def main() -> int:
     test_real_shared_interpreter_owns_control_flow_and_sensor_demand()
     test_validation_only_preflight_reuses_shared_language_contract_before_effect()
     test_backend_capabilities_are_validated_before_causal_effect()
+    test_worker_uses_bound_stock_motion_limits_without_admitting_computed_ast()
     test_dynamic_safety_and_language_validation_precede_backend_use()
     test_range_data_and_backend_failure_fail_closed()
     test_backend_failure_preserves_cause_and_exact_ast_location()

@@ -21,6 +21,7 @@ def require(condition: bool, message: str) -> None:
 
 class FakeBackend:
     ast_binding = "canonical-ast"
+    profile_id = "reactive-obstacle-v2"
 
     def __init__(self) -> None:
         self.closed = 0
@@ -37,14 +38,15 @@ def test_exact_backend_and_one_shot_execution() -> None:
         pass
 
     class FakeInterpreter:
-        calls: list[tuple[str, object]] = []
+        calls: list[tuple[str, object, str]] = []
 
-        def __init__(self, ast_binding: str, backend: object) -> None:
+        def __init__(self, ast_binding: str, backend: object, *, profile_id: str) -> None:
             self.ast_binding = ast_binding
             self.backend = backend
+            self.profile_id = profile_id
 
         def run(self):
-            self.calls.append((self.ast_binding, self.backend))
+            self.calls.append((self.ast_binding, self.backend, self.profile_id))
             return SimpleNamespace(remaining_budget=7, variables={})
 
     subject.TrustedDynamicPhysicalBackend = ExactBackend
@@ -55,7 +57,7 @@ def test_exact_backend_and_one_shot_execution() -> None:
         result = run.execute()
         require(result.accepted is True, "successful bound run must return non-authority acceptance data")
         require(
-            FakeInterpreter.calls == [("canonical-ast", backend)],
+            FakeInterpreter.calls == [("canonical-ast", backend, backend.profile_id)],
             "dynamic run must execute exactly the bound shared interpreter/backend pair",
         )
         try:
@@ -79,7 +81,7 @@ def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> No
         pass
 
     class FailingInterpreter:
-        def __init__(self, _ast_binding: str, _backend: object) -> None:
+        def __init__(self, _ast_binding: str, _backend: object, *, profile_id: str) -> None:
             pass
 
         def run(self):

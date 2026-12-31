@@ -73,6 +73,7 @@ function validateActivityProfile(profileId, ast) {
   }
   if (profile.id !== profileId) throw new Error('activity profile identity mismatch');
   Contract.preflightAst(profile, ast);
+  return profile;
 }
 
 let nextCallId = 1;
@@ -98,10 +99,8 @@ async function rpc(method, args) {
       throw new Error('shared interpreter worker accepts no arguments');
     const startup = JSON.parse(readLineSync());
     if (
-      !(exactKeys(startup, ['op', 'astBinding']) &&
-        (startup.op === 'run-bound-program' || startup.op === 'validate-bound-program')) &&
-      !(exactKeys(startup, ['op', 'astBinding', 'profileId']) &&
-        startup.op === 'validate-bound-profile')
+      !exactKeys(startup, ['op', 'astBinding', 'profileId']) ||
+      !['validate-bound-profile', 'validate-bound-program', 'run-bound-program'].includes(startup.op)
     )
       throw new Error('malformed shared interpreter startup');
     if (typeof startup.astBinding !== 'string' || !startup.astBinding.trim() || startup.astBinding !== startup.astBinding.trim())
@@ -127,12 +126,15 @@ async function rpc(method, args) {
       setLight: (color) => rpc('setLight', [color]),
       readRange: (direction) => rpc('readRange', [direction])
     };
+    // Both dynamic modes use the same stock profile and existing backend
+    // capability veto. No numeric limits come from worker startup data.
+    Interpreter.validateBackendCapabilities(ast, backend);
+    const profile = validateActivityProfile(startup.profileId, ast);
     if (startup.op === 'validate-bound-program') {
-      Interpreter.validateBackendCapabilities(ast, backend);
       send({type: 'validated', ok: true});
       return;
     }
-    const result = await Interpreter.run(ast, backend, {hooks: {
+    const result = await Interpreter.run(ast, backend, {motionBounds: profile.runtime.astBounds, hooks: {
       beforeStep: (context) => {
         site = {path: context.path, kind: context.node.kind, role: context.role};
       }

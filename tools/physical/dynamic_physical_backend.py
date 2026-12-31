@@ -104,6 +104,9 @@ class TrustedDynamicPhysicalBackend:
         if (
             binding is None
             or getattr(binding, "ast_binding", None) != ast_binding
+            or not isinstance(getattr(binding, "profile_id", None), str)
+            or not binding.profile_id
+            or binding.profile_id != binding.profile_id.strip()
             or not isinstance(epoch, str)
             or not epoch.strip()
             or crazyflie is None
@@ -124,6 +127,7 @@ class TrustedDynamicPhysicalBackend:
             )
 
         self._ast_binding = ast_binding
+        self._profile_id = binding.profile_id
         self._initial_height = height
         self._active_run = active_run
         self._epoch_reader = connection_epoch_reader
@@ -144,6 +148,11 @@ class TrustedDynamicPhysicalBackend:
     @property
     def ast_binding(self) -> str:
         return self._ast_binding
+
+    @property
+    def profile_id(self) -> str:
+        """Stock profile identity retained from the exact active authorization."""
+        return self._profile_id
 
     @property
     def bound_connection_epoch(self) -> str:
@@ -176,12 +185,11 @@ class TrustedDynamicPhysicalBackend:
         self._read_epoch()
 
         authorization = self._active_run.teacher_authorization
-        binding = authorization.binding
         assert_effect_binding = getattr(authorization, "assert_effect_binding", None)
         if not callable(assert_effect_binding):
             raise DynamicPhysicalBackendError("dynamic physical run has no teacher binding assertion")
         assert_effect_binding(
-            profile_id=binding.profile_id,
+            profile_id=self._profile_id,
             ast_binding=self._ast_binding,
             connection_epoch=self._bound_epoch,
         )
