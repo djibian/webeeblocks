@@ -11,6 +11,11 @@ if str(PHYSICAL) not in sys.path:
     sys.path.insert(0, str(PHYSICAL))
 
 import takeoff_command  # noqa: E402
+from high_level_semantics import HighLevelSemanticError  # noqa: E402
+from physical_program_sequence import (  # noqa: E402
+    PhysicalProgramSequence,
+    PhysicalProgramSequenceError,
+)
 from physical_dynamic_preflight import (  # noqa: E402
     DynamicPhysicalPreflightError,
     validate_bound_dynamic_program,
@@ -201,6 +206,35 @@ def test_all_existing_action_bounds_apply_inside_dynamic_control_flow() -> None:
         )
 
 
+def test_both_physical_paths_reject_coerced_motion_operands() -> None:
+    for action in (
+        {"kind": "move", "direction": "forward", "distance_m": True},
+        {"kind": "move", "direction": "forward", "distance_m": "0.2"},
+        {"kind": "vertical", "direction": "up", "distance_m": "0.2"},
+        {"kind": "turn", "angle_deg": True},
+        {"kind": "turn", "angle_deg": "90"},
+    ):
+        binding = canonical([
+            {"kind": "takeoff", "height_m": 0.5},
+            action,
+            {"kind": "land"},
+        ])
+        for check in (PhysicalProgramSequence, validate_bound_dynamic_program):
+            try:
+                check(binding)
+            except (PhysicalProgramSequenceError, DynamicPhysicalPreflightError) as exc:
+                require(
+                    isinstance(exc.__cause__, HighLevelSemanticError),
+                    f"{check.__name__} failed for wrong reason: {exc}",
+                )
+                require(
+                    "must be a finite number" in str(exc.__cause__),
+                    "numeric type rejection was not established",
+                )
+                continue
+            raise AssertionError(f"{check.__name__} accepted nonnumeric motion: {action!r}")
+
+
 def test_control_flow_metadata_cannot_hide_unsupported_fields() -> None:
     expect_error(
         [
@@ -278,6 +312,7 @@ def main() -> int:
     test_repeat_expands_the_full_altitude_path()
     test_nested_flight_boundaries_and_unknown_statements_fail_closed()
     test_all_existing_action_bounds_apply_inside_dynamic_control_flow()
+    test_both_physical_paths_reject_coerced_motion_operands()
     test_control_flow_metadata_cannot_hide_unsupported_fields()
     test_noncanonical_or_malformed_binding_fails_closed()
     print(

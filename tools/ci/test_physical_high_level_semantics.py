@@ -59,13 +59,14 @@ assert left_turn.x_m == left_turn.y_m == left_turn.z_m == 0.0
 # Do not silently widen the integrated Runtime v2 generic action envelope.
 for invalid_direction in ("", "rear", "Forward"):
     expect_error(lambda d=invalid_direction: semantics.body_relative_move(d, 1.0, 0.0))
-for invalid_distance in (0.0, 0.09, 2.01, float("inf"), float("nan")):
+for invalid_distance in (0.0, 0.09, 2.01, True, "0.2", 10 ** 400, float("inf"), float("nan")):
     expect_error(lambda d=invalid_distance: semantics.body_relative_move("forward", d, 0.0))
-for invalid_vertical in (0.09, 0.81, float("nan")):
+for invalid_vertical in (0.09, 0.81, "0.2", float("nan")):
     expect_error(lambda d=invalid_vertical: semantics.vertical_move("up", d))
-for invalid_turn in (0.0, 0.9, 180.0, float("inf")):
+for invalid_turn in (0.0, 0.9, 180.0, True, "90", float("inf")):
     expect_error(lambda a=invalid_turn: semantics.relative_turn(a))
-expect_error(lambda: semantics.body_relative_move("forward", 1.0, float("nan")))
+for invalid_yaw in (True, "0", float("nan")):
+    expect_error(lambda y=invalid_yaw: semantics.body_relative_move("forward", 1.0, y))
 expect_error(lambda: semantics.vertical_move("sideways", 0.2))
 
 source = MODULE_PATH.read_text(encoding="utf-8")
