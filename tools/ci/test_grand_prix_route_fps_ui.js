@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
+const Activities=require('../../plugins/robot_windows/blockly/webeeblocks/activities');
 const listeners={};
 function makeElement() {
   return {
@@ -141,7 +142,7 @@ async function checkMedia() {
     const profile = {brief:{title:'Grand Prix', mission:'Mission'}};
     const nodes = {};
     const page = {
-      WebeeBlocksActivities:{BLOCK_CATALOG:{}},
+      WebeeBlocksActivities:{...Activities,BLOCK_CATALOG:{}},
       WebeeBlocksWwiBackend:function(){}, URL,
       WebeeBlocksActivityProfiles:{
         createFieldOptionController:()=>({setProfile(){}}),

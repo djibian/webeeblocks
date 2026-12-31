@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const Activities = require('../../plugins/robot_windows/blockly/webeeblocks/activities');
 const backendSource = fs.readFileSync(
   'plugins/robot_windows/blockly/webeeblocks/wwi_backend.js', 'utf8');
 
@@ -174,7 +175,7 @@ async function run() {
   // Only the route profile opts in; no course/private token enters Blockly/AST.
   const setup = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/setup.js', 'utf8');
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG: {}}, Blockly: {inject() {}},
+    WebeeBlocksActivities: {...Activities, BLOCK_CATALOG: {}}, Blockly: {inject() {}},
     WebeeBlocksWwiBackend: function(_transport, options) { this.options = options; },
     WebeeBlocksRuntimeOutcome: {classify() {}},
     // Real bundled HTML must provide a complete activity contract before

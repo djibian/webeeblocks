@@ -15,7 +15,7 @@ const html = fs.readFileSync('plugins/robot_windows/grand_prix_route_v2/grand_pr
 
 function load(source, catalog, Backend = function (_window, options) { this.options = options; }) {
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG: catalog, DOCUMENT: Activities.DOCUMENT},
+    WebeeBlocksActivities: {...Activities, BLOCK_CATALOG: catalog},
     WebeeBlocksRuntimeOutcome: {classify: () => null},
     WebeeBlocksActivityContract: {
       execute() {}, preflightWorkspace() {}, applyFieldBounds() {}
@@ -226,7 +226,7 @@ async function proveRouteTechnicalDiagnostics() {
     debugState: {textContent: 'En pause'}
   };
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG: Activities.BLOCK_CATALOG, DOCUMENT: Activities.DOCUMENT},
+    WebeeBlocksActivities: Activities,
     WebeeBlocksRuntimeOutcome: {classify() { return {state: 'ERREUR'}; }},
     Blockly: {inject() {}},
     WebeeBlocksWwiBackend: function() {},
@@ -283,7 +283,7 @@ async function proveRouteLiveClock() {
     setAttribute(key, value) { this[key] = value; }};
   const panel = {children: [], style: {}, appendChild(el) {this.children.push(el);}};
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG: Activities.BLOCK_CATALOG, DOCUMENT: Activities.DOCUMENT},
+    WebeeBlocksActivities: Activities,
     WebeeBlocksRuntimeOutcome: {classify() {return null;}},
     WebeeBlocksActivityContract: {execute() {}, preflightWorkspace() {}, applyFieldBounds() {}},
     Blockly: {inject() {}},
@@ -438,7 +438,7 @@ async function proveRouteOnlyNativePauseBrowser() {
   const sent = [], original = {create(_workspace, callbacks) {return callbacks;}};
   const catalog = Object.assign({}, Activities.BLOCK_CATALOG);
   const context = {
-    WebeeBlocksActivities:{BLOCK_CATALOG:catalog,DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksActivities:{...Activities,BLOCK_CATALOG:catalog},
     WebeeBlocksRuntimeOutcome:{classify:()=>null},
     WebeeBlocksActivityContract:{execute(){},preflightWorkspace(){},applyFieldBounds(){}},
     Blockly:{inject(_element,options){return options;}},
@@ -530,7 +530,7 @@ async function proveSinglePauseRecoveryOwner() {
             getElementById:element,body:{dataset:{}}},
           CustomEvent:function(type,init){this.type=type;this.detail=init&&init.detail;},
           dispatchEvent(){},
-          WebeeBlocksActivities:{BLOCK_CATALOG:{}},
+          WebeeBlocksActivities:{...Activities,BLOCK_CATALOG:{}},
           WebeeBlocksRuntimeOutcome:Outcome,
           WebeeBlocksExecutionObserver:{...Observer},
           WebeeBlocksActivityContract:{
@@ -743,6 +743,15 @@ function proveDocumentSessionComposition() {
   session.close();
 }
 
+// Simulate a cached pre-refactor activities.js at the expected script URL.
+const stale = {WebeeBlocksActivities:{BLOCK_CATALOG:Activities.BLOCK_CATALOG,
+  DOCUMENT:Activities.DOCUMENT,getProfile:Activities.getProfile}};
+stale.window=stale;
+assert.throws(() => vm.runInNewContext(variable, stale),
+  error => error.code === 'BLOCKLY_ASSET_MISMATCH' && /activities\.js/.test(error.message));
+assert.equal(stale.WebeeBlocksActivities, undefined,
+  'missing shared profile source must not expose the generic activity to main.js');
+
 proveDocumentSessionComposition();
 run(false);
 run(true);
@@ -755,6 +764,12 @@ const setupRevision = require('node:crypto').createHash('sha256')
 assert.equal(html.split('<script src="setup.js?rev=' + setupRevision + '"></script>').length,2,
   'exact versioned setup script must appear once');
 assert(!html.includes('src="setup.js"'), 'stale unversioned setup must not be loaded');
+const activitiesRevision = require('node:crypto').createHash('sha256')
+  .update(fs.readFileSync('plugins/robot_windows/blockly/webeeblocks/activities.js', 'utf8')
+    .replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+assert.equal(html.split('<script src="../blockly/webeeblocks/activities.js?rev=' +
+  activitiesRevision + '"></script>').length, 2, 'exact versioned profile source must appear once');
+assert(!html.includes('src="../blockly/webeeblocks/activities.js"'), 'stale unversioned profile source must not be loaded');
 assert(html.includes('../blockly_v2/main.js'));
 assert(!html.includes('grand_prix_u'));
 function proveRouteProfileCompletion() {

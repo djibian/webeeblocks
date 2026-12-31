@@ -77,6 +77,20 @@ assert.equal(new Set(pages.map(({profile}) => profile.world)).size, 7);
 const a8 = page();
 assert.equal(a8.profile.id, 'progression-grand-prix-route-v2');
 assert.equal(a8.profile.world, 'worlds/grand_prix_route_v2.wbt');
+// A host with no DOM consumes the same canonical data as the Robot Window.
+const canonicalRoute = Activities.grandPrixRouteProfile(Activities.BLOCK_CATALOG);
+for (const [index, entry] of [...pages, a8].entries()) {
+  const pure = index === 7 ? canonicalRoute : Progression.profileFor(index + 1, canonicalRoute);
+  assert.deepEqual(Profiles.resolveById({activities:[pure]}, pure.id, Activities.BLOCK_CATALOG),
+    entry.profile, 'shared profile differs from the Robot Window at A' + (index + 1));
+}
+// Every call is fresh; a consumer cannot mutate the next trusted profile.
+canonicalRoute.runtime.astBounds['move.lateral.distance_m'].max = 999;
+canonicalRoute.toolbox.length = 0;
+assert.deepEqual(Profiles.resolveById(
+  {activities:[Activities.grandPrixRouteProfile(Activities.BLOCK_CATALOG)]},
+  a8.profile.id, Activities.BLOCK_CATALOG), a8.profile);
+
 assert(a8.profile.toolbox.includes('webeeblocks_v2_until'));
 assert.deepEqual(page(null, null).profile, a8.profile, 'A8 needs no progression module');
 for (const invalid of ['', '0', '8', '1.0', 'a1', '01'])
