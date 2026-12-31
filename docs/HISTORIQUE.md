@@ -1,6 +1,6 @@
 # Historique et preuves — point d'entrée
 
-La documentation courante décrit la progression A1–A8 publiée en v0.1.0. Les preuves, protocoles et documents d'ingénierie anciens sont conservés ; ils ne définissent pas automatiquement le produit actuel. Les instantanés ci-dessous sont des liens **au commit exact** de la première release.
+La documentation courante décrit la progression A1–A8 publiée initialement en v0.1.0 puis avec accueil intégré en v0.2.0. Les preuves, protocoles et documents d'ingénierie anciens sont conservés ; ils ne définissent pas automatiquement le produit actuel. Les instantanés ci-dessous sont des liens **au commit exact** de la première release.
 
 | Sujet | Référence conservée |
 | --- | --- |
@@ -14,6 +14,13 @@ La documentation courante décrit la progression A1–A8 publiée en v0.1.0. Les
 | Recherche et matériel | [preuves](evidence/), [méthode d'archivage](TEST_EVIDENCE.md), [#554](PHYSICAL_FAIL_554_AUDIT.md), [X3 #561](X3_FAIL_561_ANALYSIS.md), [#572](evidence/checkpoint-572/README.md), [décision #70](C_PHYSICAL_FEASIBILITY_DECISION_2026-10-10.md) |
 
 Les autres fichiers techniques sous `docs/` restent disponibles comme contrats spécialisés ou témoins datés. Lorsqu'une ancienne description de parcours, de dimensions, de catalogue, de FPS ou de phase contredit la décision propriétaire plus récente, utiliser la [vision](PRODUCT_VISION.md), la [matrice](GRAND_PRIX_PEDAGOGICAL_PROGRESSION_1-8.md) et les issues d'autorité. Ne pas effacer une observation rouge, déduire une acceptation nouvelle d'un ancien PASS ou transférer une preuve d'un paquet à un autre. Aucun changement de gouvernance.
+
+## Arbitrages produit et clôtures du 30 décembre 2026
+
+- [#70](https://github.com/djibian/webeeblocks/issues/70) : abandon de l'objectif de maintien de l'altitude monde au-dessus d'une discontinuité de sol. Le [verdict scientifique](C_PHYSICAL_FEASIBILITY_DECISION_2026-10-10.md) reste INDÉTERMINÉ ; conserver les preuves S3/X3. La [décision de scope du 9 octobre](DECISION_FINAL_FLIGHT_ALTITUDE_2026-10-09.md) conserve les limites physiques sur sol uniforme, mais son ancien scénario d'activité finale unique est supplanté par [#72](https://github.com/djibian/webeeblocks/issues/72) et [#157](https://github.com/djibian/webeeblocks/issues/157), vol réel transversal A1–A8. [Vision antérieure exacte](https://github.com/djibian/webeeblocks/blob/f1e74d8038e5d594771a5cba7d40b54ce077cf5a/docs/PRODUCT_VISION.md) et [roadmap antérieure](https://github.com/djibian/webeeblocks/blob/f1e74d8038e5d594771a5cba7d40b54ce077cf5a/docs/ROADMAP.md).
+- [#587](https://github.com/djibian/webeeblocks/issues/587) : réalisation de la progression terminée, sans acceptation scolaire intégrale. [#1053](https://github.com/djibian/webeeblocks/issues/1053) conserve cette dernière.
+- Diagnostics archivés sans requalification historique : [#637 RESET](https://github.com/djibian/webeeblocks/issues/637), [#951 LAND](https://github.com/djibian/webeeblocks/issues/951), [#965 acquisition](https://github.com/djibian/webeeblocks/issues/965), [#1065 MOVE](https://github.com/djibian/webeeblocks/issues/1065). Les dispositions finales des issues référencent les témoins, archives et limites ; aucune obligation actuelle supprimée. Les familles natives #665 et documentaires #1342 gardent leur suivi distinct.
+- [#1176](https://github.com/djibian/webeeblocks/issues/1176) et [#1266](https://github.com/djibian/webeeblocks/issues/1266) : fin des chantiers autonomes permanents ; #1217, C1–C8 et AGENTS.md restent applicables transversalement. Les archives, refutations et hypothèses non démontrées ne sont pas effacées ou converties en obligations. [Décision de publication v0.2.0](https://github.com/djibian/webeeblocks/issues/1266#issuecomment-8225002374) conservée, [#1341](https://github.com/djibian/webeeblocks/issues/1341) vérifie la provenance du ZIP effectivement publié.
 
 ## Qualification historique Pioneer
 
