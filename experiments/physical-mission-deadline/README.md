@@ -597,3 +597,105 @@ altitudes/branch envelopes where sufficient; avoid a second evaluator or
 another arbitrary ceiling. Retain the ownership/physical interruption audit
 and separate browser STOP/RESET yielding qualification. No native Gate or
 real flight.
+
+## Tenth experiment: structural physical proof without the 10,000-visit ceiling
+
+Parent: `df42cd4c51e2e20f9d79565578c23f38ec2726b4`.
+Responds to independent review #157 comment 8291160359.
+
+Remove MAX_PROOF_STATEMENTS and the mutable proof_budget completely.
+The existing physical preflight visitor still checks every source statement's
+fields, integrated action semantics, control depth, both if branches and
+repeat bounds. For each sequence, it computes both the absolute nominal
+altitude enclosure for its first traversal and a relative exact-dyadic
+summary (terminal min/max, all-prefix min/max, including empty prefix).
+No expression evaluation or branch selection, no new authority or effect.
+Only the existing preflight module changes in product code.
+
+For summaries A then B, terminal extrema add; prefix extrema are the
+extrema of A and displaced prefixes of B. Branch union is componentwise.
+For repeat n, terminal extrema are n times terminal extrema of the body;
+prefix extrema are body extrema plus min/max of the first/last iteration
+entry displacement. Each repeat body is visited once, never n times.
+If the resulting terminal bounded interval is contained in the incoming
+interval, the first traversal itself is an inductive invariant and proves
+every further traversal. This avoids artificial accumulated error for a
+demonstrably invariant loop. Otherwise apply the summary to the remaining
+n-1 iterations. Single-addition paths retain actual binary64 addition.
+
+**Numerical contract:** exact Fraction values are derived from the same
+binary64 operands validated by high_level_semantics. Summaries do not
+assume real addition equals repeated float addition. For non-grid
+additions the count of vertical additions on the longest possible path
+is used only to bound rounding by count * 2^-53 m, not to limit execution
+or proof. If every delta and both incoming endpoints are multiples of
+2^-52 m, exactness follows for the established altitude domain; no margin
+is charged. For an accepted non-grid enclosure, at step k the unrounded
+sum stays within the exact prefix enclosure plus (k-1) half-ulp errors,
+hence within the nominal [0.2,1.5] domain and its half-ulp bound. This
+induction covers every prefix and terminal, not only net displacement.
+Monotonicity of addition permits considering endpoints of incoming
+intervals. On conversion to binary64 use outward rounding, never a
+permissive epsilon. No change to physical arithmetic, control depth,
+literal movement bounds, transport guards or immutable AST proof identity.
+The existing host accepts only a <=8192-byte newline-terminated caller
+message before staging an exact binding; the structural visitor works
+on that bounded source, not on the number of expanded iterations. This
+does not assert a real-time bound for arbitrary direct internal API inputs
+or OS operations.
+
+**Discriminants:**
+- 711-byte natural AST takeoff .8 / x=0 / repeat 20^3 {x=x+1; x=x+1}
+  / land. Parent fails with "physical safety proof exceeds bounded
+  statement budget"; candidate through actual host and Node child
+  returns x=16000, null remainingBudget, one proof and one Popen before
+  departure, single causal fake takeoff, ordinary LAND, revocation,
+  watchdog stop and child exit 0. No pacing, physical radio or real flight.
+- Proof only: 18 nested repeat 20 containing wait visits exactly 19 source
+  statements and preserves .5 m, rather than trying 20^18 waits.
+  Balanced vertical dyadic 20^3 {up .125; down .125} visits 5 statements
+  and proves [.75,.875], terminal .75. Non-grid .1 up/down with 18 nested
+  repeats at .8 proves a fixed point, exactly [.8,.9], terminal .8, with
+  20 visits. None of the vast effect sequences is executed.
+- Reject intermediate overshoots, repeated branch drift, and the actual
+  binary64 counterexample .26 + four .31 (sequential result
+  1.5000000000000002). Exact dyadic boundary 1.5 remains accepted.
+  Non-grid interior with 16000 vertical visits remains admissible.
+
+**Differential proof-only evidence and explicit limitation:** compare the
+real exact parent validator and new validator with deterministic seed 157,
+1200 dyadic ASTs (787 accepted with identical four extrema, 413 both
+refused), 1200 mixed decimal ASTs (762 jointly accepted, 436 jointly
+refused, 2 conservative candidate-only refusals), and 3840 boundary cases
+(2026 jointly accepted, 1792 jointly refused, 22 conservative candidate-only
+refusals). No acceptance of a parent altitude refusal and no under-enclosure
+of a parent accepted path in these 6240 inputs. The 24 candidate-only
+refusals are real residual loss of boundary completeness, not safety
+violations established for those ASTs. Example: at .2, repeat twice
+{up .1; down .1}; old floating terminal .20000000000000004 is admissible,
+conservative interval is not. Keep these differences visible; do not
+weaken the envelope or assert identical admission. The invariant shortcut
+reduces the boundary-grid candidate-only refusals from 107 to 22 without
+a second traversal. The remaining uncertainty requires independent
+assessment before any integration or change to the authorized domain.
+
+Reproduce from repository root:
+```sh
+python tools/ci/test_physical_dynamic_preflight.py
+python experiments/physical-mission-deadline/host_probe.py dynamic proof-budget-finite
+python experiments/physical-mission-deadline/envelope_probe.py /path/to/exact-parent/tools/physical/physical_dynamic_preflight.py
+```
+For the whole-host parent contrast substitute only the candidate
+host_probe.py and budget_probe.py into the exact parent. For the differential
+probe verify the reference source hash against the parent tree before use.
+
+Local replay: 37 whole-host invocations (7 static, 30 dynamic), 10 lifetime
+tests, 6 effect commitment contrasts, 2 response contrasts, 10 worker probe
+groups, budget_probe, 24 targeted physical regression scripts (composite
+dynamic_physical_run included). No change to browser Runtime/profile budgets,
+conditional loop/call capability, battery policy, or execution authority.
+No native Gate or physical certification. Synchronous physical operations
+remain non-universally preemptible. Next: independent numerical and
+architectural review; examine the remaining boundary refusals against the
+required A1-A8 physical domain and choose the least complex justified remedy,
+not tolerance expansion or another artificial count limit.

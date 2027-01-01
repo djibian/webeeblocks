@@ -103,10 +103,13 @@ def exercise(dynamic_run, mode):
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
             "value": {"kind": "number", "value": 1},
         })
-    if mode.startswith("budget-"):
+    if mode.startswith("budget-") or mode == "proof-budget-finite":
         assert dynamic_run
-        from budget_probe import budget_ast, invalid_budget_ast
-        ast = budget_ast() if mode == "budget-finite" else invalid_budget_ast(mode.removeprefix("budget-"))
+        from budget_probe import budget_ast, invalid_budget_ast, proof_budget_ast
+        if mode == "proof-budget-finite":
+            ast = proof_budget_ast()
+        else:
+            ast = budget_ast() if mode == "budget-finite" else invalid_budget_ast(mode.removeprefix("budget-"))
     if mode in ("worker-pipe", "worker-kill-fail"):
         assert dynamic_run
         ast["program"][1:1] = [
@@ -440,17 +443,19 @@ def exercise(dynamic_run, mode):
                 print("PASS whole host", mode, "refused before reset or takeoff")
                 return
 
-            if mode == "budget-finite":
+            if mode in ("budget-finite", "proof-budget-finite"):
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)
                 assert reply["ok"] is True, ("natural over-budget program refused", reply)
-                assert len(results) == 1 and results[0].variables == {"x": 400}
+                expected_x = 16000 if mode == "proof-budget-finite" else 400
+                assert len(results) == 1 and results[0].variables == {"x": expected_x}, results
                 assert results[0].remaining_budget is None
                 assert owner_ready.is_set() and observed[0].close_reason is None
                 caller_peer.shutdown(socket.SHUT_WR)
                 thread.join(3)
                 assert not thread.is_alive() and "error" not in outcome, outcome
                 assert launches == [False] and processes[0][0].poll() == 0
+                assert proofs == [False], proofs
                 events = base.EVENTS
                 assert events.count(("transport-send", "epoch-after")) == 1
                 lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("terminal-land","dynamic-land")]
@@ -459,7 +464,7 @@ def exercise(dynamic_run, mode):
                 assert events[lands[0]][0] == "dynamic-land"
                 assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
                 temp.cleanup()
-                print("PASS natural over-budget AST whole host x=400, no counter, ordinary landing")
+                print(f"PASS natural over-budget AST whole host x={expected_x}, no counter, ordinary landing")
                 return
 
             assert base.ACTIVATION_COMPLETED.wait(2)

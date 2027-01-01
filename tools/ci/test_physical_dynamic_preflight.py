@@ -302,11 +302,76 @@ def test_noncanonical_or_malformed_binding_fails_closed() -> None:
 
 
 def test_exponential_preflight_is_bounded_without_effects():
+    import physical_dynamic_preflight as subject
     body = [{"kind": "wait", "seconds": 0.1}]
     for _ in range(18):
         body = [{"kind": "repeat", "count": 20, "body": body}]
-    expect_error([{"kind": "takeoff", "height_m": 0.5}, *body, {"kind": "land"}],
-                 "bounded statement budget")
+    # The former refusal by budget served a resource-safety obligation.
+    # Prove structural work directly instead of executing 20**18 visits.
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        evidence = validate_bound_dynamic_program(canonical([
+            {"kind": "takeoff", "height_m": 0.5}, *body, {"kind": "land"}]))
+        require(action.call_count == 19, "preflight expanded repeat occurrences")
+    require((evidence.min_altitude_m, evidence.max_altitude_m,
+             evidence.terminal_min_altitude_m, evidence.terminal_max_altitude_m)
+            == (0.5, 0.5, 0.5, 0.5), "neutral repetitions changed altitude")
+
+
+def test_repeat_summary_over_many_vertical_paths():
+    import physical_dynamic_preflight as subject
+    def vertical(direction, distance):
+        return {"kind": "vertical", "direction": direction, "distance_m": distance}
+    def repeat(body, count=20):
+        return {"kind": "repeat", "count": count, "body": body}
+    def program(height, *body):
+        return [{"kind": "takeoff", "height_m": height}, *body, {"kind": "land"}]
+
+    balanced = repeat([repeat([repeat([vertical("up", 0.125), vertical("down", 0.125)])])])
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        proof = validate_bound_dynamic_program(canonical(program(0.75, balanced)))
+        require(action.call_count == 5, "proof unfolded 16000 vertical visits")
+    require((proof.min_altitude_m, proof.max_altitude_m,
+             proof.terminal_min_altitude_m, proof.terminal_max_altitude_m)
+            == (0.75, 0.875, 0.75, 0.75), "balanced repeat prefix or terminal extrema lost")
+
+    expect_error(program(1.375, repeat([vertical("up", 0.25), vertical("down", 0.25)])),
+                 "nominal-altitude bounds")
+    expect_error(program(0.75, repeat([{"kind": "if", "condition": number(1),
+        "then": [vertical("up", 0.125)], "else": [vertical("down", 0.125)]}], 7)),
+                 "nominal-altitude bounds")
+    # Exact-real sum = 1.5, actual binary64 sequential sum >1.5.
+    expect_error(program(0.26, repeat([vertical("up", 0.31)], 4)), "nominal-altitude bounds")
+    # Violation occurs only after the first iteration, never at the terminal
+    # because the next motion compensates the preceding overshoot.
+    expect_error(program(0.75, repeat([vertical("up", 0.25), vertical("down", 0.125)], 6),
+                         vertical("down", 0.75)), "nominal-altitude bounds")
+    # Exact grid-aligned boundary is still allowed (not a permissive epsilon).
+    proof = validate_bound_dynamic_program(canonical(program(0.75,
+        repeat([vertical("up", 0.125)], 6))))
+    require(proof.max_altitude_m == proof.terminal_max_altitude_m == 1.5,
+            "exact boundary was rejected or widened")
+
+    # A non-dyadic balanced body, well inside the physical limits, admits
+    # the explicit cumulative rounding enclosure, not a count-based veto.
+    non_grid = repeat([repeat([repeat([vertical("up", 0.1), vertical("down", 0.1)])])])
+    proof = validate_bound_dynamic_program(canonical(program(0.75, non_grid)))
+    require(0.74 < proof.min_altitude_m <= 0.75 and 0.85 <= proof.max_altitude_m < 0.86,
+            "non-grid repeat was not enclosed within a small physical margin")
+    require(proof.terminal_min_altitude_m <= 0.75 <= proof.terminal_max_altitude_m,
+            "non-grid terminal envelope under-approximated")
+
+    # A non-grid body demonstrated to map the initial interval into itself
+    # needs no pessimistic accumulation even at 20**18 repetitions.
+    fixed_point = [vertical("up", 0.1), vertical("down", 0.1)]
+    for _ in range(18):
+        fixed_point = [repeat(fixed_point)]
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        proof = validate_bound_dynamic_program(canonical(program(0.8, *fixed_point)))
+        require(action.call_count == 20, "fixed-point proof unfolded repeated bodies")
+    require((proof.min_altitude_m, proof.max_altitude_m,
+             proof.terminal_min_altitude_m, proof.terminal_max_altitude_m)
+            == (0.8, 0.9, 0.8, 0.8), "proved invariant accumulated rounding uncertainty")
+
 
 
 def test_exact_proof_reuse_preserves_validation():
@@ -368,6 +433,7 @@ def test_exact_proof_reuse_preserves_validation():
 def main() -> int:
     test_exact_proof_reuse_preserves_validation()
     test_exponential_preflight_is_bounded_without_effects()
+    test_repeat_summary_over_many_vertical_paths()
     test_representative_dynamic_program_is_proven_conservatively()
     test_any_unsafe_if_branch_rejects_before_effect()
     test_repeat_expands_the_full_altitude_path()

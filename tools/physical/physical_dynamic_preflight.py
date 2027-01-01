@@ -7,7 +7,8 @@ current-program provenance and proves that every dynamically reachable physical
 path remains inside the already integrated action and nominal-altitude bounds.
 
 It does not evaluate expressions or choose branches. `if` is treated as either
-branch being reachable and `repeat` is expanded for its exact bounded count.
+branch being reachable. `repeat` combines exact relative prefix envelopes
+without expanding its iterations; binary64 addition error is bounded separately.
 The shared Runtime interpreter remains the sole language evaluator; this module
 only supplies a conservative physical safety proof before reset/takeoff.
 """
@@ -15,7 +16,8 @@ only supplies a conservative physical safety proof before reset/takeoff.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import isfinite
+from fractions import Fraction
+from math import inf, isfinite, nextafter
 
 import high_level_semantics
 import high_level_timing
@@ -23,7 +25,6 @@ import physical_program_sequence
 import takeoff_command
 
 MAX_CONTROL_DEPTH = 20
-MAX_PROOF_STATEMENTS = 10000
 
 
 class DynamicPhysicalPreflightError(RuntimeError):
@@ -61,6 +62,114 @@ class _Bounds:
     seen_high: float
 
 
+# In the admitted 0.2..1.5 m domain, binary64 spacing is at most 2**-52.
+_GRID = 1 << 52
+_HALF_ULP = Fraction(1, 2 * _GRID)
+_ZERO = Fraction(0)
+
+
+@dataclass(frozen=True, slots=True)
+class _Displacement:
+    """Relative terminal and prefix extrema in exact dyadic arithmetic.
+
+    additions counts only vertical additions along the longest path, used
+    solely to bound rounding error, never as an execution/proof ceiling.
+    grid_aligned proves exact arithmetic when the incoming endpoint is also
+    aligned to the largest spacing of the admitted altitude domain.
+    """
+
+    low: Fraction = _ZERO
+    high: Fraction = _ZERO
+    seen_low: Fraction = _ZERO
+    seen_high: Fraction = _ZERO
+    additions: int = 0
+    grid_aligned: bool = True
+
+    @staticmethod
+    def vertical(delta: float) -> _Displacement:
+        d = Fraction(delta)
+        return _Displacement(d, d, min(_ZERO, d), max(_ZERO, d),
+                             1, d.denominator <= _GRID)
+
+    def then(self, other: _Displacement) -> _Displacement:
+        if not self.additions:
+            return other
+        if not other.additions:
+            return self
+        return _Displacement(
+            self.low + other.low, self.high + other.high,
+            min(self.seen_low, self.low + other.seen_low),
+            max(self.seen_high, self.high + other.seen_high),
+            self.additions + other.additions,
+            self.grid_aligned and other.grid_aligned,
+        )
+
+    def either(self, other: _Displacement) -> _Displacement:
+        return _Displacement(
+            min(self.low, other.low), max(self.high, other.high),
+            min(self.seen_low, other.seen_low), max(self.seen_high, other.seen_high),
+            max(self.additions, other.additions),
+            self.grid_aligned and other.grid_aligned,
+        )
+
+    def repeated(self, count: int) -> _Displacement:
+        if count == 0 or not self.additions:
+            return _Displacement()
+        return _Displacement(
+            count * self.low, count * self.high,
+            self.seen_low + min(_ZERO, (count - 1) * self.low),
+            self.seen_high + max(_ZERO, (count - 1) * self.high),
+            count * self.additions, self.grid_aligned,
+        )
+
+    def enclose(self, bounds: _Bounds) -> _Bounds:
+        """Apply a summary to already admitted extrema, with outward rounding."""
+        if not self.additions:
+            return bounds
+        if self.additions == 1:
+            # At most one addition on each path: extrema are actual binary64
+            # operands (or zero), so monotonic rounded addition is exact here.
+            low = bounds.low + float(self.low)
+            high = bounds.high + float(self.high)
+            seen_low = min(bounds.seen_low, bounds.low + float(self.seen_low))
+            seen_high = max(bounds.seen_high, bounds.high + float(self.seen_high))
+            _require_altitude(seen_low, seen_high)
+            return _Bounds(low, high, seen_low, seen_high)
+
+        start_low, start_high = Fraction(bounds.low), Fraction(bounds.high)
+        exact = (self.grid_aligned and start_low.denominator <= _GRID
+                 and start_high.denominator <= _GRID)
+        error = _ZERO if exact else self.additions * _HALF_ULP
+        low = start_low + self.low - error
+        high = start_high + self.high + error
+        seen_low = start_low + self.seen_low - error
+        seen_high = start_high + self.seen_high + error
+
+        # First prove the whole exact dyadic prefix interval plus error fits.
+        # Inductively each unrounded sum is then in [0.2,1.5], so half an ulp
+        # bounds that addition; with aligned endpoints, every sum is exact.
+        # Monotonicity of binary64 addition extends endpoint bounds to all
+        # incoming values, even ones not on the same lattice.
+        if (seen_low < Fraction(physical_program_sequence.MIN_NOMINAL_ALTITUDE_M)
+                or seen_high > Fraction(physical_program_sequence.MAX_NOMINAL_ALTITUDE_M)):
+            raise _error("conservative repeat envelope cannot establish 0.2-1.5 m nominal-altitude bounds")
+
+        return _Bounds(
+            _outward(low, upper=False), _outward(high, upper=True),
+            min(bounds.seen_low, _outward(seen_low, upper=False)),
+            max(bounds.seen_high, _outward(seen_high, upper=True)),
+        )
+
+
+def _outward(value: Fraction, *, upper: bool) -> float:
+    rounded = float(value)
+    if upper and Fraction(rounded) < value:
+        return nextafter(rounded, inf)
+    if not upper and Fraction(rounded) > value:
+        return nextafter(rounded, -inf)
+    return rounded
+
+
 def _error(message: str) -> DynamicPhysicalPreflightError:
     return DynamicPhysicalPreflightError(message)
 
@@ -91,7 +200,7 @@ def _require_altitude(low: float, high: float) -> None:
         )
 
 
-def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds | None:
+def _validate_action(statement: dict[str, object]) -> float | None:
     kind = statement.get("kind")
     try:
         if kind == "move":
@@ -104,7 +213,7 @@ def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds |
                 statement["distance_m"],
                 0.0,
             )
-            return bounds
+            return 0.0
 
         if kind == "vertical":
             _exact_fields(
@@ -119,20 +228,12 @@ def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds |
                 direction,
                 statement["distance_m"],
             )
-            low = bounds.low + target.z_m
-            high = bounds.high + target.z_m
-            _require_altitude(low, high)
-            return _Bounds(
-                low=low,
-                high=high,
-                seen_low=min(bounds.seen_low, low),
-                seen_high=max(bounds.seen_high, high),
-            )
+            return target.z_m
 
         if kind == "turn":
             _exact_fields(statement, {"kind", "angle_deg"}, "turn statement")
             high_level_semantics.relative_turn(statement["angle_deg"])
-            return bounds
+            return 0.0
 
         if kind == "wait":
             _exact_fields(statement, {"kind", "seconds"}, "wait statement")
@@ -142,7 +243,7 @@ def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds |
                 or seconds > physical_program_sequence.MAX_WAIT_SECONDS
             ):
                 raise _error("wait seconds violate established Runtime v2 bounds")
-            return bounds
+            return 0.0
 
         if kind == "set_speed":
             _exact_fields(statement, {"kind", "speed_m_s"}, "set_speed statement")
@@ -154,7 +255,7 @@ def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds |
                 raise _error(
                     "set_speed violates established physical horizontal-speed bounds"
                 )
-            return bounds
+            return 0.0
 
         if kind == "set_light":
             _exact_fields(statement, {"kind", "color"}, "set_light statement")
@@ -164,7 +265,7 @@ def _validate_action(statement: dict[str, object], bounds: _Bounds) -> _Bounds |
                 or color not in physical_program_sequence.LIGHT_COLORS
             ):
                 raise _error("set_light color violates established Runtime v2 palette")
-            return bounds
+            return 0.0
     except DynamicPhysicalPreflightError:
         raise
     except (
@@ -182,24 +283,24 @@ def _validate_sequence(
     bounds: _Bounds,
     *,
     depth: int,
-    proof_budget: list[int],
-) -> _Bounds:
+) -> tuple[_Bounds, _Displacement]:
     if depth > MAX_CONTROL_DEPTH:
         raise _error("dynamic physical control-flow nesting is too deep")
     if not isinstance(sequence, list):
         raise _error("dynamic physical statement sequence must be an array")
 
     current = bounds
+    summary = _Displacement()
     for statement in sequence:
-        proof_budget[0] -= 1
-        if proof_budget[0] < 0:
-            raise _error("physical safety proof exceeds bounded statement budget")
         if not isinstance(statement, dict) or not isinstance(statement.get("kind"), str):
             raise _error("dynamic physical statement is malformed")
 
-        action = _validate_action(statement, current)
-        if action is not None:
-            current = action
+        delta = _validate_action(statement)
+        if delta is not None:
+            if delta:
+                action = _Displacement.vertical(delta)
+                current = action.enclose(current)
+                summary = summary.then(action)
             continue
 
         kind = statement["kind"]
@@ -229,17 +330,15 @@ def _validate_sequence(
                 raise _error("if statement contains unsupported fields")
             if not isinstance(statement["condition"], dict):
                 raise _error("if condition is malformed")
-            then_bounds = _validate_sequence(
+            then_bounds, then_summary = _validate_sequence(
                 statement["then"],
                 current,
                 depth=depth + 1,
-                proof_budget=proof_budget,
             )
-            else_bounds = _validate_sequence(
+            else_bounds, else_summary = _validate_sequence(
                 statement.get("else", []),
                 current,
                 depth=depth + 1,
-                proof_budget=proof_budget,
             )
             current = _Bounds(
                 low=min(then_bounds.low, else_bounds.low),
@@ -256,6 +355,7 @@ def _validate_sequence(
                 ),
             )
             _require_altitude(current.low, current.high)
+            summary = summary.then(then_summary.either(else_summary))
             continue
 
         if kind == "repeat":
@@ -272,13 +372,20 @@ def _validate_sequence(
                 raise _error("repeat count violates established Runtime v2 bounds")
             if not isinstance(statement["body"], list):
                 raise _error("repeat body is malformed")
-            for _ in range(count):
-                current = _validate_sequence(
-                    statement["body"],
-                    current,
-                    depth=depth + 1,
-                    proof_budget=proof_budget,
-                )
+            # Visit the body once, including all its fields and possible
+            # branches. Keep ordinary single additions exact for the first
+            # iteration; enclose the remaining repetitions algebraically.
+            incoming = current
+            current, body = _validate_sequence(
+                statement["body"], incoming, depth=depth + 1,
+            )
+            # If one traversal maps the interval into itself, induction
+            # already proves the same envelope for every later traversal.
+            # In particular, do not manufacture accumulated rounding error
+            # for a demonstrated fixed-point body.
+            if not (incoming.low <= current.low and current.high <= incoming.high):
+                current = body.repeated(count - 1).enclose(current)
+            summary = summary.then(body.repeated(count))
             continue
 
         if kind in {"takeoff", "land"}:
@@ -286,7 +393,7 @@ def _validate_sequence(
 
         raise _error("unsupported dynamic physical statement kind: " + kind)
 
-    return current
+    return current, summary
 
 
 def _prove_bound_dynamic_program(ast_binding: object) -> tuple[float, _Bounds]:
@@ -322,11 +429,10 @@ def _prove_bound_dynamic_program(ast_binding: object) -> tuple[float, _Bounds]:
         seen_low=initial,
         seen_high=initial,
     )
-    terminal = _validate_sequence(
+    terminal, _ = _validate_sequence(
         program[1:-1],
         start,
         depth=0,
-        proof_budget=[MAX_PROOF_STATEMENTS],
     )
     return initial, terminal
 

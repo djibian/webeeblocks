@@ -25,6 +25,15 @@ def budget_ast():
         {"kind": "land"}]}
 
 
+def proof_budget_ast():
+    """Same natural witness with 16,000 increments; old Python proof rejected."""
+    ast = budget_ast()
+    leaf = ast["program"][2]["body"][0]["body"][0]
+    ast["program"][2]["body"][0]["body"] = [
+        {"kind": "repeat", "count": 20, "body": [leaf, leaf]}]
+    return ast
+
+
 def invalid_budget_ast(invalid):
     bad = budget_ast()
     if invalid == "structure":
