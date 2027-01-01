@@ -551,7 +551,96 @@ def test_exact_hover_companion_ast_is_executed_by_shared_interpreter() -> None:
     )
 
 
+def test_prepared_worker_exact_one_shot_and_abandonment():
+    from unittest.mock import patch
+    exact = binding(representative_ast())
+    backend = FakeBackend()
+    prepared = subject.PreparedSharedProgram(exact)
+    try:
+        # Same actual child, already validated but no semantic or physical
+        # invocation until the single continuation. No Popen allowed now.
+        prepared.assert_ready()
+        require(not backend.trace, "prepared interpreter executed early")
+        with patch.object(subject.subprocess, "Popen", side_effect=AssertionError("airborne launch")):
+            result = BoundSharedInterpreter(
+                exact, backend, safety_evidence=prepared.safety_evidence
+            ).run(prepared=prepared)
+        require(result.variables == {"distance-é": 0.8}, "prepared execution changed semantics")
+        require(backend.trace[0] == ("takeoff", 0.8) and backend.trace[-1] == ("land",),
+                "prepared execution lost causal trace")
+        require(prepared._io.process.poll() == 0, "prepared child not reaped")
+        try:
+            prepared.assert_ready()
+        except SharedInterpreterHostError:
+            pass
+        else:
+            raise AssertionError("completed worker was reusable")
+    finally:
+        prepared.close()
+
+    for mismatch in ("proof", "guard", "closed"):
+        prepared = subject.PreparedSharedProgram(exact)
+        backend = FakeBackend()
+        try:
+            safety = prepared.safety_evidence
+            if mismatch == "proof":
+                safety = subject.validate_bound_dynamic_program(exact)
+            if mismatch == "closed":
+                prepared.close()
+            try:
+                BoundSharedInterpreter(exact, backend, safety_evidence=safety).run(
+                    prepared=prepared, assert_run_open=(lambda: None) if mismatch == "guard" else None)
+            except SharedInterpreterHostError:
+                pass
+            else:
+                raise AssertionError("prepared worker accepted " + mismatch)
+            require(not backend.trace, "prepared binding mismatch dispatched backend")
+        finally:
+            prepared.close()
+        require(prepared._io.process.poll() is not None, "abandoned worker not reaped")
+
+    # A late ground Popen return after caller cancellation may not authorize
+    # reset/takeoff; the child is reaped before preparation can succeed.
+    cancelled = False
+    children = []
+    real_popen = subject.subprocess.Popen
+    def guard():
+        if cancelled:
+            raise RuntimeError("cancelled during ground launch")
+    def late_launch(*args, **kwargs):
+        nonlocal cancelled
+        process = real_popen(*args, **kwargs)
+        children.append(process)
+        cancelled = True
+        return process
+    with patch.object(subject.subprocess, "Popen", late_launch):
+        try:
+            subject.PreparedSharedProgram(exact, assert_run_open=guard)
+        except RuntimeError as exc:
+            require("cancelled during ground launch" in str(exc), "wrong launch cancellation")
+        else:
+            raise AssertionError("cancelled ground preparation accepted")
+    require(len(children) == 1 and children[0].poll() is not None,
+            "late ground child not reaped")
+
+
+def test_prepared_worker_rejects_rebinding_message():
+    exact = binding(representative_ast())
+    # Real wire protocol without a trusted backend; wrong continuation must
+    # produce an explicit failure, never an RPC.
+    with subject._worker_session(lambda: None, "could not launch test") as io:
+        io.write({"op": "prepare-bound-program", "astBinding": exact})
+        require(io.read() == {"type": "validated", "ok": True}, "ground validation failed")
+        io.write({"op": "execute-prepared-program", "astBinding": exact})
+        message = io.read()
+        require(message.get("type") == "done" and message.get("ok") is False,
+                "worker accepted a second AST or emitted RPC")
+        require(io.wait_exit() != 0, "invalid continuation exited successfully")
+
+
 def main() -> int:
+    test_prepared_worker_exact_one_shot_and_abandonment()
+    test_prepared_worker_rejects_rebinding_message()
     test_exact_hover_companion_ast_is_executed_by_shared_interpreter()
     test_runtime_budget_is_rejected_before_takeoff()
     test_shared_budget_counts_expressions_branches_and_terminal_land()

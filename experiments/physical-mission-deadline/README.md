@@ -285,3 +285,82 @@ unchanged. Next investigate the remaining blocking ownership boundaries
 and legitimate computation without RPC before any budget removal. Linux
 machine-only contrast and regression; no native Gate, hardware, battery
 threshold or release.
+
+## Sixth experiment: prepare the same one-shot worker on the ground (R6, process launch)
+
+Parent: `96fe474d5fdd8e567d00b6203d2c562ec2146fcd`.
+The independent R6 review held the second Popen in flight and demonstrated
+that the host could not recover while that pure process launch was retained.
+The new whole-host contrast counts **actual Popen calls** relative to the
+causal takeoff marker. With the new harness on the exact unchanged parent,
+`dynamic prepared-launch` fails with `[False, True]`; candidate `[False]`.
+
+One `PreparedSharedProgram` now owns the existing _worker_session from
+backend-free ground validation until the one-shot run or abandonment.
+`prepare-bound-program` validates the exact AST and capabilities in the real
+JS worker, sends the existing validated receipt and parks on input. A single
+`execute-prepared-program` frame (op only) resumes that same AST in the
+same child. A different AST or extra fields cannot replace the bound AST.
+The proof and veto identity must be exact; a physical run cannot construct
+without this prepared worker. No daemon service, reuse across missions,
+heartbeat, queue or physical authority in the child. Existing standalone
+validation/execution interfaces remain for their independent tests and callers;
+production dynamic activation uses only preparation. The shared Runtime still
+performs its existing run-time validation: no budget or semantic change.
+
+Activation retains cleanup ownership until successful handoff: a failed
+preflight, activation, refusal, dead child before takeoff, expired handoff or
+idle shutdown closes the same session. Liveness/parked state and caller veto
+are checked before reset, at the pre-emission preparation boundaries, and at
+handoff/resumption. These are observations, not atomic process-liveness and
+radio commitments. A dead worker discovered before causal takeoff vetoes the
+departure; if death races the actual emission, ordinary effects still require
+the existing host/physical authority and terminal recovery is necessary.
+
+Whole-host tests in addition to the prior oracles:
+- prepared-launch: actual one ground process; expiry during execution,
+  one eligible fake recovery and teardown.
+- prepared-ground-eof: retain Popen before launch, observe caller EOF with
+  launch still held, release it; any returned child is cleaned, no reset,
+  no takeoff or owner. This is **not** preemption of an indefinitely blocked
+  preflight Popen, but there is no airborne process launch.
+- prepared-refusal: teacher refusal after preparation, child reaped,
+  no takeoff or owner.
+- prepared-dead: kill the parked child during teacher approval, no
+  takeoff/ordinary owner, receipt revoked, watchdog stopped.
+- Prepared worker nominal trace, one-shot, exact proof and guard mismatch,
+  closed session, late ground launch and malformed continuation tested
+  in test_physical_shared_interpreter.py against real child processes.
+- The previous whole-host worker fault modes now preload a test-only hook
+  in the real worker. It validates normally then stalls after the validated
+  frame. For worker-pipe and worker-kill-fail the harness fills the
+  constrained 4096-byte pipe after successful preparation (the resumed op
+  alone is small). Real continuation write blocked; expiry leads to the
+  existing recovery, including the kill-fail contrast where the child can
+  still be alive until external cleanup. The direct R4 probes remain
+  unchanged and independently exercise initial/full RPC return pipes.
+
+Reproduce from repository root:
+```sh
+python tools/ci/test_physical_shared_interpreter.py
+python tools/ci/test_dynamic_physical_run.py
+for mode in prepared-launch prepared-ground-eof prepared-refusal prepared-dead worker worker-pipe worker-kill-fail; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "$mode"
+done
+```
+
+This is the process-launch part of R6 only. The final live epoch read after
+takeoff, blocking physical operations and activation ownership wait remain
+unresolved. No new concurrency in the physical authority chain; no competing
+LAND. A permanently stalled first Popen can still delay ground host exit;
+no claim of bounded OS resources, preemption, physical latency or native
+qualification. Existing 2 s worker idle limit, JS cost budget and physical
+proof budget remain; distinguish compute silence from protocol delivery/exit
+before removing them. No hardware, battery threshold, native Gate or release.
+
+The lexical takeoff factory test fixtures formerly captured a transport
+after deliberately failing activation and then used it. With the new ready
+check this correctly sees a closed worker. Those tests instead exercise the
+same real lexical transport and their unchanged observation/packet oracles
+inside the simulated controller's start, while preparation is alive, then
+abort the fake activation and close its child. No readiness guard is mocked.

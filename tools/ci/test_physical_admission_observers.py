@@ -601,6 +601,7 @@ class NativeAdmissionTests(unittest.TestCase):
             def __init__(self, **kwargs):
                 factories.append(kwargs["host_bound_transport_factory"])
             def start(self, **kwargs):
+                exercise_transport()
                 raise Captured()
         f = self.f
         session = SimpleNamespace(_scf=SimpleNamespace(cf=f.cf, is_link_open=lambda: True),
@@ -610,11 +611,10 @@ class NativeAdmissionTests(unittest.TestCase):
         host, peer = socket.socketpair()
         self.addCleanup(host.close)
         self.addCleanup(peer.close)
-        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
-             patch.object(activation, "_assert_current_program", lambda *args, **kwargs: None):
-            with self.assertRaises(Captured):
-                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session,
-                    bridge=bridge, teacher_socket=host, staged_binding=f.binding, execution_domain=f.execution)
+        # Execute the captured real transport inside activation, while its
+        # exact prepared worker is still live. The intentional Captured exit
+        # then closes that worker rather than reusing a cancelled owner.
+        def exercise_transport():
             transport = factories[0](crazyflie=f.cf, execution_domain=f.execution,
                 acknowledgement_domain=f.ack, safelink_guard=f.safelink,
                 teacher_authorization=f.authorization, powered_session=f.powered,
@@ -635,6 +635,12 @@ class NativeAdmissionTests(unittest.TestCase):
             self.assertFalse(f.cf.send_calls)
             self.assertEqual(f.execution.phase, "inactive")
 
+        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
+             patch.object(activation, "_assert_current_program", lambda *args, **kwargs: None):
+            with self.assertRaises(Captured):
+                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session,
+                    bridge=bridge, teacher_socket=host, staged_binding=f.binding, execution_domain=f.execution)
+
     def test_real_lexical_command9_factory_accepts_exact_native_observations(self):
         # Reuse the factory composition above with independent fresh fixture
         # state, replacing only the external schedules with valid responses.
@@ -643,18 +649,19 @@ class NativeAdmissionTests(unittest.TestCase):
         factories = []
         class Controller:
             def __init__(self, **kwargs): factories.append(kwargs["host_bound_transport_factory"])
-            def start(self, **kwargs): raise Captured()
+            def start(self, **kwargs):
+                exercise_transport()
+                raise Captured()
         f = self.f
         session = SimpleNamespace(_scf=SimpleNamespace(cf=f.cf, is_link_open=lambda: True), read_connection_epoch=f.epoch)
         bridge = SimpleNamespace(begin_post_reset_replacement=lambda _: None, install_post_reset_session=lambda _: None)
         host, peer = socket.socketpair()
         self.addCleanup(host.close)
         self.addCleanup(peer.close)
-        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
-             patch.object(activation, "_assert_current_program", lambda *args, **kwargs: None):
-            with self.assertRaises(Captured):
-                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session, bridge=bridge,
-                    teacher_socket=host, staged_binding=f.binding, execution_domain=f.execution)
+        # Execute the captured real transport inside activation, while its
+        # exact prepared worker is still live. The intentional Captured exit
+        # then closes that worker rather than reusing a cancelled owner.
+        def exercise_transport():
             transport = factories[0](crazyflie=f.cf, execution_domain=f.execution, acknowledgement_domain=f.ack,
                 safelink_guard=f.safelink, teacher_authorization=f.authorization, powered_session=f.powered,
                 watchdog_guard=f.watchdog, supervisor_reader=f.supervisor)
@@ -664,6 +671,12 @@ class NativeAdmissionTests(unittest.TestCase):
             self.assertEqual([packet[0] for packet in f.cf.send_calls], [9])
             self.assertEqual(len(set(self.fences)), 2)
             self.assertEqual(self.events.count(("log", bytes((2, 1)))), 1)
+
+        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
+             patch.object(activation, "_assert_current_program", lambda *args, **kwargs: None):
+            with self.assertRaises(Captured):
+                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session, bridge=bridge,
+                    teacher_socket=host, staged_binding=f.binding, execution_domain=f.execution)
 
 
 if __name__ == "__main__":

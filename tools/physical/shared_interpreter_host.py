@@ -363,6 +363,77 @@ def _worker_session(check_open, startup_error):
             raise error
 
 
+class PreparedSharedProgram:
+    """One validated, parked process; no backend or radio ownership.
+
+    The ground activation owner must either transfer this exact proof/worker
+    to its one-shot run or close it on every failure. No restart in flight.
+    """
+
+    def __init__(self, ast_binding: str, *, assert_run_open=None):
+        if assert_run_open is not None and not callable(assert_run_open):
+            raise SharedInterpreterHostError("ordinary-run assertion is unavailable")
+        self._assert_run_open = assert_run_open
+        self._check_open = assert_run_open if assert_run_open is not None else lambda: None
+        self._check_open()
+        self._safety = validate_bound_dynamic_program(ast_binding)
+        if not _WORKER.is_file():
+            raise SharedInterpreterHostError("shared interpreter worker is unavailable")
+        self._session = _worker_session(self._check_open, "could not prepare shared interpreter")
+        self._io = self._session.__enter__()
+        self._closed = self._used = False
+        try:
+            self._io.write({"op": "prepare-bound-program", "astBinding": ast_binding})
+            message = self._io.read()
+            if message != {"type": "validated", "ok": True}:
+                raise _worker_failure(message.get("error"),
+                                      "shared interpreter preparation failed closed")
+            self.assert_ready()
+        except BaseException as exc:
+            self.close(exc)
+            raise
+
+    @property
+    def safety_evidence(self):
+        return self._safety
+
+    def assert_ready(self):
+        self._check_open()
+        if (self._closed or self._used or self._io.process.poll() is not None
+                or self._io.pump._ended.is_set() or self._io.pump._error is not None
+                or not self._io.pump._queue.empty()):
+            raise SharedInterpreterHostError("prepared shared interpreter is not parked")
+
+    @contextmanager
+    def execute(self, ast_binding, safety, assert_run_open):
+        try:
+            if (safety is not self._safety or ast_binding != safety.ast_binding
+                    or assert_run_open is not self._assert_run_open):
+                raise SharedInterpreterHostError("prepared shared interpreter binding changed")
+            self.assert_ready()
+            self._used = True
+            self._io.write({"op": "execute-prepared-program"})
+            yield self._io
+        except BaseException as exc:
+            self.close(exc)
+            raise
+        else:
+            self.close()
+
+    def close(self, error=None):
+        if not self._closed:
+            self._closed = True
+            self._session.__exit__(type(error) if error is not None else None,
+                                   error, error.__traceback__ if error is not None else None)
+
+
+@contextmanager
+def _standalone_execution(ast_binding, check_open):
+    with _worker_session(check_open, "could not start shared interpreter") as io:
+        io.write({"op": "run-bound-program", "astBinding": ast_binding})
+        yield io
+
+
 def _finite_number(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise SharedInterpreterHostError(label + " must be finite")
@@ -455,7 +526,7 @@ class BoundSharedInterpreter:
             )
         return parsed
 
-    def run(self, *, assert_run_open=None) -> SharedInterpreterResult:
+    def run(self, *, assert_run_open=None, prepared: PreparedSharedProgram | None = None) -> SharedInterpreterResult:
         # Host-local veto only. No caller/worker semantic option or flight
         # authority; recovery remains owned by the surrounding host.
         if assert_run_open is not None and not callable(assert_run_open):
@@ -465,13 +536,16 @@ class BoundSharedInterpreter:
             raise SharedInterpreterHostError("bound shared interpreter is one-shot")
         self._used = True
         check_open()
-        if not _WORKER.is_file():
-            raise SharedInterpreterHostError(
-                "shared interpreter worker is unavailable"
-            )
+        if prepared is None:
+            if not _WORKER.is_file():
+                raise SharedInterpreterHostError("shared interpreter worker is unavailable")
+            execution = _standalone_execution(self._ast_binding, check_open)
+        else:
+            if type(prepared) is not PreparedSharedProgram:
+                raise SharedInterpreterHostError("exact prepared interpreter is required")
+            execution = prepared.execute(self._ast_binding, self._safety, assert_run_open)
         expected_call_id = 1
-        with _worker_session(check_open, "could not start shared interpreter") as io:
-            io.write({"op": "run-bound-program", "astBinding": self._ast_binding})
+        with execution as io:
             while True:
                 message = io.read()
                 message_type = message.get("type")

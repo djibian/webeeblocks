@@ -157,12 +157,65 @@ def exercise(dynamic_run, mode):
         finally:
             sys.argv = old
 
+    # Instrument the actual process launch before staging. For worker stalls,
+    # preload a test-only hook into the real worker; it validates the exact
+    # program and reports readiness, then refuses to read any further input.
+    worker_stall = mode in ("worker", "worker-pipe", "worker-kill-fail")
+    temp = tempfile.TemporaryDirectory()
+    marker = Path(temp.name) / "started"
+    preload = Path(temp.name) / "stall.js"
+    preload.write_text(
+        "const fs=require('fs');const orig=process.stdout.write.bind(process.stdout);"
+        "process.stdout.write=(chunk,...rest)=>{"
+        "if(JSON.parse(String(chunk)).type==='validated'){"
+        "fs.writeSync(1,chunk);fs.writeFileSync(" + json.dumps(str(marker)) +
+        ",'yes');for(;;){}}return orig(chunk,...rest);};", encoding="utf-8")
+    processes = []
+    launches = []
+    continuation_read = Event()
+    real_read = shared_interpreter_host._WorkerIO.read
+
+    def observe_read(io):
+        if worker_stall and ("transport-send", "epoch-after") in base.EVENTS:
+            continuation_read.set()
+        return real_read(io)
+
+    real_popen = shared_interpreter_host.subprocess.Popen
+    ground_launch_entered = Event()
+    release_ground_launch = Event()
+
+    def launch(args, **kwargs):
+        launches.append(("transport-send", "epoch-after") in base.EVENTS)
+        if mode == "prepared-ground-eof":
+            ground_launch_entered.set()
+            assert release_ground_launch.wait(2), "test must release delayed ground launch"
+        if worker_stall:
+            args = [args[0], "-r", str(preload), *args[1:]]
+        process = real_popen(args, **kwargs)
+        processes.append((process, process.kill))
+        return process
+
+    if mode in ("prepared-refusal", "prepared-dead"):
+        real_decision = base.FakeTeacherChannel.receive_authorization_for_binding
+        def decision(self, authorizer, binding):
+            assert len(processes) == 1
+            if mode == "prepared-refusal":
+                raise RuntimeError("injected teacher refusal")
+            receipt = real_decision(self, authorizer, binding)
+            process, kill = processes[0]
+            kill()
+            process.wait(timeout=2)
+            return receipt
+        base.FakeTeacherChannel.receive_authorization_for_binding = decision
+
     thread = Thread(target=run_host, daemon=True)
     with patch.object(caller_lifetime, "CallerLifetime", make_lifetime), \
          patch.object(base.activation, "_execute_exact_wait", expire_during_wait), \
          patch.object(dynamic_run_activation, "_execute_exact_wait", expire_during_wait), \
          patch.object(physical_dynamic_preflight, "_validate_sequence", proof_once), \
          patch.object(physical_run_dispatch, "activate_validated_dynamic_run", observe_handoff), \
+         patch.object(shared_interpreter_host.subprocess, "Popen", launch), \
+         patch.object(shared_interpreter_host._WorkerIO, "read", observe_read), \
          redirect_stderr(diagnostics):
         thread.start()
         try:
@@ -176,6 +229,43 @@ def exercise(dynamic_run, mode):
             })
             if not response_stall or partial_reply:
                 assert read_line(caller_stream)["ok"] is True
+            if mode == "prepared-ground-eof":
+                assert dynamic_run and ground_launch_entered.wait(1)
+                caller_peer.shutdown(socket.SHUT_WR)
+                assert observed[0]._closed.wait(1)
+                assert observed[0].close_reason == "caller EOF"
+                release_ground_launch.set()
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                assert not owner_ready.is_set() and not base.ACTIVATION_COMPLETED.is_set()
+                assert "power-cycle" not in base.EVENTS
+                assert not any(isinstance(e, tuple) and e[0] in
+                               ("transport-send", "terminal-land", "dynamic-land")
+                               for e in base.EVENTS)
+                temp.cleanup()
+                print("PASS cancelled delayed ground launch: reaped, no reset, takeoff or owner")
+                return
+
+            if mode in ("prepared-refusal", "prepared-dead"):
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                reply = read_line(caller_stream)
+                assert reply["ok"] is False
+                caller_peer.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                assert not owner_ready.is_set() and not base.ACTIVATION_COMPLETED.is_set()
+                assert not any(isinstance(e, tuple) and e[0] in
+                               ("transport-send", "terminal-land", "dynamic-land")
+                               for e in base.EVENTS)
+                if mode == "prepared-dead":
+                    assert sum(isinstance(e, tuple) and e[0] == "teacher-close" for e in base.EVENTS) == 1
+                    assert base.EVENTS.count("watchdog-stop") == 1
+                temp.cleanup()
+                print("PASS", mode, "reaped/no takeoff or owner")
+                return
+
             assert base.ACTIVATION_COMPLETED.wait(2)
             assert len(observed) == 1 and observed[0]._deadline == 210
             expected_reason = "mission deadline reached"
@@ -218,61 +308,53 @@ def exercise(dynamic_run, mode):
                 assert clock.now == 210
             elif mode in ("worker", "worker-pipe", "worker-kill-fail"):
                 assert dynamic_run
-                with tempfile.TemporaryDirectory() as tmp:
-                    worker = Path(tmp) / "worker.js"
-                    marker = Path(tmp) / "started"
-                    worker.write_text("require('fs').writeFileSync(__dirname+'/started','yes');for (;;) {}", encoding="utf-8")
-                    # Takeoff and the real pre-effect validator have already
-                    # completed. Substitute only the in-flight Node worker.
-                    processes = []
-                    real_popen = shared_interpreter_host.subprocess.Popen
-                    def launch(*args, **kwargs):
-                        process = real_popen(*args, **kwargs)
-                        processes.append((process, process.kill))
-                        if mode in ("worker-pipe", "worker-kill-fail"):
-                            import fcntl
-                            fcntl.fcntl(process.stdin, fcntl.F_SETPIPE_SZ, 4096)
-                            assert fcntl.fcntl(process.stdin, fcntl.F_GETPIPE_SZ) == 4096
-                        if mode == "worker-kill-fail":
-                            def failed_kill():
-                                raise OSError("injected kill failure")
-                            process.kill = failed_kill
-                        return process
-                    with patch.object(shared_interpreter_host, "_WORKER", worker), \
-                         patch.object(shared_interpreter_host.subprocess, "Popen", launch):
-                        try:
-                            send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
-                            limit = monotonic() + 1.5
-                            while not marker.exists() and monotonic() < limit:
-                                sleep(.005)
-                            assert marker.exists(), "in-flight worker never entered computation"
-                            clock.now = 210
-                            reply = read_line(caller_stream)
-                            assert reply["ok"] is False, reply
-                            causes = reply["diagnostic"]["causes"]
-                            assert any("mission deadline reached" in x.get("message", "") for x in causes), causes
-                            worker_evidence = next(x["worker"] for x in causes if "worker" in x)
-                            assert len(processes) == 1
-                            process = processes[0][0]
-                            if mode == "worker-kill-fail":
-                                assert worker_evidence["hostTerminated"] is False
-                                assert worker_evidence["exitCodeAfterTermination"] is None
-                                assert "kill: OSError" in worker_evidence["terminationErrors"]
-                                assert "wait: TimeoutExpired" in worker_evidence["terminationErrors"]
-                                assert "input" in worker_evidence["pendingPipes"]
-                                assert process.poll() is None, "test must keep child alive through recovery"
-                                assert base.EVENTS.count("watchdog-stop") == 1, base.EVENTS
-                            else:
-                                assert worker_evidence["hostTerminated"] is True, worker_evidence
-                                assert worker_evidence["exitCodeAfterTermination"] is not None
-                                assert not worker_evidence["pendingPipes"]
-                                assert process.poll() is not None
-                        finally:
-                            for process, real_kill in processes:
-                                if process.poll() is None:
-                                    # Harnais de nettoyage seulement: jamais le chemin produit.
-                                    real_kill()
-                                    process.wait(timeout=2)
+                assert owner_ready.wait(1), "prepared worker was not handed off"
+                assert len(processes) == 1 and marker.exists()
+                process, real_kill = processes[0]
+                if mode in ("worker-pipe", "worker-kill-fail"):
+                    import fcntl
+                    # The continuation frame is deliberately small. Force a
+                    # real full kernel pipe AFTER successful ground validation;
+                    # the stalled child never reads these harness-only bytes.
+                    fcntl.fcntl(process.stdin, fcntl.F_SETPIPE_SZ, 4096)
+                    assert fcntl.fcntl(process.stdin, fcntl.F_GETPIPE_SZ) == 4096
+                    assert os.write(process.stdin.fileno(), b"x" * 4096) == 4096
+                if mode == "worker-kill-fail":
+                    def failed_kill():
+                        raise OSError("injected kill failure")
+                    process.kill = failed_kill
+                try:
+                    send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                    if mode in ("worker-pipe", "worker-kill-fail"):
+                        limit = monotonic() + 1
+                        while not any(t.name == "shared-interpreter-stdin" for t in live_threads()) and monotonic() < limit:
+                            sleep(.005)
+                        assert any(t.name == "shared-interpreter-stdin" for t in live_threads())
+                    else:
+                        assert continuation_read.wait(1), "host never waited for worker continuation"
+                    clock.now = 210
+                    reply = read_line(caller_stream)
+                    assert reply["ok"] is False, reply
+                    causes = reply["diagnostic"]["causes"]
+                    assert any("mission deadline reached" in x.get("message", "") for x in causes), causes
+                    worker_evidence = next(x["worker"] for x in causes if "worker" in x)
+                    if mode == "worker-kill-fail":
+                        assert worker_evidence["hostTerminated"] is False
+                        assert worker_evidence["exitCodeAfterTermination"] is None
+                        assert "kill: OSError" in worker_evidence["terminationErrors"]
+                        assert "wait: TimeoutExpired" in worker_evidence["terminationErrors"]
+                        assert "input" in worker_evidence["pendingPipes"]
+                        assert process.poll() is None, "test must keep child alive through recovery"
+                        assert base.EVENTS.count("watchdog-stop") == 1, base.EVENTS
+                    else:
+                        assert worker_evidence["hostTerminated"] is True, worker_evidence
+                        assert worker_evidence["exitCodeAfterTermination"] is not None
+                        assert not worker_evidence["pendingPipes"]
+                        assert process.poll() is not None
+                finally:
+                    if process.poll() is None:
+                        real_kill()
+                        process.wait(timeout=2)
             else:
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)
@@ -294,11 +376,18 @@ def exercise(dynamic_run, mode):
                     assert 0 < len(prefix) < 7000 and "\n" not in prefix, len(prefix)
                     assert prefix.startswith('{"error":'), prefix[:100]
         finally:
+            release_ground_launch.set()
             caller_stream.close()
             caller_peer.close()
             teacher_peer.close()
             thread.join(2)
 
+    temp.cleanup()
+    if dynamic_run:
+        # In particular the parent of R6 records [False, True] for
+        # prepared-launch; no new process may start once flying.
+        assert launches == [False], ("expected one ground launch", launches)
+        assert all(p.poll() is not None for p, _ in processes), "parked worker leaked"
     if mode.startswith("proof-"):
         assert dynamic_run and proofs == [False], (
             "expected one pre-effect proof and no airborne proof", proofs)
@@ -306,7 +395,7 @@ def exercise(dynamic_run, mode):
 
     if mode == "proof-handoff":
         assert not owner_ready.is_set(), "expired activation transferred ordinary ownership"
-    elif mode == "proof-execute":
+    elif mode in ("proof-execute", "prepared-launch"):
         assert owner_ready.is_set(), "execution contrast did not reach ordinary owner"
 
     events = base.EVENTS

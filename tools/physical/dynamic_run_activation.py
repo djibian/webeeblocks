@@ -46,7 +46,7 @@ from powered_session_authority import (
     make_cflib_stm_deck_power_cycle,
 )
 from production_takeoff_run import ProductionTakeoffRunController
-from shared_interpreter_host import SharedInterpreterHostError, validate_bound_shared_program
+from shared_interpreter_host import SharedInterpreterHostError, PreparedSharedProgram
 from supervisor_state import FreshSupervisorStateReader
 from takeoff_transport import TakeoffTransportError, TrustedTakeoffTransport
 from teacher_run_authorization import PhysicalRunBinding, TrustedTeacherAuthorizer
@@ -100,17 +100,35 @@ def activate_validated_dynamic_run(
     # existing JS product validator and conservative dynamic physical envelope,
     # but no backend/effect surface.
     try:
-        safety = validate_bound_shared_program(staged_binding.ast_binding)
+        prepared = PreparedSharedProgram(staged_binding.ast_binding, assert_run_open=assert_run_open)
     except Exception as exc:
         if isinstance(exc, (SharedInterpreterHostError, RuntimeError)):
             raise DynamicRunActivationError(
                 "teacher-bound dynamic program failed pre-effect shared validation"
             ) from exc
         raise
+    try:
+        return _activate_prepared_dynamic_run(
+            uri=uri, session=session, bridge=bridge, teacher_socket=teacher_socket,
+            staged_binding=staged_binding, execution_domain=execution_domain,
+            assertion_timeout_seconds=assertion_timeout_seconds,
+            assert_run_open=assert_run_open, begin_mission=begin_mission,
+            prepared=prepared, check_open=check_open,
+        )
+    except BaseException as exc:
+        prepared.close(exc)
+        raise
+
+
+def _activate_prepared_dynamic_run(
+    *, uri, session, bridge, teacher_socket, staged_binding, execution_domain,
+    assertion_timeout_seconds, assert_run_open, begin_mission, prepared, check_open,
+):
+    safety = prepared.safety_evidence
     if safety.ast_binding != staged_binding.ast_binding:
         raise DynamicRunActivationError("pre-effect validation changed the exact AST binding")
 
-    check_open()
+    prepared.assert_ready()
     begin_replacement = getattr(bridge, "begin_post_reset_replacement", None)
     install_replacement = getattr(bridge, "install_post_reset_session", None)
     if not callable(begin_replacement) or not callable(install_replacement):
@@ -264,7 +282,9 @@ def activate_validated_dynamic_run(
             # existing supervisor postconditions immediately before emission.
             if self._assert_current_authority() != binding:
                 raise TakeoffTransportError("pre-takeoff range run binding changed")
-            return super()._read_fresh_pre_takeoff()
+            state = super()._read_fresh_pre_takeoff()
+            prepared.assert_ready()
+            return state
 
         def _read_current_binding(self) -> PhysicalRunBinding:
             binding = self.teacher_binding
@@ -289,12 +309,17 @@ def activate_validated_dynamic_run(
         host_bound_transport_factory=host_bound_transport_factory,
         execution_domain=execution_domain,
     )
+    def begin_prepared_mission():
+        prepared.assert_ready()
+        if begin_mission is not None:
+            begin_mission()
+
     try:
         controller.start(
             profile_id=staged_binding.profile_id,
             ast_binding=staged_binding.ast_binding,
             previous_connection_epoch=previous_epoch,
-            begin_mission=begin_mission,
+            begin_mission=begin_prepared_mission,
         )
     finally:
         decision_channel.close()
@@ -409,7 +434,7 @@ def activate_validated_dynamic_run(
             timing_policy=HighLevelTimingPolicy(),
             execute_wait=execute_wait,
         )
-        dynamic_run = BoundDynamicPhysicalRun(backend)
+        dynamic_run = BoundDynamicPhysicalRun(backend, prepared=prepared)
     except Exception as exc:
         _terminal_shutdown(controller)
         if isinstance(exc, DynamicRunActivationError):
@@ -478,7 +503,7 @@ def activate_validated_dynamic_run(
 
     try:
         owner = _ActivatedDynamicRunController()
-        check_open()
+        prepared.assert_ready()
         return owner
     except Exception:
         _terminal_shutdown(controller)

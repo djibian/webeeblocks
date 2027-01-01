@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dynamic_physical_backend import TrustedDynamicPhysicalBackend
-from shared_interpreter_host import BoundSharedInterpreter, SharedInterpreterHostError
+from shared_interpreter_host import BoundSharedInterpreter, PreparedSharedProgram, SharedInterpreterHostError
 
 
 class DynamicPhysicalRunError(RuntimeError):
@@ -34,10 +34,15 @@ class DynamicPhysicalRunResult:
 class BoundDynamicPhysicalRun:
     """One-shot owner of an exact bound shared-interpreter physical execution."""
 
-    def __init__(self, backend: TrustedDynamicPhysicalBackend) -> None:
+    def __init__(self, backend: TrustedDynamicPhysicalBackend, *, prepared: PreparedSharedProgram) -> None:
         if type(backend) is not TrustedDynamicPhysicalBackend:
             raise DynamicPhysicalRunError("exact trusted dynamic physical backend is required")
+        if (type(prepared) is not PreparedSharedProgram
+                or prepared.safety_evidence is not backend.safety_evidence
+                or prepared.safety_evidence.ast_binding != backend.ast_binding):
+            raise DynamicPhysicalRunError("exact prepared interpreter is required")
         self._backend = backend
+        self._prepared = prepared
         self._used = False
 
     @property
@@ -53,7 +58,7 @@ class BoundDynamicPhysicalRun:
                 self._backend.ast_binding, self._backend,
                 safety_evidence=self._backend.safety_evidence,
             ).run(
-                assert_run_open=assert_run_open)
+                assert_run_open=assert_run_open, prepared=self._prepared)
         except Exception as exc:
             if isinstance(exc, DynamicPhysicalRunError):
                 raise
@@ -64,7 +69,10 @@ class BoundDynamicPhysicalRun:
 
     def close(self) -> None:
         try:
-            self._backend.close()
+            try:
+                self._prepared.close()
+            finally:
+                self._backend.close()
         except Exception as exc:
             raise DynamicPhysicalRunError(
                 "dynamic physical run observer teardown is uncertain"

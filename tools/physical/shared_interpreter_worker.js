@@ -76,7 +76,7 @@ async function rpc(method, args) {
     const startup = JSON.parse(readLineSync());
     if (
       !exactKeys(startup, ['op', 'astBinding']) ||
-      (startup.op !== 'run-bound-program' && startup.op !== 'validate-bound-program')
+      !['run-bound-program', 'validate-bound-program', 'prepare-bound-program'].includes(startup.op)
     )
       throw new Error('malformed shared interpreter startup');
     if (typeof startup.astBinding !== 'string' || !startup.astBinding.trim() || startup.astBinding !== startup.astBinding.trim())
@@ -95,10 +95,15 @@ async function rpc(method, args) {
       setLight: (color) => rpc('setLight', [color]),
       readRange: (direction) => rpc('readRange', [direction])
     };
-    if (startup.op === 'validate-bound-program') {
+    if (startup.op !== 'run-bound-program') {
       Interpreter.validateBackendCapabilities(ast, backend);
       send({type: 'validated', ok: true});
-      return;
+      if (startup.op === 'validate-bound-program') return;
+      // Exact validated AST stays in this one-shot child. No command, new
+      // AST, backend request, or effect is allowed before host continuation.
+      const resume = JSON.parse(readLineSync());
+      if (!exactKeys(resume, ['op']) || resume.op !== 'execute-prepared-program')
+        throw new Error('malformed prepared interpreter continuation');
     }
     const result = await Interpreter.run(ast, backend, {hooks: {
       beforeStep: (context) => {

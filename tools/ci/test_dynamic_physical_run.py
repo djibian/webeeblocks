@@ -21,7 +21,7 @@ def require(condition: bool, message: str) -> None:
 
 class FakeBackend:
     ast_binding = "canonical-ast"
-    safety_evidence = object()
+    safety_evidence = SimpleNamespace(ast_binding=ast_binding)
 
     def __init__(self) -> None:
         self.closed = 0
@@ -30,9 +30,17 @@ class FakeBackend:
         self.closed += 1
 
 
+class FakePrepared:
+    safety_evidence = FakeBackend.safety_evidence
+
+    def close(self):
+        pass
+
+
 def test_exact_backend_and_one_shot_execution() -> None:
     original_backend = subject.TrustedDynamicPhysicalBackend
     original_interpreter = subject.BoundSharedInterpreter
+    original_prepared = subject.PreparedSharedProgram
 
     class ExactBackend(FakeBackend):
         pass
@@ -45,15 +53,17 @@ def test_exact_backend_and_one_shot_execution() -> None:
             self.ast_binding = ast_binding
             self.backend = backend
 
-        def run(self, *, assert_run_open=None):
+        def run(self, *, assert_run_open=None, prepared=None):
+            require(type(prepared) is FakePrepared, "prepared worker was not passed through")
             self.calls.append((self.ast_binding, self.backend, assert_run_open))
             return SimpleNamespace(remaining_budget=7, variables={})
 
     subject.TrustedDynamicPhysicalBackend = ExactBackend
     subject.BoundSharedInterpreter = FakeInterpreter
+    subject.PreparedSharedProgram = FakePrepared
     try:
         backend = ExactBackend()
-        run = subject.BoundDynamicPhysicalRun(backend)
+        run = subject.BoundDynamicPhysicalRun(backend, prepared=FakePrepared())
         guard = lambda: None
         result = run.execute(assert_run_open=guard)
         require(result.accepted is True, "successful bound run must return non-authority acceptance data")
@@ -72,11 +82,13 @@ def test_exact_backend_and_one_shot_execution() -> None:
     finally:
         subject.TrustedDynamicPhysicalBackend = original_backend
         subject.BoundSharedInterpreter = original_interpreter
+        subject.PreparedSharedProgram = original_prepared
 
 
 def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> None:
     original_backend = subject.TrustedDynamicPhysicalBackend
     original_interpreter = subject.BoundSharedInterpreter
+    original_prepared = subject.PreparedSharedProgram
 
     class ExactBackend(FakeBackend):
         pass
@@ -85,15 +97,16 @@ def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> No
         def __init__(self, _ast_binding: str, _backend: object, *, safety_evidence) -> None:
             require(safety_evidence is _backend.safety_evidence, "proof was not reused")
 
-        def run(self, *, assert_run_open=None):
+        def run(self, *, assert_run_open=None, prepared=None):
             require(assert_run_open is None, "unexpected assertion for unbound unit test")
             raise RuntimeError("worker lost")
 
     subject.TrustedDynamicPhysicalBackend = ExactBackend
     subject.BoundSharedInterpreter = FailingInterpreter
+    subject.PreparedSharedProgram = FakePrepared
     try:
         backend = ExactBackend()
-        run = subject.BoundDynamicPhysicalRun(backend)
+        run = subject.BoundDynamicPhysicalRun(backend, prepared=FakePrepared())
         try:
             run.execute()
         except subject.DynamicPhysicalRunError as exc:
@@ -106,6 +119,7 @@ def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> No
     finally:
         subject.TrustedDynamicPhysicalBackend = original_backend
         subject.BoundSharedInterpreter = original_interpreter
+        subject.PreparedSharedProgram = original_prepared
 
 
 def run_production_regression(relative_path: str, label: str) -> None:

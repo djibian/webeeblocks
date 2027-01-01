@@ -157,6 +157,7 @@ class ReadinessTests(unittest.TestCase):
             def __init__(self, **kwargs):
                 factories.append(kwargs["host_bound_transport_factory"])
             def start(self, **kwargs):
+                exercise_transport()
                 raise Captured()
 
         f = takeoff_test.Fixture("pre-range")
@@ -176,12 +177,10 @@ class ReadinessTests(unittest.TestCase):
         host_socket, peer_socket = socket.socketpair()
         self.addCleanup(host_socket.close)
         self.addCleanup(peer_socket.close)
-        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
-             patch.object(activation, "_assert_current_program", assert_program):
-            with self.assertRaises(Captured):
-                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session,
-                    bridge=bridge, teacher_socket=host_socket, staged_binding=f.binding,
-                    execution_domain=f.execution)
+        # Execute the captured real transport inside activation, while its
+        # exact prepared worker is still live. The intentional Captured exit
+        # then closes that worker rather than reusing a cancelled owner.
+        def exercise_transport():
             transport = factories[0](crazyflie=f.cf, execution_domain=f.execution,
                 acknowledgement_domain=f.ack, safelink_guard=f.safelink,
                 teacher_authorization=f.authorization, powered_session=f.powered,
@@ -212,6 +211,13 @@ class ReadinessTests(unittest.TestCase):
             self.assertTrue(result.accepted)
             self.assertEqual(len(f.cf.send_calls), 1)
             self.assertEqual(f.cf.send_calls[0][0], 9)
+
+        with patch.object(activation, "ProductionTakeoffRunController", Controller), \
+             patch.object(activation, "_assert_current_program", assert_program):
+            with self.assertRaises(Captured):
+                activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session,
+                    bridge=bridge, teacher_socket=host_socket, staged_binding=f.binding,
+                    execution_domain=f.execution)
 
 
 if __name__ == "__main__":
