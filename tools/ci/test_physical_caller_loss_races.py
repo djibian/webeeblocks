@@ -75,20 +75,28 @@ def test_host_wait_completion_and_epoch_races():
             print("PASS host EOF race", "dynamic" if dynamic else "static", mode)
 
 
-def test_effect_ack_and_completion_loss_never_resend():
+def test_effect_ack_and_completion_loss_never_resend(*, deadline=False):
     # Run in a fresh process after the host fixture monkeypatches: these are the
     # real authority, effect, acknowledgement and production recovery classes.
     for mode in ("ACK", "missing-ACK", "completion", "epoch-loss"):
         known_completion = mode in ("ACK", "completion")
         cf = effect_tests.FakeCrazyflie(reply_status=0 if known_completion else None)
-        fixture = effect_tests.Fixture("EOF-effect-" + mode, cf)
+        trigger = "deadline" if deadline else "EOF"
+        fixture = effect_tests.Fixture(trigger + "-effect-" + mode, cf)
         host, peer = socket.socketpair()
         stream = host.makefile("r", encoding="utf-8")
-        lifetime = CallerLifetime(stream, max_message_bytes=8192)
+        clock = [0.0]
+        lifetime = CallerLifetime(stream, max_message_bytes=8192, clock=lambda: clock[0])
+        if deadline:
+            lifetime.begin_mission(210.0)
 
         def lose():
-            peer.shutdown(socket.SHUT_WR)
-            assert lifetime._closed.wait(1), "real socket EOF not observed"
+            if deadline:
+                clock[0] = 210.0
+                assert lifetime.close_reason == "mission deadline reached"
+            else:
+                peer.shutdown(socket.SHUT_WR)
+                assert lifetime._closed.wait(1), "real socket EOF not observed"
 
         try:
             original_binding = fixture.transport._read_current_binding
@@ -146,7 +154,7 @@ def test_effect_ack_and_completion_loss_never_resend():
             assert not fixture.authorization.active
             assert len(cf.send_calls) == (2 if known_completion else 1)
             assert owner.recovery_outcome.startswith("landed:") == known_completion
-            print("PASS real effect/ACK/completion EOF race", mode)
+            print("PASS real effect/ACK/completion", trigger, "race", mode)
         finally:
             peer.close()
             lifetime.stop()
@@ -270,6 +278,7 @@ if __name__ == "__main__":
     # isolated rather than accidentally validating the host's fake transports.
     if sys.argv[1:] == ["--effects"]:
         test_effect_ack_and_completion_loss_never_resend()
+        test_effect_ack_and_completion_loss_never_resend(deadline=True)
     elif not sys.argv[1:]:
         import subprocess
         test_saturated_ordinary_socket_half_close_revokes_real_caller()

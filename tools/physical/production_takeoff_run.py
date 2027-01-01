@@ -145,11 +145,14 @@ class ProductionTakeoffRunController:
         profile_id: str,
         ast_binding: str,
         previous_connection_epoch: str,
+        begin_mission=None,
     ) -> ActivePhysicalTakeoffRun:
         """Establish one exact run and reach ``flying`` only through real domains."""
         if self._used:
             raise ProductionTakeoffRunError("production takeoff controller is one-shot")
         self._used = True
+        if begin_mission is not None and not callable(begin_mission):
+            raise ProductionTakeoffRunError("host mission deadline callback is unavailable")
 
         profile = _text(profile_id, "profileId")
         ast = _text(ast_binding, "astBinding")
@@ -238,6 +241,10 @@ class ProductionTakeoffRunController:
                 crazyflie, self._execution, acknowledgement, safelink, receipt,
                 established, watchdog, supervisor,
             )
+            # Start before the first possible takeoff emission, not after
+            # completion and not during preflight/teacher deliberation.
+            if begin_mission is not None:
+                begin_mission()
             result = transport.send_from_authorized_ast()
             if type(result) is not high_level_ack.HighLevelAckResult or result.accepted is not True:
                 raise ProductionTakeoffRunError("takeoff was not positively acknowledged")

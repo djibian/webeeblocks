@@ -240,6 +240,7 @@ def activate_validated_run(
     execution_domain: PhysicalExecutionDomain,
     assertion_timeout_seconds: float = 1.0,
     assert_run_open=None,
+    begin_mission=None,
 ):
     """Activate one exact host-validated run and return its trusted controller.
 
@@ -418,6 +419,7 @@ def activate_validated_run(
             profile_id=staged_binding.profile_id,
             ast_binding=staged_binding.ast_binding,
             previous_connection_epoch=previous_epoch,
+            begin_mission=begin_mission,
         )
     finally:
         decision_channel.close()
@@ -680,6 +682,8 @@ def activate_validated_run(
             if self._terminal:
                 raise PhysicalRunActivationError("physical program is terminal; no retry")
             try:
+                if assert_run_open is not None:
+                    assert_run_open()
                 result = self._execute_next_inflight()
                 if getattr(result, "accepted", None) is not True:
                     raise PhysicalRunActivationError("exact physical effect was rejected")

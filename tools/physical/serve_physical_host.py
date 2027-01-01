@@ -54,6 +54,8 @@ if __name__ == "__main__":
 
         max_message_bytes = 8192
         assertion_timeout_seconds = 1.0
+        # Product mission ceiling, not an attested endurance/landing bound.
+        mission_duration_seconds = 210.0
 
         parser = argparse.ArgumentParser(
             description="WebeeBlocks trusted physical-host composition root"
@@ -160,6 +162,7 @@ if __name__ == "__main__":
                             execution_domain=execution_domain,
                             assertion_timeout_seconds=assertion_timeout_seconds,
                             assert_run_open=caller_lifetime.assert_open,
+                            begin_mission=lambda: caller_lifetime.begin_mission(mission_duration_seconds),
                         )
                 except Exception as exc:
                     activation_state["error"] = exc

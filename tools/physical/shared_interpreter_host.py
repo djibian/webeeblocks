@@ -26,6 +26,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import subprocess
 from threading import Lock, Thread
+from time import monotonic
 from typing import Protocol, TextIO
 
 from physical_dynamic_preflight import (
@@ -137,7 +138,8 @@ def _worker_failure(detail, prefix="shared interpreter failed closed"):
 class _LinePump:
     """Read child stdout without letting a silent child block the trusted host."""
 
-    def __init__(self, stream: TextIO) -> None:
+    def __init__(self, stream: TextIO, assert_run_open=None) -> None:
+        self._assert_run_open = assert_run_open
         self._queue: Queue[object] = Queue()
 
         def pump() -> None:
@@ -155,12 +157,23 @@ class _LinePump:
         Thread(target=pump, name="shared-interpreter-stdout", daemon=True).start()
 
     def read(self) -> str:
-        try:
-            item = self._queue.get(timeout=_PROTOCOL_IDLE_TIMEOUT_SECONDS)
-        except Empty as exc:
-            raise SharedInterpreterHostError(
-                "shared interpreter protocol timed out"
-            ) from exc
+        # The idle timeout is not refreshed by cancellation polling. Validation
+        # without an ordinary-run assertion retains the original behavior.
+        deadline = monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS
+        while True:
+            if self._assert_run_open is not None:
+                self._assert_run_open()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise SharedInterpreterHostError("shared interpreter protocol timed out")
+            try:
+                item = self._queue.get(timeout=remaining if self._assert_run_open is None
+                                       else min(0.05, remaining))
+            except Empty:
+                continue
+            if self._assert_run_open is not None:
+                self._assert_run_open()
+            break
         if item is _EOF:
             raise SharedInterpreterHostError(
                 "shared interpreter exited before completion"
@@ -327,10 +340,16 @@ class BoundSharedInterpreter:
             )
         return parsed
 
-    def run(self) -> SharedInterpreterResult:
+    def run(self, *, assert_run_open=None) -> SharedInterpreterResult:
+        # Host-local veto only. No caller/worker semantic option or flight
+        # authority; recovery remains owned by the surrounding host.
+        if assert_run_open is not None and not callable(assert_run_open):
+            raise SharedInterpreterHostError("ordinary-run assertion is unavailable")
+        check_open = assert_run_open if assert_run_open is not None else lambda: None
         if self._used:
             raise SharedInterpreterHostError("bound shared interpreter is one-shot")
         self._used = True
+        check_open()
         if not _WORKER.is_file():
             raise SharedInterpreterHostError(
                 "shared interpreter worker is unavailable"
@@ -355,10 +374,11 @@ class BoundSharedInterpreter:
                 "shared interpreter output is unavailable"
             )
 
-        pump = _LinePump(process.stdout)
+        pump = _LinePump(process.stdout, assert_run_open)
         stderr = _StderrTail(process.stderr)
         expected_call_id = 1
         try:
+            check_open()
             self._write(
                 process,
                 {"op": "run-bound-program", "astBinding": self._ast_binding},
@@ -386,6 +406,7 @@ class BoundSharedInterpreter:
                             "shared interpreter call is malformed"
                         )
                     expected_call_id += 1
+                    check_open()
                     try:
                         value = self._dispatch(method, args)
                     except SharedInterpreterHostError as exc:
@@ -397,6 +418,7 @@ class BoundSharedInterpreter:
                         except SharedInterpreterHostError:
                             pass
                         raise
+                    check_open()
                     self._write(
                         process,
                         {
@@ -450,6 +472,7 @@ class BoundSharedInterpreter:
                     raise SharedInterpreterHostError(
                         "shared interpreter exited unsuccessfully"
                     )
+                check_open()
                 return SharedInterpreterResult(remaining, dict(variables))
         except Exception as exc:
             observed_exit = process.poll()

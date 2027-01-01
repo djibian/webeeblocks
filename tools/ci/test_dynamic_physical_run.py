@@ -37,14 +37,14 @@ def test_exact_backend_and_one_shot_execution() -> None:
         pass
 
     class FakeInterpreter:
-        calls: list[tuple[str, object]] = []
+        calls: list[tuple[str, object, object]] = []
 
         def __init__(self, ast_binding: str, backend: object) -> None:
             self.ast_binding = ast_binding
             self.backend = backend
 
-        def run(self):
-            self.calls.append((self.ast_binding, self.backend))
+        def run(self, *, assert_run_open=None):
+            self.calls.append((self.ast_binding, self.backend, assert_run_open))
             return SimpleNamespace(remaining_budget=7, variables={})
 
     subject.TrustedDynamicPhysicalBackend = ExactBackend
@@ -52,11 +52,12 @@ def test_exact_backend_and_one_shot_execution() -> None:
     try:
         backend = ExactBackend()
         run = subject.BoundDynamicPhysicalRun(backend)
-        result = run.execute()
+        guard = lambda: None
+        result = run.execute(assert_run_open=guard)
         require(result.accepted is True, "successful bound run must return non-authority acceptance data")
         require(
-            FakeInterpreter.calls == [("canonical-ast", backend)],
-            "dynamic run must execute exactly the bound shared interpreter/backend pair",
+            FakeInterpreter.calls == [("canonical-ast", backend, guard)],
+            "dynamic run must execute exactly the bound shared interpreter/backend pair and cancellation assertion",
         )
         try:
             run.execute()
@@ -82,7 +83,8 @@ def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> No
         def __init__(self, _ast_binding: str, _backend: object) -> None:
             pass
 
-        def run(self):
+        def run(self, *, assert_run_open=None):
+            require(assert_run_open is None, "unexpected assertion for unbound unit test")
             raise RuntimeError("worker lost")
 
     subject.TrustedDynamicPhysicalBackend = ExactBackend

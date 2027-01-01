@@ -75,6 +75,7 @@ def activate_validated_dynamic_run(
     execution_domain: PhysicalExecutionDomain,
     assertion_timeout_seconds: float = 1.0,
     assert_run_open=None,
+    begin_mission=None,
 ):
     """Activate and return one exact parameter-free dynamic physical run owner."""
     if not isinstance(uri, str) or not uri.startswith("radio://"):
@@ -287,6 +288,7 @@ def activate_validated_dynamic_run(
             profile_id=staged_binding.profile_id,
             ast_binding=staged_binding.ast_binding,
             previous_connection_epoch=previous_epoch,
+            begin_mission=begin_mission,
         )
     finally:
         decision_channel.close()
@@ -424,7 +426,7 @@ def activate_validated_dynamic_run(
                 raise DynamicRunActivationError("dynamic physical program is terminal")
             self._executed = True
             try:
-                result = self._run.execute()
+                result = self._run.execute(assert_run_open=assert_run_open)
                 self._run.close()
                 self._closed = True
                 return result
