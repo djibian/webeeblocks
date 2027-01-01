@@ -76,6 +76,7 @@ def activate_validated_dynamic_run(
     assertion_timeout_seconds: float = 1.0,
     assert_run_open=None,
     begin_mission=None,
+    mission_lifetime=None,
 ):
     """Activate and return one exact parameter-free dynamic physical run owner."""
     if not isinstance(uri, str) or not uri.startswith("radio://"):
@@ -100,7 +101,10 @@ def activate_validated_dynamic_run(
     # existing JS product validator and conservative dynamic physical envelope,
     # but no backend/effect surface.
     try:
-        prepared = PreparedSharedProgram(staged_binding.ast_binding, assert_run_open=assert_run_open)
+        prepared = PreparedSharedProgram(
+            staged_binding.ast_binding, assert_run_open=assert_run_open,
+            mission_lifetime=mission_lifetime,
+        )
     except Exception as exc:
         if isinstance(exc, (SharedInterpreterHostError, RuntimeError)):
             raise DynamicRunActivationError(
@@ -482,10 +486,20 @@ def _activate_prepared_dynamic_run(
 
     owner = None
     prepared_active = None
+    decision_close_pending = True
+
+    def close_decision_once():
+        nonlocal decision_close_pending
+        if decision_close_pending:
+            decision_close_pending = False
+            decision_channel.close()
 
     def begin_prepared_mission():
         nonlocal owner, prepared_active
         prepared.assert_ready()
+        # The receipt is already sealed and independent of its socket.
+        # Finish that ground-only exchange before any takeoff is possible.
+        close_decision_once()
         prepared_active = controller.active_run
         owner = _ActivatedDynamicRunController(prepare_inflight(prepared_active))
         prepared.assert_ready()
@@ -501,7 +515,7 @@ def _activate_prepared_dynamic_run(
                 begin_mission=begin_prepared_mission,
             )
         finally:
-            decision_channel.close()
+            close_decision_once()
         if owner is None or active is not prepared_active or controller.active_run is not prepared_active:
             raise DynamicRunActivationError("causal takeoff lost exact prepared dynamic owner")
         prepared.assert_ready()

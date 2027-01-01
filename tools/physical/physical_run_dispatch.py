@@ -34,4 +34,6 @@ def activate_validated_run(**kwargs):
     # otherwise a later dynamic error reports that dispatch decision as a cause.
     if dynamic:
         return activate_validated_dynamic_run(**kwargs)
+    # Only the prepared dynamic interpreter uses computation silence.
+    kwargs.pop("mission_lifetime", None)
     return activate_validated_static_run(**kwargs)

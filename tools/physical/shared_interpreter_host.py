@@ -29,8 +29,10 @@ from queue import Empty, Full, Queue
 import subprocess
 from threading import Event, Lock, Thread
 from time import monotonic
+from types import MethodType
 from typing import Protocol, TextIO
 
+from caller_lifetime import CallerLifetime
 from physical_dynamic_preflight import (
     ReachablePhysicalEnvelope,
     require_bound_dynamic_program,
@@ -39,8 +41,9 @@ from physical_dynamic_preflight import (
 
 _WORKER = Path(__file__).with_name("shared_interpreter_worker.js")
 _MAX_PROTOCOL_BYTES = 1024 * 1024
-_PROTOCOL_IDLE_TIMEOUT_SECONDS = 2.0
+_PROTOCOL_IDLE_TIMEOUT_SECONDS = 2.0  # Ground validation and standalone runs.
 _PIPE_DELIVERY_TIMEOUT_SECONDS = 2.0  # IPC, not ordinary calculation.
+_PROCESS_EXIT_TIMEOUT_SECONDS = 2.0  # After receipt of a terminal result.
 _POLL_SECONDS = 0.05
 _MOVE_DIRECTIONS = frozenset({"forward", "back", "left", "right"})
 _VERTICAL_DIRECTIONS = frozenset({"up", "down"})
@@ -141,54 +144,90 @@ def _worker_failure(detail, prefix="shared interpreter failed closed"):
 
 
 class _LinePump:
-    """One pending frame for a serial RPC; EOF/error never waits for a slot."""
+    """Bounded UTF-8 frames, with partial delivery distinct from silence."""
 
     def __init__(self, stream: TextIO, check_open) -> None:
         self._check_open = check_open
         self._queue: Queue[str] = Queue(maxsize=1)
         self._ended = Event()
         self._error = None
+        self._partial_since = None
+        self._frame_lock = Lock()
 
         def pump() -> None:
+            pending = bytearray()
             try:
+                # Read available bytes, not readline(): a stuck partial
+                # frame must remain visible even during unbounded-by-idle
+                # mission computation. The pump alone owns this stream.
                 while True:
-                    line = stream.readline(_MAX_PROTOCOL_BYTES + 2)
-                    if not line:
+                    chunk = stream.buffer.read1(4096)
+                    if not chunk:
+                        if pending:
+                            raise SharedInterpreterHostError("shared interpreter output frame truncated")
                         return
-                    try:
-                        self._queue.put_nowait(line)
-                    except Full as exc:
-                        raise SharedInterpreterHostError(
-                            "shared interpreter produced overlapping frames"
-                        ) from exc
+                    with self._frame_lock:
+                        for index, part in enumerate(chunk.split(b"\n")):
+                            if index:
+                                # Finish the preceding frame including its delimiter.
+                                if (self._partial_since is not None
+                                        and monotonic() - self._partial_since >= _PIPE_DELIVERY_TIMEOUT_SECONDS):
+                                    raise SharedInterpreterHostError("shared interpreter output delivery timed out")
+                                pending.append(10)
+                                if len(pending) > _MAX_PROTOCOL_BYTES:
+                                    raise SharedInterpreterHostError("shared interpreter protocol message is too large")
+                                try:
+                                    self._queue.put_nowait(pending.decode("utf-8"))
+                                except Full as exc:
+                                    raise SharedInterpreterHostError(
+                                        "shared interpreter produced overlapping frames"
+                                    ) from exc
+                                pending.clear()
+                                self._partial_since = None
+                            if part:
+                                if self._partial_since is None:
+                                    self._partial_since = monotonic()
+                                pending.extend(part)
+                                # Leave room for newline; size is in bytes.
+                                if len(pending) >= _MAX_PROTOCOL_BYTES:
+                                    raise SharedInterpreterHostError("shared interpreter protocol message is too large")
             except Exception as exc:
                 self._error = exc
             finally:
                 self._ended.set()
-                stream.close()  # only this reader owns the stream
+                stream.close()
         self._thread = Thread(target=pump, name="shared-interpreter-stdout", daemon=True)
         self._thread.start()
 
-    def read(self) -> str:
-        # Keep the existing idle timeout for now; neither IPC nor polling
-        # refreshes it. Removing calculation budgets is a separate experiment.
-        deadline = monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS
+    def _assert_delivery(self):
+        if self._error is not None:
+            raise SharedInterpreterHostError("shared interpreter output failed") from self._error
+        with self._frame_lock:
+            if (self._partial_since is not None
+                    and monotonic() - self._partial_since >= _PIPE_DELIVERY_TIMEOUT_SECONDS):
+                raise SharedInterpreterHostError("shared interpreter output delivery timed out")
+
+    def read(self, *, mission_lifetime=None) -> str:
+        # Only the exact armed trusted mission may wait through pure
+        # computation silence. The same irreversible veto is polled here.
+        check_open = (mission_lifetime.assert_mission_open if mission_lifetime is not None
+                      else self._check_open)
+        deadline = (None if mission_lifetime is not None
+                    else monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS)
         while True:
-            self._check_open()
-            if self._error is not None:
-                raise SharedInterpreterHostError("shared interpreter output failed") from self._error
+            check_open()
+            self._assert_delivery()
             if self._ended.is_set() and self._queue.empty():
                 raise SharedInterpreterHostError("shared interpreter exited before completion")
-            remaining = deadline - monotonic()
+            remaining = _POLL_SECONDS if deadline is None else deadline - monotonic()
             if remaining <= 0:
                 raise SharedInterpreterHostError("shared interpreter protocol timed out")
             try:
                 item = self._queue.get(timeout=min(_POLL_SECONDS, remaining))
             except Empty:
                 continue
-            self._check_open()
-            if self._error is not None:
-                raise SharedInterpreterHostError("shared interpreter output failed") from self._error
+            check_open()
+            self._assert_delivery()
             return item
 
 
@@ -199,6 +238,7 @@ class _WorkerIO:
         self.process = process
         self.check_open = check_open
         self.pump = self.stderr = self.writer = None
+        self.mission_lifetime = None
 
     def start(self):
         if any(s is None for s in (self.process.stdin, self.process.stdout, self.process.stderr)):
@@ -259,7 +299,7 @@ class _WorkerIO:
                 return
 
     def read(self):
-        line = self.pump.read()
+        line = self.pump.read(mission_lifetime=self.mission_lifetime)
         if len(line.encode("utf-8")) > _MAX_PROTOCOL_BYTES:
             raise SharedInterpreterHostError("shared interpreter protocol message is too large")
         try:
@@ -271,7 +311,7 @@ class _WorkerIO:
         return message
 
     def wait_exit(self):
-        deadline = monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS
+        deadline = monotonic() + _PROCESS_EXIT_TIMEOUT_SECONDS
         while True:
             self.check_open()
             remaining = deadline - monotonic()
@@ -370,9 +410,16 @@ class PreparedSharedProgram:
     to its one-shot run or close it on every failure. No restart in flight.
     """
 
-    def __init__(self, ast_binding: str, *, assert_run_open=None):
+    def __init__(self, ast_binding: str, *, assert_run_open=None, mission_lifetime=None):
         if assert_run_open is not None and not callable(assert_run_open):
             raise SharedInterpreterHostError("ordinary-run assertion is unavailable")
+        if mission_lifetime is not None and (
+            type(mission_lifetime) is not CallerLifetime
+            or type(assert_run_open) is not MethodType
+            or assert_run_open != mission_lifetime.assert_open
+        ):
+            raise SharedInterpreterHostError("exact host mission lifetime is required")
+        self._mission_lifetime = mission_lifetime
         self._assert_run_open = assert_run_open
         self._check_open = assert_run_open if assert_run_open is not None else lambda: None
         self._check_open()
@@ -401,6 +448,7 @@ class PreparedSharedProgram:
         self._check_open()
         if (self._closed or self._used or self._io.process.poll() is not None
                 or self._io.pump._ended.is_set() or self._io.pump._error is not None
+                or self._io.pump._partial_since is not None
                 or not self._io.pump._queue.empty()):
             raise SharedInterpreterHostError("prepared shared interpreter is not parked")
 
@@ -411,6 +459,9 @@ class PreparedSharedProgram:
                     or assert_run_open is not self._assert_run_open):
                 raise SharedInterpreterHostError("prepared shared interpreter binding changed")
             self.assert_ready()
+            if self._mission_lifetime is not None:
+                self._mission_lifetime.assert_mission_open()
+                self._io.mission_lifetime = self._mission_lifetime
             self._used = True
             self._io.write({"op": "execute-prepared-program"})
             yield self._io

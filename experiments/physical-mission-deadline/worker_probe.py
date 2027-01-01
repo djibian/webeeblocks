@@ -207,6 +207,83 @@ def test_launch_failure():
     print("PASS launch failure has no backend effect")
 
 
+def test_prepared_requires_armed_exact_mission():
+    with channel() as (life, _, clock):
+        guard = life.assert_open
+        fails(lambda: subject.PreparedSharedProgram(program(), assert_run_open=lambda: None,
+                                                    mission_lifetime=life),
+              "exact host mission lifetime")
+        prepared = subject.PreparedSharedProgram(program(), assert_run_open=guard, mission_lifetime=life)
+        backend = FakeBackend()
+        error = fails(lambda: BoundSharedInterpreter(program(), backend,
+                            safety_evidence=prepared.safety_evidence).run(
+                                assert_run_open=guard, prepared=prepared),
+                      "mission deadline is not armed")
+        assert not backend.trace and prepared._io.process.poll() is not None
+    print("PASS prepared mission computation requires exact armed lifetime")
+
+
+PREPARED_FIXTURE = r"""
+const fs=require('fs'); const b=Buffer.alloc(65536);
+fs.readSync(0,b); fs.writeSync(1,'{"type":"validated","ok":true}\n');
+fs.readSync(0,b);
+"""
+
+
+def test_mission_exit_bound_unchanged():
+    source = PREPARED_FIXTURE + r"""
+fs.writeSync(1,JSON.stringify({type:'done',ok:true,result:{remainingBudget:999,variables:{}}})+'\n');
+for(;;){}
+"""
+    with channel() as (life, _, clock), worker(source) as children, \
+         patch.object(subject, "_PROCESS_EXIT_TIMEOUT_SECONDS", .25):
+        guard = life.assert_open
+        prepared = subject.PreparedSharedProgram(program(), assert_run_open=guard, mission_lifetime=life)
+        life.begin_mission(210)
+        backend = FakeBackend()
+        error = fails(lambda: BoundSharedInterpreter(program(), backend,
+                            safety_evidence=prepared.safety_evidence).run(
+                                assert_run_open=guard, prepared=prepared),
+                      "did not terminate")
+        life.assert_open()
+        assert not backend.trace and error.physical_worker["hostTerminated"]
+        assert children[0][0].poll() is not None
+    print("PASS terminal result keeps separate process-exit limit during armed mission")
+
+
+def test_mission_frame_validation():
+    fragments = PREPARED_FIXTURE + r"""
+const frame=Buffer.from(JSON.stringify({type:'done',ok:true,result:{remainingBudget:999,variables:{'é':42}}})+'\n');
+for(const octet of frame) fs.writeSync(1,Buffer.from([octet]));
+"""
+    with channel() as (life, _, clock), worker(fragments) as children:
+        guard = life.assert_open
+        prepared = subject.PreparedSharedProgram(program(), assert_run_open=guard, mission_lifetime=life)
+        life.begin_mission(210)
+        result = BoundSharedInterpreter(program(), FakeBackend(),
+                    safety_evidence=prepared.safety_evidence).run(assert_run_open=guard, prepared=prepared)
+        assert result.variables == {"é": 42}
+        assert children[0][0].poll() == 0
+    for source, cause in (
+        ("fs.writeSync(1,'{}');", "frame truncated"),
+        ("fs.writeSync(1,Buffer.from([255,10]));", "invalid start byte"),
+        ("fs.writeSync(1,'x'.repeat(1048576));for(;;){}", "message is too large"),
+    ):
+        with channel() as (life, _, clock), worker(PREPARED_FIXTURE + source) as children:
+            guard = life.assert_open
+            prepared = subject.PreparedSharedProgram(program(), assert_run_open=guard, mission_lifetime=life)
+            life.begin_mission(210)
+            backend = FakeBackend()
+            error = fails(lambda: BoundSharedInterpreter(program(), backend,
+                        safety_evidence=prepared.safety_evidence).run(
+                            assert_run_open=guard, prepared=prepared),
+                      "output failed")
+            assert cause in str(error.__cause__), repr(error.__cause__)
+            assert not backend.trace and children[0][0].poll() is not None
+            life.assert_open()
+    print("PASS fragmented UTF-8 frame accepted; truncated/invalid/oversize frame rejected during mission")
+
+
 if __name__ == "__main__":
     test_full_return_pipe()
     test_failure_needs_no_reply()
@@ -214,3 +291,6 @@ if __name__ == "__main__":
     test_stdout_overflow()
     test_exit_wait_and_failed_reap()
     test_launch_failure()
+    test_prepared_requires_armed_exact_mission()
+    test_mission_exit_bound_unchanged()
+    test_mission_frame_validation()

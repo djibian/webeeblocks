@@ -445,3 +445,71 @@ retention of a redundant preparation. Continue with a discriminating
 legitimate-computation-without-RPC experiment (separate computation silence
 from delivery and terminal-process settlement), and physical ownership audit.
 No native Gate, hardware, battery threshold or authorization for flight.
+
+## Eighth experiment: separate computation from IPC and finish decision teardown on the ground
+
+Parent: `01cb91ee03f29b5d9dddc60dae113cd2a2056394`.
+Targets the two residual counterexamples of the independent review
+(issue #157, comment 8288499077).
+
+The teacher decision channel is closed by the existing ground start callback
+before composition and mission commitment. One attempt only; if that attempt
+fails, no departure. The fallback finally closes it if preparation never
+reached that point. The outer raw socket disposal is unchanged and outside
+the physical recovery chain. A retained close is now a ground retention, not
+an airborne one; this is not preemption of an arbitrary OS call.
+
+Only execution of the prepared child with the exact trusted CallerLifetime
+and its original bound assertion callback may use the irreversible armed
+mission deadline instead of the two-second computation-silence limit.
+Ground validation and standalone executions retain the previous idle limit.
+No new physical authority or timer; loss of caller, deadline, and failure
+remain causal vetoes. No change to the worker or JS cost budget or Python
+physical proof budget.
+
+A silent stdout is not the same as an incomplete message. The existing
+stdout pump reads available bytes, accumulates at most one bounded UTF-8
+frame plus the existing single-frame queue, and requires a newline.
+The two-second delivery limit starts when the first bytes of a partial
+frame are observed, not when computation starts; subsequent bytes do not
+refresh it. Truncated EOF, invalid UTF-8, oversize and overlapping frames
+fail closed. The separate bounded input delivery and two-second process
+exit settlement after terminal result are retained. The final worker
+readiness observation also rejects a partial frame. This measures observed
+delivery, not a kernel-level real-time bound.
+
+Reproduce from repository root:
+```sh
+python -W default experiments/physical-mission-deadline/worker_probe.py
+for mode in teacher-close-eof teacher-close-failure compute-finite compute-deadline compute-eof compute-partial; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "$mode"
+done
+```
+
+With only the new host harness substituted on the exact parent,
+`teacher-close-eof` fails: retained close observed FLYING [True].
+Candidate [False], no departure or owner, receipt revoked, watchdog stopped,
+prepared child reaped. The exception variant also refuses departure.
+`compute-finite` on parent fails at 2.006 s with
+"shared interpreter protocol timed out"; candidate completes normally with
+ordinary LAND. This uses a real Node process, the normal AST takeoff /
+set_variable / land, and an injected 2.4 s CPU busy wait in the actual
+Runtime beforeStep hook; it is a discriminating synthetic delay, not a claim
+that this AST naturally takes that time. The infinite-computation variants
+observe more than two seconds of silence while alive and without recovery,
+then inject the 210 s clock boundary or EOF: one eligible fake recovery LAND,
+receipt revoked, no owner, watchdog teardown and child reaped.
+The partial-frame variant instead sends an opening brace and stalls;
+delivery timeout triggers the same recovery without a mission expiration.
+Worker probes cover exact lifetime binding/unarmed rejection, terminal exit
+limit, fragmented valid UTF-8 and truncated/invalid/oversized frames.
+
+Replay: 33 whole host invocations (7 static, 26 dynamic), the previous
+lifetime/commit/response/worker probes with the new worker cases, and 24
+targeted physical regression scripts completed locally. No native Gate,
+real hardware or battery qualification. Synchronous physical operations,
+activation-owner settlement and actual process/OS calls are not universally
+preemptible. No change to the physical envelope or battery policy. Next
+distinguish structural/resource limits of admission/proof from arbitrary
+execution cost ceilings, and continue the physical ownership audit using
+counterexamples rather than adding speculative mechanisms.

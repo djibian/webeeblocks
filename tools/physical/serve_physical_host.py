@@ -161,6 +161,7 @@ if __name__ == "__main__":
                             execution_domain=execution_domain,
                             assertion_timeout_seconds=assertion_timeout_seconds,
                             assert_run_open=caller_lifetime.assert_open,
+                            mission_lifetime=caller_lifetime,
                             begin_mission=lambda: caller_lifetime.begin_mission(mission_duration_seconds),
                         )
                 except Exception as exc:

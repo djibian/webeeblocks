@@ -95,6 +95,9 @@ def exercise(dynamic_run, mode):
         instrument(FakePhysicalTransportBase)
         if dynamic_run:
             instrument(dynamic.FakeDynamicTransport)
+    if mode.startswith("compute-"):
+        assert dynamic_run
+        ast["program"].pop(1)
     if dynamic_run:
         ast["program"].insert(1, {
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
@@ -144,6 +147,20 @@ def exercise(dynamic_run, mode):
             clock.now = 210
             return result
         base.FakeTransportBase.send_from_authorized_ast = expire_before_handoff
+
+    close_entered = Event()
+    release_close = Event()
+    close_airborne = []
+    if mode in ("teacher-close-eof", "teacher-close-failure"):
+        original_close = base.FakeTeacherChannel.close
+        def close(self):
+            close_airborne.append(("transport-send", "epoch-after") in base.EVENTS)
+            close_entered.set()
+            if mode == "teacher-close-failure":
+                raise RuntimeError("injected teacher channel close failure")
+            assert release_close.wait(3), "test must release teacher close"
+            return original_close(self)
+        base.FakeTeacherChannel.close = close
 
     caller_host, caller_peer = socket.socketpair()
     response_stall = mode.startswith("response-")
@@ -200,6 +217,24 @@ def exercise(dynamic_run, mode):
         "if(JSON.parse(String(chunk)).type==='validated'){"
         "fs.writeSync(1,chunk);fs.writeFileSync(" + json.dumps(str(marker)) +
         ",'yes');for(;;){}}return orig(chunk,...rest);};", encoding="utf-8")
+    if mode.startswith("compute-"):
+        interpreter_path = ROOT / "plugins/robot_windows/blockly/webeeblocks/interpreter.js"
+        inject = (
+            "const fs=require('fs');const I=require(" + json.dumps(str(interpreter_path)) +
+            ");const orig=I.run;I.run=(ast,backend,options)=>{"
+            "const before=options.hooks.beforeStep;options.hooks.beforeStep=async c=>{"
+            "if(c.node.kind==='set_variable'&&c.role==='statement'){"
+            "fs.writeFileSync(" + json.dumps(str(marker)) + ",'yes');"
+        )
+        if mode == "compute-finite":
+            inject += "const t=Date.now();while(Date.now()-t<2400){}"
+        elif mode == "compute-partial":
+            inject += "fs.writeSync(1,'{');for(;;){}"
+        else:
+            inject += "for(;;){}"
+        inject += "}return before(c);};return orig(ast,backend,options);};"
+        preload.write_text(inject, encoding="utf-8")
+
     processes = []
     launches = []
     continuation_read = Event()
@@ -219,7 +254,7 @@ def exercise(dynamic_run, mode):
         if mode == "prepared-ground-eof":
             ground_launch_entered.set()
             assert release_ground_launch.wait(2), "test must release delayed ground launch"
-        if worker_stall:
+        if worker_stall or mode.startswith("compute-"):
             args = [args[0], "-r", str(preload), *args[1:]]
         process = real_popen(args, **kwargs)
         processes.append((process, process.kill))
@@ -269,6 +304,26 @@ def exercise(dynamic_run, mode):
             })
             if not response_stall or partial_reply:
                 assert read_line(caller_stream)["ok"] is True
+            if mode == "teacher-close-eof":
+                assert close_entered.wait(1), "teacher close not reached"
+                caller_peer.shutdown(socket.SHUT_WR)
+                assert observed[0]._closed.wait(1)
+                assert observed[0].close_reason == "caller EOF"
+                release_close.set()
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                assert close_airborne == [False], ("teacher close retained flying owner", close_airborne)
+                assert not owner_ready.is_set() and not base.ACTIVATION_COMPLETED.is_set()
+                assert not any(isinstance(e, tuple) and e[0] in
+                               ("transport-send", "terminal-land", "dynamic-land")
+                               for e in base.EVENTS)
+                assert sum(isinstance(e, tuple) and e[0] == "teacher-close" for e in base.EVENTS) == 1
+                assert base.EVENTS.count("watchdog-stop") == 1
+                temp.cleanup()
+                print("PASS one teacher close on ground; retained close + EOF prevents departure")
+                return
+
             if mode == "prepared-ground-eof":
                 assert dynamic_run and ground_launch_entered.wait(1)
                 caller_peer.shutdown(socket.SHUT_WR)
@@ -330,7 +385,7 @@ def exercise(dynamic_run, mode):
                 print("PASS dead prepared worker after causal takeoff -> exactly one eligible recovery, no owner")
                 return
 
-            if mode in ("prepared-refusal", "prepared-dead", "composition-epoch-change"):
+            if mode in ("prepared-refusal", "prepared-dead", "composition-epoch-change", "teacher-close-failure"):
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)
                 assert reply["ok"] is False
@@ -342,9 +397,11 @@ def exercise(dynamic_run, mode):
                 assert not any(isinstance(e, tuple) and e[0] in
                                ("transport-send", "terminal-land", "dynamic-land")
                                for e in base.EVENTS)
-                if mode in ("prepared-dead", "composition-epoch-change"):
+                if mode in ("prepared-dead", "composition-epoch-change", "teacher-close-failure"):
                     assert sum(isinstance(e, tuple) and e[0] == "teacher-close" for e in base.EVENTS) == 1
                     assert base.EVENTS.count("watchdog-stop") == 1
+                if mode == "teacher-close-failure":
+                    assert close_airborne == [False], close_airborne
                 if mode == "composition-epoch-change":
                     assert composition_airborne == [False]
                     assert any("not bound to the exact active host epoch" in
@@ -355,6 +412,56 @@ def exercise(dynamic_run, mode):
 
             assert base.ACTIVATION_COMPLETED.wait(2)
             assert len(observed) == 1 and observed[0]._deadline == 210
+            if mode.startswith("compute-"):
+                assert owner_ready.wait(1)
+                started = monotonic()
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                limit = monotonic() + 1
+                while not marker.exists() and monotonic() < limit:
+                    sleep(.005)
+                assert marker.exists(), "true interpreter did not reach pure computation"
+                if mode in ("compute-deadline", "compute-eof"):
+                    sleep(2.15)
+                    assert processes[0][0].poll() is None, "silent computation ended before mission veto"
+                    assert not any(isinstance(e, tuple) and e[0] in
+                                   ("teacher-close", "dynamic-land", "terminal-land") for e in base.EVENTS)
+                    if mode == "compute-deadline":
+                        clock.now = 210
+                    else:
+                        caller_peer.shutdown(socket.SHUT_WR)
+                        assert observed[0]._closed.wait(1)
+                    expected = "mission deadline reached" if mode == "compute-deadline" else "caller EOF"
+                    thread.join(3)
+                    assert not thread.is_alive() and "error" not in outcome, outcome
+                    assert observed[0].close_reason == expected
+                else:
+                    reply = read_line(caller_stream)
+                    elapsed = monotonic() - started
+                    if mode == "compute-finite":
+                        assert reply["ok"] is True, ("finite computation rejected", elapsed, reply)
+                        assert elapsed >= 2.4
+                    else:
+                        assert reply["ok"] is False
+                        assert any("output delivery timed out" in x.get("message", "") for x in reply["diagnostic"]["causes"]), reply
+                    assert observed[0].close_reason is None
+                    caller_peer.shutdown(socket.SHUT_WR)
+                    thread.join(3)
+                    assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                events = base.EVENTS
+                assert events.count(("transport-send", "epoch-after")) == 1, events
+                revoked = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0]=="teacher-close"]
+                lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("terminal-land","dynamic-land")]
+                assert len(revoked) == len(lands) == 1 and events.count("watchdog-stop") == 1
+                if mode == "compute-finite":
+                    assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
+                    assert events[lands[0]][0] == "dynamic-land"
+                else:
+                    assert revoked[0] < lands[0] < events.index("watchdog-stop"), events
+                temp.cleanup()
+                print("PASS", mode, "ordinary completion" if mode == "compute-finite" else "one recovery after veto or incomplete IPC")
+                return
+
             expected_reason = "mission deadline reached"
             if response_stall:
                 assert not any(isinstance(e, tuple) and e[0] == "teacher-close"
@@ -465,6 +572,7 @@ def exercise(dynamic_run, mode):
         finally:
             release_ground_launch.set()
             release_composition.set()
+            release_close.set()
             caller_stream.close()
             caller_peer.close()
             teacher_peer.close()

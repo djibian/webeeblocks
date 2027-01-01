@@ -109,6 +109,13 @@ class CallerLifetime:
                       else "ordinary caller channel lost")
             raise RuntimeError(prefix + "; program execution revoked: " + reason)
 
+    def assert_mission_open(self):
+        """Require the already armed, irreversible ordinary mission deadline."""
+        with self._lock:
+            if self._deadline is None:
+                raise RuntimeError("mission deadline is not armed")
+        self.assert_open()
+
     def __iter__(self):
         while self.close_reason is None:
             try:
