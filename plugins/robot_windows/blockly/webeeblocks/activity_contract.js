@@ -171,7 +171,7 @@
     });
   }
   function collectAst(ast) {
-    var elapsedTime = false, statements = new Set(), ranges = new Set(), moves = new Set(), verticals = new Set();
+    var elapsedTime = false, computedHorizontal = false, statements = new Set(), ranges = new Set(), moves = new Set(), verticals = new Set();
     function expression(node) {
       if (!node) return;
       if (node.kind === 'elapsed_time') elapsedTime = true;
@@ -182,7 +182,10 @@
     function sequence(items) {
       (items || []).forEach(function(statement) {
         statements.add(statement.kind);
-        if (statement.kind === 'move') moves.add(statement.direction);
+        if (statement.kind === 'move') {
+          moves.add(statement.direction);
+          if (typeof statement.distance_m === 'object') computedHorizontal = true;
+        }
         if (statement.kind === 'vertical') verticals.add(statement.direction);
         if (statement.kind === 'set_variable') expression(statement.value);
         if (statement.kind === 'takeoff' && typeof statement.height_m === 'object') expression(statement.height_m);
@@ -199,7 +202,7 @@
     }
     sequence(ast && ast.program);
     return {
-      elapsedTime: elapsedTime, statements: statements, ranges: ranges,
+      elapsedTime: elapsedTime, computedHorizontal: computedHorizontal, statements: statements, ranges: ranges,
       moveDirections: moves, verticalDirections: verticals
     };
   }

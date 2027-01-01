@@ -9,6 +9,23 @@ const Interpreter = require(path.resolve(
   '../../plugins/robot_windows/blockly/webeeblocks/interpreter.js'
 ));
 
+const product = path.resolve(__dirname, '../../plugins/robot_windows/blockly/webeeblocks');
+const Contract = require(path.join(product, 'activity_contract.js'));
+
+function computedMotionProfile(profileId) {
+  // Resolve only the canonical A4-A8 identities, not supplied bounds or a
+  // second profile catalogue. The exact activities.js dependency is #1348.
+  const Activities = require(path.join(product, 'activities.js'));
+  const Progression = require(path.join(product, 'grand_prix_progression.js'));
+  const reference = Activities.grandPrixRouteProfile(Activities.BLOCK_CATALOG);
+  if (profileId === reference.id) return reference;
+  for (let activity = 4; activity <= 7; activity++) {
+    const profile = Progression.profileFor(activity, reference);
+    if (profile.id === profileId) return profile;
+  }
+  throw new Error('computed horizontal movement requires canonical A4-A8 profile');
+}
+
 const MAX_PROTOCOL_BYTES = 1024 * 1024;
 const decoder = new StringDecoder('utf8');
 let inputBuffer = '';
@@ -75,7 +92,9 @@ async function rpc(method, args) {
       throw new Error('shared interpreter worker accepts no arguments');
     const startup = JSON.parse(readLineSync());
     if (
-      !exactKeys(startup, ['op', 'astBinding']) ||
+      !(exactKeys(startup, ['op', 'astBinding']) ||
+        (startup.op === 'prepare-supervised-program' &&
+         exactKeys(startup, ['op', 'astBinding', 'profileId']))) ||
       !['run-bound-program', 'validate-bound-program', 'prepare-bound-program', 'prepare-supervised-program'].includes(startup.op)
     )
       throw new Error('malformed shared interpreter startup');
@@ -87,6 +106,15 @@ async function rpc(method, args) {
     const supervised = startup.op === 'prepare-supervised-program';
     if (supervised) Interpreter.validateProgram(ast);
     else Interpreter.validateExecutionBudget(ast);
+    const facts = Contract.collectAst(ast);
+    let motionBounds;
+    if (facts.computedHorizontal) {
+      if (!supervised || typeof startup.profileId !== 'string')
+        throw new Error('computed horizontal movement requires supervised canonical profile');
+      const profile = computedMotionProfile(startup.profileId);
+      Contract.preflightAst(profile, ast);
+      motionBounds = profile.runtime.astBounds;
+    }
 
     const backend = {
       takeoff: (height) => rpc('takeoff', [height]),
@@ -109,7 +137,7 @@ async function rpc(method, args) {
       if (!exactKeys(resume, ['op']) || resume.op !== 'execute-prepared-program')
         throw new Error('malformed prepared interpreter continuation');
     }
-    const options = {hooks: {
+    const options = {motionBounds, hooks: {
       beforeStep: (context) => {
         site = {path: context.path, kind: context.node.kind, role: context.role};
       }

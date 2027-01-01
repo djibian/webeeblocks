@@ -32,12 +32,12 @@
     if(!expression||typeof expression.kind!=='string')fail('invalid expression');
     if(depth>20)studentFail('expression nesting too deep','Le calcul ou la condition contient trop de blocs imbriqués. Décomposez le calcul en plusieurs étapes.');
     switch(expression.kind){
-      case 'number':finite(expression.value,'number');return;
+      case 'number':numeric(expression.value,'number');return;
       case 'elapsed_time':if(expression.unit!=='s')fail('unsupported elapsed time unit');return;
-      case 'range':if(SENSOR_DIRECTIONS.indexOf(String(expression.direction))<0||expression.unit!=='m')fail('unsupported range expression');return;
+      case 'range':if(SENSOR_DIRECTIONS.indexOf(expression.direction)<0||expression.unit!=='m')fail('unsupported range expression');return;
       case 'variable_get':{var ref=rememberVariable(variables,expression.variable);if(!assigned.has(ref.id))studentFail('variable read before assignment: '+ref.name,'La variable « '+ref.name+' » est utilisée avant d’avoir reçu une valeur. Ajoute un bloc « définir '+ref.name+' à… » avant sa première utilisation.');return;}
-      case 'arithmetic':if(ARITHMETIC_OPS.indexOf(String(expression.op))<0)fail('unsupported arithmetic operation '+expression.op);validateExpression(expression.left,depth+1,assigned,variables);validateExpression(expression.right,depth+1,assigned,variables);return;
-      case 'compare':if(COMPARE_OPS.indexOf(String(expression.op))<0)fail('unsupported comparison '+expression.op);validateExpression(expression.left,depth+1,assigned,variables);validateExpression(expression.right,depth+1,assigned,variables);return;
+      case 'arithmetic':if(ARITHMETIC_OPS.indexOf(expression.op)<0)fail('unsupported arithmetic operation '+expression.op);validateExpression(expression.left,depth+1,assigned,variables);validateExpression(expression.right,depth+1,assigned,variables);return;
+      case 'compare':if(COMPARE_OPS.indexOf(expression.op)<0)fail('unsupported comparison '+expression.op);validateExpression(expression.left,depth+1,assigned,variables);validateExpression(expression.right,depth+1,assigned,variables);return;
       case 'logic':if(expression.op!=='AND'&&expression.op!=='OR')fail('unsupported logic operation '+expression.op);validateExpression(expression.left,depth+1,assigned,variables);validateExpression(expression.right,depth+1,assigned,variables);return;
       default:fail('unsupported expression kind '+expression.kind);
     }
@@ -65,7 +65,10 @@
     if(typeof result!=='number'||!Number.isFinite(result))
       studentFail('invalid '+name,'La distance ou altitude calculée est invalide. Vérifiez que le calcul fournit un nombre.');
     var bounds=motionBounds(options,kind,direction);
-    if(result<bounds[0]-1e-10||result>bounds[1]+1e-10)
+    // Only the supervised physical run requires exact, not tolerance-expanded,
+    // profile bounds. Simulation keeps its existing numerical contract.
+    var tolerance=budget===SUPERVISED_EXECUTION&&options.motionBounds?0:1e-10;
+    if(result<bounds[0]-tolerance||result>bounds[1]+tolerance)
       studentFail('out-of-bounds '+name+' '+result,'La distance ou altitude calculée ('+result+' m) dépasse les limites de cette activité : de '+bounds[0]+' à '+bounds[1]+' m. Corrigez le calcul.');
     return result;
   }
@@ -158,7 +161,7 @@
     var current=context(expression,path,'expression',env);
     await hook(options,'onNode',current);
     switch(expression.kind){
-      case 'number':await hook(options,'beforeStep',current);return Number(expression.value);
+      case 'number':await hook(options,'beforeStep',current);return numeric(expression.value,'number');
       case 'variable_get':{
         var ref=variableRef(expression.variable);
         await hook(options,'beforeStep',current);

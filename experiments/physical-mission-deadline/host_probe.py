@@ -69,6 +69,93 @@ def exercise(dynamic_run, mode):
         raise AssertionError("ordinary wait reopened after deadline")
 
     ast = json.loads(wait_ast())
+    profile_id = "reactive-obstacle-v2"
+    motion_case = mode.removeprefix("motion-") if mode.startswith("motion-") else None
+    motion_ground_error = None
+    motion_run_error = None
+    if motion_case is not None:
+        assert dynamic_run
+        from high_level_semantics import body_relative_move
+        # The transport fixture has no numeric guard of its own. Preserve
+        # the real semantic guard before counting a fake horizontal effect.
+        original_move = dynamic.FakeDynamicTransport.send_horizontal_move
+        def guarded_move(self, **kwargs):
+            body_relative_move(kwargs["direction"], kwargs["distance_m"], 0.0)
+            return original_move(self, **kwargs)
+        dynamic.FakeDynamicTransport.send_horizontal_move = guarded_move
+        profile_id = "progression-grand-prix-a4-v1"
+        operand = {"kind": "arithmetic", "op": "MINUS",
+                   "left": {"kind": "range", "direction": "front", "unit": "m"},
+                   "right": {"kind": "number", "value": 0.2}}
+        if motion_case == "profile-max":
+            dynamic.RANGE_VALUE = 1.0
+            motion_run_error = "out-of-bounds distance_m"
+        elif motion_case == "profile-epsilon":
+            dynamic.RANGE_VALUE = 0.80000000001
+            motion_run_error = "out-of-bounds distance_m"
+        elif motion_case == "profile-rounding":
+            # Contrast, not a requirement to keep refusing a boundary rounding:
+            # binary64 .8-.2 is one ulp above .6.
+            dynamic.RANGE_VALUE = 0.8
+            motion_run_error = "out-of-bounds distance_m"
+        elif motion_case == "physical-min":
+            dynamic.RANGE_VALUE = 0.25
+            motion_run_error = "distance_m out of"
+        elif motion_case == "zero":
+            dynamic.RANGE_VALUE = 0.2
+            motion_run_error = "out-of-bounds distance_m"
+        elif motion_case == "range-failure":
+            dynamic.RANGE_FAIL = True
+            motion_run_error = "injected fresh range failure"
+        elif motion_case == "string" or motion_case == "bool":
+            operand["right"]["value"] = "0.2" if motion_case == "string" else True
+            motion_ground_error = "number must be a finite number"
+        elif motion_case == "invalid-op":
+            operand["op"] = ["MINUS"]
+            motion_ground_error = "unsupported arithmetic operation"
+        elif motion_case == "invalid-unit":
+            operand["left"]["unit"] = "cm"
+            motion_ground_error = "unsupported range expression"
+        elif motion_case == "forbidden-range":
+            operand["left"]["direction"] = "up"
+            motion_ground_error = "range capability unavailable in profile"
+        elif motion_case == "unassigned":
+            operand["right"] = {"kind": "variable_get", "variable": {"id": "x", "name": "x"}}
+            motion_ground_error = "variable read before assignment"
+        elif motion_case == "wrong-profile":
+            profile_id = "progression-grand-prix-a3-v1"
+            motion_ground_error = "canonical A4-A8 profile"
+        elif motion_case == "unknown-profile":
+            profile_id = "unknown"
+            motion_ground_error = "canonical A4-A8 profile"
+        elif motion_case == "divide-zero":
+            operand["op"] = "DIVIDE"
+            operand["right"]["value"] = 0
+            motion_run_error = "division by zero"
+        elif motion_case == "boolean-result":
+            operand["kind"] = "compare"
+            operand["op"] = "GT"
+            motion_run_error = "invalid distance_m"
+        elif motion_case in ("finite", "parent"):
+            dynamic.RANGE_VALUE = 0.5
+            if motion_case == "parent":
+                motion_ground_error = "distance_m must be a finite number"
+        elif motion_case == "range-deadline":
+            dynamic.RANGE_VALUE = 0.5
+            real_range = dynamic.FakeRangeObserver.read
+            def expire_after_sensor(observer):
+                observation = real_range(observer)
+                clock.now = 210
+                return observation
+            dynamic.FakeRangeObserver.read = expire_after_sensor
+            motion_run_error = "mission deadline reached"
+        else:
+            raise ValueError(mode)
+        ast["program"] = [
+            {"kind": "takeoff", "height_m": 0.8},
+            {"kind": "move", "direction": "left", "distance_m": operand},
+            {"kind": "land"},
+        ]
     if mode == "landing-veto":
         # Reach the actual composition's terminal dispatch without a wait.
         ast["program"].pop(1)
@@ -98,7 +185,7 @@ def exercise(dynamic_run, mode):
     if mode.startswith("compute-"):
         assert dynamic_run
         ast["program"].pop(1)
-    if dynamic_run:
+    if dynamic_run and motion_case is None:
         ast["program"].insert(1, {
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
             "value": {"kind": "number", "value": 1},
@@ -322,7 +409,7 @@ def exercise(dynamic_run, mode):
                 assert json.loads(stream.readline())["executionAuthority"] is False
             send_line(caller_peer, {
                 "op": "validate-run-context", "requestId": "validate",
-                "profileId": "reactive-obstacle-v2",
+                "profileId": profile_id,
                 "astBinding": json.dumps(ast, sort_keys=True, separators=(",", ":")),
                 "connectionEpoch": "epoch-before",
             })
@@ -432,6 +519,50 @@ def exercise(dynamic_run, mode):
                                item.get("message", "") for item in reply["diagnostic"]["causes"])
                 temp.cleanup()
                 print("PASS", mode, "reaped/no takeoff or owner")
+                return
+
+            if motion_case is not None:
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                reason = motion_ground_error or motion_run_error
+                if motion_case == "range-deadline":
+                    # Closing the mission also closes ordinary response delivery.
+                    thread.join(3)
+                    assert observed[0].close_reason == "mission deadline reached"
+                else:
+                    reply = read_line(caller_stream)
+                if reason and motion_case != "range-deadline":
+                    assert reply["ok"] is False, reply
+                    assert any(reason in item["message"] for item in reply["diagnostic"]["causes"]), reply
+                elif not reason:
+                    assert reply["ok"] is True, reply
+                caller_peer.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == (0 if motion_case == "parent" else 1)
+                assert all(process.poll() is not None for process, _ in processes)
+                assert launches == ([] if motion_case == "parent" else [False]) and proofs == [False], (launches, proofs)
+                events = base.EVENTS
+                moves = [e for e in events if isinstance(e, tuple) and e[0] == "dynamic-move"]
+                lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("dynamic-land","terminal-land")]
+                revoked = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] == "teacher-close"]
+                if motion_ground_error:
+                    assert not owner_ready.is_set() and not results
+                    assert "power-cycle" not in events and not lands and not moves
+                    assert ("transport-send", "epoch-after") not in events
+                else:
+                    assert owner_ready.is_set()
+                    assert events.count(("transport-send", "epoch-after")) == 1
+                    assert len(lands) == len(revoked) == 1 and events.count("watchdog-stop") == 1
+                    assert events.count(("dynamic-range-read", "front")) == 1
+                    if motion_run_error:
+                        assert not moves and not results
+                        assert revoked[0] < lands[0] < events.index("watchdog-stop"), events
+                    else:
+                        assert moves == [("dynamic-move", "left", 0.3, "epoch-after")], moves
+                        assert len(results) == 1 and results[0].remaining_budget is None
+                        assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
+                temp.cleanup()
+                print("PASS whole host", mode, reason or "exact computed .3 m; ordinary LAND")
                 return
 
             if mode in ("budget-structure","budget-envelope"):

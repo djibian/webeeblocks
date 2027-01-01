@@ -103,7 +103,7 @@ def activate_validated_dynamic_run(
     try:
         prepared = PreparedSharedProgram(
             staged_binding.ast_binding, assert_run_open=assert_run_open,
-            mission_lifetime=mission_lifetime,
+            mission_lifetime=mission_lifetime, profile_id=staged_binding.profile_id,
         )
     except Exception as exc:
         if isinstance(exc, (SharedInterpreterHostError, RuntimeError)):
@@ -129,7 +129,8 @@ def _activate_prepared_dynamic_run(
     assertion_timeout_seconds, assert_run_open, begin_mission, prepared, check_open,
 ):
     safety = prepared.safety_evidence
-    if safety.ast_binding != staged_binding.ast_binding:
+    if (safety.ast_binding != staged_binding.ast_binding
+            or prepared.profile_id != staged_binding.profile_id):
         raise DynamicRunActivationError("pre-effect validation changed the exact AST binding")
 
     prepared.assert_ready()

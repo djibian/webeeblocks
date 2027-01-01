@@ -410,7 +410,7 @@ class PreparedSharedProgram:
     to its one-shot run or close it on every failure. No restart in flight.
     """
 
-    def __init__(self, ast_binding: str, *, assert_run_open=None, mission_lifetime=None):
+    def __init__(self, ast_binding: str, *, assert_run_open=None, mission_lifetime=None, profile_id=None):
         if assert_run_open is not None and not callable(assert_run_open):
             raise SharedInterpreterHostError("ordinary-run assertion is unavailable")
         if mission_lifetime is not None and (
@@ -419,6 +419,9 @@ class PreparedSharedProgram:
             or assert_run_open != mission_lifetime.assert_open
         ):
             raise SharedInterpreterHostError("exact host mission lifetime is required")
+        if profile_id is not None and (not isinstance(profile_id, str) or not profile_id):
+            raise SharedInterpreterHostError("exact prepared profile identity is required")
+        self._profile_id = profile_id
         self._mission_lifetime = mission_lifetime
         self._assert_run_open = assert_run_open
         self._check_open = assert_run_open if assert_run_open is not None else lambda: None
@@ -432,7 +435,10 @@ class PreparedSharedProgram:
         try:
             op = ("prepare-supervised-program" if self._mission_lifetime is not None
                   else "prepare-bound-program")
-            self._io.write({"op": op, "astBinding": ast_binding})
+            startup = {"op": op, "astBinding": ast_binding}
+            if mission_lifetime is not None and profile_id is not None:
+                startup["profileId"] = profile_id
+            self._io.write(startup)
             message = self._io.read()
             if message != {"type": "validated", "ok": True}:
                 raise _worker_failure(message.get("error"),
@@ -441,6 +447,10 @@ class PreparedSharedProgram:
         except BaseException as exc:
             self.close(exc)
             raise
+
+    @property
+    def profile_id(self):
+        return self._profile_id
 
     @property
     def safety_evidence(self):

@@ -796,3 +796,127 @@ Pursue native STOP/RESET yielding and engaged physical blocking/recovery
 on independent discriminants. Do not iterate indefinitely on synthetic
 boundary cases without a demonstrated A1-A8 requirement. No native Gate,
 material qualification or authorization of flight.
+
+## Twelfth experiment: computed horizontal distance (A4–A6)
+
+Parent: `4d230ac3a78579de4b6d782205b33444d13eb44c` ; independent
+review #157 comment 8292562284. Scope: the first actual A4 capability
+obstacle, not general profile admission or qualification of all A1–A8.
+
+**Explicit experimental dependency.** The activities.js blob
+`e23d274024ab977e0572a9d71356ba2cbe2198ce` is imported byte-for-byte from
+the *unintegrated* #1348 Ready `2c40a87b9993dade166ffc48bc9cd74b8a445783`.
+No change to that PR, and no assertion that its red Gate is resolved.
+Only that profile factory is composed here; the old browser setup remains
+unchanged on this experimental branch. This temporary parallel definition
+is not an architecture to integrate: the eventual candidate must reuse
+the integrated common factory for both hosts after #1348 is settled.
+Local comparison of all eight complete browser and Node profile documents
+gave exact JSON identities. No new profile catalogue or supplied bounds.
+
+The Python visitor proves nominal altitude as before. A structurally
+horizontal move with an expression object contributes zero Z delta; this
+is *not* prevalidation of the operand's physical distance. Direction and
+literal numeric guards are unchanged. The prepared worker alone validates
+the expression (finite number literals without coercion, exact operation
+and range direction), collects the existing AST facts and requires the
+canonical A4–A8 profile for computed horizontal motion. The existing
+ActivityContract.preflightAst checks statements/directions/ranges and
+literal bounds; the exact profile identifier comes from the already
+host-staged binding, not a separately supplied set of bounds. The single
+parked worker retains the AST and profile through the parameter-free
+continuation, under the same externally armed 210 s lifetime. The profile
+identity is checked against the staged identity before reset and the
+active binding is still checked against the staged identity before
+composition. Legacy unprofiled/unsupervised worker modes refuse computed
+horizontal motion. Programs without computed horizontal operands retain
+their existing admission path; this is deliberately not general profile
+enforcement or an extension to computed vertical/takeoff, calls or while.
+
+The existing shared interpreter evaluates the expression once per effect
+and applies the profile motion bounds, including the direction-specific
+bound, without expanding them by tolerance in this supervised/profile
+path. The simulation tolerance and valid compiled AST semantics are
+unchanged; malformed numeric literals and coercible expression fields
+are now rejected by the common validator. Trusted downstream host
+numeric, direction, freshness, authority, transport physical bounds,
+ACK/completion and recovery guards are unchanged. The altitude proof
+cannot be used as evidence that any arbitrary sensor value is admissible.
+No second evaluator, new budget, energy estimate, or expanded physical
+domain. Profile [0.01,1.9] forward and [0.01,0.6] lateral still intersect
+the *existing* physical [0.1,2.0] move domain. No claim about XY
+confinement or sensor/radio hardware.
+
+**Causal positive and negative contrast.** `motion-finite` natural
+A4 AST (takeoff .8, left range(front)−.2, land), real host + real Node
+worker, fake range .5 and transport/time. Exact parent with only amended
+host_probe.py substituted: `motion-parent` refuses before worker launch,
+reset or takeoff (distance_m must be a finite number). Candidate: one
+ground proof/worker, one causal fake takeoff, one fresh front range,
+exact .3 m fake left move, ordinary LAND, revocation and watchdog stop,
+remainingBudget=null. The fake motion transport is instrumented with the
+real body_relative_move numeric guard before registering an effect.
+Separately, the real trusted SETPOINT_HL transport with fake radio/ACK
+is exercised for .05, 2.1, true, string, NaN: no packet, known flight
+retained for recovery. No real movement or mission success asserted.
+
+18 A4 whole-host contrasts including positive:
+- 8 ground refusals (string, bool, coercible array operation, wrong unit,
+  forbidden up range, unassigned variable, wrong profile, unknown profile)
+  before reset/TAKEOFF, no effects.
+- 9 in-flight negative cases: profile-max,
+  profile-epsilon, profile-rounding, physical-min, zero, range-failure,
+  range-deadline, divide-zero, boolean-result. All have one causal fake
+  takeoff, no MOVE, one eligible recovery after revocation and watchdog
+  teardown. Deadline is injected just after sensor read; no ordinary
+  response is required after closure.
+- Profile-rounding deliberately characterizes a residual: .8−.2 produces
+  .6000000000000001, above .6. Unlike the altitude proof, this is the
+  actual calculated binary64 value and the simulation tolerates it. The
+  candidate errs conservatively at the strict profile boundary; review
+  whether the existing pedagogical numerical contract should be reused
+  at that boundary, without relaxing the separate strict physical guard.
+  This contrast is not a requirement to keep that refusal forever.
+- Worker wire negatives: no computed move in run-bound, validate-bound,
+  prepare-bound, unprofiled supervised modes; unknown profile or
+  arbitrary startup motionBounds refused; profile substitution in the
+  continuation refused before RPC.
+
+**Private corrected owner witnesses.** All eight WBB recompiled using
+existing Blockly 13.2.1 browser VM, candidate product sources and exact
+previous corrected witness ASTs; eight identities confirmed. On those
+ASTs, nominal proof + real worker ground preparation (no continuation
+or effect): A1–A6 pass; A7 still fails unsupported call; A8 still fails
+exact first takeoff (initial assignments). For A1–A3 this is their
+historical admission path, not new profile enforcement. A4–A6 now
+cross both the proof and canonical profile checks, but this does not
+prove the live calculated distances, timing, hardware admission or
+mission execution. No private WBB/AST contents published.
+
+Replayed 38 prior host modes, 10 lifetime tests, 6 commitment cases,
+2 response tests, 10 worker groups and budget_probe PASS; 25 targeted
+physical scripts PASS including the new wire and trusted radio-fake
+negatives; 10 JS suites PASS (physical capability, motion expressions,
+breakpoints, observability, variables composite, while, procedures,
+elapsed time, Grand Prix progression and route profile). Sparse local
+sources reconstructed from exact parent blobs; initially missing test
+dependencies fetched and final reruns PASS. Numerical oracle replay
+(6,240 historical, 12,000 extended) unchanged, including 11 residual
+conservative altitude refusals. No native Webots Gate or hardware.
+
+Reproduce from repository root:
+```sh
+python tools/ci/test_physical_shared_interpreter.py
+python tools/ci/test_physical_setpoint_hl_transport.py
+for mode in finite profile-max profile-epsilon profile-rounding physical-min zero range-failure range-deadline string bool invalid-op invalid-unit forbidden-range unassigned wrong-profile unknown-profile divide-zero boolean-result; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "motion-$mode"
+done
+```
+For the historical negative, use exact parent with only this host_probe.py
+and run `dynamic motion-parent`. Resolving #1348, full canonical profile
+admission, real sensor/physical distance domain intersection, STOP/RESET,
+engaged blocking/recovery and battery remain explicit obligations. Next
+structural need from the exact A7 owner witness: assess using the already
+compiler-expanded `call.body` with the same shared interpreter and
+nominal proof composition, separately from conditional loops and A8
+leading assignments. No authorization to fly or integrate.

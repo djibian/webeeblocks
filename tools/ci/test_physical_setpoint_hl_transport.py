@@ -14,6 +14,7 @@ PHYSICAL = ROOT / "tools" / "physical"
 sys.path.insert(0, str(PHYSICAL))
 
 import high_level_ack as ack  # noqa: E402
+import high_level_semantics as semantics
 import high_level_timing as timing  # noqa: E402
 import physical_execution_domain as execution  # noqa: E402
 import powered_session_authority as powered  # noqa: E402
@@ -408,6 +409,31 @@ def test_horizontal_move_consumes_fresh_yaw() -> None:
         fixture.close()
 
 
+def test_resolved_horizontal_distance_still_crosses_strict_transport_guard() -> None:
+    for index, distance in enumerate((0.05, 2.1, True, "0.3", float("nan"))):
+        cf = FakeCrazyflie(reply_status=0)
+        fixture = Fixture("resolved-motion-" + str(index), cf)
+        try:
+            observer = yaw.FreshYawObserver(cf, fixture.epoch)
+            observer._bound_connection_epoch = fixture.epoch()
+            observer._opened = True
+            observer._config = object()
+            observer.read = lambda *, timeout_seconds=0.5: yaw.YawObservation(
+                fixture.epoch(), 10, 90.0, pi / 2
+            )
+            expect_error(
+                lambda: fixture.transport.send_horizontal_move(
+                    direction="left", distance_m=distance, yaw_reader=observer,
+                    timing_policy=timing.HighLevelTimingPolicy()),
+                semantics.HighLevelSemanticError, "distance_m",
+            )
+            require(not cf.send_calls, "invalid resolved distance emitted a packet")
+            require(fixture.domain.phase == execution.FLYING,
+                    "pre-commitment refusal must preserve known flight for recovery")
+        finally:
+            fixture.close()
+
+
 def test_vertical_move_uses_world_z_and_fixed_host_timing() -> None:
     for direction, distance_m, expected_z in (("up", 0.3, 0.3), ("down", 0.2, -0.2)):
         cf = FakeCrazyflie(reply_status=0)
@@ -606,6 +632,7 @@ def main() -> int:
     test_direct_core_has_no_positive_provenance_path()
     test_turn_uses_exact_go_to_and_causal_completion()
     test_horizontal_move_consumes_fresh_yaw()
+    test_resolved_horizontal_distance_still_crosses_strict_transport_guard()
     test_vertical_move_uses_world_z_and_fixed_host_timing()
     test_browser_binding_change_blocks_before_effect()
     test_definitive_rejection_is_one_shot()

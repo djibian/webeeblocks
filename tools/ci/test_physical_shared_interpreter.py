@@ -640,9 +640,45 @@ def test_prepared_worker_rejects_rebinding_message():
             require(io.wait_exit() != 0, "invalid continuation exited successfully")
 
 
+def test_computed_horizontal_requires_exact_supervised_profile():
+    exact = binding({
+        "version": 1, "semantics": "webeeblocks-ast-v1",
+        "program": [{"kind": "takeoff", "height_m": 0.8},
+                    {"kind": "move", "direction": "left", "distance_m":
+                     {"kind": "number", "value": 0.3}},
+                    {"kind": "land"}],
+    })
+    for startup in (
+        {"op": "run-bound-program", "astBinding": exact},
+        {"op": "validate-bound-program", "astBinding": exact},
+        {"op": "prepare-bound-program", "astBinding": exact},
+        {"op": "prepare-supervised-program", "astBinding": exact},
+        {"op": "prepare-supervised-program", "astBinding": exact, "profileId": "reactive-obstacle-v2"},
+        {"op": "prepare-supervised-program", "astBinding": exact,
+         "profileId": "progression-grand-prix-a4-v1", "motionBounds": {}},
+    ):
+        with subject._worker_session(lambda: None, "could not launch test") as io:
+            io.write(startup)
+            message = io.read()
+            require(message.get("type") == "done" and message.get("ok") is False,
+                    "unbound computed motion reached validation or backend")
+            require(io.wait_exit() != 0, "unbound computed motion exited successfully")
+
+    with subject._worker_session(lambda: None, "could not launch test") as io:
+        io.write({"op": "prepare-supervised-program", "astBinding": exact,
+                  "profileId": "progression-grand-prix-a4-v1"})
+        require(io.read() == {"type": "validated", "ok": True}, "canonical profile refused")
+        io.write({"op": "execute-prepared-program", "profileId": "progression-grand-prix-a8-v1"})
+        message = io.read()
+        require(message.get("type") == "done" and message.get("ok") is False,
+                "worker accepted profile substitution")
+        require(io.wait_exit() != 0, "profile substitution exited successfully")
+
+
 def main() -> int:
     test_prepared_worker_exact_one_shot_and_abandonment()
     test_prepared_worker_rejects_rebinding_message()
+    test_computed_horizontal_requires_exact_supervised_profile()
     test_exact_hover_companion_ast_is_executed_by_shared_interpreter()
     test_runtime_budget_is_rejected_before_takeoff()
     test_shared_budget_counts_expressions_branches_and_terminal_land()

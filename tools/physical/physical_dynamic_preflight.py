@@ -4,7 +4,10 @@
 This module is deliberately non-authority and emits no physical effect. It
 consumes only the exact canonical AST binding already established by trusted
 current-program provenance and proves that every dynamically reachable physical
-path remains inside the already integrated action and nominal-altitude bounds.
+path remains inside the already integrated nominal-altitude bounds and
+statically known action constraints. A computed horizontal distance does not
+change nominal Z; its language/profile and resolved distance are checked by
+the prepared worker and trusted transport, respectively, before the effect.
 
 It does not evaluate expressions or choose branches. `if` is treated as either
 branch being reachable. `repeat` combines exact relative prefix envelopes
@@ -210,6 +213,14 @@ def _validate_action(statement: dict[str, object]) -> float | None:
             direction = statement["direction"]
             if not isinstance(direction, str):
                 raise _error("move direction is malformed")
+            if isinstance(statement["distance_m"], dict):
+                # Horizontal motion has zero nominal Z displacement. The
+                # shared worker must separately validate the exact expression
+                # and profile before departure; the resolved distance still
+                # crosses the trusted physical transport before any effect.
+                if direction not in high_level_semantics.MOVE_DIRECTIONS:
+                    raise _error("unsupported move direction")
+                return 0.0
             high_level_semantics.body_relative_move(
                 direction,
                 statement["distance_m"],
