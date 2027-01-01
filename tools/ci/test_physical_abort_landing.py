@@ -104,7 +104,9 @@ def test_uncertain_prerequisites_never_emit_or_retry():
                 with fixture.ack.transaction(b"\x0c\0\x01") as claim:
                     claim.mark_emitted()  # unresolved prior effect poisons this epoch
             elif scenario == "landing-started":
-                owner.mark_landing_started()
+                with fixture.domain.effect_transaction(lambda: None) as effect:
+                    owner.commit_ordinary_landing(effect)
+                    effect.mark_definitive_rejection()
             elif scenario == "altitude":
                 owner.bind_completed_altitude(lambda: float("nan"))
             elif scenario == "effect":

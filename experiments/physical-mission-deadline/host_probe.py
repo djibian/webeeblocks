@@ -8,6 +8,7 @@ import runpy
 import socket
 import sys
 from threading import Thread
+from types import SimpleNamespace
 from time import monotonic, sleep
 import tempfile
 from unittest.mock import patch
@@ -17,7 +18,7 @@ sys.path[:0] = [str(ROOT / "tools/physical"), str(ROOT / "tools/ci")]
 import caller_lifetime
 from caller_lifetime import CallerLifetime
 from test_physical_host_inflight_sequence import (
-    base, install_fakes, wait_ast, send_line, read_line,
+    base, install_fakes, wait_ast, send_line, read_line, FakePhysicalTransportBase,
 )
 import test_dynamic_run_activation as dynamic
 import dynamic_run_activation
@@ -48,6 +49,32 @@ def exercise(dynamic_run, mode):
         raise AssertionError("ordinary wait reopened after deadline")
 
     ast = json.loads(wait_ast())
+    if mode == "landing-veto":
+        # Reach the actual composition's terminal dispatch without a wait.
+        ast["program"].pop(1)
+        # Keep the existing broad transport fakes, but expose a commitment
+        # boundary at the same point as the real transport in commit_probe.py.
+        # This discriminates a premature controller marker in either adapter.
+        def instrument(cls):
+            original = cls.send_controlled_landing
+            def send(self):
+                self._read_current_binding()
+                recovering = any(isinstance(e, tuple) and e[0] == "teacher-close"
+                                 for e in base.EVENTS)
+                if not recovering:
+                    clock.now = 210
+                    assert observed[0].close_reason == "mission deadline reached"
+                effect = SimpleNamespace(
+                    mark_emitted=self.execution_domain.assert_ordinary_open,
+                    mark_recovery_emitted=lambda: None,
+                )
+                self._commit_landing(effect)
+                assert recovering, "ordinary landing escaped commitment veto"
+                return original(self)
+            cls.send_controlled_landing = send
+        instrument(FakePhysicalTransportBase)
+        if dynamic_run:
+            instrument(dynamic.FakeDynamicTransport)
     if dynamic_run:
         ast["program"].insert(1, {
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},

@@ -381,8 +381,7 @@ class TrustedTakeoffTransport:
                 try:
                     installed = True
                     add_callback(_SETPOINT_HL_PORT, on_reply)
-                    acknowledgement.mark_emitted()
-                    effect.mark_emitted()
+                    acknowledgement.mark_emitted(effect.mark_emitted)
                     send_packet(packet)
                     try:
                         reply = self._wait_for_reply(reply_event, read_reply, timeout)

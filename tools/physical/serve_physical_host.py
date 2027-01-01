@@ -123,7 +123,7 @@ if __name__ == "__main__":
             bridge_thread.start()
             host, port = bridge.address
 
-            execution_domain = PhysicalExecutionDomain()
+            execution_domain = PhysicalExecutionDomain(assert_ordinary_open=caller_lifetime.assert_open)
             lifecycle_lock = Lock()
             staged_ready = Event()
             activation_complete = Event()

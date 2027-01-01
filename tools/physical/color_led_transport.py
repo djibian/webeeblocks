@@ -239,7 +239,7 @@ class _ColorParamAckTransaction:
     def __enter__(self) -> "_ColorParamAckTransaction":
         return self
 
-    def mark_emitted(self) -> None:
+    def mark_emitted(self, commit_effect=None) -> None:
         if self._state != self._PREPARED:
             raise ColorLedTransportError(
                 "Color LED acknowledgement transaction is not prepared for emission"
@@ -249,6 +249,8 @@ class _ColorParamAckTransaction:
         except Exception:
             self._state = self._AMBIGUOUS
             raise
+        if commit_effect is not None:
+            commit_effect()
         self._state = self._EMITTED
 
     def resolve_reply(self, reply: object) -> None:
@@ -841,8 +843,7 @@ class TrustedBottomColorLedTransport:
                         reply_box,
                     )
                     listener_active = True
-                    effect.mark_emitted()
-                    acknowledgement.mark_emitted()
+                    acknowledgement.mark_emitted(effect.mark_emitted)
                     self._send_packet(packet)
                     reply = self._wait_for_packet(
                         event,

@@ -69,3 +69,45 @@ arbitrary budgets remain unchanged until stop/compute/resource properties
 are sufficiently established, including the browser simulation path.
 No cflib transport was used with hardware; no student program or private
 trace is included. This is not a PR, Gate, checkpoint or authorization.
+
+## Second experiment: commitment boundary (independent review R1/R2)
+
+Parent prototype: e96eff2c2a8e2969bbc40c68e33d1e66b0b240cf.
+The host supplies the same local CallerLifetime assertion to its existing
+execution domain. All ordinary effect transactions now evaluate that veto
+after preparation (including the ACK epoch read), immediately before committing
+effect and ACK state and calling the transport once. The Color LED write uses
+the same boundary; its pre-existing read-only receive fence is not a write.
+The successful veto check is the logical commitment point, not an atomic
+radio emission or a proven maximum elapsed time to emission. A loss after
+commitment still follows ACK/completion/uncertainty handling, never a retry.
+
+The ordinary landing marker is set by the controller only after commitment;
+preparation alone does not set it. Both production adapters use the same
+method. The lexical recovery transport independently checks revoked teacher
+authority and physical evidence, and alone uses the recovery-specific
+commitment (without the ordinary lifetime veto). A definitive rejection,
+unknown outcome or post-commitment failure is not license for a second LAND.
+
+Reproduction, from repository root (each case in a fresh process):
+```sh
+for c in motion-callback motion-epoch takeoff land-veto land-reject color; do
+  python experiments/physical-mission-deadline/commit_probe.py "$c"
+done
+for c in static dynamic; do
+  python experiments/physical-mission-deadline/host_probe.py "$c" landing-veto
+done
+```
+The six probes use real transaction/transport/ACK code and fake radio and
+clock. The two host probes reuse the existing broad fake transport with an
+injected commitment boundary; they establish adapter wiring and owner
+recovery, not the actual radio path. The earlier post-emission races remain
+necessary to distinguish these two cases. Production current-program,
+teacher, watchdog, powered-session and epoch assertions remain in place.
+Unbound execution-domain handles remain available for isolated fixtures;
+the exact production host passes its one guard through both compositions.
+No new physical authority or second radio thread is created.
+
+R3 (saturated host-to-caller response) and other synchronous blocking
+boundaries are not corrected here. No actual 210-second landing guarantee,
+battery threshold, algorithm-budget removal, native Gate or hardware test.
