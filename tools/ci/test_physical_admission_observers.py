@@ -642,6 +642,33 @@ class NativeAdmissionTests(unittest.TestCase):
                     bridge=bridge, teacher_socket=host, staged_binding=f.binding, execution_domain=f.execution)
 
     def test_real_lexical_command9_factory_accepts_exact_native_observations(self):
+        self._exercise_lexical_command9(kill_before_commit=False)
+
+    def test_dead_prepared_worker_vetoes_at_final_ack_commit(self):
+        self._exercise_lexical_command9(kill_before_commit=True)
+
+    def _exercise_lexical_command9(self, *, kill_before_commit):
+        import shared_interpreter_host as interpreter
+        import high_level_ack
+        children = []
+        real_launch = interpreter.subprocess.Popen
+        real_verify = high_level_ack.HighLevelAckDomain._verify_epoch
+        killed = []
+
+        def capture_launch(*args, **kwargs):
+            child = real_launch(*args, **kwargs)
+            children.append(child)
+            return child
+
+        def verify_then_kill(domain, **kwargs):
+            real_verify(domain, **kwargs)
+            if (kill_before_commit and inspect.currentframe().f_back.f_code.co_name == "mark_emitted"):
+                self.assertEqual(len(children), 1)
+                self.assertIsNone(children[0].poll())
+                self.assertFalse(self.f.cf.send_calls)
+                children[0].kill()
+                killed.append(children[0].wait(timeout=2))
+
         # Reuse the factory composition above with independent fresh fixture
         # state, replacing only the external schedules with valid responses.
         class Captured(Exception):
@@ -667,12 +694,27 @@ class NativeAdmissionTests(unittest.TestCase):
                 watchdog_guard=f.watchdog, supervisor_reader=f.supervisor)
             f.queue_states(f.state(), f.state(flying=True, hl_active=True, finished=True))
             with redirect_stderr(StringIO()):
-                self.assertTrue(transport.send_from_authorized_ast().accepted)
-            self.assertEqual([packet[0] for packet in f.cf.send_calls], [9])
+                if kill_before_commit:
+                    try:
+                        transport.send_from_authorized_ast()
+                    except interpreter.SharedInterpreterHostError as exc:
+                        self.assertIn("not parked", str(exc))
+                    else:
+                        self.fail(f"dead worker did not veto: packets={f.cf.send_calls!r}, phase={f.execution.phase}")
+                    self.assertEqual(len(killed), 1, "did not reach exact ACK commitment")
+                    self.assertIsNotNone(children[0].poll())
+                    self.assertFalse(f.cf.send_calls, "dead worker permitted takeoff packet")
+                    self.assertEqual(f.execution.phase, "inactive")
+                    self.assertFalse(f.ack.poisoned, "local veto minted ambiguous ACK")
+                else:
+                    self.assertTrue(transport.send_from_authorized_ast().accepted)
+                    self.assertEqual([packet[0] for packet in f.cf.send_calls], [9])
             self.assertEqual(len(set(self.fences)), 2)
             self.assertEqual(self.events.count(("log", bytes((2, 1)))), 1)
 
         with patch.object(activation, "ProductionTakeoffRunController", Controller), \
+             patch.object(interpreter.subprocess, "Popen", capture_launch), \
+             patch.object(high_level_ack.HighLevelAckDomain, "_verify_epoch", verify_then_kill), \
              patch.object(activation, "_assert_current_program", lambda *args, **kwargs: None):
             with self.assertRaises(Captured):
                 activation.activate_validated_dynamic_run(uri=f.cf.link_uri, session=session, bridge=bridge,

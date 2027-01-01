@@ -107,13 +107,43 @@ def exercise(dynamic_run, mode):
              "value": {"kind": "number", "value": i}} for i in range(60)]
 
 
-    if mode == "proof-handoff":
+    composition_entered = Event()
+    release_composition = Event()
+    composition_airborne = []
+    if mode in ("composition-epoch", "composition-epoch-change"):
         assert dynamic_run
+        color_ready = Event()
         original_color = dynamic.FakeColorTransport.__init__
-        def expire_in_composition(self, **kwargs):
+        original_epoch = base.FakeSession.read_connection_epoch
+
+        def observe_color(self, **kwargs):
             original_color(self, **kwargs)
+            color_ready.set()
+
+        def hold_composition_epoch(self):
+            caller = sys._getframe(1).f_code.co_name
+            if (color_ready.is_set() and not composition_airborne
+                    and caller in ("_activate_prepared_dynamic_run", "prepare_inflight")):
+                composition_airborne.append(("transport-send", "epoch-after") in base.EVENTS)
+                composition_entered.set()
+                if mode == "composition-epoch-change":
+                    return "foreign-epoch"
+                assert release_composition.wait(3), "test must release epoch read"
+            return original_epoch(self)
+
+        dynamic.FakeColorTransport.__init__ = observe_color
+        base.FakeSession.read_connection_epoch = hold_composition_epoch
+
+    if mode == "proof-handoff":
+        # The owner is now composed on the ground. Keep the same expired
+        # handoff oracle, injecting after causal takeoff instead of color.
+        assert dynamic_run
+        original_takeoff = base.FakeTransportBase.send_from_authorized_ast
+        def expire_before_handoff(self):
+            result = original_takeoff(self)
             clock.now = 210
-        dynamic.FakeColorTransport.__init__ = expire_in_composition
+            return result
+        base.FakeTransportBase.send_from_authorized_ast = expire_before_handoff
 
     caller_host, caller_peer = socket.socketpair()
     response_stall = mode.startswith("response-")
@@ -208,6 +238,16 @@ def exercise(dynamic_run, mode):
             return receipt
         base.FakeTeacherChannel.receive_authorization_for_binding = decision
 
+    if mode == "prepared-dead-after-takeoff":
+        original_takeoff = base.FakeTransportBase.send_from_authorized_ast
+        def die_after_takeoff(self):
+            result = original_takeoff(self)
+            process, kill = processes[0]
+            kill()
+            process.wait(timeout=2)
+            return result
+        base.FakeTransportBase.send_from_authorized_ast = die_after_takeoff
+
     thread = Thread(target=run_host, daemon=True)
     with patch.object(caller_lifetime, "CallerLifetime", make_lifetime), \
          patch.object(base.activation, "_execute_exact_wait", expire_during_wait), \
@@ -247,7 +287,50 @@ def exercise(dynamic_run, mode):
                 print("PASS cancelled delayed ground launch: reaped, no reset, takeoff or owner")
                 return
 
-            if mode in ("prepared-refusal", "prepared-dead"):
+            if mode == "composition-epoch":
+                assert composition_entered.wait(1), "final composition epoch read not reached"
+                caller_peer.shutdown(socket.SHUT_WR)
+                assert observed[0]._closed.wait(1)
+                assert observed[0].close_reason == "caller EOF"
+                # Release even on the parent contrast; it must not be left
+                # with a retained fake active session.
+                release_composition.set()
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                assert composition_airborne == [False], (
+                    "composition epoch read still holds flying owner", composition_airborne)
+                assert not owner_ready.is_set() and not base.ACTIVATION_COMPLETED.is_set()
+                assert not any(isinstance(e, tuple) and e[0] in
+                               ("transport-send", "terminal-land", "dynamic-land")
+                               for e in base.EVENTS)
+                assert sum(isinstance(e, tuple) and e[0] == "teacher-close" for e in base.EVENTS) == 1
+                assert base.EVENTS.count("watchdog-stop") == 1
+                temp.cleanup()
+                print("PASS retained composition epoch read on ground, EOF -> no departure, receipt and watchdog closed")
+                return
+
+            if mode == "prepared-dead-after-takeoff":
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                reply = read_line(caller_stream)
+                assert reply["ok"] is False
+                caller_peer.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert len(processes) == 1 and processes[0][0].poll() is not None
+                assert not owner_ready.is_set() and base.ACTIVATION_COMPLETED.is_set()
+                events = base.EVENTS
+                assert events.count(("transport-send", "epoch-after")) == 1
+                revoked = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] == "teacher-close"]
+                lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("terminal-land","dynamic-land")]
+                assert len(revoked) == len(lands) == 1
+                assert events.count("watchdog-stop") == 1
+                assert revoked[0] < lands[0] < events.index("watchdog-stop")
+                temp.cleanup()
+                print("PASS dead prepared worker after causal takeoff -> exactly one eligible recovery, no owner")
+                return
+
+            if mode in ("prepared-refusal", "prepared-dead", "composition-epoch-change"):
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)
                 assert reply["ok"] is False
@@ -259,9 +342,13 @@ def exercise(dynamic_run, mode):
                 assert not any(isinstance(e, tuple) and e[0] in
                                ("transport-send", "terminal-land", "dynamic-land")
                                for e in base.EVENTS)
-                if mode == "prepared-dead":
+                if mode in ("prepared-dead", "composition-epoch-change"):
                     assert sum(isinstance(e, tuple) and e[0] == "teacher-close" for e in base.EVENTS) == 1
                     assert base.EVENTS.count("watchdog-stop") == 1
+                if mode == "composition-epoch-change":
+                    assert composition_airborne == [False]
+                    assert any("not bound to the exact active host epoch" in
+                               item.get("message", "") for item in reply["diagnostic"]["causes"])
                 temp.cleanup()
                 print("PASS", mode, "reaped/no takeoff or owner")
                 return
@@ -377,6 +464,7 @@ def exercise(dynamic_run, mode):
                     assert prefix.startswith('{"error":'), prefix[:100]
         finally:
             release_ground_launch.set()
+            release_composition.set()
             caller_stream.close()
             caller_peer.close()
             teacher_peer.close()

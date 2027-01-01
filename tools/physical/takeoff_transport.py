@@ -319,6 +319,10 @@ class TrustedTakeoffTransport:
                 raise TakeoffTransportError("takeoff completion timed out")
             sleep(min(_COMPLETION_POLL_SECONDS, remaining))
 
+    def _commit_takeoff(self, effect) -> None:
+        """Host-local last commitment, after the final ACK epoch check."""
+        effect.mark_emitted()
+
     def send_from_authorized_ast(
         self,
         *,
@@ -381,7 +385,7 @@ class TrustedTakeoffTransport:
                 try:
                     installed = True
                     add_callback(_SETPOINT_HL_PORT, on_reply)
-                    acknowledgement.mark_emitted(effect.mark_emitted)
+                    acknowledgement.mark_emitted(lambda: self._commit_takeoff(effect))
                     send_packet(packet)
                     try:
                         reply = self._wait_for_reply(reply_event, read_reply, timeout)

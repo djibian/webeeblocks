@@ -239,12 +239,14 @@ class ProductionTakeoffRunController:
             # Retain the exact bundle before the fallible takeoff transaction.
             # Recovery is still ineligible unless the shared domain positively
             # establishes FLYING; an ambiguous takeoff cannot mint that fact.
-            self._active = ActivePhysicalTakeoffRun(
+            active = ActivePhysicalTakeoffRun(
                 crazyflie, self._execution, acknowledgement, safelink, receipt,
                 established, watchdog, supervisor,
             )
-            # Start before the first possible takeoff emission, not after
-            # completion and not during preflight/teacher deliberation.
+            self._active = active
+            # The host can finish inactive, effect-free composition here.
+            # Start the mission before the first possible takeoff emission,
+            # not during preparation/teacher deliberation.
             if begin_mission is not None:
                 begin_mission()
             result = transport.send_from_authorized_ast()
@@ -259,17 +261,8 @@ class ProductionTakeoffRunController:
                 connection_epoch=established.connection_epoch,
             )
 
-            active = ActivePhysicalTakeoffRun(
-                crazyflie=crazyflie,
-                execution_domain=self._execution,
-                acknowledgement_domain=acknowledgement,
-                safelink_guard=safelink,
-                teacher_authorization=receipt,
-                powered_session=established,
-                watchdog_guard=watchdog,
-                supervisor_reader=supervisor,
-            )
-            self._active = active
+            # The bundle was already established before emission. Keep
+            # that exact object for the prepared owner and terminal recovery.
             return active
         except Exception as exc:
             try:

@@ -117,8 +117,8 @@ class FakeDynamicTransport:
         del acknowledgement_domain, safelink_guard, supervisor_reader
         require(powered_session.session is crazyflie, "dynamic transport exact powered session")
         require(
-            execution_domain.phase == base.physical_execution_domain.FLYING,
-            "dynamic transport requires completed causal takeoff",
+            execution_domain.phase == base.physical_execution_domain.INACTIVE,
+            "dynamic transport must be prepared before causal takeoff",
         )
         if connection_epoch_reader is not None:
             require(
@@ -140,6 +140,8 @@ class FakeDynamicTransport:
         raise AssertionError("dynamic activation must provide host-local current-program binding")
 
     def _binding(self):
+        require(self.execution_domain.phase == base.physical_execution_domain.FLYING,
+                "prepared dynamic transport must never emit before flight")
         require(self._watchdog.active, "dynamic effect requires live watchdog")
         binding = self._read_current_binding()
         require(binding == self.teacher_binding, "dynamic effect lost exact teacher binding")
@@ -202,7 +204,10 @@ class FakeColorTransport:
         watchdog_guard: object,
         connection_epoch_reader=None,
     ) -> None:
-        del crazyflie, execution_domain, safelink_guard
+        del crazyflie, safelink_guard
+        require(execution_domain.phase == base.physical_execution_domain.INACTIVE,
+                "dynamic color transport must be prepared before causal takeoff")
+        self.execution_domain = execution_domain
         self.teacher_binding = teacher_authorization.binding
         self.bound_connection_epoch = powered_session.connection_epoch
         self._watchdog = watchdog_guard
@@ -216,6 +221,8 @@ class FakeColorTransport:
         raise AssertionError("dynamic activation must provide host-local color binding")
 
     def send_color(self, *, color: str):
+        require(self.execution_domain.phase == base.physical_execution_domain.FLYING,
+                "prepared dynamic color transport must never emit before flight")
         require(self._watchdog.active, "dynamic light requires live watchdog")
         binding = self._read_current_binding()
         require(binding == self.teacher_binding, "dynamic light lost exact teacher binding")

@@ -31,7 +31,7 @@ from dynamic_controlled_landing_transport import (
 from dynamic_physical_backend import TrustedDynamicPhysicalBackend
 from dynamic_physical_run import BoundDynamicPhysicalRun, DynamicPhysicalRunError
 from high_level_timing import HighLevelTimingPolicy
-from physical_execution_domain import PhysicalExecutionDomain
+from physical_execution_domain import INACTIVE, PhysicalExecutionDomain
 from physical_run_activation import (
     PhysicalRunActivationError,
     _assert_current_program,
@@ -282,9 +282,14 @@ def _activate_prepared_dynamic_run(
             # existing supervisor postconditions immediately before emission.
             if self._assert_current_authority() != binding:
                 raise TakeoffTransportError("pre-takeoff range run binding changed")
-            state = super()._read_fresh_pre_takeoff()
+            return super()._read_fresh_pre_takeoff()
+
+        def _commit_takeoff(self, effect):
+            # The ACK epoch check and callback installation have completed.
+            # A dead/invalid prepared worker vetoes before either transaction
+            # is marked emitted; the ordinary lifetime check still runs last.
             prepared.assert_ready()
-            return state
+            super()._commit_takeoff(effect)
 
         def _read_current_binding(self) -> PhysicalRunBinding:
             binding = self.teacher_binding
@@ -309,37 +314,6 @@ def _activate_prepared_dynamic_run(
         host_bound_transport_factory=host_bound_transport_factory,
         execution_domain=execution_domain,
     )
-    def begin_prepared_mission():
-        prepared.assert_ready()
-        if begin_mission is not None:
-            begin_mission()
-
-    try:
-        controller.start(
-            profile_id=staged_binding.profile_id,
-            ast_binding=staged_binding.ast_binding,
-            previous_connection_epoch=previous_epoch,
-            begin_mission=begin_prepared_mission,
-        )
-    finally:
-        decision_channel.close()
-
-    active_run = controller.active_run
-    if active_run is None:
-        _terminal_shutdown(controller)
-        raise DynamicRunActivationError(
-            "causal takeoff completed without an active dynamic physical run bundle"
-        )
-    binding = active_run.teacher_authorization.binding
-    if (
-        binding.profile_id != staged_binding.profile_id
-        or binding.ast_binding != staged_binding.ast_binding
-        or binding.connection_epoch != active_run.powered_session.connection_epoch
-    ):
-        _terminal_shutdown(controller)
-        raise DynamicRunActivationError(
-            "post-takeoff teacher run no longer matches the exact dynamic AST"
-        )
 
     class _HostBoundDynamicInflightTransport(TrustedDynamicControlledLandingTransport):
         def _commit_landing(self, effect):
@@ -370,26 +344,38 @@ def _activate_prepared_dynamic_run(
                 raise ColorLedTransportError(str(exc)) from exc
             return current
 
-    def assert_current_program() -> object:
-        return _assert_current_program(
-            bridge,
-            binding,
-            timeout_seconds=assertion_timeout_seconds,
-        )
+    def prepare_inflight(active_run):
+        if active_run is None or active_run.execution_domain.phase != INACTIVE:
+            raise DynamicRunActivationError("dynamic composition requires exact inactive bundle")
+        binding = active_run.teacher_authorization.binding
+        if (
+            binding.profile_id != staged_binding.profile_id
+            or binding.ast_binding != staged_binding.ast_binding
+            or binding.connection_epoch != active_run.powered_session.connection_epoch
+        ):
+            raise DynamicRunActivationError(
+                "prepared teacher run does not match the exact dynamic AST"
+            )
 
-    def execute_wait(seconds: float) -> None:
-        _execute_exact_wait(
-            seconds,
-            active_run.watchdog_guard,
-            session.read_connection_epoch,
-            active_run.powered_session.connection_epoch,
-            assert_run_open=assert_run_open,
-        )
+        def assert_current_program() -> object:
+            return _assert_current_program(
+                bridge,
+                binding,
+                timeout_seconds=assertion_timeout_seconds,
+            )
 
-    try:
-        # Activation retains recovery ownership until it hands off the
-        # fully composed controller. Reuse the pre-effect immutable proof,
-        # not a new traversal of reachable control flow while airborne.
+        def execute_wait(seconds: float) -> None:
+            _execute_exact_wait(
+                seconds,
+                active_run.watchdog_guard,
+                session.read_connection_epoch,
+                active_run.powered_session.connection_epoch,
+                assert_run_open=assert_run_open,
+            )
+
+        # Compose all transports and the one-shot run on the ground using
+        # the already authorized inactive bundle. Keep every live epoch
+        # assertion; none needs to wait until the drone is flying.
         check_open()
         inflight_transport = _HostBoundDynamicInflightTransport(
             safety_evidence=safety,
@@ -434,20 +420,13 @@ def _activate_prepared_dynamic_run(
             timing_policy=HighLevelTimingPolicy(),
             execute_wait=execute_wait,
         )
-        dynamic_run = BoundDynamicPhysicalRun(backend, prepared=prepared)
-    except Exception as exc:
-        _terminal_shutdown(controller)
-        if isinstance(exc, DynamicRunActivationError):
-            raise
-        raise DynamicRunActivationError(
-            "post-takeoff dynamic physical composition failed closed"
-        ) from exc
+        return BoundDynamicPhysicalRun(backend, prepared=prepared)
 
     class _ActivatedDynamicRunController:
         __slots__ = ("_run", "_executed", "_closed", "_terminal")
 
-        def __init__(self) -> None:
-            self._run = dynamic_run
+        def __init__(self, run) -> None:
+            self._run = run
             self._executed = False
             self._closed = False
             self._terminal = False
@@ -501,8 +480,30 @@ def _activate_prepared_dynamic_run(
                     + "; observer=" + str(close_error)
                 ) from (teardown_error or close_error)
 
+    owner = None
+    prepared_active = None
+
+    def begin_prepared_mission():
+        nonlocal owner, prepared_active
+        prepared.assert_ready()
+        prepared_active = controller.active_run
+        owner = _ActivatedDynamicRunController(prepare_inflight(prepared_active))
+        prepared.assert_ready()
+        if begin_mission is not None:
+            begin_mission()
+
     try:
-        owner = _ActivatedDynamicRunController()
+        try:
+            active = controller.start(
+                profile_id=staged_binding.profile_id,
+                ast_binding=staged_binding.ast_binding,
+                previous_connection_epoch=previous_epoch,
+                begin_mission=begin_prepared_mission,
+            )
+        finally:
+            decision_channel.close()
+        if owner is None or active is not prepared_active or controller.active_run is not prepared_active:
+            raise DynamicRunActivationError("causal takeoff lost exact prepared dynamic owner")
         prepared.assert_ready()
         return owner
     except Exception:

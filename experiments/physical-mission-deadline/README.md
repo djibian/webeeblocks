@@ -364,3 +364,84 @@ check this correctly sees a closed worker. Those tests instead exercise the
 same real lexical transport and their unchanged observation/packet oracles
 inside the simulated controller's start, while preparation is alive, then
 abort the fake activation and close its child. No readiness guard is mocked.
+
+## Seventh experiment: compose before departure and check readiness at commitment (R6)
+
+Parent: `0f11cdcfb9b53d419041aa6a038d4937c2cce7f4`.
+This targets the two remaining concrete counterexamples in the independent
+review of that parent. It does not claim that every physical blocking call
+is interruptible.
+
+### Ground composition
+
+Use the existing host-local start callback, invoked after the exact inactive,
+teacher-authorized powered-session bundle exists and before the causal TAKEOFF.
+Create the dynamic landing/motion and color transports, backend and one-shot
+controller there, retaining the existing live epoch reads and exact proof.
+Only then start the absolute mission timer and commit TAKEOFF through the
+existing transport. No ordinary owner is published before causal flight.
+The physical controller now returns the same immutable bundle retained before
+emission, instead of rebuilding an identical one after flight. The prepared
+run and recovery retain that exact object; the handoff verifies its identity.
+The initial recovery altitude remains the proven takeoff height until an
+accepted vertical completion; bind the same altitude source before departure.
+Preparation uses INACTIVE, execution and effects still require FLYING and
+the existing fresh authority, watchdog, epoch, observations, ACK and completion.
+No new physical owner, concurrency, or cached replacement for a live check.
+
+`dynamic composition-epoch` holds the exact final composition epoch reader,
+after color construction, on an Event; EOF is observed while retained, then
+the harness lets the real fake-session read return. Same new harness on the
+exact parent gives airborne marker [True] and fails the new oracle. Candidate
+[False], no emission/owner, known inactive, teacher receipt revoked, watchdog
+stopped, child reaped. This solves the previously observed *airborne
+composition* retention by never departing before composition; it does not
+preempt a permanently retained ground read. In
+`dynamic composition-epoch-change`, the retained check is instead supplied
+a foreign epoch, and refuses departure with the exact composition error,
+no LAND and no ordinary owner. The former proof-handoff scenario now injects
+the 210-second expiration immediately after the fake causal takeoff rather
+than in color construction, because the latter is no longer airborne; same
+no-transfer and exactly-one recovery oracles.
+
+### Final commitment
+
+Move (do not duplicate) the prepared-worker readiness check from the end of
+pre-takeoff range/supervisor preparation to the dynamic override of the same
+takeoff commit seam as LAND, after final ACK epoch verification and before
+either mark-emitted. Ordinary mission veto remains the final local check.
+The base (static) transport simply commits as before. If readiness fails,
+the ACK and effect transactions are still prepared, no packet and no false
+ambiguous ACK. The check observes process/protocol state; no atomicity with
+send, no new heartbeat, no universal worker progress guarantee.
+
+`NativeAdmissionTests.test_dead_prepared_worker_vetoes_at_final_ack_commit`
+uses real lexical production takeoff, admission, ACK and effect domains with
+fake radio; real prepared Node process killed and reaped *after* successful
+final ACK epoch read. Same test on the parent explicitly records a fake
+command-9 packet and FLYING despite dead child; candidate refuses before
+emission, phase INACTIVE, ACK unpoisoned. This lexical test uses the same
+intentionally captured controller fixture, not a full-host recovery oracle.
+`dynamic prepared-dead-after-takeoff` kills the prepared process after the
+fake causal takeoff instead: failed handoff, receipt revoked, one eligible
+fake LAND followed by watchdog stop, child reaped. Not a guarantee of
+immediate detection of death after a successfully published idle owner.
+
+Reproduce from repository root:
+```sh
+python tools/ci/test_physical_admission_observers.py NativeAdmissionTests.test_dead_prepared_worker_vetoes_at_final_ack_commit
+for mode in composition-epoch composition-epoch-change proof-handoff prepared-dead-after-takeoff; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "$mode"
+done
+```
+
+All prior runtime rules and budgets, proof, mission duration and battery
+policy unchanged. Remaining synchronous takeoff completion/authority checks,
+decision-channel teardown, handoff process readiness and physical backend
+calls have not been made universally interruptible. The host still waits for
+the activation owner. A permanent failure of the live session/epoch source
+can also prevent a qualified recovery; distinguish it from an artificial
+retention of a redundant preparation. Continue with a discriminating
+legitimate-computation-without-RPC experiment (separate computation silence
+from delivery and terminal-process settlement), and physical ownership audit.
+No native Gate, hardware, battery threshold or authorization for flight.
