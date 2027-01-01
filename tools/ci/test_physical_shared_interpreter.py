@@ -371,7 +371,8 @@ def test_surface_contains_no_second_language_engine_or_caller_semantics() -> Non
         require(forbidden not in host_source.lower(), f"adapter leaked physical authority: {forbidden}")
     for forbidden in ("--ast", "--direction", "--value", "--branch", "--iteration"):
         require(forbidden not in host_source + worker_source, f"caller semantic option: {forbidden}")
-    require("module.exports = factory()" in interpreter_source, "shared interpreter lost CommonJS")
+    require("module.exports = factory(true)" in interpreter_source, "shared interpreter lost CommonJS")
+    require("Interpreter.runSupervised(ast, backend, options)" in worker_source, "supervised worker bypasses shared runtime")
     require("requireMethod(backend,'readRange')" in interpreter_source, "range path changed")
 
 
@@ -628,14 +629,15 @@ def test_prepared_worker_rejects_rebinding_message():
     exact = binding(representative_ast())
     # Real wire protocol without a trusted backend; wrong continuation must
     # produce an explicit failure, never an RPC.
-    with subject._worker_session(lambda: None, "could not launch test") as io:
-        io.write({"op": "prepare-bound-program", "astBinding": exact})
-        require(io.read() == {"type": "validated", "ok": True}, "ground validation failed")
-        io.write({"op": "execute-prepared-program", "astBinding": exact})
-        message = io.read()
-        require(message.get("type") == "done" and message.get("ok") is False,
-                "worker accepted a second AST or emitted RPC")
-        require(io.wait_exit() != 0, "invalid continuation exited successfully")
+    for op in ("prepare-bound-program", "prepare-supervised-program"):
+        with subject._worker_session(lambda: None, "could not launch test") as io:
+            io.write({"op": op, "astBinding": exact})
+            require(io.read() == {"type": "validated", "ok": True}, "ground validation failed")
+            io.write({"op": "execute-prepared-program", "astBinding": exact})
+            message = io.read()
+            require(message.get("type") == "done" and message.get("ok") is False,
+                    "worker accepted a second AST or emitted RPC")
+            require(io.wait_exit() != 0, "invalid continuation exited successfully")
 
 
 def main() -> int:

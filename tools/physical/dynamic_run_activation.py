@@ -492,6 +492,8 @@ def _activate_prepared_dynamic_run(
         nonlocal decision_close_pending
         if decision_close_pending:
             decision_close_pending = False
+            # Terminal logical channel; OS shutdown/close is best effort.
+            # An exception that propagates still aborts ground activation.
             decision_channel.close()
 
     def begin_prepared_mission():

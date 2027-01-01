@@ -513,3 +513,87 @@ preemptible. No change to the physical envelope or battery policy. Next
 distinguish structural/resource limits of admission/proof from arbitrary
 execution cost ceilings, and continue the physical ownership audit using
 counterexamples rather than adding speculative mechanisms.
+
+## Ninth experiment: remove the 1000-step ceiling from the supervised physical execution
+
+Parent: `2b6cc51a654d79c793528403d7669a17d1d68053`.
+Targets the concrete natural witness of independent review #157 comment
+8289603478, not another pacing experiment or an increase of the limit.
+
+The existing host selects the private prepare-supervised-program operation
+only when PreparedSharedProgram has the exact trusted CallerLifetime and its
+bound assertion. That child validates the same AST and backend capabilities
+and parks on the ground, without the static execution-cost estimate. The
+existing exact continuation (one op only) is still authorized exclusively by
+the original callback, same proof/binding, readiness and armed lifetime check.
+No new timer, process, backend, source of authority or caller option.
+The normal prepare-bound-program, validate-bound-program and run-bound-program
+operations retain their previous bounded behavior.
+
+In the shared Node Runtime a separate CommonJS-only runSupervised entry
+validates program and capabilities and uses the existing executeProgram /
+evaluate / executeSequence, with the private SUPERVISED_EXECUTION marker
+instead of an execution counter. The three historical step consumption
+sites do not decrement any counter in this mode. This is not a large or
+infinite numeric budget. Browser run, its maxSteps, static cost checks and
+conditional-loop constraints are unchanged; the browser API has no supervised
+entry and its exported evaluate cannot opt out by passing null. The unchanged
+ordinary IPC grammar cannot request a mode switch. The terminal result
+explicitly uses remainingBudget:null in supervised mode; the host checks
+that exact result shape/mode (null only in the armed mode; nonnegative integer
+otherwise). The physical owner does not consume a counter.
+
+Natural witness: takeoff 0.8, x=0, repeat 20 {repeat 20 {x=x+1}}, land.
+The AST's static/actual cost is 1625; an auxiliary JS bounded run with
+maxSteps=2000 proves 375 residual, whereas default run fails at 1000.
+This is a diagnostic control only. The identical AST through the actual
+parent whole-host composition is refused in ground preparation
+("reachable execution exceeds runtime budget before takeoff"). Candidate
+whole host executes it through one actual Node child launched on the ground:
+x=400, no remaining counter, single fake causal takeoff and ordinary dynamic
+LAND before receipt revocation/watchdog stop, exit zero. No artificial
+slowdown or hardware execution. The standalone/validation-only and ordinary
+prepared paths still refuse this identical AST before effects. New whole-host
+negative variants reject a read of an unassigned variable and an excessive
+vertical altitude before reboot / departure (the latter before child launch).
+Direct contrasts also reject unarmed or foreign lifetime continuation,
+a terminal result inconsistent with its mode, and a partial stdout frame
+delivered byte-by-byte slowly enough to exceed the unchanged delivery timer.
+
+Teacher channel clarification from the independent review: the logical
+decision is terminal before departure; the sole close attempt is at ground
+preparation (or fallback if not reached). A propagated exception aborts
+activation. Real socket shutdown/close catches OSError and is best effort;
+the earlier wording must not be interpreted as physical fd closure attested
+or all OS errors causing refusal. No retry, additional authority or airborne
+teacher communication is introduced.
+
+Reproduce from repository root:
+```sh
+python experiments/physical-mission-deadline/budget_probe.py
+for mode in budget-finite budget-structure budget-envelope compute-finite compute-deadline compute-eof compute-partial; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "$mode"
+done
+python -W default experiments/physical-mission-deadline/worker_probe.py
+```
+For the parent contrast, substitute ONLY the candidate host_probe.py and
+budget_probe.py harnesses on the exact parent and run dynamic budget-finite.
+
+Local replay: 36 whole-host invocations (7 static, 29 dynamic), 10 lifetime
+tests, 6 effect commitment contrasts, 2 response contrasts, 10 worker probe
+groups and the new budget probe. 24 targeted physical regression scripts
+including the composite dynamic_physical_run, and six existing JS runtime
+suites (elapsed_time, else_if, procedures, while, breakpoints, observability)
+with Blockly present. Local evidence only.
+
+The Python proof budget MAX_PROOF_STATEMENTS=10000, structural/depth/IPC
+bounds, loop and capability restrictions, simulation budgets (including
+20000), envelope and dynamic effect/recovery requirements remain. This
+change does not enable every A1-A8 physical program, prove an upper bound
+on a physically engaged call, prove battery safety, or certify flight.
+Next: isolate the physical proof cost from actual physical safety, using
+a discriminating repeat witness and conservative composition of intermediate
+altitudes/branch envelopes where sufficient; avoid a second evaluator or
+another arbitrary ceiling. Retain the ownership/physical interruption audit
+and separate browser STOP/RESET yielding qualification. No native Gate or
+real flight.

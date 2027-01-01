@@ -232,7 +232,7 @@ fs.readSync(0,b);
 
 def test_mission_exit_bound_unchanged():
     source = PREPARED_FIXTURE + r"""
-fs.writeSync(1,JSON.stringify({type:'done',ok:true,result:{remainingBudget:999,variables:{}}})+'\n');
+fs.writeSync(1,JSON.stringify({type:'done',ok:true,result:{remainingBudget:null,variables:{}}})+'\n');
 for(;;){}
 """
     with channel() as (life, _, clock), worker(source) as children, \
@@ -253,7 +253,7 @@ for(;;){}
 
 def test_mission_frame_validation():
     fragments = PREPARED_FIXTURE + r"""
-const frame=Buffer.from(JSON.stringify({type:'done',ok:true,result:{remainingBudget:999,variables:{'é':42}}})+'\n');
+const frame=Buffer.from(JSON.stringify({type:'done',ok:true,result:{remainingBudget:null,variables:{'é':42}}})+'\n');
 for(const octet of frame) fs.writeSync(1,Buffer.from([octet]));
 """
     with channel() as (life, _, clock), worker(fragments) as children:
@@ -284,6 +284,31 @@ for(const octet of frame) fs.writeSync(1,Buffer.from([octet]));
     print("PASS fragmented UTF-8 frame accepted; truncated/invalid/oversize frame rejected during mission")
 
 
+def test_budget_result_mode_and_drip():
+    wrong_result = r"""fs.writeSync(1,JSON.stringify({type:'done',ok:true,result:{remainingBudget:999,variables:{}}})+'\n');"""
+    drip = r"""
+fs.writeSync(1,'{');
+for(let i=0;i<8;i++){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,350);fs.writeSync(1,' ');}
+fs.writeSync(1,'}\n');
+"""
+    for code, pattern in ((wrong_result, "result is malformed"), (drip, "delivery timed out")):
+        with channel() as (life, _, clock), worker(PREPARED_FIXTURE + code) as children:
+            guard = life.assert_open
+            prepared = subject.PreparedSharedProgram(program(), assert_run_open=guard, mission_lifetime=life)
+            life.begin_mission(210)
+            backend = FakeBackend()
+            fails(lambda: BoundSharedInterpreter(program(), backend, safety_evidence=prepared.safety_evidence).run(
+                assert_run_open=guard, prepared=prepared), pattern)
+            assert not backend.trace and children[0][0].poll() is not None
+            life.assert_open()
+    with worker("const fs=require('fs'); fs.readSync(0,Buffer.alloc(65536));" +
+                wrong_result.replace('999','null')) as children:
+        backend = FakeBackend()
+        fails(lambda: BoundSharedInterpreter(program(), backend).run(), "result is malformed")
+        assert not backend.trace and children[0][0].poll() is not None
+    print("PASS terminal result mode exact; partial drip cannot refresh delivery bound")
+
+
 if __name__ == "__main__":
     test_full_return_pipe()
     test_failure_needs_no_reply()
@@ -294,3 +319,4 @@ if __name__ == "__main__":
     test_prepared_requires_armed_exact_mission()
     test_mission_exit_bound_unchanged()
     test_mission_frame_validation()
+    test_budget_result_mode_and_drip()

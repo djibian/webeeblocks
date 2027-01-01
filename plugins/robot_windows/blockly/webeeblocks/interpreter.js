@@ -1,9 +1,9 @@
 (function(root, factory) {
   if (typeof module === 'object' && module.exports)
-    module.exports = factory();
+    module.exports = factory(true);
   else
     root.WebeeBlocksInterpreter = factory();
-})(typeof self !== 'undefined' ? self : this, function() {
+})(typeof self !== 'undefined' ? self : this, function(commonJS) {
   'use strict';
 
   var SENSOR_DIRECTIONS=['front','back','left','right','up'];
@@ -15,6 +15,8 @@
   function fail(message){throw new Error('runtime v2: '+message);}
   function studentFail(message,detail){var error=new Error('runtime v2: '+message);error.code='PROGRAM_INVALID';error.studentDetail=detail;throw error;}
   function budgetLimit(){var error=new Error('runtime v2: execution budget exceeded');error.code='EXECUTION_BUDGET_LIMIT';throw error;}
+  var SUPERVISED_EXECUTION=Symbol('supervised execution');
+  function consumeStep(budget){if(budget!==SUPERVISED_EXECUTION){budget.remaining-=1;if(budget.remaining<0)budgetLimit();}}
   function finite(value,name){var n=Number(value);if(!Number.isFinite(n))fail(name+' must be finite');return n;}
   function numeric(value,name){if(typeof value!=='number'||!Number.isFinite(value))studentFail(name+' must be a finite number','Vérifiez les valeurs utilisées dans le calcul.');return value;}
   function requireMethod(backend,name){if(!backend||typeof backend[name]!=='function')fail('backend is missing '+name+'()');return backend[name].bind(backend);}
@@ -123,7 +125,7 @@
   }
 
   // Conservative cost only: no expression evaluation or branch selection.
-  // The physical host must prove the existing runtime budget before takeoff.
+  // Required by bounded executions, not by the externally supervised worker.
   function validateExecutionBudget(ast,maxSteps){
     validateProgram(ast);
     maxSteps=maxSteps===undefined?1000:maxSteps;
@@ -152,7 +154,7 @@
 
   async function evaluate(expression,backend,budget,depth,options,path,env){
     env=env||environment();
-    budget.remaining-=1;if(budget.remaining<0)budgetLimit();
+    consumeStep(budget);
     var current=context(expression,path,'expression',env);
     await hook(options,'onNode',current);
     switch(expression.kind){
@@ -221,7 +223,7 @@
 
   async function executeSequence(sequence,backend,budget,depth,options,prefix,env){
     for(var i=0;i<sequence.length;i++){
-      budget.remaining-=1;if(budget.remaining<0)budgetLimit();
+      consumeStep(budget);
       var statement=sequence[i],path=(prefix||[]).concat(i),current=context(statement,path,'statement',env);
       await hook(options,'onNode',current);
       switch(statement.kind){
@@ -270,7 +272,7 @@
                 ' itérations. Vérifiez sa condition et ses déplacements. Réinitialisez la simulation avant de relancer.';
               throw loopError;
             }
-            budget.remaining-=1;if(budget.remaining<0)budgetLimit();
+            consumeStep(budget);
             await hook(options,'beforeStep',context(statement,path,'statement',env,{iteration:iteration}));
             await executeSequence(statement.body,backend,budget,depth+1,options,path.concat('body'),env);
             iteration+=1;
@@ -335,9 +337,21 @@
       fail('invalid execution budget');
     if(requiresStaticBudget)
       validateExecutionBudget(ast,maxSteps);
-    var budget={remaining:maxSteps},env=environment();
-    await executeSequence(ast.program,backend,budget,0,options||{},['program'],env);
-    return{remainingBudget:budget.remaining,variables:snapshot(env)};
+    return executeProgram(ast,backend,options,{remaining:maxSteps});
   }
-  return{run:run,evaluate:evaluate,validateProgram:validateProgram,validateExecutionBudget:validateExecutionBudget,validateBackendCapabilities:validateBackendCapabilities};
+  // Internal Node worker entry point: only the host with an armed mission
+  // owns interruption. Not a browser option or an AST-selected mode.
+  async function runSupervised(ast,backend,options){
+    validateProgram(ast);
+    validateBackendCapabilities(ast,backend);
+    return executeProgram(ast,backend,options,SUPERVISED_EXECUTION);
+  }
+  async function executeProgram(ast,backend,options,budget){
+    var env=environment();
+    await executeSequence(ast.program,backend,budget,0,options||{},['program'],env);
+    return{remainingBudget:budget===SUPERVISED_EXECUTION?null:budget.remaining,variables:snapshot(env)};
+  }
+  var api={run:run,evaluate:evaluate,validateProgram:validateProgram,validateExecutionBudget:validateExecutionBudget,validateBackendCapabilities:validateBackendCapabilities};
+  if(commonJS)api.runSupervised=runSupervised;
+  return api;
 });

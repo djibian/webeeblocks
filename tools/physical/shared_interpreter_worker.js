@@ -76,13 +76,17 @@ async function rpc(method, args) {
     const startup = JSON.parse(readLineSync());
     if (
       !exactKeys(startup, ['op', 'astBinding']) ||
-      !['run-bound-program', 'validate-bound-program', 'prepare-bound-program'].includes(startup.op)
+      !['run-bound-program', 'validate-bound-program', 'prepare-bound-program', 'prepare-supervised-program'].includes(startup.op)
     )
       throw new Error('malformed shared interpreter startup');
     if (typeof startup.astBinding !== 'string' || !startup.astBinding.trim() || startup.astBinding !== startup.astBinding.trim())
       throw new Error('exact AST binding is unavailable');
     const ast = JSON.parse(startup.astBinding);
-    Interpreter.validateExecutionBudget(ast);
+    // Private host-selected startup, never an AST or ordinary caller option.
+    // The host will only resume this parked process after arming its lifetime.
+    const supervised = startup.op === 'prepare-supervised-program';
+    if (supervised) Interpreter.validateProgram(ast);
+    else Interpreter.validateExecutionBudget(ast);
 
     const backend = {
       takeoff: (height) => rpc('takeoff', [height]),
@@ -105,11 +109,14 @@ async function rpc(method, args) {
       if (!exactKeys(resume, ['op']) || resume.op !== 'execute-prepared-program')
         throw new Error('malformed prepared interpreter continuation');
     }
-    const result = await Interpreter.run(ast, backend, {hooks: {
+    const options = {hooks: {
       beforeStep: (context) => {
         site = {path: context.path, kind: context.node.kind, role: context.role};
       }
-    }});
+    }};
+    const result = supervised
+      ? await Interpreter.runSupervised(ast, backend, options)
+      : await Interpreter.run(ast, backend, options);
     send({type: 'done', ok: true, result});
   } catch (error) {
     try {

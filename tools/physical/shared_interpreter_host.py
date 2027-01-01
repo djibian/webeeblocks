@@ -100,7 +100,7 @@ class PhysicalInterpreterBackend(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SharedInterpreterResult:
-    remaining_budget: int
+    remaining_budget: int | None
     variables: dict[str, object]
 
 
@@ -430,7 +430,9 @@ class PreparedSharedProgram:
         self._io = self._session.__enter__()
         self._closed = self._used = False
         try:
-            self._io.write({"op": "prepare-bound-program", "astBinding": ast_binding})
+            op = ("prepare-supervised-program" if self._mission_lifetime is not None
+                  else "prepare-bound-program")
+            self._io.write({"op": op, "astBinding": ast_binding})
             message = self._io.read()
             if message != {"type": "validated", "ok": True}:
                 raise _worker_failure(message.get("error"),
@@ -663,12 +665,13 @@ class BoundSharedInterpreter:
                     )
                 remaining = result["remainingBudget"]
                 variables = result["variables"]
-                if (
-                    not isinstance(remaining, int)
-                    or isinstance(remaining, bool)
-                    or remaining < 0
-                    or not isinstance(variables, dict)
-                ):
+                # A supervised result has no residual counter. Conversely,
+                # a bounded result cannot opt out by returning null.
+                if io.mission_lifetime is not None:
+                    valid_remaining = remaining is None
+                else:
+                    valid_remaining = type(remaining) is int and remaining >= 0
+                if not valid_remaining or not isinstance(variables, dict):
                     raise SharedInterpreterHostError(
                         "shared interpreter result is malformed"
                     )

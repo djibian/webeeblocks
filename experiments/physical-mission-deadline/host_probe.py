@@ -103,6 +103,10 @@ def exercise(dynamic_run, mode):
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
             "value": {"kind": "number", "value": 1},
         })
+    if mode.startswith("budget-"):
+        assert dynamic_run
+        from budget_probe import budget_ast, invalid_budget_ast
+        ast = budget_ast() if mode == "budget-finite" else invalid_budget_ast(mode.removeprefix("budget-"))
     if mode in ("worker-pipe", "worker-kill-fail"):
         assert dynamic_run
         ast["program"][1:1] = [
@@ -221,7 +225,7 @@ def exercise(dynamic_run, mode):
         interpreter_path = ROOT / "plugins/robot_windows/blockly/webeeblocks/interpreter.js"
         inject = (
             "const fs=require('fs');const I=require(" + json.dumps(str(interpreter_path)) +
-            ");const orig=I.run;I.run=(ast,backend,options)=>{"
+            ");const key=I.runSupervised?'runSupervised':'run';const orig=I[key];I[key]=(ast,backend,options)=>{"
             "const before=options.hooks.beforeStep;options.hooks.beforeStep=async c=>{"
             "if(c.node.kind==='set_variable'&&c.role==='statement'){"
             "fs.writeFileSync(" + json.dumps(str(marker)) + ",'yes');"
@@ -239,6 +243,13 @@ def exercise(dynamic_run, mode):
     launches = []
     continuation_read = Event()
     real_read = shared_interpreter_host._WorkerIO.read
+    results = []
+    real_run = shared_interpreter_host.BoundSharedInterpreter.run
+
+    def observe_run(interpreter, **kwargs):
+        result = real_run(interpreter, **kwargs)
+        results.append(result)
+        return result
 
     def observe_read(io):
         if worker_stall and ("transport-send", "epoch-after") in base.EVENTS:
@@ -291,6 +302,7 @@ def exercise(dynamic_run, mode):
          patch.object(physical_run_dispatch, "activate_validated_dynamic_run", observe_handoff), \
          patch.object(shared_interpreter_host.subprocess, "Popen", launch), \
          patch.object(shared_interpreter_host._WorkerIO, "read", observe_read), \
+         patch.object(shared_interpreter_host.BoundSharedInterpreter, "run", observe_run), \
          redirect_stderr(diagnostics):
         thread.start()
         try:
@@ -408,6 +420,46 @@ def exercise(dynamic_run, mode):
                                item.get("message", "") for item in reply["diagnostic"]["causes"])
                 temp.cleanup()
                 print("PASS", mode, "reaped/no takeoff or owner")
+                return
+
+            if mode in ("budget-structure","budget-envelope"):
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                reply = read_line(caller_stream)
+                assert reply["ok"] is False, reply
+                reason = "variable read before assignment" if mode == "budget-structure" else "nominal-altitude bounds"
+                assert any(reason in cause["message"] for cause in reply["diagnostic"]["causes"]), reply
+                caller_peer.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert not results and not owner_ready.is_set() and not base.ACTIVATION_COMPLETED.is_set()
+                assert "power-cycle" not in base.EVENTS
+                assert not any(isinstance(e, tuple) and e[0] in ("transport-send","dynamic-land","terminal-land") for e in base.EVENTS)
+                assert len(processes) == (1 if mode == "budget-structure" else 0)
+                assert all(p.poll() is not None for p,_ in processes)
+                temp.cleanup()
+                print("PASS whole host", mode, "refused before reset or takeoff")
+                return
+
+            if mode == "budget-finite":
+                send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                reply = read_line(caller_stream)
+                assert reply["ok"] is True, ("natural over-budget program refused", reply)
+                assert len(results) == 1 and results[0].variables == {"x": 400}
+                assert results[0].remaining_budget is None
+                assert owner_ready.is_set() and observed[0].close_reason is None
+                caller_peer.shutdown(socket.SHUT_WR)
+                thread.join(3)
+                assert not thread.is_alive() and "error" not in outcome, outcome
+                assert launches == [False] and processes[0][0].poll() == 0
+                events = base.EVENTS
+                assert events.count(("transport-send", "epoch-after")) == 1
+                lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("terminal-land","dynamic-land")]
+                revoked = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0]=="teacher-close"]
+                assert len(lands) == len(revoked) == 1 and events.count("watchdog-stop") == 1
+                assert events[lands[0]][0] == "dynamic-land"
+                assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
+                temp.cleanup()
+                print("PASS natural over-budget AST whole host x=400, no counter, ordinary landing")
                 return
 
             assert base.ACTIVATION_COMPLETED.wait(2)
