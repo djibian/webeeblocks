@@ -102,8 +102,13 @@ def boundary_grid():
 
 
 if __name__ == "__main__":
+    from itertools import chain
     reference = load_reference(sys.argv[1])
     contrast(reference, generated(157, (0.125, 0.25, 0.5), (0.25, 0.5, 0.75, 1.0, 1.25)), exact=True)
-    contrast(reference, generated(157, (0.1, 0.125, 0.15, 0.2, 0.25, 0.31, 0.5),
-                                  (0.2, 0.26, 0.3, 0.5, 0.75, 0.8, 1.2, 1.5)), exact=False)
-    contrast(reference, boundary_grid(), exact=False)
+    distances = (0.1, 0.125, 0.15, 0.2, 0.25, 0.31, 0.5)
+    heights = (0.2, 0.26, 0.3, 0.5, 0.75, 0.8, 1.2, 1.5)
+    assert contrast(reference, generated(157, distances, heights), exact=False) == 0
+    assert contrast(reference, boundary_grid(), exact=False) == 0
+    if "--extended" in sys.argv[2:]:
+        contrast(reference, chain.from_iterable(
+            generated(seed, distances, heights) for seed in range(158, 168)), exact=False)

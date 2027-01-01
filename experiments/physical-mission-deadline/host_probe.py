@@ -110,6 +110,15 @@ def exercise(dynamic_run, mode):
             ast = proof_budget_ast()
         else:
             ast = budget_ast() if mode == "budget-finite" else invalid_budget_ast(mode.removeprefix("budget-"))
+    if mode == "boundary-finite":
+        assert dynamic_run
+        ast["program"] = [
+            {"kind": "takeoff", "height_m": 0.9},
+            {"kind": "repeat", "count": 7, "body": [
+                {"kind": "vertical", "direction": "down", "distance_m": 0.1},
+            ]},
+            {"kind": "land"},
+        ]
     if mode in ("worker-pipe", "worker-kill-fail"):
         assert dynamic_run
         ast["program"][1:1] = [
@@ -443,12 +452,13 @@ def exercise(dynamic_run, mode):
                 print("PASS whole host", mode, "refused before reset or takeoff")
                 return
 
-            if mode in ("budget-finite", "proof-budget-finite"):
+            if mode in ("budget-finite", "proof-budget-finite", "boundary-finite"):
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)
-                assert reply["ok"] is True, ("natural over-budget program refused", reply)
+                assert reply["ok"] is True, ("finite program refused", reply)
                 expected_x = 16000 if mode == "proof-budget-finite" else 400
-                assert len(results) == 1 and results[0].variables == {"x": expected_x}, results
+                expected_variables = {} if mode == "boundary-finite" else {"x": expected_x}
+                assert len(results) == 1 and results[0].variables == expected_variables, results
                 assert results[0].remaining_budget is None
                 assert owner_ready.is_set() and observed[0].close_reason is None
                 caller_peer.shutdown(socket.SHUT_WR)
@@ -463,8 +473,19 @@ def exercise(dynamic_run, mode):
                 assert len(lands) == len(revoked) == 1 and events.count("watchdog-stop") == 1
                 assert events[lands[0]][0] == "dynamic-land"
                 assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
+                if mode == "boundary-finite":
+                    height = 0.9
+                    expected = []
+                    for _ in range(7):
+                        height -= 0.1
+                        expected.append(("dynamic-vertical", "down", 0.1, height, "epoch-after"))
+                    actual = [e for e in events if isinstance(e, tuple) and e[0] == "dynamic-vertical"]
+                    assert actual == expected, actual
+                    assert events[lands[0]] == ("dynamic-land", height, "epoch-after")
+                    print(f"PASS boundary AST whole host: 7 fake vertical effects, nominal terminal {height!r}, ordinary landing")
+                else:
+                    print(f"PASS natural over-budget AST whole host x={expected_x}, no counter, ordinary landing")
                 temp.cleanup()
-                print(f"PASS natural over-budget AST whole host x={expected_x}, no counter, ordinary landing")
                 return
 
             assert base.ACTIVATION_COMPLETED.wait(2)

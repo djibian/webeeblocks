@@ -8,7 +8,9 @@ path remains inside the already integrated action and nominal-altitude bounds.
 
 It does not evaluate expressions or choose branches. `if` is treated as either
 branch being reachable. `repeat` combines exact relative prefix envelopes
-without expanding its iterations; binary64 addition error is bounded separately.
+without expanding nested iterations; binary64 addition error is bounded separately.
+If a conservative enclosure fails for a repeat-free body, the existing
+bounded literal count permits an exact local replay.
 The shared Runtime interpreter remains the sole language evaluator; this module
 only supplies a conservative physical safety proof before reset/takeoff.
 """
@@ -278,6 +280,19 @@ def _validate_action(statement: dict[str, object]) -> float | None:
     return None
 
 
+def _repeat_free(sequence: list) -> bool:
+    """Inspect an already validated body, stopping at any nested repeat."""
+    for statement in sequence:
+        if statement["kind"] == "repeat":
+            return False
+        if statement["kind"] == "if" and (
+            not _repeat_free(statement["then"])
+            or not _repeat_free(statement.get("else", []))
+        ):
+            return False
+    return True
+
+
 def _validate_sequence(
     sequence: object,
     bounds: _Bounds,
@@ -384,7 +399,19 @@ def _validate_sequence(
             # In particular, do not manufacture accumulated rounding error
             # for a demonstrated fixed-point body.
             if not (incoming.low <= current.low and current.high <= incoming.high):
-                current = body.repeated(count - 1).enclose(current)
+                try:
+                    current = body.repeated(count - 1).enclose(current)
+                except DynamicPhysicalPreflightError:
+                    # Only retry this failed enclosure, not validation of the
+                    # first traversal. A repeat-free body has no nested
+                    # expansion; disjoint such bodies cost at most the
+                    # existing literal repeat bound per source occurrence.
+                    if not _repeat_free(statement["body"]):
+                        raise
+                    for _iteration in range(count - 1):
+                        current, _ = _validate_sequence(
+                            statement["body"], current, depth=depth + 1,
+                        )
             summary = summary.then(body.repeated(count))
             continue
 

@@ -699,3 +699,100 @@ remain non-universally preemptible. Next: independent numerical and
 architectural review; examine the remaining boundary refusals against the
 required A1-A8 physical domain and choose the least complex justified remedy,
 not tolerance expansion or another artificial count limit.
+
+## Eleventh experiment: recover flat-repeat boundary admissions
+
+Parent: `4ce526bd658fd4c7f6f648eac6bd9890cb941873`.
+Implements the local refinement discriminated by independent review #157
+comment 8291648851. Only physical_dynamic_preflight.py changes in the
+product. No change to nominal altitude bounds, physical effect admission,
+ownership, Runtime semantics or either removed budget.
+
+The inductive invariant and algebraic enclosure remain the ordinary path.
+Only if enclosing the remaining repeats raises a preflight error *after*
+the first body traversal was successfully validated, inspect the already
+validated body. Stop inspection at a repeat, including repeats inside
+either if branch. For a body with no descendant repeat, reuse the same
+visitor and exact binary64 additions/branch extrema for the remaining
+literal repetitions. Failure of this local proof still refuses. No retry
+of first traversal validation, no new evaluator, no epsilon, no inherited
+permission; the same relative summary is retained for the parent sequence.
+Such repeat-free bodies are disjoint, and the existing Runtime literal
+count 1..20 bounds each source occurrence to at most 20 visits; the
+inspection does not descend into nested repeats. No global proof limit or
+exponential fallback. If the language's literal-count contract changes,
+revisit this complexity argument instead of preserving 20 as a proof budget.
+
+A direct comparison of source counts and exact results proves the local
+scope: balanced .2 up/down .1 at count 20 (<=41 visits), .3+4*.3 and
+.9-7*.1, and both branches of a flat repeat recover the previous exact
+binary64 extrema. A real floating overshoot (.26+4*.31) still refuses;
+an invalid first traversal never invokes refinement. A repeat through
+an if branch is not replayed (<=6 visits for the test). The 18-nested-repeat
+balanced .2 contrast remains refused conservatively with <=58 visits;
+that refusal is not an invariant required of future proof algorithms.
+The nominal .8 fixed point still uses 20 visits as before.
+
+Natural whole-host contrast: `dynamic boundary-finite` (takeoff .9,
+repeat 7 down .1, land). Exact parent refuses before departure for the
+conservative envelope; candidate has one proof and one real Node worker
+prepared on the ground, one causal fake TAKEOFF, seven fake vertical
+effects with exact sequential binary64 altitude, nominal terminal
+.20000000000000015, ordinary LAND then revocation/watchdog stop, exit 0.
+The chosen parameters are compatible with the lesson progression starting
+at A3; the harness uses its historical fake qualification profile. This is
+not an A3 mission success, physical transport measurement or authorization.
+
+Differential replay vs the original sequential arithmetic validator
+(blob 6fc0b338b274ca67a0f1e114827cf190bbc6b10d on df42cd4c):
+- 1200 dyadic: 787 identical admissions, 413 matching refusals.
+- 1200 decimal seed157: 764 matching admissions, 436 matching refusals.
+- 3840 boundary cases: 2048 matching admissions, 1792 matching refusals.
+All 24 previously observed conservative refusals restored, zero parent
+altitude refusals admitted, no under-enclosure. `--extended` adds 12000
+decimal ASTs (seeds158..167): 7414 matching admissions, 4575 matching
+refusals, 11 residual conservative refusals (previous exact prototype:
+7407/4575/18, independent review). No new unsafe admission or observed
+under-enclosure. Not a claim of universal admission equivalence for
+arbitrary nested loops; no arbitrary threshold to force completion.
+
+**Private owner-witness probe, no WBB, AST or solution committed.**
+Recompiled the 8 corrected locally supplied WBB files using the actual
+browser Blockly 13.2.1 assets prepared previously, current candidate
+product scripts including route setup up to host resource acquisition,
+and ProjectFiles.validateProjectText portable import. All 8 ASTs exactly
+match the previously compiled corrected witnesses. A1-A3: identical
+nominal extrema on parent and candidate. A4-A6: identical rejection by
+physical literal-distance check (computed horizontal movements). A7:
+identical unsupported `call` rejection; A8: identical exact-first-takeoff
+rejection (leading assignments, among further unqualified capabilities).
+These are first causal proof outcomes only, not a complete list of each
+activity's physical limitations; no student program executed. The 11
+residual synthetic cases do not affect admission of these known eight
+witnesses. Generated vendor assets are not Git source blobs; evidence is
+local semantic compilation plus exact AST identity with the earlier probe,
+not native Webots qualification.
+
+Reproduce the public contrasts:
+```sh
+python tools/ci/test_physical_dynamic_preflight.py
+python experiments/physical-mission-deadline/host_probe.py dynamic boundary-finite
+python experiments/physical-mission-deadline/envelope_probe.py /path/to/df42cd4c/tools/physical/physical_dynamic_preflight.py --extended
+```
+For the whole-host parent contrast use the exact 4ce526bd parent with
+only the new host_probe.py substituted. Local replay: 38 whole-host
+invocations (7 static, 31 dynamic), ten lifetime tests, six commitments,
+two response tests, ten worker groups, budget_probe, 24 targeted physical
+scripts (composite included). No new JS source or simulation behavior.
+
+Next meaningful product contrast: inspect the computed horizontal movement
+needed from A4. The shared interpreter already evaluates motion operands
+and the trusted physical transport rechecks the numeric and physical
+constraints before an effect; establish a single exact-language preflight
+and admission path without a duplicate evaluator or weakening the
+live numeric/range/authority guards. Keep computed vertical and takeoff,
+call, loops, profile admission and battery as distinct obligations.
+Pursue native STOP/RESET yielding and engaged physical blocking/recovery
+on independent discriminants. Do not iterate indefinitely on synthetic
+boundary cases without a demonstrated A1-A8 requirement. No native Gate,
+material qualification or authorization of flight.

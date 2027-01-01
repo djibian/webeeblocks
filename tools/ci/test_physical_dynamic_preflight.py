@@ -374,6 +374,83 @@ def test_repeat_summary_over_many_vertical_paths():
 
 
 
+def test_repeat_free_boundary_refinement():
+    import physical_dynamic_preflight as subject
+
+    def vertical(direction, distance):
+        return {"kind": "vertical", "direction": direction, "distance_m": distance}
+
+    def repeat(body, count=20):
+        return {"kind": "repeat", "count": count, "body": body}
+
+    def program(height, *body):
+        return [{"kind": "takeoff", "height_m": height}, *body, {"kind": "land"}]
+
+    def extrema(proof):
+        return (proof.min_altitude_m, proof.max_altitude_m,
+                proof.terminal_min_altitude_m, proof.terminal_max_altitude_m)
+
+    # All literal counts remain admissible when the same binary64 sequence
+    # actually stays in the unchanged nominal envelope.
+    balanced = [vertical("up", 0.1), vertical("down", 0.1)]
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        proof = validate_bound_dynamic_program(canonical(program(0.2, repeat(balanced))))
+        require(action.call_count <= 41, "flat replay exceeded the existing literal count")
+    require(extrema(proof) == (0.2, 0.30000000000000004,
+                              0.20000000000000004, 0.20000000000000004),
+            "balanced boundary was not recovered with exact binary64 extrema")
+    proof = validate_bound_dynamic_program(canonical(program(0.3, repeat([vertical("up", 0.3)], 4))))
+    require(extrema(proof) == (0.3, 1.5, 1.5, 1.5), "rounded monotone upper boundary lost")
+    height = 0.9
+    for _ in range(7):
+        height -= 0.1
+    proof = validate_bound_dynamic_program(canonical(program(0.9, repeat([vertical("down", 0.1)], 7))))
+    require(extrema(proof) == (height, 0.9, height, height), "A3-like lower boundary lost")
+
+    branch = {"kind": "if", "condition": number(1), "then": [{"kind": "wait", "seconds": 0.1}],
+              "else": [vertical("down", 0.2), {"kind": "wait", "seconds": 0.1}]}
+    proof = validate_bound_dynamic_program(canonical(program(0.5,
+        repeat([branch, vertical("up", 0.25)], 4))))
+    require(extrema(proof) == (0.3, 1.5, 0.7000000000000002, 1.5),
+            "flat branch replay did not cover both alternatives")
+
+    # A true later excursion must still fail, not pass on replay; no first
+    # validation failure may be reinterpreted as numerical uncertainty.
+    expect_error(program(0.26, repeat([vertical("up", 0.31)], 4)), "nominal-altitude bounds")
+    with patch.object(subject, "_repeat_free", side_effect=AssertionError("first-pass failure retried")):
+        expect_error(program(0.8, repeat([vertical("up", 0.8)])), "nominal-altitude bounds")
+
+    # The repeat-free test must examine branches, not just immediate children.
+    # Current conservative refusal is not an obligation: a future more precise
+    # structural proof can admit the AST, but must not replay nested bodies.
+    nested = repeat([vertical("up", 0.3)], 2)
+    branch = {"kind": "if", "condition": number(1), "then": [nested], "else": [nested]}
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        try:
+            proof = validate_bound_dynamic_program(canonical(program(0.3, repeat([branch], 2))))
+        except DynamicPhysicalPreflightError as exc:
+            require("nominal-altitude bounds" in str(exc), "wrong nested-refinement refusal")
+        else:
+            require(extrema(proof) == (0.3, 1.5, 1.5, 1.5), "nested boundary not enclosed")
+        require(action.call_count <= 6, "replayed a nested repeat through an if branch")
+
+    # Contrast a huge balanced non-grid body at the lower boundary. A safe
+    # structural refusal or better invariant is allowed; exponential work
+    # is not. Only the innermost repeat-free body may be replayed.
+    body = balanced
+    for _ in range(18):
+        body = [repeat(body)]
+    with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+        try:
+            proof = validate_bound_dynamic_program(canonical(program(0.2, *body)))
+        except DynamicPhysicalPreflightError as exc:
+            require("nominal-altitude bounds" in str(exc), "wrong deep-boundary refusal")
+        else:
+            require(proof.min_altitude_m >= 0.2 and proof.max_altitude_m <= 1.5,
+                    "deep-boundary proof exceeded nominal domain")
+        require(action.call_count <= 58, "refinement expanded nested repetitions")
+
+
 def test_exact_proof_reuse_preserves_validation():
     from dynamic_controlled_landing_transport import (
         TrustedDynamicControlledLandingTransport, DynamicControlledLandingTransportError,
@@ -434,6 +511,7 @@ def main() -> int:
     test_exact_proof_reuse_preserves_validation()
     test_exponential_preflight_is_bounded_without_effects()
     test_repeat_summary_over_many_vertical_paths()
+    test_repeat_free_boundary_refinement()
     test_representative_dynamic_program_is_proven_conservatively()
     test_any_unsafe_if_branch_rejects_before_effect()
     test_repeat_expands_the_full_altitude_path()
