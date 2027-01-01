@@ -228,3 +228,60 @@ Popen and synchronous backend/activation/physical calls remain to qualify.
 No change to the shared JS, AST semantics, admitted physical domain, mission
 limit or radio path. No hardware, Windows native Gate, budget removal or
 physical authorization.
+
+## Fifth experiment: one physical envelope proof and explicit handoff (R5)
+
+Parent: `4112d31c702709682af691f8d3962f5873b59c51`.
+The independent review identified a synchronous reachable-envelope traversal
+during post-takeoff activation, where the host waits for activation ownership.
+The same proof was also reconstructed again when the shared interpreter ran.
+The host probe now counts the *actual top-level proof traversal*, not calls
+through one particular imported alias. With the new probe and the unchanged
+parent code/fixtures, `dynamic proof-execute` fails: the recorded sequence is
+`[False, True, True, True]` (one proof before causal takeoff and three after).
+The candidate records `[False]` on both idle/execute paths.
+
+The existing immutable physical envelope is established by its validating
+constructor; a normal constructor cannot supply arbitrary altitude facts.
+One exact proof object from backend-free shared validation before reset is
+passed to the dynamic landing transport and backend. The backend supplies
+that object to the one-shot interpreter wrapper. Every consumer verifies the
+exact AST (including teacher binding); standalone construction without evidence
+still performs the full proof, and invalid or foreign evidence fails closed.
+No cache, independent altitude input, proof from IPC, new evaluator or change
+in admitted actions. This evidence is just a trusted process-local immutable
+fact, not a credential against hostile Python code. Mutable authorization,
+program provenance, watchdog, epoch, flight phase, observer and completion
+checks are not replaced by it.
+
+Check the same ordinary-run veto at preflight boundaries, at dynamic
+post-takeoff composition boundaries and at the final handoff. If already
+expired, activation itself retains responsibility for terminal shutdown and
+does not return an ordinary run owner. The handoff probe injects expiry at
+the end of color-transport construction and observes exactly one teacher
+revocation, eligible fake LAND and watchdog stop, and no returned owner.
+The idle case explicitly waits for a successful controller handoff; the
+execute case tests the actual shared-interpreter/host chain with a fake
+physical wait reaching the deadline.
+
+Reproduce from repository root:
+```sh
+python tools/ci/test_physical_dynamic_preflight.py
+python tools/ci/test_physical_dynamic_backend.py
+python tools/ci/test_dynamic_physical_run.py
+python experiments/physical-mission-deadline/host_probe.py dynamic proof-idle
+python experiments/physical-mission-deadline/host_probe.py dynamic proof-execute
+python experiments/physical-mission-deadline/host_probe.py dynamic proof-handoff
+```
+
+This removes the specific redundant pure traversal underlying R5 and rejects
+expired handoff at observed boundaries. It does NOT prove that activation can
+recover during an arbitrary indefinitely blocking session, physical constructor,
+takeoff, backend/observer or teardown call: the host still waits for the
+activation owner. No competing LAND or pretend bounded join. The shared JS
+worker still validates its own input, and the previous preflight proof budget,
+Runtime algorithms/budgets, physical bounds and worker idle timeout remain
+unchanged. Next investigate the remaining blocking ownership boundaries
+and legitimate computation without RPC before any budget removal. Linux
+machine-only contrast and regression; no native Gate, hardware, battery
+threshold or release.

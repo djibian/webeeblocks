@@ -62,12 +62,14 @@ class TrustedDynamicControlledLandingTransport(
 ):
     """Existing trusted effect transport plus runtime-selected nominal altitude."""
 
-    def __init__(self, **kwargs) -> None:
+    def __init__(self, *, safety_evidence=None, **kwargs) -> None:
         authorization = kwargs.get("teacher_authorization")
         binding = getattr(authorization, "binding", None)
         ast_binding = getattr(binding, "ast_binding", None)
         try:
-            safety = physical_dynamic_preflight.validate_bound_dynamic_program(ast_binding)
+            safety = physical_dynamic_preflight.require_bound_dynamic_program(
+                ast_binding, safety_evidence
+            )
         except physical_dynamic_preflight.DynamicPhysicalPreflightError as exc:
             raise DynamicControlledLandingTransportError(
                 "exact dynamic preflight cannot establish initial landing altitude"

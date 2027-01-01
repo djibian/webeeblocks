@@ -21,6 +21,7 @@ def require(condition: bool, message: str) -> None:
 
 class FakeBackend:
     ast_binding = "canonical-ast"
+    safety_evidence = object()
 
     def __init__(self) -> None:
         self.closed = 0
@@ -39,7 +40,8 @@ def test_exact_backend_and_one_shot_execution() -> None:
     class FakeInterpreter:
         calls: list[tuple[str, object, object]] = []
 
-        def __init__(self, ast_binding: str, backend: object) -> None:
+        def __init__(self, ast_binding: str, backend: object, *, safety_evidence) -> None:
+            require(safety_evidence is backend.safety_evidence, "one exact preflight proof must be reused")
             self.ast_binding = ast_binding
             self.backend = backend
 
@@ -80,8 +82,8 @@ def test_interpreter_failure_is_fail_closed_but_cleanup_remains_explicit() -> No
         pass
 
     class FailingInterpreter:
-        def __init__(self, _ast_binding: str, _backend: object) -> None:
-            pass
+        def __init__(self, _ast_binding: str, _backend: object, *, safety_evidence) -> None:
+            require(safety_evidence is _backend.safety_evidence, "proof was not reused")
 
         def run(self, *, assert_run_open=None):
             require(assert_run_open is None, "unexpected assertion for unbound unit test")

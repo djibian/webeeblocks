@@ -30,7 +30,7 @@ class DynamicPhysicalPreflightError(RuntimeError):
     """Fail-closed error for an unsafe or unsupported dynamic physical program."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class ReachablePhysicalEnvelope:
     """Bounded world-Z envelope proven across every admitted control-flow path."""
 
@@ -40,6 +40,17 @@ class ReachablePhysicalEnvelope:
     max_altitude_m: float
     terminal_min_altitude_m: float
     terminal_max_altitude_m: float
+
+    def __init__(self, ast_binding: object) -> None:
+        # A normal constructor cannot mint arbitrary altitude evidence. Only
+        # the existing conservative proof can establish these immutable facts.
+        initial, terminal = _prove_bound_dynamic_program(ast_binding)
+        object.__setattr__(self, "ast_binding", str(ast_binding))
+        object.__setattr__(self, "initial_altitude_m", initial)
+        object.__setattr__(self, "min_altitude_m", terminal.seen_low)
+        object.__setattr__(self, "max_altitude_m", terminal.seen_high)
+        object.__setattr__(self, "terminal_min_altitude_m", terminal.low)
+        object.__setattr__(self, "terminal_max_altitude_m", terminal.high)
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,7 +289,7 @@ def _validate_sequence(
     return current
 
 
-def validate_bound_dynamic_program(ast_binding: object) -> ReachablePhysicalEnvelope:
+def _prove_bound_dynamic_program(ast_binding: object) -> tuple[float, _Bounds]:
     """Prove every reachable physical path before reset/takeoff.
 
     Expression evaluation and branch selection remain exclusively owned by the
@@ -317,11 +328,28 @@ def validate_bound_dynamic_program(ast_binding: object) -> ReachablePhysicalEnve
         depth=0,
         proof_budget=[MAX_PROOF_STATEMENTS],
     )
-    return ReachablePhysicalEnvelope(
-        ast_binding=str(ast_binding),
-        initial_altitude_m=initial,
-        min_altitude_m=terminal.seen_low,
-        max_altitude_m=terminal.seen_high,
-        terminal_min_altitude_m=terminal.low,
-        terminal_max_altitude_m=terminal.high,
-    )
+    return initial, terminal
+
+
+def validate_bound_dynamic_program(ast_binding: object) -> ReachablePhysicalEnvelope:
+    """Establish immutable, exact-AST physical envelope evidence."""
+    return ReachablePhysicalEnvelope(ast_binding)
+
+
+def require_bound_dynamic_program(
+    ast_binding: object, evidence: ReachablePhysicalEnvelope | None = None,
+) -> ReachablePhysicalEnvelope:
+    """Reuse host-local proof only for the exact AST; otherwise validate anew.
+
+    This is no cache or physical authorization: the mutable authority checks
+    of every consuming transport remain necessary. No IPC supplies evidence.
+    """
+    if evidence is None:
+        return validate_bound_dynamic_program(ast_binding)
+    if (
+        type(evidence) is not ReachablePhysicalEnvelope
+        or not isinstance(ast_binding, str)
+        or evidence.ast_binding != ast_binding
+    ):
+        raise _error("dynamic physical envelope does not prove the exact AST binding")
+    return evidence

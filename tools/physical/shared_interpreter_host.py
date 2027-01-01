@@ -33,6 +33,7 @@ from typing import Protocol, TextIO
 
 from physical_dynamic_preflight import (
     ReachablePhysicalEnvelope,
+    require_bound_dynamic_program,
     validate_bound_dynamic_program,
 )
 
@@ -380,10 +381,11 @@ def _exact_string(value: object, allowed: frozenset[str], label: str) -> str:
 class BoundSharedInterpreter:
     """One exact-AST interpreter execution with no caller-selected semantics."""
 
-    def __init__(self, ast_binding: str, backend: PhysicalInterpreterBackend) -> None:
-        self._safety: ReachablePhysicalEnvelope = validate_bound_dynamic_program(
-            ast_binding
-        )
+    def __init__(
+        self, ast_binding: str, backend: PhysicalInterpreterBackend, *,
+        safety_evidence: ReachablePhysicalEnvelope | None = None,
+    ) -> None:
+        self._safety = require_bound_dynamic_program(ast_binding, safety_evidence)
         self._ast_binding = ast_binding
         self._backend = backend
         self._used = False

@@ -112,6 +112,7 @@ class FakeDynamicTransport:
         watchdog_guard: object,
         supervisor_reader: object,
         connection_epoch_reader=None,
+        safety_evidence=None,
     ) -> None:
         del acknowledgement_domain, safelink_guard, supervisor_reader
         require(powered_session.session is crazyflie, "dynamic transport exact powered session")
@@ -129,8 +130,8 @@ class FakeDynamicTransport:
         self.execution_domain = execution_domain
         self._crazyflie = crazyflie
         self._watchdog = watchdog_guard
-        safety = physical_dynamic_preflight.validate_bound_dynamic_program(
-            self.teacher_binding.ast_binding
+        safety = physical_dynamic_preflight.require_bound_dynamic_program(
+            self.teacher_binding.ast_binding, safety_evidence
         )
         self.initial_nominal_altitude_m = safety.initial_altitude_m
         self.nominal_altitude_m = safety.initial_altitude_m

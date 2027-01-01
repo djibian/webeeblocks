@@ -7,7 +7,7 @@ from pathlib import Path
 import runpy
 import socket
 import sys
-from threading import Thread, enumerate as live_threads
+from threading import Event, Thread, enumerate as live_threads
 from types import SimpleNamespace
 from time import monotonic, sleep
 import tempfile
@@ -23,6 +23,8 @@ from test_physical_host_inflight_sequence import (
 import test_dynamic_run_activation as dynamic
 import dynamic_run_activation
 import shared_interpreter_host
+import physical_dynamic_preflight
+import physical_run_dispatch
 from probe import Clock
 
 
@@ -40,6 +42,24 @@ def exercise(dynamic_run, mode):
         value = CallerLifetime(reader, max_message_bytes=max_message_bytes, clock=clock)
         observed.append(value)
         return value
+
+    # Check the proof algorithm itself rather than a replaceable consumer
+    # alias, including the parent where consumers independently validate.
+    proofs = []
+    owner_ready = Event()
+    real_activate = physical_run_dispatch.activate_validated_dynamic_run
+
+    def observe_handoff(**kwargs):
+        owner = real_activate(**kwargs)
+        owner_ready.set()
+        return owner
+
+    real_validate_sequence = physical_dynamic_preflight._validate_sequence
+
+    def proof_once(*args, **kwargs):
+        if kwargs.get("depth") == 0:
+            proofs.append(("transport-send", "epoch-after") in base.EVENTS)
+        return real_validate_sequence(*args, **kwargs)
 
     def expire_during_wait(seconds, guard, epoch, bound, *, assert_run_open):
         assert guard.active
@@ -87,6 +107,14 @@ def exercise(dynamic_run, mode):
              "value": {"kind": "number", "value": i}} for i in range(60)]
 
 
+    if mode == "proof-handoff":
+        assert dynamic_run
+        original_color = dynamic.FakeColorTransport.__init__
+        def expire_in_composition(self, **kwargs):
+            original_color(self, **kwargs)
+            clock.now = 210
+        dynamic.FakeColorTransport.__init__ = expire_in_composition
+
     caller_host, caller_peer = socket.socketpair()
     response_stall = mode.startswith("response-")
     partial_reply = mode == "response-partial"
@@ -133,6 +161,8 @@ def exercise(dynamic_run, mode):
     with patch.object(caller_lifetime, "CallerLifetime", make_lifetime), \
          patch.object(base.activation, "_execute_exact_wait", expire_during_wait), \
          patch.object(dynamic_run_activation, "_execute_exact_wait", expire_during_wait), \
+         patch.object(physical_dynamic_preflight, "_validate_sequence", proof_once), \
+         patch.object(physical_run_dispatch, "activate_validated_dynamic_run", observe_handoff), \
          redirect_stderr(diagnostics):
         thread.start()
         try:
@@ -176,8 +206,16 @@ def exercise(dynamic_run, mode):
                     expected_reason = "caller response delivery timed out"
                 else:
                     raise ValueError(mode)
-            elif mode == "idle":
+            elif mode in ("idle", "proof-idle"):
+                if mode == "proof-idle":
+                    assert owner_ready.wait(1), "ordinary owner was not handed off"
                 clock.now = 210
+            elif mode == "proof-handoff":
+                # Set by the injected color composition below.
+                limit = monotonic() + 1
+                while clock.now != 210 and monotonic() < limit:
+                    sleep(.005)
+                assert clock.now == 210
             elif mode in ("worker", "worker-pipe", "worker-kill-fail"):
                 assert dynamic_run
                 with tempfile.TemporaryDirectory() as tmp:
@@ -260,6 +298,16 @@ def exercise(dynamic_run, mode):
             caller_peer.close()
             teacher_peer.close()
             thread.join(2)
+
+    if mode.startswith("proof-"):
+        assert dynamic_run and proofs == [False], (
+            "expected one pre-effect proof and no airborne proof", proofs)
+        print("PASS one pre-effect proof, no airborne traversal", mode)
+
+    if mode == "proof-handoff":
+        assert not owner_ready.is_set(), "expired activation transferred ordinary ownership"
+    elif mode == "proof-execute":
+        assert owner_ready.is_set(), "execution contrast did not reach ordinary owner"
 
     events = base.EVENTS
     lands = [i for i, e in enumerate(events)

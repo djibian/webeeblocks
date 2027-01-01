@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PHYSICAL = ROOT / "tools/physical"
@@ -18,6 +20,8 @@ from physical_program_sequence import (  # noqa: E402
 )
 from physical_dynamic_preflight import (  # noqa: E402
     DynamicPhysicalPreflightError,
+    ReachablePhysicalEnvelope,
+    require_bound_dynamic_program,
     validate_bound_dynamic_program,
 )
 
@@ -305,7 +309,64 @@ def test_exponential_preflight_is_bounded_without_effects():
                  "bounded statement budget")
 
 
+def test_exact_proof_reuse_preserves_validation():
+    from dynamic_controlled_landing_transport import (
+        TrustedDynamicControlledLandingTransport, DynamicControlledLandingTransportError,
+    )
+    from controlled_landing_transport import TrustedControlledLandingTransport
+    from shared_interpreter_host import BoundSharedInterpreter
+
+    exact = canonical(representative_dynamic_program())
+    proof = validate_bound_dynamic_program(exact)
+    different = canonical([{"kind": "takeoff", "height_m": 0.6}, {"kind": "land"}])
+    unsafe = canonical([{"kind": "takeoff", "height_m": 1.4},
+                        {"kind": "vertical", "direction": "up", "distance_m": 0.2},
+                        {"kind": "land"}])
+    try:
+        ReachablePhysicalEnvelope(unsafe)
+    except DynamicPhysicalPreflightError:
+        pass
+    else:
+        raise AssertionError("proof constructor accepted an unsafe AST")
+    try:
+        ReachablePhysicalEnvelope(ast_binding=unsafe, initial_altitude_m=0.8)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("proof constructor accepted invented altitude evidence")
+    with patch("physical_dynamic_preflight._prove_bound_dynamic_program",
+               side_effect=AssertionError("proof must not be reconstructed")):
+        require(require_bound_dynamic_program(exact, proof) is proof, "proof identity lost")
+        require(BoundSharedInterpreter(exact, object(), safety_evidence=proof).safety_evidence is proof,
+                "interpreter must receive the same proof")
+        for supplied_ast, evidence in ((different, proof), (unsafe, proof),
+                                        (exact, SimpleNamespace(ast_binding=exact))):
+            try:
+                require_bound_dynamic_program(supplied_ast, evidence)
+            except DynamicPhysicalPreflightError:
+                pass
+            else:
+                raise AssertionError("foreign or invented evidence was accepted")
+        # Use the actual dynamic constructor, isolating the already-tested
+        # lower-level transport/session wiring.
+        with patch.object(TrustedControlledLandingTransport, "__init__", return_value=None):
+            authority = SimpleNamespace(binding=SimpleNamespace(ast_binding=exact))
+            transport = TrustedDynamicControlledLandingTransport(
+                teacher_authorization=authority, safety_evidence=proof)
+            require(transport.initial_nominal_altitude_m == proof.initial_altitude_m,
+                    "transport did not retain the pre-effect altitude root")
+            authority.binding.ast_binding = different
+            try:
+                TrustedDynamicControlledLandingTransport(
+                    teacher_authorization=authority, safety_evidence=proof)
+            except DynamicControlledLandingTransportError:
+                pass
+            else:
+                raise AssertionError("transport accepted proof for another teacher AST")
+
+
 def main() -> int:
+    test_exact_proof_reuse_preserves_validation()
     test_exponential_preflight_is_bounded_without_effects()
     test_representative_dynamic_program_is_proven_conservatively()
     test_any_unsafe_if_branch_rejects_before_effect()

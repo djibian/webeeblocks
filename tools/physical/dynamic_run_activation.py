@@ -91,6 +91,11 @@ def activate_validated_dynamic_run(
     if assert_run_open is not None and not callable(assert_run_open):
         raise DynamicRunActivationError("local run cancellation assertion is unavailable")
 
+    def check_open():
+        if assert_run_open is not None:
+            assert_run_open()
+
+    check_open()
     # This is deliberately before bridge cutover/reset/takeoff.  It invokes the
     # existing JS product validator and conservative dynamic physical envelope,
     # but no backend/effect surface.
@@ -105,6 +110,7 @@ def activate_validated_dynamic_run(
     if safety.ast_binding != staged_binding.ast_binding:
         raise DynamicRunActivationError("pre-effect validation changed the exact AST binding")
 
+    check_open()
     begin_replacement = getattr(bridge, "begin_post_reset_replacement", None)
     install_replacement = getattr(bridge, "install_post_reset_session", None)
     if not callable(begin_replacement) or not callable(install_replacement):
@@ -356,7 +362,12 @@ def activate_validated_dynamic_run(
         )
 
     try:
+        # Activation retains recovery ownership until it hands off the
+        # fully composed controller. Reuse the pre-effect immutable proof,
+        # not a new traversal of reachable control flow while airborne.
+        check_open()
         inflight_transport = _HostBoundDynamicInflightTransport(
+            safety_evidence=safety,
             crazyflie=active_run.crazyflie,
             execution_domain=active_run.execution_domain,
             acknowledgement_domain=active_run.acknowledgement_domain,
@@ -368,6 +379,7 @@ def activate_validated_dynamic_run(
             connection_epoch_reader=session.read_connection_epoch,
         )
         controller.bind_completed_altitude(lambda: inflight_transport.nominal_altitude_m)
+        check_open()
         color_transport = _HostBoundColorLedTransport(
             crazyflie=active_run.crazyflie,
             execution_domain=active_run.execution_domain,
@@ -385,7 +397,9 @@ def activate_validated_dynamic_run(
             raise DynamicRunActivationError(
                 "dynamic physical consumers are not bound to the exact active host epoch"
             )
+        check_open()
         backend = TrustedDynamicPhysicalBackend(
+            safety_evidence=safety,
             ast_binding=staged_binding.ast_binding,
             active_run=active_run,
             connection_epoch_reader=session.read_connection_epoch,
@@ -462,4 +476,10 @@ def activate_validated_dynamic_run(
                     + "; observer=" + str(close_error)
                 ) from (teardown_error or close_error)
 
-    return _ActivatedDynamicRunController()
+    try:
+        owner = _ActivatedDynamicRunController()
+        check_open()
+        return owner
+    except Exception:
+        _terminal_shutdown(controller)
+        raise

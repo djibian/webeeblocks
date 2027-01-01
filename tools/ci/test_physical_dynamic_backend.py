@@ -228,6 +228,7 @@ def make_backend(
     fail_read: bool = False,
     fail_close: bool = False,
     transport_initial_altitude_m: float = 0.8,
+    safety_evidence=None,
 ):
     exact = canonical(representative_program())
     domain = FakeDomain()
@@ -257,6 +258,7 @@ def make_backend(
 
     backend = TrustedDynamicPhysicalBackend(
         ast_binding=exact,
+        safety_evidence=safety_evidence,
         active_run=run,
         connection_epoch_reader=lambda: epoch["value"],
         assert_current_program=current_program,
@@ -407,7 +409,26 @@ def test_no_caller_sensor_or_effect_surface_is_introduced() -> None:
         require(forbidden not in source, "dynamic backend exposed a caller/effect bypass: " + forbidden)
 
 
+def test_backend_reuses_exact_proof():
+    from unittest.mock import patch
+    from physical_dynamic_preflight import validate_bound_dynamic_program
+    proof = validate_bound_dynamic_program(canonical(representative_program()))
+    other = validate_bound_dynamic_program(
+        canonical([{"kind": "takeoff", "height_m": 0.8}, {"kind": "land"}]))
+    with patch("physical_dynamic_preflight._prove_bound_dynamic_program",
+               side_effect=AssertionError("backend reconstructed the pre-effect proof")):
+        backend, *_ = make_backend(safety_evidence=proof)
+        require(backend.safety_evidence is proof, "backend lost exact proof identity")
+        try:
+            make_backend(safety_evidence=other)
+        except DynamicPhysicalBackendError:
+            pass
+        else:
+            raise AssertionError("backend accepted proof for another AST")
+
+
 def main() -> int:
+    test_backend_reuses_exact_proof()
     test_real_shared_interpreter_drives_fresh_range_and_existing_consumers()
     test_range_observation_is_exclusion_held_and_reasserted_around_sample()
     test_takeoff_is_verification_only_and_cannot_repeat()

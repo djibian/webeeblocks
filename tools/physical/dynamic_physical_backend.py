@@ -35,7 +35,8 @@ from typing import Callable
 
 from physical_dynamic_preflight import (
     DynamicPhysicalPreflightError,
-    validate_bound_dynamic_program,
+    ReachablePhysicalEnvelope,
+    require_bound_dynamic_program,
 )
 from physical_execution_domain import FLYING, INACTIVE
 from admission_observers import AdmissionRangeObserver
@@ -71,13 +72,14 @@ class TrustedDynamicPhysicalBackend:
         color_transport: object,
         timing_policy: object,
         execute_wait: Callable[[float], object],
+        safety_evidence: ReachablePhysicalEnvelope | None = None,
         range_observer_factory: Callable[[str], object] | None = None,
         yaw_observer_factory: Callable[[], object] | None = None,
     ) -> None:
         if not isinstance(ast_binding, str) or not ast_binding.strip() or ast_binding != ast_binding.strip():
             raise DynamicPhysicalBackendError("exact canonical AST binding is required")
         try:
-            safety = validate_bound_dynamic_program(ast_binding)
+            safety = require_bound_dynamic_program(ast_binding, safety_evidence)
         except DynamicPhysicalPreflightError as exc:
             raise DynamicPhysicalBackendError(
                 "exact dynamic physical preflight evidence is unavailable"
@@ -123,6 +125,7 @@ class TrustedDynamicPhysicalBackend:
                 "dynamic landing transport altitude differs from exact preflight-proven takeoff"
             )
 
+        self._safety = safety
         self._ast_binding = ast_binding
         self._initial_height = height
         self._active_run = active_run
@@ -144,6 +147,10 @@ class TrustedDynamicPhysicalBackend:
     @property
     def ast_binding(self) -> str:
         return self._ast_binding
+
+    @property
+    def safety_evidence(self) -> ReachablePhysicalEnvelope:
+        return self._safety
 
     @property
     def bound_connection_epoch(self) -> str:
