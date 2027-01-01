@@ -111,3 +111,60 @@ No new physical authority or second radio thread is created.
 R3 (saturated host-to-caller response) and other synchronous blocking
 boundaries are not corrected here. No actual 210-second landing guarantee,
 battery threshold, algorithm-budget removal, native Gate or hardware test.
+
+## Third experiment: caller response backpressure (independent review R3)
+
+Parent: `1413aefbeeeedd439ee29feb70e52fc22dbad627`.
+A blocked **host-to-caller** JSON reply previously retained the main host
+thread in TextIOWrapper.write/flush indefinitely, even after CallerLifetime
+revoked the ordinary attempt. Before the fix, the unchanged host with the
+new static response-deadline probe reached established fake flight, then
+remained alive for the entire 3 s discriminator until test cleanup closed
+the peer. This reproduced R3, not an actual physical timing measurement.
+
+The caller receiver and its existing lifetime are unchanged apart from
+reusing the polling constant. The same lifetime delivers each serialized
+non-authority response through one daemon using raw sendall. The ordinary
+host waits at most a local IPC delivery interval (1 s, with 50 ms lifetime
+polling), not for the peer to resume indefinitely. If delivery fails or is
+still outstanding at timeout/revocation, the loop exits, retains the first
+observed terminal reason, and invokes its existing recovery. A terminal
+diagnostic on a readable channel gets one polling slice to settle; it does
+not renew authority. No queue of outgoing replies, no retry of an incomplete
+frame, no socket-mode change to disrupt the independent reader, no second
+physical owner. One writer per serialized reply; no join of a blocked
+writer before recovery. After recovery the host shuts down both directions
+and closes the reader/socket. A possibly delivered late or partial response
+is non-authority data and cannot reopen ordinary execution.
+
+The 1 s parameter is an experimental *local response delivery* bound, not a
+mission duration, instruction budget, radio bound or energy estimate. The
+50 ms interval is a polling cadence rather than a hard real-time bound.
+A daemon can still be outstanding until socket shutdown; actual Linux
+kernel-backed contrasts verify its exit, not a universal OS guarantee.
+
+Reproduction from root (each host invocation in its own process):
+```sh
+python experiments/physical-mission-deadline/response_probe.py
+for path in static dynamic; do
+  for c in response-deadline response-eof response-timeout response-partial; do
+    python experiments/physical-mission-deadline/host_probe.py "$path" "$c"
+  done
+done
+```
+The two direct probes use real socketpairs: nominal serialized replies plus
+a readable terminal diagnostic, and a large partial reply with a queued
+ordinary request refused after revocation. The eight host contrasts use
+real saturated sockets and fake physical collaborators. In the first three,
+the peer never drains the prefilled buffer; the mission deadline, caller
+half-close or response timeout must reach recovery without closing the peer.
+The fourth first establishes flight and receives a normal validation reply,
+then withholds reads of a long diagnostic reply; the actual partial frame
+is observed only after host termination. Each case checks exactly one
+eligible recovery, prior revocation, watchdog teardown and no outstanding
+response writer while the peer remains open.
+
+The earlier R1/R2 and post-commitment outcomes are unchanged. This corrects
+R3 only, not all blocking backend/activation/worker boundaries. Linux
+machine-only proofs; neither Windows native qualification nor a V5 Gate,
+hardware flight, battery threshold or budget removal.

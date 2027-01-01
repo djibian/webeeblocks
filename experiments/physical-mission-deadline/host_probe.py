@@ -7,7 +7,7 @@ from pathlib import Path
 import runpy
 import socket
 import sys
-from threading import Thread
+from threading import Thread, enumerate as live_threads
 from types import SimpleNamespace
 from time import monotonic, sleep
 import tempfile
@@ -82,6 +82,26 @@ def exercise(dynamic_run, mode):
         })
 
     caller_host, caller_peer = socket.socketpair()
+    response_stall = mode.startswith("response-")
+    partial_reply = mode == "response-partial"
+    if partial_reply:
+        caller_host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+    elif response_stall:
+        # Saturate the real kernel buffer in the reverse direction before host
+        # startup. The peer remains open and does not drain a single byte.
+        caller_host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        caller_host.setblocking(False)
+        filled = 0
+        while True:
+            try:
+                sent = caller_host.send(b"x" * 4096)
+            except BlockingIOError:
+                break
+            assert sent > 0
+            filled += sent
+            assert filled < 1024 * 1024
+        assert filled > 0
+        caller_host.setblocking(True)
     teacher_host, teacher_peer = socket.socketpair()
     caller_peer.settimeout(4)
     caller_stream = caller_peer.makefile("r", encoding="utf-8")
@@ -118,10 +138,39 @@ def exercise(dynamic_run, mode):
                 "astBinding": json.dumps(ast, sort_keys=True, separators=(",", ":")),
                 "connectionEpoch": "epoch-before",
             })
-            assert read_line(caller_stream)["ok"] is True
+            if not response_stall or partial_reply:
+                assert read_line(caller_stream)["ok"] is True
             assert base.ACTIVATION_COMPLETED.wait(2)
             assert len(observed) == 1 and observed[0]._deadline == 210
-            if mode == "idle":
+            expected_reason = "mission deadline reached"
+            if response_stall:
+                assert not any(isinstance(e, tuple) and e[0] == "teacher-close"
+                               for e in base.EVENTS), "test must start from established flight"
+                if partial_reply:
+                    # After a successful validation reply and established flight,
+                    # a diagnostic for a malformed ordinary request is larger
+                    # than the deliberately constrained kernel send buffer.
+                    # Never drain this reply until the host has recovered.
+                    send_line(caller_peer, {"op": "execute-next-inflight",
+                        "requestId": "q" * 7000, "direction": "forbidden"})
+                    limit = monotonic() + 1
+                    while not any(t.name == "caller-response" for t in live_threads()) and monotonic() < limit:
+                        sleep(.005)
+                    assert any(t.name == "caller-response" for t in live_threads())
+                    clock.now = 210
+                    assert observed[0].close_reason == expected_reason
+                elif mode == "response-deadline":
+                    clock.now = 210
+                    assert observed[0].close_reason == expected_reason
+                elif mode == "response-eof":
+                    caller_peer.shutdown(socket.SHUT_WR)
+                    expected_reason = "caller EOF"
+                    assert observed[0]._closed.wait(1)
+                elif mode == "response-timeout":
+                    expected_reason = "caller response delivery timed out"
+                else:
+                    raise ValueError(mode)
+            elif mode == "idle":
                 clock.now = 210
             elif mode == "worker":
                 assert dynamic_run
@@ -152,7 +201,18 @@ def exercise(dynamic_run, mode):
             thread.join(3)
             assert not thread.is_alive(), "host still active after mission deadline"
             assert "error" not in outcome, repr(outcome)
-            assert observed[0].close_reason == "mission deadline reached"
+            assert observed[0].close_reason == expected_reason, observed[0].close_reason
+            if response_stall:
+                # The actual host closes both directions after recovery. No
+                # blocked response writer may remain when the peer is still open.
+                limit = monotonic() + 1
+                while any(t.name == "caller-response" for t in live_threads()) and monotonic() < limit:
+                    sleep(.005)
+                assert not any(t.name == "caller-response" for t in live_threads())
+                if partial_reply:
+                    prefix = caller_stream.read()
+                    assert 0 < len(prefix) < 7000 and "\n" not in prefix, len(prefix)
+                    assert prefix.startswith('{"error":'), prefix[:100]
         finally:
             caller_stream.close()
             caller_peer.close()
@@ -171,7 +231,7 @@ def exercise(dynamic_run, mode):
                for line in diagnostics.getvalue().splitlines() if line.startswith("HOST_RECOVERY ")]
     assert len(records) == 1 and records[0]["outcome"].startswith("landed:"), records
     print("PASS whole host", "dynamic" if dynamic_run else "static", mode,
-          "deadline without EOF -> revoke, one eligible fake LAND, watchdog teardown")
+          expected_reason + " -> revoke, one eligible fake LAND, watchdog teardown")
 
 
 if __name__ == "__main__":

@@ -102,7 +102,6 @@ if __name__ == "__main__":
 
         caller_socket = socket.socket(fileno=args.caller_fd)
         caller_reader = caller_socket.makefile("r", encoding="utf-8", newline="\n")
-        caller_writer = caller_socket.makefile("w", encoding="utf-8", newline="\n")
         teacher_socket = (
             None if args.teacher_fd is None else socket.socket(fileno=args.teacher_fd)
         )
@@ -205,19 +204,10 @@ if __name__ == "__main__":
                 activation_thread.start()
 
             def write_response(response: dict[str, object]) -> bool:
-                try:
-                    caller_writer.write(
-                        json.dumps(
-                            response,
-                            separators=(",", ":"),
-                            sort_keys=True,
-                        )
-                        + "\n"
-                    )
-                    caller_writer.flush()
-                    return True
-                except OSError:
-                    return False
+                payload = (json.dumps(
+                    response, separators=(",", ":"), sort_keys=True,
+                ) + "\n").encode("utf-8")
+                return caller_lifetime.deliver_response(caller_socket, payload)
 
             try:
                 for line in caller_lifetime:
@@ -412,12 +402,13 @@ if __name__ == "__main__":
                 del _activation_error
 
                 try:
-                    caller_socket.shutdown(socket.SHUT_RD)
+                    # Only after recovery: release both the independent reader
+                    # and any abandoned raw response write, without a writer join.
+                    caller_socket.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
                 try:
                     caller_reader.close()
-                    caller_writer.close()
                     caller_socket.close()
                 except OSError:
                     pass
