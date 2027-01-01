@@ -80,6 +80,12 @@ def exercise(dynamic_run, mode):
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
             "value": {"kind": "number", "value": 1},
         })
+    if mode in ("worker-pipe", "worker-kill-fail"):
+        assert dynamic_run
+        ast["program"][1:1] = [
+            {"kind": "set_variable", "variable": {"id": "x", "name": "x"},
+             "value": {"kind": "number", "value": i}} for i in range(60)]
+
 
     caller_host, caller_peer = socket.socketpair()
     response_stall = mode.startswith("response-")
@@ -172,7 +178,7 @@ def exercise(dynamic_run, mode):
                     raise ValueError(mode)
             elif mode == "idle":
                 clock.now = 210
-            elif mode == "worker":
+            elif mode in ("worker", "worker-pipe", "worker-kill-fail"):
                 assert dynamic_run
                 with tempfile.TemporaryDirectory() as tmp:
                     worker = Path(tmp) / "worker.js"
@@ -180,19 +186,55 @@ def exercise(dynamic_run, mode):
                     worker.write_text("require('fs').writeFileSync(__dirname+'/started','yes');for (;;) {}", encoding="utf-8")
                     # Takeoff and the real pre-effect validator have already
                     # completed. Substitute only the in-flight Node worker.
-                    with patch.object(shared_interpreter_host, "_WORKER", worker):
-                        send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
-                        limit = monotonic() + 1.5
-                        while not marker.exists() and monotonic() < limit:
-                            sleep(.005)
-                        assert marker.exists(), "in-flight worker never entered computation"
-                        clock.now = 210
-                        reply = read_line(caller_stream)
-                        assert reply["ok"] is False, reply
-                        causes = reply["diagnostic"]["causes"]
-                        assert any("mission deadline reached" in x.get("message", "") for x in causes), causes
-                        assert any(x.get("worker", {}).get("hostTerminated") is True
-                                   for x in causes), causes
+                    processes = []
+                    real_popen = shared_interpreter_host.subprocess.Popen
+                    def launch(*args, **kwargs):
+                        process = real_popen(*args, **kwargs)
+                        processes.append((process, process.kill))
+                        if mode in ("worker-pipe", "worker-kill-fail"):
+                            import fcntl
+                            fcntl.fcntl(process.stdin, fcntl.F_SETPIPE_SZ, 4096)
+                            assert fcntl.fcntl(process.stdin, fcntl.F_GETPIPE_SZ) == 4096
+                        if mode == "worker-kill-fail":
+                            def failed_kill():
+                                raise OSError("injected kill failure")
+                            process.kill = failed_kill
+                        return process
+                    with patch.object(shared_interpreter_host, "_WORKER", worker), \
+                         patch.object(shared_interpreter_host.subprocess, "Popen", launch):
+                        try:
+                            send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
+                            limit = monotonic() + 1.5
+                            while not marker.exists() and monotonic() < limit:
+                                sleep(.005)
+                            assert marker.exists(), "in-flight worker never entered computation"
+                            clock.now = 210
+                            reply = read_line(caller_stream)
+                            assert reply["ok"] is False, reply
+                            causes = reply["diagnostic"]["causes"]
+                            assert any("mission deadline reached" in x.get("message", "") for x in causes), causes
+                            worker_evidence = next(x["worker"] for x in causes if "worker" in x)
+                            assert len(processes) == 1
+                            process = processes[0][0]
+                            if mode == "worker-kill-fail":
+                                assert worker_evidence["hostTerminated"] is False
+                                assert worker_evidence["exitCodeAfterTermination"] is None
+                                assert "kill: OSError" in worker_evidence["terminationErrors"]
+                                assert "wait: TimeoutExpired" in worker_evidence["terminationErrors"]
+                                assert "input" in worker_evidence["pendingPipes"]
+                                assert process.poll() is None, "test must keep child alive through recovery"
+                                assert base.EVENTS.count("watchdog-stop") == 1, base.EVENTS
+                            else:
+                                assert worker_evidence["hostTerminated"] is True, worker_evidence
+                                assert worker_evidence["exitCodeAfterTermination"] is not None
+                                assert not worker_evidence["pendingPipes"]
+                                assert process.poll() is not None
+                        finally:
+                            for process, real_kill in processes:
+                                if process.poll() is None:
+                                    # Harnais de nettoyage seulement: jamais le chemin produit.
+                                    real_kill()
+                                    process.wait(timeout=2)
             else:
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reply = read_line(caller_stream)

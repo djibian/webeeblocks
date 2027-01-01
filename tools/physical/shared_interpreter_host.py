@@ -19,13 +19,15 @@ its already-authorized consumer while re-establishing current-program provenance
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from math import isfinite
 from pathlib import Path
-from queue import Empty, Queue
+import os
+from queue import Empty, Full, Queue
 import subprocess
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Protocol, TextIO
 
@@ -37,6 +39,8 @@ from physical_dynamic_preflight import (
 _WORKER = Path(__file__).with_name("shared_interpreter_worker.js")
 _MAX_PROTOCOL_BYTES = 1024 * 1024
 _PROTOCOL_IDLE_TIMEOUT_SECONDS = 2.0
+_PIPE_DELIVERY_TIMEOUT_SECONDS = 2.0  # IPC, not ordinary calculation.
+_POLL_SECONDS = 0.05
 _MOVE_DIRECTIONS = frozenset({"forward", "back", "left", "right"})
 _VERTICAL_DIRECTIONS = frozenset({"up", "down"})
 _RANGE_DIRECTIONS = frozenset({"front", "back", "left", "right", "up"})
@@ -52,7 +56,6 @@ _METHOD_ARITY = {
     "setLight": 1,
     "readRange": 1,
 }
-_EOF = object()
 
 
 class SharedInterpreterHostError(RuntimeError):
@@ -115,11 +118,12 @@ class _StderrTail:
             except Exception as exc:
                 with self._lock:
                     self._tail = (self._tail + " [stderr read failed: " + type(exc).__name__ + "]")[-4096:]
-        self._thread = Thread(target=drain, daemon=True)
+            finally:
+                stream.close()
+        self._thread = Thread(target=drain, daemon=True, name="shared-interpreter-stderr")
         self._thread.start()
 
     def snapshot(self):
-        self._thread.join(timeout=0.2)
         with self._lock:
             return {"stderrTail": self._tail, "stderrTruncated": self._truncated}
 
@@ -136,57 +140,226 @@ def _worker_failure(detail, prefix="shared interpreter failed closed"):
 
 
 class _LinePump:
-    """Read child stdout without letting a silent child block the trusted host."""
+    """One pending frame for a serial RPC; EOF/error never waits for a slot."""
 
-    def __init__(self, stream: TextIO, assert_run_open=None) -> None:
-        self._assert_run_open = assert_run_open
-        self._queue: Queue[object] = Queue()
+    def __init__(self, stream: TextIO, check_open) -> None:
+        self._check_open = check_open
+        self._queue: Queue[str] = Queue(maxsize=1)
+        self._ended = Event()
+        self._error = None
 
         def pump() -> None:
             try:
                 while True:
                     line = stream.readline(_MAX_PROTOCOL_BYTES + 2)
                     if not line:
-                        break
-                    self._queue.put(line)
-            except Exception as exc:  # pragma: no cover - defensive transport path
-                self._queue.put(exc)
+                        return
+                    try:
+                        self._queue.put_nowait(line)
+                    except Full as exc:
+                        raise SharedInterpreterHostError(
+                            "shared interpreter produced overlapping frames"
+                        ) from exc
+            except Exception as exc:
+                self._error = exc
             finally:
-                self._queue.put(_EOF)
-
-        Thread(target=pump, name="shared-interpreter-stdout", daemon=True).start()
+                self._ended.set()
+                stream.close()  # only this reader owns the stream
+        self._thread = Thread(target=pump, name="shared-interpreter-stdout", daemon=True)
+        self._thread.start()
 
     def read(self) -> str:
-        # The idle timeout is not refreshed by cancellation polling. Validation
-        # without an ordinary-run assertion retains the original behavior.
+        # Keep the existing idle timeout for now; neither IPC nor polling
+        # refreshes it. Removing calculation budgets is a separate experiment.
         deadline = monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS
         while True:
-            if self._assert_run_open is not None:
-                self._assert_run_open()
+            self._check_open()
+            if self._error is not None:
+                raise SharedInterpreterHostError("shared interpreter output failed") from self._error
+            if self._ended.is_set() and self._queue.empty():
+                raise SharedInterpreterHostError("shared interpreter exited before completion")
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise SharedInterpreterHostError("shared interpreter protocol timed out")
             try:
-                item = self._queue.get(timeout=remaining if self._assert_run_open is None
-                                       else min(0.05, remaining))
+                item = self._queue.get(timeout=min(_POLL_SECONDS, remaining))
             except Empty:
                 continue
-            if self._assert_run_open is not None:
-                self._assert_run_open()
-            break
-        if item is _EOF:
-            raise SharedInterpreterHostError(
-                "shared interpreter exited before completion"
-            )
-        if isinstance(item, Exception):
-            raise SharedInterpreterHostError(
-                "shared interpreter output failed"
-            ) from item
-        if not isinstance(item, str):
-            raise SharedInterpreterHostError(
-                "shared interpreter output is malformed"
-            )
-        return item
+            self._check_open()
+            if self._error is not None:
+                raise SharedInterpreterHostError("shared interpreter output failed") from self._error
+            return item
+
+
+class _WorkerIO:
+    """Single child/IPC lifecycle; the main thread alone dispatches backend calls."""
+
+    def __init__(self, process, check_open):
+        self.process = process
+        self.check_open = check_open
+        self.pump = self.stderr = self.writer = None
+
+    def start(self):
+        if any(s is None for s in (self.process.stdin, self.process.stdout, self.process.stderr)):
+            raise SharedInterpreterHostError("shared interpreter pipe is unavailable")
+        self.pump = _LinePump(self.process.stdout, self.check_open)
+        self.stderr = _StderrTail(self.process.stderr)
+
+    def write(self, message):
+        self.check_open()
+        encoded = json.dumps(message, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        if len(encoded) > _MAX_PROTOCOL_BYTES:
+            raise SharedInterpreterHostError("shared interpreter protocol message is too large")
+        payload = encoded + b"\n"
+        completed = Event()
+        error = None
+        # The writer alone owns this duplicate raw fd. The unused parent
+        # TextIO stdin never holds a writer lock or buffered pending bytes.
+        try:
+            fd = os.dup(self.process.stdin.fileno())
+        except OSError as exc:
+            raise SharedInterpreterHostError("shared interpreter input failed") from exc
+
+        def send():
+            nonlocal error
+            try:
+                remaining = memoryview(payload)
+                while remaining:
+                    written = os.write(fd, remaining)
+                    if written <= 0:
+                        raise OSError("zero-byte worker pipe write")
+                    remaining = remaining[written:]
+            except Exception as exc:
+                error = exc
+            finally:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    error = error or exc
+                completed.set()
+
+        self.writer = Thread(target=send, name="shared-interpreter-stdin", daemon=True)
+        try:
+            self.writer.start()
+        except RuntimeError as exc:
+            os.close(fd)
+            self.writer = None
+            raise SharedInterpreterHostError("shared interpreter input writer unavailable") from exc
+        deadline = monotonic() + _PIPE_DELIVERY_TIMEOUT_SECONDS
+        while True:
+            self.check_open()
+            timeout = deadline - monotonic()
+            if timeout <= 0:
+                raise SharedInterpreterHostError("shared interpreter input delivery timed out")
+            if completed.wait(min(_POLL_SECONDS, timeout)):
+                self.check_open()
+                if error is not None:
+                    raise SharedInterpreterHostError("shared interpreter input failed") from error
+                return
+
+    def read(self):
+        line = self.pump.read()
+        if len(line.encode("utf-8")) > _MAX_PROTOCOL_BYTES:
+            raise SharedInterpreterHostError("shared interpreter protocol message is too large")
+        try:
+            message = json.loads(line)
+        except (TypeError, ValueError) as exc:
+            raise SharedInterpreterHostError("shared interpreter protocol is malformed") from exc
+        if not isinstance(message, dict):
+            raise SharedInterpreterHostError("shared interpreter protocol is malformed")
+        return message
+
+    def wait_exit(self):
+        deadline = monotonic() + _PROTOCOL_IDLE_TIMEOUT_SECONDS
+        while True:
+            self.check_open()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise SharedInterpreterHostError("shared interpreter did not terminate")
+            try:
+                return self.process.wait(timeout=min(_POLL_SECONDS, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+
+    def finish(self):
+        # Kill first, before any stream close, and reap once. A failed kill or
+        # reap never licenses another dispatch or prevents surrounding recovery.
+        process = self.process
+        errors = []
+        before = after = None
+        kill_requested = False
+        try:
+            before = process.poll()
+        except OSError as exc:
+            errors.append("poll: " + type(exc).__name__)
+        if before is None:
+            try:
+                process.kill()
+                kill_requested = True
+            except OSError as exc:
+                errors.append("kill: " + type(exc).__name__)
+            try:
+                after = process.wait(timeout=1.0)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                errors.append("wait: " + type(exc).__name__)
+        else:
+            after = before  # already observed/reaped; no second wait
+
+        # The stdin wrapper itself was never written. Reader threads close
+        # their own streams; never close a potentially locked stream from here.
+        for stream in (process.stdin, process.stdout if self.pump is None else None,
+                       process.stderr if self.stderr is None else None):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError as exc:
+                    errors.append("close: " + type(exc).__name__)
+        threads = {"input": self.writer,
+                   "stdout": self.pump._thread if self.pump else None,
+                   "stderr": self.stderr._thread if self.stderr else None}
+        limit = monotonic() + 0.2
+        for thread in threads.values():
+            if thread is not None:
+                thread.join(timeout=max(0.0, limit - monotonic()))
+        pending = [name for name, thread in threads.items() if thread is not None and thread.is_alive()]
+        if self.pump is not None and self.pump._error is not None:
+            errors.append("stdout: " + type(self.pump._error).__name__)
+        diagnostic = self.stderr.snapshot() if self.stderr is not None else {
+            "stderrTail": "", "stderrTruncated": False}
+        return dict(diagnostic, exitCodeBeforeTermination=before,
+                    exitCodeAfterTermination=after,
+                    hostTerminated=kill_requested and after is not None,
+                    killRequested=kill_requested, terminationErrors=errors,
+                    pendingPipes=pending)
+
+
+@contextmanager
+def _worker_session(check_open, startup_error):
+    check_open()
+    try:
+        process = subprocess.Popen(
+            ["node", str(_WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
+        )
+    except (OSError, ValueError) as exc:
+        raise SharedInterpreterHostError(startup_error) from exc
+    io = _WorkerIO(process, check_open)
+    error = None
+    try:
+        io.start()
+        yield io
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        evidence = io.finish()
+        if error is not None:
+            error.physical_worker = evidence
+        elif (evidence["exitCodeAfterTermination"] is None or evidence["terminationErrors"]
+                or evidence["pendingPipes"] or not io.pump._queue.empty()):
+            error = SharedInterpreterHostError("shared interpreter cleanup uncertain")
+            error.physical_worker = evidence
+            raise error
 
 
 def _finite_number(value: object, label: str) -> float:
@@ -218,66 +391,6 @@ class BoundSharedInterpreter:
     @property
     def safety_evidence(self) -> ReachablePhysicalEnvelope:
         return self._safety
-
-    @staticmethod
-    def _write(process: subprocess.Popen[str], message: dict[str, object]) -> None:
-        if process.stdin is None:
-            raise SharedInterpreterHostError(
-                "shared interpreter input is unavailable"
-            )
-        encoded = json.dumps(
-            message,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        if len(encoded.encode("utf-8")) > _MAX_PROTOCOL_BYTES:
-            raise SharedInterpreterHostError(
-                "shared interpreter protocol message is too large"
-            )
-        try:
-            process.stdin.write(encoded + "\n")
-            process.stdin.flush()
-        except (BrokenPipeError, OSError) as exc:
-            raise SharedInterpreterHostError(
-                "shared interpreter input failed"
-            ) from exc
-
-    @staticmethod
-    def _read(pump: _LinePump) -> dict[str, object]:
-        line = pump.read()
-        if len(line.encode("utf-8")) > _MAX_PROTOCOL_BYTES:
-            raise SharedInterpreterHostError(
-                "shared interpreter protocol message is too large"
-            )
-        try:
-            message = json.loads(line)
-        except (TypeError, ValueError) as exc:
-            raise SharedInterpreterHostError(
-                "shared interpreter protocol is malformed"
-            ) from exc
-        if not isinstance(message, dict):
-            raise SharedInterpreterHostError(
-                "shared interpreter protocol is malformed"
-            )
-        return message
-
-    @staticmethod
-    def _terminate(process: subprocess.Popen[str]) -> None:
-        if process.stdin is not None:
-            try:
-                process.stdin.close()
-            except OSError:
-                pass
-        if process.poll() is None:
-            try:
-                process.kill()
-            except OSError:
-                pass
-        try:
-            process.wait(timeout=1.0)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
 
     def _validated_args(self, method: str, args: list[object]) -> list[object]:
         expected = _METHOD_ARITY.get(method)
@@ -354,37 +467,11 @@ class BoundSharedInterpreter:
             raise SharedInterpreterHostError(
                 "shared interpreter worker is unavailable"
             )
-        try:
-            process = subprocess.Popen(
-                ["node", str(_WORKER)],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                bufsize=1,
-            )
-        except (OSError, ValueError) as exc:
-            raise SharedInterpreterHostError(
-                "could not start shared interpreter"
-            ) from exc
-        if process.stdout is None:
-            self._terminate(process)
-            raise SharedInterpreterHostError(
-                "shared interpreter output is unavailable"
-            )
-
-        pump = _LinePump(process.stdout, assert_run_open)
-        stderr = _StderrTail(process.stderr)
         expected_call_id = 1
-        try:
-            check_open()
-            self._write(
-                process,
-                {"op": "run-bound-program", "astBinding": self._ast_binding},
-            )
+        with _worker_session(check_open, "could not start shared interpreter") as io:
+            io.write({"op": "run-bound-program", "astBinding": self._ast_binding})
             while True:
-                message = self._read(pump)
+                message = io.read()
                 message_type = message.get("type")
                 if message_type == "call":
                     if set(message) != {"type", "id", "method", "args", "site"}:
@@ -411,16 +498,12 @@ class BoundSharedInterpreter:
                         value = self._dispatch(method, args)
                     except SharedInterpreterHostError as exc:
                         exc.physical_call = {"id": call_id, "method": method, **site}
-                        # Never let a secondary broken worker pipe erase the
-                        # original physical/backend failure.
-                        try:
-                            self._write(process, {"type": "return", "id": call_id, "ok": False})
-                        except SharedInterpreterHostError:
-                            pass
+                        # No failure reply is needed: the host is abandoning
+                        # this one-shot child. Preserve the causal diagnostic
+                        # and terminate directly, without another pipe write.
                         raise
                     check_open()
-                    self._write(
-                        process,
+                    io.write(
                         {
                             "type": "return",
                             "id": call_id,
@@ -462,26 +545,13 @@ class BoundSharedInterpreter:
                     raise SharedInterpreterHostError(
                         "shared interpreter result is malformed"
                     )
-                try:
-                    exit_code = process.wait(timeout=_PROTOCOL_IDLE_TIMEOUT_SECONDS)
-                except subprocess.TimeoutExpired as exc:
-                    raise SharedInterpreterHostError(
-                        "shared interpreter did not terminate"
-                    ) from exc
+                exit_code = io.wait_exit()
                 if exit_code != 0:
                     raise SharedInterpreterHostError(
                         "shared interpreter exited unsuccessfully"
                     )
                 check_open()
                 return SharedInterpreterResult(remaining, dict(variables))
-        except Exception as exc:
-            observed_exit = process.poll()
-            self._terminate(process)
-            exc.physical_worker = dict(stderr.snapshot(), exitCodeBeforeTermination=observed_exit,
-                                       hostTerminated=observed_exit is None)
-            raise
-        finally:
-            self._terminate(process)
 
 
 def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope:
@@ -497,53 +567,12 @@ def validate_bound_shared_program(ast_binding: str) -> ReachablePhysicalEnvelope
     safety = validate_bound_dynamic_program(ast_binding)
     if not _WORKER.is_file():
         raise SharedInterpreterHostError("shared interpreter worker is unavailable")
-    try:
-        process = subprocess.Popen(
-            ["node", str(_WORKER)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
-    except (OSError, ValueError) as exc:
-        raise SharedInterpreterHostError(
-            "could not start shared interpreter validation"
-        ) from exc
-    if process.stdout is None:
-        BoundSharedInterpreter._terminate(process)
-        raise SharedInterpreterHostError(
-            "shared interpreter validation output is unavailable"
-        )
-
-    pump = _LinePump(process.stdout)
-    stderr = _StderrTail(process.stderr)
-    try:
-        BoundSharedInterpreter._write(
-            process,
-            {"op": "validate-bound-program", "astBinding": ast_binding},
-        )
-        message = BoundSharedInterpreter._read(pump)
+    with _worker_session(lambda: None, "could not start shared interpreter validation") as io:
+        io.write({"op": "validate-bound-program", "astBinding": ast_binding})
+        message = io.read()
         if message != {"type": "validated", "ok": True}:
             raise _worker_failure(message.get("error"),
                                   "shared interpreter language validation failed closed")
-        try:
-            exit_code = process.wait(timeout=_PROTOCOL_IDLE_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired as exc:
-            raise SharedInterpreterHostError(
-                "shared interpreter validation did not terminate"
-            ) from exc
-        if exit_code != 0:
-            raise SharedInterpreterHostError(
-                "shared interpreter validation exited unsuccessfully"
-            )
+        if io.wait_exit() != 0:
+            raise SharedInterpreterHostError("shared interpreter validation exited unsuccessfully")
         return safety
-    except Exception as exc:
-        observed_exit = process.poll()
-        BoundSharedInterpreter._terminate(process)
-        exc.physical_worker = dict(stderr.snapshot(), exitCodeBeforeTermination=observed_exit,
-                                   hostTerminated=observed_exit is None)
-        raise
-    finally:
-        BoundSharedInterpreter._terminate(process)

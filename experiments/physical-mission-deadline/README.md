@@ -168,3 +168,63 @@ The earlier R1/R2 and post-commitment outcomes are unchanged. This corrects
 R3 only, not all blocking backend/activation/worker boundaries. Linux
 machine-only proofs; neither Windows native qualification nor a V5 Gate,
 hardware flight, battery threshold or budget removal.
+
+## Fourth experiment: child pipe backpressure and one worker lifecycle (R4)
+
+Parent: `32978eeb115f37a9e95788ba2fedd3362865c930`.
+The independent R4 contrast was reproduced on the unchanged parent with the
+new host probe: the real in-flight Node child never reads stdin, the Linux
+pipe capacity is explicitly reduced to 4096 bytes, the accepted AST has 60
+additional variable assignments, and the host reaches established fake
+flight. At expiry the caller's read times out (4 s discriminator); only
+external test cleanup kills the child. No physical time bound is inferred.
+
+One private worker session now owns the common validation/execution lifecycle.
+All ordinary startup and successful RPC reply bytes use a single raw duplicate
+pipe descriptor per serial write; one daemon owns that descriptor and closes
+it. The host checks its existing ordinary veto during bounded IPC delivery
+(2 s maximum local write wait, 50 ms polling). No parent TextIO write/flush,
+no new writer queue, no retry of a partial frame. After a backend failure the
+host already has the primary cause and AST site: it terminates the child
+instead of sending an unnecessary failure reply down a potentially blocked
+pipe. The stdout pump has one pending frame, with EOF/overflow/error separate
+from the queue, not a blocking sentinel insertion. Stderr remains a bounded
+tail. The two readers close their own streams.
+
+One cleanup path polls/kills before any pipe close, observes exit or waits for
+reaping at most 1 s, and gives the three pipe threads a shared 0.2 s settlement
+window. No close on a reader-owned potentially locked stream. Only the unused
+parent stdin wrapper is closed independently of the raw writer. A failed
+kill/wait is recorded separately from an observed exit; `hostTerminated`
+now requires a successful kill request and observed exit code, not just
+a child that used to be live. The primary exception propagates even when
+the child or daemons remain unresolved. No further backend dispatch is
+possible from the abandoned one-shot session; host-owned recovery is separate.
+The test harness, not product code, kills any deliberately unkillable child
+after the recovery has been observed. This does not claim that such a child
+is stopped or its resources universally released.
+
+Reproduction from root (Linux with fcntl pipe-capacity injection):
+```sh
+python -W default experiments/physical-mission-deadline/worker_probe.py
+python experiments/physical-mission-deadline/host_probe.py dynamic worker-pipe
+python experiments/physical-mission-deadline/host_probe.py dynamic worker-kill-fail
+```
+The direct probes exercise: actually saturated return pipe, original backend
+failure without diagnostic write, validation-only input timeout, actual
+stdout flood stopped at one pending frame, mission expiry while waiting for
+terminal child exit (successful reap and injected wait failure), and launch
+error. The two host probes establish the prior full-host R4 discriminator,
+then inject a kill failure with a live child and prove teacher revocation,
+eligible LAND and watchdog teardown before external cleanup. All children
+in the tests are eventually reaped by the product or the explicit harness.
+The previous ten worker probes under `-W default` and the new direct probes
+showed no ResourceWarning on this Linux run; not a universal OS guarantee.
+
+The 2 s **delivery/exit** intervals and settlement windows are IPC/process
+limits, not new algorithmic budgets. The distinct existing 2 s stdout idle
+limit remains unchanged for now; long legitimate calculation without RPC,
+Popen and synchronous backend/activation/physical calls remain to qualify.
+No change to the shared JS, AST semantics, admitted physical domain, mission
+limit or radio path. No hardware, Windows native Gate, budget removal or
+physical authorization.
