@@ -79,6 +79,17 @@ fake_api = r'''
       });
     });
   }
+  // Only the simulated picker harness issues programmatic clicks.
+  const makeTransport = WebeeBlocksProjectFiles.createBrowserTransport;
+  WebeeBlocksProjectFiles.createBrowserTransport = function(view, doc) {
+    const simulated = Object.assign(new EventTarget(), {
+      crypto, performance, BroadcastChannel, setTimeout: setTimeout.bind(view),
+      clearTimeout: clearTimeout.bind(view), navigator: {userActivation:{isActive:true}},
+      showOpenFilePicker:view.showOpenFilePicker, showSaveFilePicker:view.showSaveFilePicker
+    });
+    return makeTransport(simulated, Object.assign(new EventTarget(),
+      {visibilityState:'visible', hasFocus:()=>true}));
+  };
   window.showSaveFilePicker = async function(options) {
     validatePickerOptions(options);
     window.__webeeblocksCiPickerOptions.push({kind:'save', options:options});
@@ -170,14 +181,16 @@ harness = r'''
         const stateBeforeCancel = document.getElementById('projectFileState').textContent;
         window.__webeeblocksCiCancelNext = 'save';
         click('projectSaveAs');
-        await sleep(150);
+        await waitFor(() => window.__webeeblocksCiCancelNext === null && !runtimeProjectPending,
+          'save cancellation settled', 3000);
         if (window.__webeeblocksCiFileStore.writes !== writesBeforeCancel ||
             document.getElementById('projectFileState').textContent !== stateBeforeCancel ||
             document.getElementById('projectSave').disabled)
           throw new Error('Save As cancellation changed writes/state/target');
         window.__webeeblocksCiCancelNext = 'open';
         click('projectOpen');
-        await sleep(150);
+        await waitFor(() => window.__webeeblocksCiCancelNext === null && !runtimeProjectPending,
+          'open cancellation settled', 3000);
         if (window.__webeeblocksCiFileStore.writes !== writesBeforeCancel ||
             document.getElementById('projectFileState').textContent !== stateBeforeCancel ||
             document.getElementById('projectSave').disabled)
