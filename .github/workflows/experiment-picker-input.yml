@@ -1,0 +1,22 @@
+name: Experiment 1342 fresh input during channel delivery
+on:
+  push:
+    branches: [experiment/picker-input-1342]
+permissions:
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -eu
+          google-chrome --version
+          chromedriver --version
+          chromedriver --port=9515 &
+          driver=$!
+          trap 'kill "$driver"' EXIT
+          python3 tools/ci/experiment_input.py

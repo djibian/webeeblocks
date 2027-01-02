@@ -414,6 +414,60 @@
     function requireNative() {
       if (!nativeAccess) fail('File System Access unavailable; use Google Chrome');
     }
+    // Chromium 159: the same-frame channel round trip orders the request
+    // after the browser's activation update. It grants no permission.
+    function pick(picker, options) {
+      return new Promise(function(resolve, reject) {
+        var scope = new AbortController();
+        var rx, tx, timer;
+        var start = browserWindow.performance.now();
+        // Chromium's transient activation lifetime. Expiry only cancels.
+        var lifetime = 5000;
+        function active() {
+          return documentObject.visibilityState === 'visible' && documentObject.hasFocus() &&
+            browserWindow.navigator.userActivation.isActive &&
+            browserWindow.performance.now() - start < lifetime;
+        }
+        function close() {
+          scope.abort();
+          browserWindow.clearTimeout(timer);
+          if (rx) rx.close();
+          if (tx) tx.close();
+        }
+        function cancel(event) {
+          if (scope.signal.aborted) return;
+          close();
+          reject(new Error('project file: picker relay interrupted: ' + event.type));
+        }
+        try {
+          if (!active()) fail('picker requires a focused user activation');
+          var topic = browserWindow.crypto.randomUUID();
+          var nonce = browserWindow.crypto.randomUUID();
+          rx = new browserWindow.BroadcastChannel(topic);
+          tx = new browserWindow.BroadcastChannel(topic);
+          // Capture has already passed Window for the initiating click.
+          var watch = {capture: true, signal: scope.signal};
+          ['keydown', 'pointerdown', 'pointerup', 'mousedown', 'touchend', 'click',
+            'pagehide'].forEach(function(type) { browserWindow.addEventListener(type, cancel, watch); });
+          browserWindow.addEventListener('blur', cancel, {signal: scope.signal});
+          documentObject.addEventListener('visibilitychange', cancel, watch);
+          rx.onmessageerror = cancel;
+          rx.onmessage = function(event) {
+            if (scope.signal.aborted || event.data !== nonce) return;
+            close();
+            try {
+              if (!active()) fail('picker activation lost');
+              resolve(picker.call(browserWindow, options));
+            } catch (error) { reject(error); }
+          };
+          timer = browserWindow.setTimeout(function() { cancel({type: 'expiry'}); }, lifetime);
+          tx.postMessage(nonce);
+        } catch (error) {
+          close();
+          reject(error);
+        }
+      });
+    }
     async function writeHandle(handle, text) {
       if (!handle || typeof handle.createWritable !== 'function') fail('current file handle unavailable');
       var writable = await handle.createWritable();
@@ -442,7 +496,7 @@
       restoreSessionTarget: restoreSessionTarget,
       async open() {
         requireNative();
-        var handles = await browserWindow.showOpenFilePicker(openPickerOptions());
+        var handles = await pick(browserWindow.showOpenFilePicker, openPickerOptions());
         if (!handles || handles.length !== 1) fail('open returned no file');
         var file = await handles[0].getFile();
         return {handle: handles[0], name: preserveSelectedName(file.name), text: await file.text(), mode: 'native'};
@@ -450,7 +504,7 @@
       async saveAs(name, text) {
         requireNative();
         var proposal = normalizeName(name);
-        var handle = await browserWindow.showSaveFilePicker(savePickerOptions(proposal));
+        var handle = await pick(browserWindow.showSaveFilePicker, savePickerOptions(proposal));
         await writeHandle(handle, text);
         return {handle: handle, name: preserveSelectedName(handle.name || proposal), mode: 'native'};
       },
