@@ -381,6 +381,13 @@ process.exitCode = 1;
   assert.deepStrictEqual([...PhysicalCapabilities.deriveFacts(callTree).ranges].sort(), ['front','right']);
   assert.throws(() => PhysicalCapabilities.preflightAst(reactiveProfile, callTree, descriptor),
     /physical range capability unavailable: right/);
+  const loopTree = ast([{kind:'while', mode:'UNTIL', max_iterations:2,
+    condition:{kind:'range', direction:'right', unit:'m'},
+    body:[{kind:'call', name:'sense', body:[{kind:'move', direction:'left',
+      distance_m:{kind:'range', direction:'front', unit:'m'}}]}]}]);
+  assert.deepStrictEqual([...PhysicalCapabilities.deriveFacts(loopTree).ranges].sort(), ['front','right']);
+  assert.throws(() => PhysicalCapabilities.preflightAst(reactiveProfile, loopTree, descriptor),
+    /physical range capability unavailable: right/);
   const callTicket = PhysicalCapabilities.preflightAst(reactiveProfile, callTree, twoRanges);
   assert.strictEqual(callTicket.executionAuthority, false);
   assert.strictEqual(PhysicalCapabilities.assertPreflightAst(callTicket, callTree), true);

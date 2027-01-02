@@ -996,7 +996,7 @@ python tools/ci/test_physical_shared_interpreter.py
 python tools/ci/test_physical_high_level_semantics.py
 python tools/ci/test_physical_setpoint_hl_transport.py
 python experiments/physical-mission-deadline/budget_probe.py
-for mode in finite literal-a7 literal-a6 unknown bad-name unassigned envelope nested-land while range-failure range-deadline; do
+for mode in finite literal-a7 literal-a6 unknown bad-name unassigned envelope nested-land loop-while loop-until loop-zero loop-a6 loop-vertical loop-failure loop-deadline loop-limit range-failure range-deadline; do
   python experiments/physical-mission-deadline/host_probe.py dynamic "procedure-$mode"
 done
 for mode in finite profile-max profile-epsilon profile-rounding profile-within forward-rounding physical-min-rounding physical-min zero range-failure range-deadline string bool invalid-op invalid-unit forbidden-range unassigned wrong-profile unknown-profile divide-zero boolean-result; do
@@ -1036,3 +1036,25 @@ native red Gate and #1342 remain unresolved; the common profile must
 be integrated once (not copied). Independent STOP/RESET browser,
 engaged physical blocking/recovery and battery remain obligations.
 UNPROVEN / flight_authorized=false.
+
+## 14. Conditional loops in the supervised profile
+
+The procedure-loop modes above supersede the historical procedure-while
+refusal. Run the same commands as in section 13. The capability visitor
+checks both the condition and body. The canonical profile and shared JS
+validator remain mandatory even without a call or computed movement.
+
+The nominal proof checks the body once, combines its summary with the
+empty path and repeats that union algebraically N times. Any exit after
+k visits has N-k empty slots. This includes zero visits, every intermediate
+prefix and the final exit. Nested loops cannot enter flat repeat refinement.
+N is the existing validated AST maximum, enforced before the next body
+entry by JS. Removing that language limit would invalidate this proof for
+general vertical bodies. No condition evaluation in Python, new quota,
+physical authority or change to simulation. Conservative refusals remain.
+
+The host probes use fake observations and transport. WHILE and UNTIL each
+move twice with three readings. UNTIL also exits immediately. A condition
+still true at N triggers recovery without another move. Sensor failure
+and expiry on the first reading allow no move. A6 without calls and a
+compensated but unsafe vertical excursion refuse on the ground.

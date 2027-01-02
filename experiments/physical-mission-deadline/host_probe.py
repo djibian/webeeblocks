@@ -221,11 +221,51 @@ def exercise(dynamic_run, mode):
                 body = [call("landing", {"kind": "land"})]
                 motion_ground_error = "takeoff and land are only allowed at top-level boundaries"
                 ground_no_worker = True
-            elif procedure_case == "while":
-                body = [call("loop", {"kind": "while", "mode": "WHILE", "max_iterations": 2,
-                                      "condition": {"kind": "number", "value": 1}, "body": []})]
-                motion_ground_error = "unsupported dynamic physical statement kind: while"
-                ground_no_worker = True
+            elif procedure_case.startswith("loop-"):
+                case = procedure_case[5:]
+                expected_vertical = []
+                expected_variables = {}
+                until = case in ("until", "zero")
+                loop = {"kind": "while", "mode": "UNTIL" if until else "WHILE",
+                        "max_iterations": 2, "condition": {"kind": "compare", "op": "GT",
+                        "left": operand["left"], "right": {"kind": "number", "value": 0.4}},
+                        "body": [dict(move, distance_m=0.3)]}
+                body = [call("loop", loop)]
+                if case in ("while", "until", "limit"):
+                    values = iter({"while": [0.5, 0.5, 0.3], "until": [0.3, 0.3, 0.5],
+                                   "limit": [0.5, 0.5, 0.5]}[case])
+                    real_range = dynamic.FakeRangeObserver.read
+                    def scripted_range(observer):
+                        dynamic.RANGE_VALUE = next(values)
+                        return real_range(observer)
+                    dynamic.FakeRangeObserver.read = scripted_range
+                    expected_ranges = 3
+                    if case == "limit":
+                        motion_run_error = "conditional loop iteration limit exceeded"
+                elif case == "zero":
+                    expected_moves = []
+                    body = [loop]
+                elif case == "a6":
+                    profile_id = "progression-grand-prix-a6-v1"
+                    body = [loop]
+                    motion_ground_error = "AST statement forbidden by profile: while"
+                elif case == "vertical":
+                    loop["body"] = [call("compensated", up, up, up, up, down, down, down, down)]
+                    motion_ground_error = "nominal-altitude bounds"
+                    ground_no_worker = True
+                elif case == "failure":
+                    dynamic.RANGE_FAIL = True
+                    motion_run_error = "injected fresh range failure"
+                elif case == "deadline":
+                    real_range = dynamic.FakeRangeObserver.read
+                    def expire_in_condition(observer):
+                        observation = real_range(observer)
+                        clock.now = 210
+                        return observation
+                    dynamic.FakeRangeObserver.read = expire_in_condition
+                    motion_run_error = "mission deadline reached"
+                else:
+                    raise ValueError(mode)
             elif procedure_case == "range-failure":
                 dynamic.RANGE_FAIL = True
                 motion_run_error = "injected fresh range failure"
@@ -608,7 +648,7 @@ def exercise(dynamic_run, mode):
             if motion_case is not None or procedure_case is not None:
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reason = motion_ground_error or motion_run_error
-                deadline_case = "range-deadline" in (motion_case, procedure_case)
+                deadline_case = "range-deadline" in (motion_case, procedure_case) or procedure_case == "loop-deadline"
                 if deadline_case:
                     # Closing the mission also closes ordinary response delivery.
                     thread.join(3)
@@ -645,7 +685,8 @@ def exercise(dynamic_run, mode):
                     assert len(lands) == len(revoked) == 1 and events.count("watchdog-stop") == 1
                     assert events.count(("dynamic-range-read", "front")) == expected_ranges
                     if motion_run_error:
-                        assert not moves and not verticals and not results
+                        assert moves == (expected_moves if procedure_case == "loop-limit" else [])
+                        assert not verticals and not results
                         assert revoked[0] < lands[0] < events.index("watchdog-stop"), events
                     else:
                         assert moves == expected_moves, moves

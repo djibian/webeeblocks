@@ -292,9 +292,9 @@ def _validate_action(statement: dict[str, object]) -> float | None:
 
 
 def _repeat_free(sequence: list) -> bool:
-    """Inspect an already validated body, stopping at any nested repeat."""
+    """Inspect an already validated body, stopping at any nested loop."""
     for statement in sequence:
-        if statement["kind"] == "repeat":
+        if statement["kind"] in ("repeat", "while"):
             return False
         if statement["kind"] == "call" and not _repeat_free(statement["body"]):
             return False
@@ -394,6 +394,22 @@ def _validate_sequence(
                 statement["body"], current, depth=depth + 1,
             )
             summary = summary.then(body)
+            continue
+
+        if kind == "while":
+            # The JS interpreter enforces the same AST limit. Do not
+            # evaluate the condition or assume even one iteration here.
+            _exact_fields(statement, {"kind", "mode", "condition", "max_iterations", "body"},
+                          "while statement")
+            limit = _number(statement["max_iterations"], "while max_iterations")
+            if not limit.is_integer() or not 1 <= limit <= 100:
+                raise _error("while limit violates established Runtime v2 bounds")
+            _, body = _validate_sequence(statement["body"], current, depth=depth + 1)
+            # Padding with empty iterations includes all prefixes and all
+            # exits from zero through limit, even for nonzero vertical drift.
+            loop = body.either(_Displacement()).repeated(int(limit))
+            current = loop.enclose(current)
+            summary = summary.then(loop)
             continue
 
         if kind == "repeat":

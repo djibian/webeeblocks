@@ -262,7 +262,8 @@
         visitExpression(statement.value, facts);
         return;
       }
-      if (kind === 'repeat' || kind === 'call') {
+      if (kind === 'repeat' || kind === 'call' || kind === 'while') {
+        if (kind === 'while') visitExpression(statement.condition, facts);
         visitSequence(statement.body, facts);
         return;
       }

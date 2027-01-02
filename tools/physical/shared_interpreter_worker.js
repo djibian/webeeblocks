@@ -23,7 +23,7 @@ function extensionProfile(profileId) {
     const profile = Progression.profileFor(activity, reference);
     if (profile.id === profileId) return profile;
   }
-  throw new Error('computed horizontal movement or procedures require canonical A4-A8 profile');
+  throw new Error('computed horizontal movement, procedures or conditional loops require canonical A4-A8 profile');
 }
 
 const MAX_PROTOCOL_BYTES = 1024 * 1024;
@@ -107,18 +107,19 @@ async function rpc(method, args) {
     if (supervised) Interpreter.validateProgram(ast);
     else Interpreter.validateExecutionBudget(ast);
     const facts = Contract.collectAst(ast);
+    const conditionalLoops = facts.statements.has('while');
     const procedures = facts.statements.has('call');
     let motionBounds;
-    if (facts.computedHorizontal || procedures) {
+    if (facts.computedHorizontal || procedures || conditionalLoops) {
       if (!supervised || typeof startup.profileId !== 'string')
-        throw new Error('computed horizontal movement or procedures require supervised canonical profile');
+        throw new Error('computed horizontal movement, procedures or conditional loops require supervised canonical profile');
       const profile = extensionProfile(startup.profileId);
       Contract.preflightAst(profile, ast);
       motionBounds = profile.runtime.astBounds;
     }
 
     const backend = {
-      capabilities: {procedures},
+      capabilities: {procedures, conditionalLoops},
       takeoff: (height) => rpc('takeoff', [height]),
       land: () => rpc('land', []),
       move: (direction, distance) => rpc('move', [direction, distance]),

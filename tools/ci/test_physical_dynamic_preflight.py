@@ -479,7 +479,26 @@ def test_call_composes_prefixes_and_repeat_free_is_transitive():
     expect_error(program(0.8, call(v("up", 0.8), v("down", 0.8))), "nominal-altitude bounds")
     expect_error(program(0.8, call({"kind": "land"})), "top-level boundaries")
     expect_error(program(0.8, dict(call(), extra=True)), "call statement contains unsupported fields")
-    expect_error(program(0.8, call({"kind": "while"})), "unsupported dynamic physical statement kind: while")
+    expect_error(program(0.8, call({"kind": "while"})), "while statement contains unsupported fields")
+    loop = {"kind": "while", "mode": "UNTIL", "max_iterations": 2,
+            "condition": {"kind": "range", "direction": "right", "unit": "m"},
+            "body": [call(move)]}
+    exact = canonical(program(0.8, call(loop), v("down", 0.2)))
+    proof = validate_bound_dynamic_program(exact)
+    require(proof.terminal_min_altitude_m == proof.terminal_max_altitude_m == 0.8 - 0.2,
+            "loop changed subsequent altitude")
+    require(set(demanded_range_directions(exact)) == {"front", "right"}, "lost loop sensor")
+    drift = dict(loop, body=[call(v("up", 0.25))])
+    proof = validate_bound_dynamic_program(canonical(program(0.5, drift)))
+    require((proof.terminal_min_altitude_m, proof.terminal_max_altitude_m) == (0.5, 1.0),
+            "loop omitted zero or final exit")
+    expect_error(program(0.5, drift, v("down", 0.4)), "nominal-altitude bounds")
+    expect_error(program(0.8, repeat(2, call(drift))), "nominal-altitude bounds")
+    expect_error(program(0.8, dict(loop, body=[v("up", 0.4), v("down", 0.2)]),
+                         v("up", 0.4)), "nominal-altitude bounds")
+    for invalid in (False, 0, 1.5, 101, "2"):
+        expect_error(program(0.8, dict(loop, max_iterations=invalid)), "while")
+    expect_error(program(0.8, dict(loop, body=[call({"kind": "land"})])), "top-level boundaries")
 
     height = 0.9
     for _ in range(7):
@@ -491,7 +510,8 @@ def test_call_composes_prefixes_and_repeat_free_is_transitive():
     # A nested repeat under calls (including through if) must not be replayed.
     # A future more precise enclosure may safely admit this exact boundary.
     inner = call(call(repeat(2, v("up", 0.3))))
-    for body, limit in ((inner, 5), ({"kind": "if", "condition": number(1),
+    for body, limit in ((inner, 5), (call(call(dict(loop, body=[v("up", 0.3)]))), 5),
+                        ({"kind": "if", "condition": number(1),
                                       "then": [inner], "else": [inner]}, 10)):
         with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
             try:
