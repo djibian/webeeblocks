@@ -98,6 +98,14 @@ _PROCESS_STATE = _ProcessExecutionState()
 class PhysicalExecutionDomain:
     """Handle onto the one process-wide trusted physical execution domain."""
 
+    def __init__(self, *, assert_ordinary_open=None) -> None:
+        # The production composition root supplies its one caller/mission veto.
+        # Unbound handles are used by the existing isolated-domain fixtures.
+        self._assert_ordinary_open = (
+            None if assert_ordinary_open is None else
+            _require_callable(assert_ordinary_open, "ordinary mission assertion")
+        )
+
     @property
     def phase(self) -> str:
         with _PROCESS_STATE.lock:
@@ -425,7 +433,16 @@ class PhysicalEffectTransaction:
         return self
 
     def mark_emitted(self) -> None:
-        """Cross the physical effect boundary immediately before the one-shot send."""
+        """Commit an ordinary effect, with the local veto as the last external check."""
+        if self._domain._assert_ordinary_open is not None:
+            self._domain._assert_ordinary_open()
+        self._mark_emitted()
+
+    def mark_recovery_emitted(self) -> None:
+        """Commit only from the independently authorized host recovery transport."""
+        self._mark_emitted()
+
+    def _mark_emitted(self) -> None:
         if not self._entered or self._closed or self._emitted:
             raise PhysicalExecutionDomainError(
                 "physical effect transaction is not prepared for emission"

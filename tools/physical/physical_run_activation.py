@@ -441,6 +441,9 @@ def activate_validated_run(
     controller.bind_completed_altitude(lambda: sequence.nominal_altitude_m)
 
     class _HostBoundInflightTransport(TrustedControlledLandingTransport):
+        def _commit_landing(self, effect):
+            controller.commit_ordinary_landing(effect)
+
         def _read_current_binding(self) -> PhysicalRunBinding:
             binding = self.teacher_binding
             try:
@@ -680,6 +683,8 @@ def activate_validated_run(
             if self._terminal:
                 raise PhysicalRunActivationError("physical program is terminal; no retry")
             try:
+                if assert_run_open is not None:
+                    assert_run_open()
                 result = self._execute_next_inflight()
                 if getattr(result, "accepted", None) is not True:
                     raise PhysicalRunActivationError("exact physical effect was rejected")
@@ -718,7 +723,6 @@ def activate_validated_run(
             try:
                 transport = self._ensure_transport()
                 if terminal_landing:
-                    controller.mark_landing_started()
                     result = transport.send_controlled_landing()
                 elif motion is not None and motion.kind == "move":
                     result = transport.send_horizontal_move(

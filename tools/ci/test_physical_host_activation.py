@@ -231,7 +231,8 @@ class FakePoweredFactory:
 
 
 class FakeExecutionDomain:
-    def __init__(self) -> None:
+    def __init__(self, *, assert_ordinary_open=None) -> None:
+        self.assert_ordinary_open = assert_ordinary_open
         self.phase = physical_execution_domain.RECOVERY_REQUIRED
 
     def run_reset_establishment(self, establish):

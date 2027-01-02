@@ -116,8 +116,10 @@ class ProductionTakeoffRunController:
             raise ProductionTakeoffRunError("active host-owned altitude source is required")
         self._altitude_reader = reader
 
-    def mark_landing_started(self) -> None:
-        # A failed normal landing must never be resent as an abort retry.
+    def commit_ordinary_landing(self, effect) -> None:
+        # The local veto must succeed before recording any terminal attempt.
+        # Once committed, even rejection cannot authorize a recovery retry.
+        effect.mark_emitted()
         self._landing_started = True
 
     @property
@@ -330,6 +332,12 @@ class ProductionTakeoffRunController:
                         raise ProductionTakeoffRunError("ordinary authority must be revoked before recovery")
                     inner._assert_powered_flying(current)
 
+                def _commit_landing(inner, effect):
+                    # Only this lexical transport has revoked-program recovery
+                    # authority; ordinary lifetime veto does not apply here.
+                    effect.mark_recovery_emitted()
+                    self._landing_started = True
+
                 def _landing_request(inner, current):
                     inner._assert_binding_authority(current)
                     return struct.pack(
@@ -346,7 +354,6 @@ class ProductionTakeoffRunController:
                 powered_session=active.powered_session, watchdog_guard=active.watchdog_guard,
                 supervisor_reader=active.supervisor_reader, connection_epoch_reader=self._epoch_reader,
             )
-            self._landing_started = True
             result = transport.send_controlled_landing()
             if result.accepted is not True or active.execution_domain.phase != physical_execution_domain.INACTIVE:
                 raise ProductionTakeoffRunError("terminal recovery landing was not completed")
