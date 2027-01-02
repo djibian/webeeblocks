@@ -74,6 +74,7 @@ def activate_validated_dynamic_run(
     staged_binding: PhysicalRunBinding,
     execution_domain: PhysicalExecutionDomain,
     assertion_timeout_seconds: float = 1.0,
+    begin_mission=None,
     assert_run_open=None,
 ):
     """Activate and return one exact parameter-free dynamic physical run owner."""
@@ -284,6 +285,7 @@ def activate_validated_dynamic_run(
     )
     try:
         controller.start(
+            begin_mission=begin_mission,
             profile_id=staged_binding.profile_id,
             ast_binding=staged_binding.ast_binding,
             previous_connection_epoch=previous_epoch,

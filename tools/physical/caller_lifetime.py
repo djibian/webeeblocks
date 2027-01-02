@@ -5,31 +5,39 @@ One reader keeps observing EOF while the host executes a blocking physical
 operation. A non-authoritative response must not hold that host indefinitely.
 No physical API, approval or program semantics exist in this helper.
 """
+from math import isfinite
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from time import monotonic
 
 
+_MISSION_SECONDS = 210.0
 _POLL_SECONDS = 0.05
 _RESPONSE_DELIVERY_TIMEOUT_SECONDS = 1.0  # IPC delivery only, not a compute budget.
 
 
 class CallerLifetime:
-    def __init__(self, reader, *, max_message_bytes: int):
+    def __init__(self, reader, *, max_message_bytes: int, clock=monotonic):
         self._reader = reader
         self._max_bytes = max_message_bytes
         self._closed = Event()
         self._lock = Lock()
         self._reason = None
+        self._clock = clock
+        self._deadline = None
+        self._last_clock = None
         self._lines = Queue(maxsize=1)
         self._thread = Thread(target=self._receive, daemon=True)
         self._thread.start()
 
+    def _close_locked(self, reason):
+        if not self._closed.is_set():
+            self._reason = reason
+            self._closed.set()
+
     def _close(self, reason):
         with self._lock:
-            if not self._closed.is_set():
-                self._reason = reason
-                self._closed.set()
+            self._close_locked(reason)
 
     def _receive(self):
         reason = "host stopped"
@@ -52,13 +60,52 @@ class CallerLifetime:
         finally:
             self._close(reason)
 
+    def _now_locked(self):
+        try:
+            now = self._clock()
+            if (type(now) not in (int, float) or not isfinite(now)
+                    or (self._last_clock is not None and now < self._last_clock)):
+                raise ValueError("invalid or regressing monotonic clock")
+        except Exception as exc:
+            self._close_locked("mission clock unavailable")
+            raise RuntimeError("mission clock unavailable") from exc
+        self._last_clock = now
+        return now
+
+    def begin_mission(self):
+        """One irreversible deadline, set by the trusted host before takeoff.
+
+        The clock measures the whole ordinary attempt, not worker activity.
+        No duration here is evidence of physical endurance.
+        """
+        with self._lock:
+            if self._closed.is_set() or self._deadline is not None:
+                raise RuntimeError("ordinary mission lifetime cannot be restarted")
+            deadline = self._now_locked() + _MISSION_SECONDS
+            if not isfinite(deadline) or deadline <= self._last_clock:
+                self._close_locked("invalid mission deadline")
+                raise RuntimeError("invalid mission deadline")
+            self._deadline = deadline
+
     @property
     def close_reason(self):
-        return self._reason if self._closed.is_set() else None
+        with self._lock:
+            if not self._closed.is_set() and self._deadline is not None:
+                try:
+                    now = self._now_locked()
+                except RuntimeError:
+                    pass  # _now_locked already revoked ordinary execution
+                else:
+                    if now >= self._deadline:
+                        self._close_locked("mission deadline reached")
+            return self._reason
 
     def assert_open(self):
-        if self._closed.is_set():
-            raise RuntimeError("ordinary caller channel lost; program execution revoked: " + self._reason)
+        reason = self.close_reason
+        if reason is not None:
+            prefix = ("ordinary run closed" if reason.startswith(("mission ", "invalid mission"))
+                      else "ordinary caller channel lost")
+            raise RuntimeError(prefix + "; program execution revoked: " + reason)
 
     def __iter__(self):
         while self.close_reason is None:
