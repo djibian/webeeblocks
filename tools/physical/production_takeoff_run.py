@@ -147,6 +147,7 @@ class ProductionTakeoffRunController:
         profile_id: str,
         ast_binding: str,
         previous_connection_epoch: str,
+        begin_mission=None,
     ) -> ActivePhysicalTakeoffRun:
         """Establish one exact run and reach ``flying`` only through real domains."""
         if self._used:
@@ -240,6 +241,9 @@ class ProductionTakeoffRunController:
                 crazyflie, self._execution, acknowledgement, safelink, receipt,
                 established, watchdog, supervisor,
             )
+            # Start after teacher authorization, before any possible emission.
+            if begin_mission is not None:
+                begin_mission()
             result = transport.send_from_authorized_ast()
             if type(result) is not high_level_ack.HighLevelAckResult or result.accepted is not True:
                 raise ProductionTakeoffRunError("takeoff was not positively acknowledged")

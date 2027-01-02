@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Machine-only EOF races through host waits and real effect/recovery domains."""
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from io import StringIO
 import json
 from pathlib import Path
@@ -23,7 +23,7 @@ from caller_lifetime import CallerLifetime
 
 def test_host_wait_completion_and_epoch_races():
     for dynamic in (False, True):
-        for mode in ("first-slice", "after-final-helper-check", "epoch-and-EOF"):
+        for mode in ("deadline", "first-slice", "after-final-helper-check", "epoch-and-EOF"):
             host_tests.base.EVENTS.clear()
             if dynamic:
                 dynamic_tests.install_dynamic_fakes()
@@ -32,9 +32,14 @@ def test_host_wait_completion_and_epoch_races():
             signal = Event()
             elapsed = [0.0]
 
+            now = [100.0]
+
             def wait(seconds, guard, epoch, bound, *, assert_run_open=None):
                 def sleeper(delay):
                     elapsed[0] += delay
+                    if mode == "deadline":
+                        now[0] = 310.0
+                        return
                     if mode != "after-final-helper-check":
                         signal.set()
                         assert assert_run_open.__self__._closed.wait(1)
@@ -55,12 +60,19 @@ def test_host_wait_completion_and_epoch_races():
                     "variable": {"id": "x", "name": "x"},
                     "value": {"kind": "number", "value": 1}})
             output = StringIO()
-            with patch.object(host_tests.base.activation, "_execute_exact_wait", wait), \
+            def timed_channel(*a, **kw):
+                return CallerLifetime(*a, **kw, clock=lambda: now[0])
+
+            timer = patch("caller_lifetime.CallerLifetime", timed_channel) if mode == "deadline" else nullcontext()
+            with timer, \
+                 patch.object(host_tests.base.activation, "_execute_exact_wait", wait), \
                  patch.object(dynamic_run_activation, "_execute_exact_wait", wait), \
                  redirect_stderr(output):
                 replies = host_tests.run_host_sequence(
                     json.dumps(ast, sort_keys=True, separators=(",", ":")),
-                    steps=1, disconnect_when_waiting=signal)
+                    steps=1, disconnect_when_waiting=None if mode == "deadline" else signal)
+            if mode == "deadline":
+                assert "mission deadline reached" in output.getvalue(), output.getvalue()
             assert replies[2]["ok"] is False
             records = [json.loads(line.removeprefix("HOST_RECOVERY "))
                 for line in output.getvalue().splitlines()
@@ -73,7 +85,7 @@ def test_host_wait_completion_and_epoch_races():
             assert records[0]["outcome"].startswith("landed:") == known_epoch
             assert host_tests.base.EVENTS.count(("transport-send", "epoch-after")) == 1
             assert host_tests.base.EVENTS.count("watchdog-stop") == 1
-            print("PASS host EOF race", "dynamic" if dynamic else "static", mode)
+            print("PASS host closure race", "dynamic" if dynamic else "static", mode)
 
 
 def test_effect_ack_and_completion_loss_never_resend():
@@ -267,10 +279,10 @@ def test_saturated_ordinary_socket_half_close_revokes_real_caller():
     print("PASS real saturated caller SHUT_WR: oversized/incomplete/valid-prefix terminal revocation")
 
 @contextmanager
-def response_channel():
+def response_channel(clock=monotonic):
     host, peer = socket.socketpair()
     reader = host.makefile("r", encoding="utf-8")
-    lifetime = CallerLifetime(reader, max_message_bytes=8192)
+    lifetime = CallerLifetime(reader, max_message_bytes=8192, clock=clock)
     try:
         yield host, peer, lifetime
     finally:
@@ -285,6 +297,49 @@ def response_channel():
         while any(t.name == "caller-response" for t in live_threads()) and monotonic() < deadline:
             sleep(.005)
         assert not any(t.name == "caller-response" for t in live_threads())
+
+
+def test_mission_lifetime():
+    from threading import Thread
+
+    now = 100.0
+    with response_channel(lambda: now) as (_, peer, life):
+        life.begin_mission()
+        now = 309.999
+        life.assert_open()
+        try:
+            life.begin_mission()
+        except RuntimeError as exc:
+            assert "cannot be restarted" in str(exc)
+        else:
+            raise AssertionError("mission restarted")
+        # No request or EOF is required to stop an idle owner.
+        result = []
+        waiter = Thread(target=lambda: result.append(list(life)), daemon=True)
+        waiter.start()
+        now = 310.0
+        waiter.join(2)
+        assert result == [[]] and life.close_reason == "mission deadline reached"
+        peer.shutdown(socket.SHUT_WR)
+        life._thread.join(1)
+        assert life.close_reason == "mission deadline reached"
+
+    with response_channel(lambda: now) as (_, peer, life):
+        life.begin_mission()
+        peer.sendall(b'{"op":"execute-next-inflight"}\n')
+        limit = monotonic() + 1
+        while life._lines.empty() and monotonic() < limit:
+            sleep(.005)
+        assert not life._lines.empty()
+        now += 210
+        assert list(life) == [] and life.close_reason == "mission deadline reached"
+
+    for fault in (now - 1, float("nan")):
+        with response_channel(lambda: now) as (_, _, life):
+            now = 520.0
+            life.begin_mission()
+            now = fault
+            assert life.close_reason == "mission clock unavailable"
 
 
 def test_nominal_and_terminal_reply():
@@ -350,6 +405,7 @@ if __name__ == "__main__":
         import subprocess
         for case in ("motion-callback", "motion-epoch", "takeoff", "land-veto", "land-reject", "color"):
             subprocess.run([sys.executable, str(ROOT / "tools/ci/test_physical_commit_veto.py"), case], check=True)
+        test_mission_lifetime()
         test_nominal_and_terminal_reply()
         test_partial_frame_is_not_replayed()
         test_saturated_ordinary_socket_half_close_revokes_real_caller()

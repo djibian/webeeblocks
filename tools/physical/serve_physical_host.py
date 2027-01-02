@@ -159,6 +159,7 @@ if __name__ == "__main__":
                             execution_domain=execution_domain,
                             assertion_timeout_seconds=assertion_timeout_seconds,
                             assert_run_open=caller_lifetime.assert_open,
+                            begin_mission=caller_lifetime.begin_mission,
                         )
                 except Exception as exc:
                     activation_state["error"] = exc
