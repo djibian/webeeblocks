@@ -451,6 +451,58 @@ def test_repeat_free_boundary_refinement():
         require(action.call_count <= 58, "refinement expanded nested repetitions")
 
 
+def test_call_composes_prefixes_and_repeat_free_is_transitive():
+    import physical_dynamic_preflight as subject
+    from pre_takeoff_range_readiness import demanded_range_directions
+
+    def v(direction, distance):
+        return {"kind": "vertical", "direction": direction, "distance_m": distance}
+
+    def call(*body):
+        return {"kind": "call", "name": "sub", "body": list(body)}
+
+    def repeat(count, *body):
+        return {"kind": "repeat", "count": count, "body": list(body)}
+
+    def program(height, *body):
+        return [{"kind": "takeoff", "height_m": height}, *body, {"kind": "land"}]
+
+    move = {"kind": "move", "direction": "left", "distance_m":
+            {"kind": "range", "direction": "front", "unit": "m"}}
+    exact = canonical(program(0.8, call(v("down", 0.2), call(move, v("up", 0.2))), call(move)))
+    proof = validate_bound_dynamic_program(exact)
+    require(proof.ast_binding == exact, "proof lost call-bearing AST")
+    require((proof.min_altitude_m, proof.max_altitude_m,
+             proof.terminal_min_altitude_m, proof.terminal_max_altitude_m)
+            == (0.8 - 0.2, 0.8, 0.8, 0.8), "call treated as zero vertical effect")
+    require(demanded_range_directions(exact) == ("front",), "nested call lost range demand")
+    expect_error(program(0.8, call(v("up", 0.8), v("down", 0.8))), "nominal-altitude bounds")
+    expect_error(program(0.8, call({"kind": "land"})), "top-level boundaries")
+    expect_error(program(0.8, dict(call(), extra=True)), "call statement contains unsupported fields")
+    expect_error(program(0.8, call({"kind": "while"})), "unsupported dynamic physical statement kind: while")
+
+    height = 0.9
+    for _ in range(7):
+        height -= 0.1
+    proof = validate_bound_dynamic_program(canonical(program(0.9, repeat(7, call(v("down", 0.1))))))
+    require(proof.terminal_min_altitude_m == proof.terminal_max_altitude_m == height,
+            "repeat-free call no longer refines the binary64 boundary")
+
+    # A nested repeat under calls (including through if) must not be replayed.
+    # A future more precise enclosure may safely admit this exact boundary.
+    inner = call(call(repeat(2, v("up", 0.3))))
+    for body, limit in ((inner, 5), ({"kind": "if", "condition": number(1),
+                                      "then": [inner], "else": [inner]}, 10)):
+        with patch.object(subject, "_validate_action", wraps=subject._validate_action) as action:
+            try:
+                proof = validate_bound_dynamic_program(canonical(program(0.3, repeat(2, body))))
+            except DynamicPhysicalPreflightError as exc:
+                require("nominal-altitude bounds" in str(exc), "wrong nested call refusal")
+            else:
+                require(proof.terminal_max_altitude_m == 1.5, "invalid nested call enclosure")
+            require(action.call_count <= limit, "replayed repeat hidden under call")
+
+
 def test_exact_proof_reuse_preserves_validation():
     from dynamic_controlled_landing_transport import (
         TrustedDynamicControlledLandingTransport, DynamicControlledLandingTransportError,
@@ -512,6 +564,7 @@ def main() -> int:
     test_exponential_preflight_is_bounded_without_effects()
     test_repeat_summary_over_many_vertical_paths()
     test_repeat_free_boundary_refinement()
+    test_call_composes_prefixes_and_repeat_free_is_transitive()
     test_representative_dynamic_program_is_proven_conservatively()
     test_any_unsafe_if_branch_rejects_before_effect()
     test_repeat_expands_the_full_altitude_path()

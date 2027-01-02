@@ -71,9 +71,15 @@ def exercise(dynamic_run, mode):
     ast = json.loads(wait_ast())
     profile_id = "reactive-obstacle-v2"
     motion_case = mode.removeprefix("motion-") if mode.startswith("motion-") else None
+    procedure_case = mode.removeprefix("procedure-") if mode.startswith("procedure-") else None
     motion_ground_error = None
     motion_run_error = None
-    if motion_case is not None:
+    expected_moves = [("dynamic-move", "left", 0.3, "epoch-after")]
+    expected_ranges = 1
+    expected_vertical = []
+    expected_variables = {}
+    ground_no_worker = False
+    if motion_case is not None or procedure_case is not None:
         assert dynamic_run
         from high_level_semantics import body_relative_move
         # The transport fixture has no numeric guard of its own. Preserve
@@ -87,17 +93,26 @@ def exercise(dynamic_run, mode):
         operand = {"kind": "arithmetic", "op": "MINUS",
                    "left": {"kind": "range", "direction": "front", "unit": "m"},
                    "right": {"kind": "number", "value": 0.2}}
-        if motion_case == "profile-max":
+        direction = "left"
+        if procedure_case is not None:
+            profile_id = "progression-grand-prix-a7-v1"
+            dynamic.RANGE_VALUE = 0.5
+        elif motion_case == "profile-max":
             dynamic.RANGE_VALUE = 1.0
             motion_run_error = "out-of-bounds distance_m"
         elif motion_case == "profile-epsilon":
-            dynamic.RANGE_VALUE = 0.80000000001
+            dynamic.RANGE_VALUE = 0.8000000002
             motion_run_error = "out-of-bounds distance_m"
-        elif motion_case == "profile-rounding":
-            # Contrast, not a requirement to keep refusing a boundary rounding:
-            # binary64 .8-.2 is one ulp above .6.
-            dynamic.RANGE_VALUE = 0.8
-            motion_run_error = "out-of-bounds distance_m"
+        elif motion_case in ("profile-rounding", "profile-within"):
+            dynamic.RANGE_VALUE = 0.8 if motion_case == "profile-rounding" else 0.80000000005
+            expected_moves = [("dynamic-move", "left", dynamic.RANGE_VALUE - 0.2, "epoch-after")]
+        elif motion_case == "forward-rounding":
+            direction = "forward"
+            dynamic.RANGE_VALUE = 2.1
+            expected_moves = [("dynamic-move", "forward", dynamic.RANGE_VALUE - 0.2, "epoch-after")]
+        elif motion_case == "physical-min-rounding":
+            dynamic.RANGE_VALUE = 0.3
+            motion_run_error = "distance_m out of"
         elif motion_case == "physical-min":
             dynamic.RANGE_VALUE = 0.25
             motion_run_error = "distance_m out of"
@@ -140,6 +155,7 @@ def exercise(dynamic_run, mode):
             dynamic.RANGE_VALUE = 0.5
             if motion_case == "parent":
                 motion_ground_error = "distance_m must be a finite number"
+                ground_no_worker = True
         elif motion_case == "range-deadline":
             dynamic.RANGE_VALUE = 0.5
             real_range = dynamic.FakeRangeObserver.read
@@ -153,9 +169,77 @@ def exercise(dynamic_run, mode):
             raise ValueError(mode)
         ast["program"] = [
             {"kind": "takeoff", "height_m": 0.8},
-            {"kind": "move", "direction": "left", "distance_m": operand},
+            {"kind": "move", "direction": direction, "distance_m": operand},
             {"kind": "land"},
         ]
+        if procedure_case is not None:
+            def call(name, *body):
+                return {"kind": "call", "name": name, "body": list(body)}
+            variable = {"id": "x", "name": "x"}
+            assign = {"kind": "set_variable", "variable": variable, "value": operand}
+            move = {"kind": "move", "direction": "left",
+                    "distance_m": {"kind": "variable_get", "variable": variable}}
+            down = {"kind": "vertical", "direction": "down", "distance_m": 0.2}
+            up = {"kind": "vertical", "direction": "up", "distance_m": 0.2}
+            traverse = call("traverse", call("inside", move), down, up)
+            body = [call("measure", assign), traverse, traverse]
+            height = 0.8
+            for _ in range(2):
+                height -= 0.2
+                expected_vertical.append(("dynamic-vertical", "down", 0.2, height, "epoch-after"))
+                height += 0.2
+                expected_vertical.append(("dynamic-vertical", "up", 0.2, height, "epoch-after"))
+            expected_moves *= 2
+            expected_variables = {"x": 0.3}
+            if procedure_case in ("literal-a7", "literal-a6", "unknown", "bad-name"):
+                # No computed movement: canonical profile must still be checked.
+                body = [call("literal", {"kind": "move", "direction": "left", "distance_m": 0.3})]
+                expected_moves = expected_moves[:1]
+                expected_ranges = 0
+                expected_vertical = []
+                expected_variables = {}
+                if procedure_case == "literal-a6":
+                    profile_id = "progression-grand-prix-a6-v1"
+                    motion_ground_error = "AST statement forbidden by profile: call"
+                elif procedure_case == "unknown":
+                    profile_id = "unknown"
+                    motion_ground_error = "canonical A4-A8 profile"
+                elif procedure_case == "bad-name":
+                    body[0]["name"] = ""
+                    motion_ground_error = "invalid procedure name"
+            elif procedure_case == "parent":
+                motion_ground_error = "unsupported dynamic physical statement kind: call"
+                ground_no_worker = True
+            elif procedure_case == "unassigned":
+                body = [traverse]
+                motion_ground_error = "variable read before assignment"
+            elif procedure_case == "envelope":
+                body = [call("excursion", {"kind": "vertical", "direction": "up", "distance_m": 0.8})]
+                motion_ground_error = "nominal-altitude bounds"
+                ground_no_worker = True
+            elif procedure_case == "nested-land":
+                body = [call("landing", {"kind": "land"})]
+                motion_ground_error = "takeoff and land are only allowed at top-level boundaries"
+                ground_no_worker = True
+            elif procedure_case == "while":
+                body = [call("loop", {"kind": "while", "mode": "WHILE", "max_iterations": 2,
+                                      "condition": {"kind": "number", "value": 1}, "body": []})]
+                motion_ground_error = "unsupported dynamic physical statement kind: while"
+                ground_no_worker = True
+            elif procedure_case == "range-failure":
+                dynamic.RANGE_FAIL = True
+                motion_run_error = "injected fresh range failure"
+            elif procedure_case == "range-deadline":
+                real_range = dynamic.FakeRangeObserver.read
+                def expire_after_sensor(observer):
+                    observation = real_range(observer)
+                    clock.now = 210
+                    return observation
+                dynamic.FakeRangeObserver.read = expire_after_sensor
+                motion_run_error = "mission deadline reached"
+            elif procedure_case != "finite":
+                raise ValueError(mode)
+            ast["program"][1:-1] = body
     if mode == "landing-veto":
         # Reach the actual composition's terminal dispatch without a wait.
         ast["program"].pop(1)
@@ -185,7 +269,7 @@ def exercise(dynamic_run, mode):
     if mode.startswith("compute-"):
         assert dynamic_run
         ast["program"].pop(1)
-    if dynamic_run and motion_case is None:
+    if dynamic_run and motion_case is None and procedure_case is None:
         ast["program"].insert(1, {
             "kind": "set_variable", "variable": {"id": "x", "name": "x"},
             "value": {"kind": "number", "value": 1},
@@ -521,48 +605,56 @@ def exercise(dynamic_run, mode):
                 print("PASS", mode, "reaped/no takeoff or owner")
                 return
 
-            if motion_case is not None:
+            if motion_case is not None or procedure_case is not None:
                 send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "step"})
                 reason = motion_ground_error or motion_run_error
-                if motion_case == "range-deadline":
+                deadline_case = "range-deadline" in (motion_case, procedure_case)
+                if deadline_case:
                     # Closing the mission also closes ordinary response delivery.
                     thread.join(3)
                     assert observed[0].close_reason == "mission deadline reached"
                 else:
                     reply = read_line(caller_stream)
-                if reason and motion_case != "range-deadline":
+                if reason and not deadline_case:
                     assert reply["ok"] is False, reply
                     assert any(reason in item["message"] for item in reply["diagnostic"]["causes"]), reply
                 elif not reason:
                     assert reply["ok"] is True, reply
+                    if procedure_case is not None:
+                        # The same exact activated program is still one-shot.
+                        send_line(caller_peer, {"op": "execute-next-inflight", "requestId": "repeat"})
+                        assert read_line(caller_stream)["ok"] is False
                 caller_peer.shutdown(socket.SHUT_WR)
                 thread.join(3)
                 assert not thread.is_alive() and "error" not in outcome, outcome
-                assert len(processes) == (0 if motion_case == "parent" else 1)
+                assert len(processes) == (0 if ground_no_worker else 1)
                 assert all(process.poll() is not None for process, _ in processes)
-                assert launches == ([] if motion_case == "parent" else [False]) and proofs == [False], (launches, proofs)
+                assert launches == ([] if ground_no_worker else [False]) and proofs == [False], (launches, proofs)
                 events = base.EVENTS
                 moves = [e for e in events if isinstance(e, tuple) and e[0] == "dynamic-move"]
+                verticals = [e for e in events if isinstance(e, tuple) and e[0] == "dynamic-vertical"]
                 lands = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] in ("dynamic-land","terminal-land")]
                 revoked = [i for i,e in enumerate(events) if isinstance(e, tuple) and e[0] == "teacher-close"]
                 if motion_ground_error:
                     assert not owner_ready.is_set() and not results
-                    assert "power-cycle" not in events and not lands and not moves
+                    assert "power-cycle" not in events and not lands and not moves and not verticals
                     assert ("transport-send", "epoch-after") not in events
                 else:
                     assert owner_ready.is_set()
                     assert events.count(("transport-send", "epoch-after")) == 1
                     assert len(lands) == len(revoked) == 1 and events.count("watchdog-stop") == 1
-                    assert events.count(("dynamic-range-read", "front")) == 1
+                    assert events.count(("dynamic-range-read", "front")) == expected_ranges
                     if motion_run_error:
-                        assert not moves and not results
+                        assert not moves and not verticals and not results
                         assert revoked[0] < lands[0] < events.index("watchdog-stop"), events
                     else:
-                        assert moves == [("dynamic-move", "left", 0.3, "epoch-after")], moves
+                        assert moves == expected_moves, moves
+                        assert verticals == expected_vertical, verticals
                         assert len(results) == 1 and results[0].remaining_budget is None
+                        assert results[0].variables == expected_variables
                         assert lands[0] < revoked[0] < events.index("watchdog-stop"), events
                 temp.cleanup()
-                print("PASS whole host", mode, reason or "exact computed .3 m; ordinary LAND")
+                print("PASS whole host", mode, reason or f"exact moves {expected_moves}, ordinary LAND")
                 return
 
             if mode in ("budget-structure","budget-envelope"):

@@ -364,6 +364,28 @@ process.exitCode = 1;
   assert.strictEqual(computedTicket.compatible, true);
   assert.strictEqual(computedTicket.executionAuthority, false);
   assert.strictEqual(PhysicalCapabilities.assertPreflightAst(computedTicket, computedMove), true);
+  // Expanded procedure bodies contribute the same capability requirements
+  // as their inlined actions, not a fictional radio action named call.
+  const call = (name) => Object.assign(block('procedures_callnoreturn'), {getProcedureCall: () => name});
+  const definition = (name, body) => Object.assign(block('procedures_defnoreturn', {}, {STACK: body}),
+    {getProcedureDef: () => [name, [], false]});
+  const start = block('webeeblocks_v2_takeoff', {}, {HEIGHT: block('math_number', {NUM: 0.8})});
+  const outer = call('outer');
+  start.getNextBlock = () => outer;
+  outer.getNextBlock = () => block('webeeblocks_v2_land');
+  const callTree = SemanticAst.compileWorkspace({getTopBlocks: () => [start,
+    definition('outer', call('inner')),
+    definition('inner', block('webeeblocks_v2_move', {DIRECTION:'forward'}, {DISTANCE: computed}))]});
+  assert.deepStrictEqual(callTree.program[1], {kind:'call', name:'outer',
+    body:[{kind:'call', name:'inner', body:[motion]}]});
+  assert.deepStrictEqual([...PhysicalCapabilities.deriveFacts(callTree).ranges].sort(), ['front','right']);
+  assert.throws(() => PhysicalCapabilities.preflightAst(reactiveProfile, callTree, descriptor),
+    /physical range capability unavailable: right/);
+  const callTicket = PhysicalCapabilities.preflightAst(reactiveProfile, callTree, twoRanges);
+  assert.strictEqual(callTicket.executionAuthority, false);
+  assert.strictEqual(PhysicalCapabilities.assertPreflightAst(callTicket, callTree), true);
+  assert.throws(() => PhysicalCapabilities.deriveFacts(ast([{kind:'call', name:'bad', body: null}])),
+    /statement sequence must be an array/);
   // Height and vertical distance use the same compiler expression boundary.
   // This tests facts only: their calculated values are NOT physically admitted.
   for (const statement of [

@@ -12,7 +12,7 @@ const Interpreter = require(path.resolve(
 const product = path.resolve(__dirname, '../../plugins/robot_windows/blockly/webeeblocks');
 const Contract = require(path.join(product, 'activity_contract.js'));
 
-function computedMotionProfile(profileId) {
+function extensionProfile(profileId) {
   // Resolve only the canonical A4-A8 identities, not supplied bounds or a
   // second profile catalogue. The exact activities.js dependency is #1348.
   const Activities = require(path.join(product, 'activities.js'));
@@ -23,7 +23,7 @@ function computedMotionProfile(profileId) {
     const profile = Progression.profileFor(activity, reference);
     if (profile.id === profileId) return profile;
   }
-  throw new Error('computed horizontal movement requires canonical A4-A8 profile');
+  throw new Error('computed horizontal movement or procedures require canonical A4-A8 profile');
 }
 
 const MAX_PROTOCOL_BYTES = 1024 * 1024;
@@ -107,16 +107,18 @@ async function rpc(method, args) {
     if (supervised) Interpreter.validateProgram(ast);
     else Interpreter.validateExecutionBudget(ast);
     const facts = Contract.collectAst(ast);
+    const procedures = facts.statements.has('call');
     let motionBounds;
-    if (facts.computedHorizontal) {
+    if (facts.computedHorizontal || procedures) {
       if (!supervised || typeof startup.profileId !== 'string')
-        throw new Error('computed horizontal movement requires supervised canonical profile');
-      const profile = computedMotionProfile(startup.profileId);
+        throw new Error('computed horizontal movement or procedures require supervised canonical profile');
+      const profile = extensionProfile(startup.profileId);
       Contract.preflightAst(profile, ast);
       motionBounds = profile.runtime.astBounds;
     }
 
     const backend = {
+      capabilities: {procedures},
       takeoff: (height) => rpc('takeoff', [height]),
       land: () => rpc('land', []),
       move: (direction, distance) => rpc('move', [direction, distance]),

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
-from math import isclose, pi
+from math import inf, isclose, nextafter, pi
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -410,7 +410,7 @@ def test_horizontal_move_consumes_fresh_yaw() -> None:
 
 
 def test_resolved_horizontal_distance_still_crosses_strict_transport_guard() -> None:
-    for index, distance in enumerate((0.05, 2.1, True, "0.3", float("nan"))):
+    for index, distance in enumerate((0.05, nextafter(0.1, -inf), nextafter(2.0, inf), 2.1, True, "0.3", float("nan"))):
         cf = FakeCrazyflie(reply_status=0)
         fixture = Fixture("resolved-motion-" + str(index), cf)
         try:

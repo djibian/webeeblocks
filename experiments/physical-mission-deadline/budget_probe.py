@@ -74,6 +74,34 @@ const trace=[], backend={takeoff:async()=>trace.push('takeoff'),land:async()=>tr
   const browser={};vm.runInNewContext(fs.readFileSync(path,'utf8'),browser);
   assert.equal(browser.WebeeBlocksInterpreter.runSupervised,undefined);
   await assert.rejects(browser.WebeeBlocksInterpreter.evaluate({kind:'number',value:1},{},null,0,{}));
+  // Profile numerics cannot depend on the presence of the step counter.
+  const A=require('./plugins/robot_windows/blockly/webeeblocks/activities');
+  const P=require('./plugins/robot_windows/blockly/webeeblocks/grand_prix_progression');
+  const C=require('./plugins/robot_windows/blockly/webeeblocks/activity_contract');
+  const profile=P.profileFor(4,A.grandPrixRouteProfile(A.BLOCK_CATALOG));
+  for (const [direction, source, expected] of [
+    ['left',0.8,0.8-0.2], ['left',0.80000000005,0.80000000005-0.2],
+    ['left',0.8000000002,null], ['forward',2.1,2.1-0.2], ['left',0.3,0.3-0.2]
+  ]) {
+    const intent={version:1,semantics:'webeeblocks-ast-v1',program:[
+      {kind:'takeoff',height_m:0.8},
+      {kind:'move',direction,distance_m:{kind:'arithmetic',op:'MINUS',
+        left:{kind:'number',value:source},right:{kind:'number',value:0.2}}},
+      {kind:'land'}]};
+    C.preflightAst(profile,intent);
+    for (const run of [browser.WebeeBlocksInterpreter.run,I.runSupervised]) {
+      const moves=[];
+      const b={takeoff:async()=>{},land:async()=>{},move:async(d,n)=>moves.push([d,n])};
+      const execution=run(intent,b,{motionBounds:profile.runtime.astBounds});
+      if (expected===null) await assert.rejects(execution,/out-of-bounds distance_m/);
+      else await execution;
+      assert.deepEqual(moves,expected===null?[]:[[direction,expected]]);
+    }
+  }
+  const literal={version:1,semantics:'webeeblocks-ast-v1',program:[
+    {kind:'takeoff',height_m:0.8},{kind:'move',direction:'left',distance_m:0.8-0.2},{kind:'land'}]};
+  assert.throws(()=>C.preflightAst(profile,literal),/outside profile bounds/);
+  console.log('PASS browser and supervised use identical numerical profile, unchanged values; literal preflight stays strict');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
     subprocess.run(["node", "-e", script, exact], cwd=ROOT, check=True)

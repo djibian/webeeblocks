@@ -920,3 +920,119 @@ structural need from the exact A7 owner witness: assess using the already
 compiler-expanded `call.body` with the same shared interpreter and
 nominal proof composition, separately from conditional loops and A8
 leading assignments. No authorization to fly or integrate.
+
+## Thirteenth experiment: A7 procedure bodies and shared numeric semantics
+
+Parent exact `03569b702afa38d3cd659d53674373974dda2143`; independent
+review #157 comment 8301350301. This is a bounded experimental advance,
+not a Ready candidate or flight qualification. The canonical profile
+factory from the pending #1348 remains byte-identical; its duplicate
+declaration is intentionally not an integrable product architecture.
+
+**Four product files, no new evaluator, protocol, counter or authority.**
+The existing compiler expands procedure calls as `{kind,name,body}`.
+The physical capability visitor descends the body exactly as for repeat
+(and does not declare call as a radio action). The Python nominal proof
+checks the exact call fields and composes the existing sequence's prefix
+and terminal extrema at the current altitude. It does not interpret the
+name, evaluate expressions, expand the body again or alter the AST.
+The shared JS validator checks the procedure name, assigned variables
+and nested flight boundaries. In particular `_repeat_free` now examines
+call bodies transitively: a repeat hidden under calls/if cannot trigger
+a nested replay. A locally mutated contrast omitting that check fails
+the new regression ("replayed repeat hidden under call"). The same
+flat refinement recovers .9 minus seven .1 steps through a call
+(terminal .20000000000000015); an unsafe prefix still refuses.
+
+The worker uses existing AST facts to require the canonical supervised
+profile for any call, even a literal or empty procedure without computed
+motion. The same profile preflight admits A7/A8, rejects A4–A6 calls
+and unknown profiles; no runtime procedure-name lookup or RPC call
+method. Legacy standalone/validation-only and ordinary prepared modes
+cannot admit this extension. The continuation stays one-shot and
+cannot substitute the profile. Conditional loops and elapsed time are
+still not admitted. No general admission change for other programs.
+
+The interpreter now applies the **existing** simulation tolerance
+(1e-10) independently of the step counter. Both executions pass the
+original binary64 value, without snap, clamp or rounding. Literal
+profile preflight remains strict. The physical transport, altitude
+proof, command/ACK and recovery boundaries are unchanged.
+
+| Calculated input | Shared profile result | Strict physical transport |
+| --- | --- | --- |
+| .8-.2 left = .6000000000000001 | admit | admit |
+| .80000000005-.2 left | admit | admit |
+| .8000000002-.2 left | refuse | no MOVE |
+| 2.1-.2 forward = 1.9000000000000001 | admit | admit |
+| .3-.2 left = .09999999999999998 | admit | refuse |
+
+This is profile continuity, not new physical tolerance: transport test
+also refuses nextafter(.1,-inf) and nextafter(2.0,+inf) before any packet,
+retaining known flight for recovery; pure geometry accepts exact .1 and
+2.0. The whole-host range/transport fixtures are fake but run the actual
+Node child, proof, lifetime, activation and guarded horizontal semantics.
+
+**Causal contrasts.** On the exact parent reconstruction with only the
+new host harness, `procedure-parent` refuses before worker/reset/takeoff
+with unsupported call. Candidate `procedure-finite`: one ground proof
+and child, one fake causal TAKEOFF, call measuring/assigning x=.3, two
+traversal calls with nested call, two exact left .3 moves and two down/up
+pairs, normal LAND, then revocation and watchdog teardown; exact variable
+result, remainingBudget=null, child reaped. Repeated execution request
+fails closed. `procedure-literal-a7` also succeeds, proving admission
+does not depend on a calculated operand. A6 literal, unknown profile, bad
+name and unassigned variable refuse on ground; excess altitude, nested
+LAND and while inside call refuse before launching the worker. Range
+failure or mission deadline after read inside call lead to no MOVE or
+vertical effect, one eligible fake recovery LAND after revocation and
+teardown. This is not a universal bound on physical recovery.
+
+Reproduction from root (each host invocation is a fresh process):
+```sh
+python tools/ci/test_physical_dynamic_preflight.py
+node tools/ci/test_physical_capability_contract.js
+python tools/ci/test_physical_shared_interpreter.py
+python tools/ci/test_physical_high_level_semantics.py
+python tools/ci/test_physical_setpoint_hl_transport.py
+python experiments/physical-mission-deadline/budget_probe.py
+for mode in finite literal-a7 literal-a6 unknown bad-name unassigned envelope nested-land while range-failure range-deadline; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "procedure-$mode"
+done
+for mode in finite profile-max profile-epsilon profile-rounding profile-within forward-rounding physical-min-rounding physical-min zero range-failure range-deadline string bool invalid-op invalid-unit forbidden-range unassigned wrong-profile unknown-profile divide-zero boolean-result; do
+  python experiments/physical-mission-deadline/host_probe.py dynamic "motion-$mode"
+done
+```
+The meanings of profile-rounding and profile-epsilon supersede the
+previous experimental refusal at one ulp: the latter now exceeds the
+existing tolerance. The budget probe compares browser VM and Node
+supervised numerical results and exact values, while confirming the
+old budget/API boundaries. The capability regression uses the real
+semantic compiler with minimal Blockly-shaped fixtures and nested
+definitions, not a second compiler. No private student files published.
+
+Local Python 3.12.16 / Node 24.24.0, sparse reconstruction of exact
+parent blobs; 38/38 prior whole-host modes plus 20/20 motion and 11/11
+procedure modes PASS; six commitment probes, lifetime, response,
+worker and budget probes PASS. Targeted physical scripts including
+dynamic activation, shared interpreter, execution domain, caller loss,
+24 admission-observer and seven pre-takeoff readiness tests PASS.
+Capability, breakpoint, observability and route-profile JS suites PASS.
+No new replay of the prior exhaustive altitude corpus: its existing
+constructs are unchanged; new tests discriminate call composition and
+the transitive replay guard rather than duplicate the prior evidence.
+Full Blockly-based composite dynamic-run/progression suites and actual
+private A1–A8 .wbb recompilation not run here (Blockly dependency
+unavailable); full range-observer composite also could not run its
+firmware-dependent diagnostic (binary not retrieved). No native Gate,
+material qualification or release.
+
+Next: independently challenge this exact experiment (especially
+procedure canonical admission without expressions, prefix bounds,
+transitive replay, range/stop handling and numerical continuity).
+Reassess actual A7 witness after call admission; distinguish conditional
+loops from A8 assignments before TAKEOFF and elapsed time. #1348's
+native red Gate and #1342 remain unresolved; the common profile must
+be integrated once (not copied). Independent STOP/RESET browser,
+engaged physical blocking/recovery and battery remain obligations.
+UNPROVEN / flight_authorized=false.

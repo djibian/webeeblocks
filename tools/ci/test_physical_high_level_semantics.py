@@ -35,6 +35,8 @@ def expect_error(callable_) -> None:
 
 
 # Exact parity with crazyflie_runtime_v2.c body/world rotation.
+target("forward", 0.1, 0.0, (0.1, 0.0))
+target("forward", 2.0, 0.0, (2.0, 0.0))
 target("forward", 1.0, 0.0, (1.0, 0.0))
 target("back", 1.0, 0.0, (-1.0, 0.0))
 target("left", 1.0, 0.0, (0.0, 1.0))

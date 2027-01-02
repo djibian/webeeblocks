@@ -65,9 +65,9 @@
     if(typeof result!=='number'||!Number.isFinite(result))
       studentFail('invalid '+name,'La distance ou altitude calculée est invalide. Vérifiez que le calcul fournit un nombre.');
     var bounds=motionBounds(options,kind,direction);
-    // Only the supervised physical run requires exact, not tolerance-expanded,
-    // profile bounds. Simulation keeps its existing numerical contract.
-    var tolerance=budget===SUPERVISED_EXECUTION&&options.motionBounds?0:1e-10;
+    // Shared pedagogical numerical contract; the physical transport applies
+    // its own independent, strict numeric and envelope guards.
+    var tolerance=1e-10;
     if(result<bounds[0]-tolerance||result>bounds[1]+tolerance)
       studentFail('out-of-bounds '+name+' '+result,'La distance ou altitude calculée ('+result+' m) dépasse les limites de cette activité : de '+bounds[0]+' à '+bounds[1]+' m. Corrigez le calcul.');
     return result;

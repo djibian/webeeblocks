@@ -296,6 +296,8 @@ def _repeat_free(sequence: list) -> bool:
     for statement in sequence:
         if statement["kind"] == "repeat":
             return False
+        if statement["kind"] == "call" and not _repeat_free(statement["body"]):
+            return False
         if statement["kind"] == "if" and (
             not _repeat_free(statement["then"])
             or not _repeat_free(statement.get("else", []))
@@ -382,6 +384,16 @@ def _validate_sequence(
             )
             _require_altitude(current.low, current.high)
             summary = summary.then(then_summary.either(else_summary))
+            continue
+
+        if kind == "call":
+            # The compiler already expands procedure bodies. Compose their
+            # physical prefix and terminal extrema without evaluating language.
+            _exact_fields(statement, {"kind", "name", "body"}, "call statement")
+            current, body = _validate_sequence(
+                statement["body"], current, depth=depth + 1,
+            )
+            summary = summary.then(body)
             continue
 
         if kind == "repeat":

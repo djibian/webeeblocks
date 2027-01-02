@@ -262,7 +262,7 @@
         visitExpression(statement.value, facts);
         return;
       }
-      if (kind === 'repeat') {
+      if (kind === 'repeat' || kind === 'call') {
         visitSequence(statement.body, facts);
         return;
       }
