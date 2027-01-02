@@ -1,0 +1,129 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ARCH-S02 neutral transport</title>
+<style>#action { position: fixed; inset: 25% 15%; font-size: 24px; }</style>
+<button id="action" disabled>Save neutral document</button>
+<script src="/project_files.js"></script>
+<script>
+'use strict';
+// Research only: the production transport, real browser history and real
+// permission system. Not the manager, Blockly, pupil UI or integrated Gate.
+const transport = WebeeBlocksProjectFiles.createBrowserTransport(window, document);
+const button = document.getElementById('action');
+const key = 'arch-s02-neutral-target';
+// Research contrast: issue the native picker after a same-frame channel round trip.
+// The sole trusted gesture remains mandatory; no retry or permission override.
+const reception = window.archS02Reception = [];
+for (const type of ['keydown','keyup','pointerdown','pointerup','click']) {
+  document.addEventListener(type, event => {
+    if (reception.length < 24) reception.push({type, trusted:event.isTrusted,
+      active:navigator.userActivation.isActive,focus:document.hasFocus(),
+      onButton:event.target===button,detail:event.detail,key:event.key,
+      pointerType:event.pointerType,at:Date.now()});
+  }, true);
+}
+const name = 'chrome-reload.wbb';
+const baseline = JSON.stringify({fixture:'ARCH-S02', revision:1});
+const permission = handle => handle.queryPermission({mode:'readwrite'});
+const errorInfo = error => ({name:error.name, message:error.message});
+async function record(stage, detail={}) {
+  const response = await fetch('/trace', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({stage, at:Date.now(), ...detail})
+  });
+  if (!response.ok) throw Error('trace failed: ' + response.status);
+}
+function requireThat(value, detail) { if (!value) throw Error(detail); }
+function observation(event) {
+  return {trusted:event.isTrusted, active:navigator.userActivation.isActive,
+    focus:document.hasFocus(), buttonFocused:document.activeElement===button,
+    visible:document.visibilityState,detail:event.detail,pointerType:event.pointerType};
+}
+async function arm(title, stage, operation) {
+  button.disabled=false;
+  button.textContent=title;
+  button.addEventListener('click', event => {
+    const gesture=observation(event);
+    button.disabled=true;
+    const gestureAt=performance.now();
+    const issued=new Promise((resolve,reject) => {
+      let sender, receiver, timer, closed=false;
+      const topic=crypto.randomUUID(), nonce=crypto.randomUUID();
+      function close() {
+        closed=true;
+        clearTimeout(timer);
+        removeEventListener('pagehide', abort);
+        removeEventListener('blur', abort);
+        sender?.close();
+        receiver?.close();
+      }
+      function abort() {
+        if (closed) return;
+        close();
+        reject(Error('channel unavailable or gesture lost'));
+      }
+      function receive(message) {
+        if (closed || message.data!==nonce) return;
+        const receivedAfterMs=performance.now()-gestureAt;
+        close();
+        let beforeCall, issuedAfterMs, operationResult;
+        try {
+          requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
+                      'no trusted focused activation');
+          beforeCall=observation(event);
+          issuedAfterMs=performance.now()-gestureAt;
+          requireThat(beforeCall.active && beforeCall.focus && beforeCall.visible==='visible'
+                      && issuedAfterMs>=0 && issuedAfterMs<=1000,
+                      'activation or visibility lost after relay');
+          operationResult=operation();
+        } catch (error) { operationResult=Promise.reject(error); }
+        const outcome=Promise.resolve(operationResult).then(value=>({value}),error=>({error}));
+        resolve({beforeCall,receivedAfterMs,issuedAfterMs,outcome});
+      }
+      try {
+        requireThat(gesture.trusted && gesture.active && gesture.focus && gesture.buttonFocused,
+                    'untrusted initial gesture');
+        receiver=new BroadcastChannel(topic);
+        sender=new BroadcastChannel(topic);
+        receiver.onmessage=receive;
+        receiver.onmessageerror=abort;
+        addEventListener('pagehide',abort);
+        addEventListener('blur',abort);
+        // Existing isolated arm validity window. Only abort, never issue on time.
+        timer=setTimeout(abort,1000);
+        sender.postMessage(nonce);
+      } catch(error) {
+        close();
+        reject(error);
+      }
+    });
+    (async () => {
+      const {beforeCall,receivedAfterMs,issuedAfterMs,outcome}=await issued;
+      await record(stage+'_CLICK', {...gesture,beforeCall,receivedAfterMs,issuedAfterMs,issuePhase:'broadcast-receipt'});
+      const result=await outcome;
+      if (result.error) {
+        await record(stage+'_ERROR', errorInfo(result.error));
+        await record('DONE',{outcome:'error',error:errorInfo(result.error)});
+        return;
+      }
+      const saved=result.value;
+      const binding=transport.rememberSessionTarget(key,saved.handle);
+      const currentPermission=await permission(saved.handle);
+      requireThat(binding && currentPermission==='granted', 'binding or permission missing');
+      const bytes=await (await saved.handle.getFile()).text();
+      requireThat(saved.name===name && bytes===baseline,'initial target/bytes mismatch');
+      await record('DONE',{outcome:'saved',name:saved.name,binding,
+        permission:currentPermission,bytes});
+    })().catch(fail);
+  }, {once:true});
+  button.focus();
+  document.title=title;
+  await record(stage+'_READY', {buttonFocused:document.activeElement===button,
+    active:navigator.userActivation.isActive,focus:document.hasFocus(),visible:document.visibilityState});
+}
+async function fail(error) { await record('FAIL',errorInfo(error)); }
+(async () => {
+  requireThat(transport.nativeFileSystemAccess,'native filesystem API unavailable');
+  await arm('WebeeBlocks Native File Probe','INITIAL',()=>transport.saveAs(name,baseline));
+})().catch(fail);
+</script>
