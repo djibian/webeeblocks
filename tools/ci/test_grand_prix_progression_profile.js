@@ -685,6 +685,30 @@ async function proveDocumentSessionSeparation() {
     };
     context.addEventListener=(name,fn)=>(listeners[name]||(listeners[name]=[])).push(fn);
     context.dispatchEvent=event=>{events.push(event);for(const fn of listeners[event.type]||[])fn(event);};
+    // Explicitly deliver the simulated same-frame relay, independently of
+    // the native runtime timeout fixtures above.
+    let relayReceiver, relayDelivery;
+    context.performance = performance;
+    context.navigator = {userActivation:{isActive:true}};
+    context.crypto.randomUUID = require('node:crypto').randomUUID;
+    context.document.visibilityState = 'visible';
+    context.document.hasFocus = () => true;
+    context.document.addEventListener = () => {};
+    context.BroadcastChannel = class {
+      constructor(){if(!relayReceiver) relayReceiver=this;}
+      postMessage(data){
+        const receiver=relayReceiver;
+        assert.equal(relayDelivery,undefined);
+        relayDelivery=()=>receiver.onmessage({data});
+      }
+      close(){if(relayReceiver===this) relayReceiver=undefined;}
+    };
+    const deliverRelay = () => {
+      assert.equal(typeof relayDelivery,'function');
+      const deliver=relayDelivery;
+      relayDelivery=undefined;
+      deliver();
+    };
     if(native){
       context.showOpenFilePicker=async()=>{pickerCalls++;return await new Promise(resolve=>{releasePicker=()=>resolve([handle]);});};
       context.showSaveFilePicker=async()=>handle; // Save picker returns one handle, unlike Open.
@@ -733,7 +757,7 @@ async function proveDocumentSessionSeparation() {
       assert.equal(element('projectSaveAs').disabled,!native);
       assert.equal(element('submit').disabled,true);
       if(native){
-        element('projectOpen').handlers.click();await flush();
+        element('projectOpen').handlers.click();deliverRelay();await flush();
         assert.equal(pickerCalls,1);
         assert.equal(context.runtimeProjectPending,true);
         assert.equal(element('submit').disabled,true);
@@ -744,7 +768,7 @@ async function proveDocumentSessionSeparation() {
         assert.equal(context.runtimeProfile.id,entry.profile.id);
         assert.equal(element('projectSave').disabled,false);
         assert.equal(context.document.body.dataset.runtimeState,'INITIALISATION');
-        element('projectSaveAs').handlers.click();await flush();
+        element('projectSaveAs').handlers.click();deliverRelay();await flush();
         assert.equal(commits,1);
         assert.equal(element('submit').disabled,true);
       }
@@ -792,7 +816,7 @@ async function proveDocumentSessionSeparation() {
         element('projectSave').handlers.click();await flush();
         assert.equal(commits,2);
         const beforeOpen=delivered.length;
-        element('projectOpen').handlers.click();await flush();
+        element('projectOpen').handlers.click();deliverRelay();await flush();
         releasePicker();await flush();
         await awaitDelivery(event=>delivered.indexOf(event)>=beforeOpen && !event.isUiEvent);
         assert.equal(pickerCalls,2);
@@ -809,7 +833,7 @@ async function proveDocumentSessionSeparation() {
         const foreign = portableProgram(pages[1], 2);
         bytes = foreign.text;
         const beforeForeign = delivered.length;
-        element('projectOpen').handlers.click();await flush();
+        element('projectOpen').handlers.click();deliverRelay();await flush();
         releasePicker();await flush();
         await awaitDelivery(event=>delivered.indexOf(event)>=beforeForeign && !event.isUiEvent);
         assert.equal(pickerCalls,3);
