@@ -9,6 +9,8 @@ import ctypes as C
 import hashlib
 import json
 import os
+import select
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -217,6 +219,37 @@ def observe_dirty_browser_close(out, event, profile, env):
     if not destroyed or not unchanged:
         raise RuntimeError('consented browser closure or unchanged disk unproven')
     return result
+
+
+def retire_classroom_firefox(env, timeout=10):
+    """Webots can exit before its detached browser in the Linux CI container."""
+    binary = Path(env.get('WEBEEBLOCKS_FIREFOX_BIN', '/tmp/firefox/firefox')).resolve()
+    profile = os.fsencode(env['WEBEEBLOCKS_FIREFOX_PROFILE'])
+    deadline = time.monotonic() + timeout
+    for proc in Path('/proc').glob('[0-9]*'):
+        try:
+            argv = (proc / 'cmdline').read_bytes().split(b'\0')
+            if profile not in argv:
+                continue
+            fd = os.pidfd_open(int(proc.name))
+            try:
+                # Recheck identity after pinning the process against PID reuse.
+                exe = (proc / 'exe').readlink()
+                args = (proc / 'cmdline').read_bytes().split(b'\0')
+                if exe not in (binary, binary.with_name('firefox-bin')):
+                    continue
+                if (b'--profile', profile) not in zip(args, args[1:]):
+                    continue
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                print('Retiring classroom Firefox', proc.name, flush=True)
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                if not poller.poll(max(0, int(1000 * (deadline - time.monotonic())))):
+                    raise RuntimeError('classroom Firefox did not exit')
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
 
 
 def main():
@@ -563,7 +596,11 @@ def main():
                                 require_no_fatal_exit_statuses([process])
                             finally:
                                 capture.finish()
-                                record_process_census(census, folder, 'after-retirement', process.pid)
+                                try:
+                                    if args.firefox:
+                                        retire_classroom_firefox(env)
+                                finally:
+                                    record_process_census(census, folder, 'after-retirement', process.pid)
             if not terminal or process is None or process.returncode != 0:
                 raise RuntimeError('native classroom terminal/retirement proof missing')
     finally:
