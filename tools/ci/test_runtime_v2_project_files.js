@@ -1771,7 +1771,7 @@ async function proveVariableProfileRealBlocklyRoundTrip() {
   const source = fs.readFileSync(path.join(ROOT,
     'plugins/robot_windows/grand_prix_route_v2/setup.js'), 'utf8');
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG:Activities.BLOCK_CATALOG, DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksActivities: Activities,
     WebeeBlocksRuntimeOutcome: {classify:() => null},
     Blockly: {inject:(_element, options) => options},
     WebeeBlocksWwiBackend: function() {}
@@ -1833,7 +1833,7 @@ async function proveVariableProfileRealBlocklyRoundTrip() {
 // document under the contract of the edit, not that of the new world.
 async function proveInterruptedClassroomEditRecovery() {
   const context = {
-    WebeeBlocksActivities: {BLOCK_CATALOG:Activities.BLOCK_CATALOG,DOCUMENT:Activities.DOCUMENT},
+    WebeeBlocksActivities: Activities,
     WebeeBlocksGrandPrixProgression: require(path.join(ROOT,
       'plugins/robot_windows/blockly/webeeblocks/grand_prix_progression.js')),
     WebeeBlocksRuntimeOutcome: {classify:()=>null},
