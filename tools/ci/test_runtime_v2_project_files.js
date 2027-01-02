@@ -1008,10 +1008,10 @@ async function proveSaveAsUiDiagnostics() {
       async abort(){abort++;if(scenario==='abort-uncertain')throw Error('abort failed');
         if(scenario==='abort-empty')throw null;}
     };}};
-    const transport=ProjectFiles.createBrowserTransport({
+    const transport=testBrowserTransport({
       async showOpenFilePicker(){return [handle];},
       async showSaveFilePicker(){if(scenario==='picker-cancel')throw cancelled;return handle;}
-    },{});
+    });
     const manager=managerFor(live,ref,transport);
     const document={body:{dataset:{}},getElementById:id=>id==='activityVariant'?null:
       (elements[id]||(elements[id]={dataset:{},handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}}))};
@@ -1031,7 +1031,11 @@ async function proveSaveAsUiDiagnostics() {
       const flush=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
       listeners.load();await flush();
       const before=elements.projectFileState.textContent;
-      elements.projectSaveAs.handlers.click();await flush();
+      elements.projectSaveAs.handlers.click();
+      assert(context.runtimeProjectPending,'Save As was not admitted');
+      const deadline=performance.now()+6000;
+      while(context.runtimeProjectPending && performance.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,1));
       assert.strictEqual(context.runtimeProjectPending,false,'file transaction fence not released');
       assert.strictEqual(manager.hasCurrentTarget(),false,'failed Save As installed a target');
       assert.strictEqual(close,0,'failed Save As committed');
@@ -1062,6 +1066,15 @@ async function expectRejectedWithoutMutation(manager, transport, text, workspace
   assert(rejected, label + ' must reject');
   assert.deepStrictEqual(ast(workspace, profileRef.value), beforeAst, label + ' changed AST');
   assert.deepStrictEqual(Blockly.serialization.workspaces.save(workspace), beforeState, label + ' changed workspace');
+}
+
+function testBrowserTransport(api) {
+  const view = Object.assign(new EventTarget(), {
+    crypto, performance, BroadcastChannel, setTimeout, clearTimeout,
+    navigator: {userActivation: {isActive: true}}
+  }, api);
+  const doc = Object.assign(new EventTarget(), {visibilityState:'visible', hasFocus:()=>true});
+  return ProjectFiles.createBrowserTransport(view,doc);
 }
 
 function validatePickerOptions(options) {
@@ -1115,7 +1128,7 @@ async function exerciseBrowserBoundary() {
   }), /native limit/, 'historical compound suffix must be rejected');
 
   const fake = fakeNativeBrowser();
-  const transport = ProjectFiles.createBrowserTransport(fake.browserWindow, {});
+  const transport = testBrowserTransport(fake.browserWindow);
   assert.strictEqual(transport.nativeFileSystemAccess, true);
   const saved = await transport.saveAs('eleve.webeeblocks.json', '{"ok":1}');
   assert.strictEqual(saved.name, 'eleve.wbb');
@@ -1163,7 +1176,7 @@ async function exerciseBrowserSessionTarget() {
   const browser={history,crypto,FileSystemFileHandle:FileHandle,
     async showOpenFilePicker(){throw new Error('unexpected Open');},
     async showSaveFilePicker(){pickers++;return selected;}};
-  const transport=()=>ProjectFiles.createBrowserTransport(browser,{});
+  const transport=()=>testBrowserTransport(browser);
   const key='classroom-test-target';
   const profile=activityProfile('reactive-obstacle-v2');
   const live=buildWorkspace(.3), revived=new Blockly.Workspace();
@@ -1255,10 +1268,10 @@ async function exerciseBrowserWriteAtomicity() {
             };
           }
         };
-        const transport = ProjectFiles.createBrowserTransport({
+        const transport = testBrowserTransport({
           async showSaveFilePicker() { return handle; },
           async showOpenFilePicker() { return [handle]; }
-        }, {});
+        });
         const saving = operation === 'saveAs'
           ? transport.saveAs('eleve.wbb', 'replacement project')
           : transport.save(handle, 'eleve.wbb', 'replacement project');
@@ -1289,10 +1302,10 @@ async function exerciseBrowserWriteAtomicity() {
         };
       }
     };
-    const transport = ProjectFiles.createBrowserTransport({
+    const transport = testBrowserTransport({
       async showSaveFilePicker() { return handle; },
       async showOpenFilePicker() { return [handle]; }
-    }, {});
+    });
     await assert.rejects(operation === 'saveAs'
       ? transport.saveAs('eleve.wbb', '{}')
       : transport.save(handle, 'eleve.wbb', '{}'), error => error === primary && ProjectFiles.hasUncertainState(error) &&
@@ -1316,10 +1329,10 @@ async function exerciseBrowserWriteAtomicity() {
         return stream;
       }
     };
-    const transport = ProjectFiles.createBrowserTransport({
+    const transport = testBrowserTransport({
       async showSaveFilePicker() { return incompleteHandle; },
       async showOpenFilePicker() { return [incompleteHandle]; }
-    }, {});
+    });
     await assert.rejects(transport.saveAs('eleve.wbb', '{}'),
       /transactional file stream unavailable/, 'incomplete stream must fail closed');
     assert.strictEqual(unexpectedWrites, 0,

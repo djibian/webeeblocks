@@ -1,0 +1,262 @@
+name: Experiment 1342 historical project-file suites
+on:
+  push:
+    branches: [experiment/picker-history-1342]
+permissions:
+  contents: read
+jobs:
+  runtime-v2-project-files:
+    runs-on: ubuntu-22.04
+    # Native Save/Open validation starts after browser and Docker preparation.
+    # Do not relax the unchanged 90s Webots budget or fail-closed assertions.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Prepare pinned Blockly 13.2.1 assets
+        run: ./tools/prepare_runtime_v2.sh
+
+      - name: Validate project file core contract
+        run: |
+          node --check plugins/robot_windows/blockly/webeeblocks/project_files.js
+          node --check plugins/robot_windows/blockly_v2/project_ui.js
+          node --check tools/ci/test_runtime_v2_project_files.js
+          node --check tools/ci/test_progression_decision_h_variant_ui.js
+          python3 -m py_compile tools/ci/prepare_runtime_v2_project_files.py
+          node tools/ci/test_runtime_v2_project_files.js
+          node tools/ci/test_progression_decision_h_variant_ui.js
+          grep -REi 'autosave|attemptHistory|scoreHistory|studentIdentity|moodle|cloudSync' \
+            plugins/robot_windows/blockly/webeeblocks/project_files.js \
+            plugins/robot_windows/blockly_v2/project_ui.js && exit 1
+          test "$?" -eq 1
+
+      - name: Pull official Webots R2025a image
+        run: bash tools/ci/pull_pinned_historical_webots.sh
+
+      - name: Build unchanged Runtime v2 controller
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-artifacts/runtime-v2-project-files
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace/controllers/crazyflie_runtime_v2 \
+            cyberbotics/webots:R2025a-ubuntu22.04 \
+            bash -lc 'make clean && make' \
+            2>&1 | tee ci-artifacts/runtime-v2-project-files/build.log
+
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+
+      - name: Prepare real Robot Window project-file harness
+        id: project-files-harness
+        env:
+          WEBEEBLOCKS_OUTCOME_ASSET_CACHE: ${{ github.workspace }}/.ci-r2025a-outcome-assets
+        run: python3 tools/ci/prepare_runtime_v2_project_files.py
+
+      - name: Exercise explicit Save As Open Save and fail-closed behavior
+        shell: bash
+        env:
+          PROJECT_FILES_BROWSER_IMAGE: ${{ steps.project-files-harness.outputs.browser_image }}
+        run: |
+          set -o pipefail
+          set +e
+          browser_image=cyberbotics/webots:R2025a-ubuntu22.04
+          browser_source=historical
+          if [ -n "$PROJECT_FILES_BROWSER_IMAGE" ]; then
+            if ! [[ "$PROJECT_FILES_BROWSER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid shared project-file browser image ID"
+              exit 1
+            fi
+            browser_image="$PROJECT_FILES_BROWSER_IMAGE"
+            browser_source=locked
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject did not supply its shared locked browser image"
+            exit 1
+          elif [ -f tools/ci/prepare_webots_browser.py ]; then
+            # Historical exact subjects predate the shared preparation output.
+            browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome)" || exit $?
+            browser_source=locked
+          fi
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)" || exit 1
+          strict_project=0
+          project_drain=0
+          docker_init=()
+          if grep -Fxq '# PROJECT_FILES_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            git cat-file -e HEAD:tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            test -f tools/ci/run_runtime_v2_wwi_native.py || exit 1
+            strict_project=1
+            docker_init=(--init)
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict project-file retirement contract"
+            exit 1
+          fi
+          if grep -Fxq '# PROJECT_FILES_HTTP_DRAIN_V1' <<< "$target_workflow"; then
+            test "$strict_project" = 1 || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_wwi_event_server.py || exit 1
+            test -f tools/ci/runtime_wwi_event_server.py || exit 1
+            project_drain=1
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks project-file HTTP drain contract"
+            exit 1
+          fi
+          asset_args=()
+          if grep -Fxq '# PROJECT_FILES_OFFLINE_ASSETS_V1' <<< "$target_workflow"; then
+            test "$strict_project" = 1 && test "$project_drain" = 1 && test "$browser_source" = locked || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.py || exit 1
+            git cat-file -e HEAD:tools/ci/runtime_v2_outcome_assets.lock.json || exit 1
+            assets_root="$(mktemp -d)" || exit 1
+            trap 'rm -rf -- "$assets_root"' EXIT
+            # Same verified closure and read-only mounts as the Firefox witness.
+            # Preparation is outside the unchanged native observation budget.
+            PYTHONPATH=tools/ci WEBEEBLOCKS_OUTCOME_ASSET_CACHE="$PWD/.ci-r2025a-outcome-assets" \
+              python3 -c 'import sys; from pathlib import Path; from runtime_v2_outcome_assets import prepare; prepare(Path(sys.argv[1]) / "assets", Path("worlds/crazyflie_runtime_v2.wbt"), Path("ci-artifacts/runtime-v2-project-files/verified-official-assets.json"))' "$assets_root" || exit 1
+            asset_args=(--network none
+              -v "$assets_root/assets/projects:/usr/local/webots/projects:ro"
+              -v "$assets_root/assets/runtime_v2_outcome_probe.wbt:/workspace/worlds/crazyflie_runtime_v2.wbt:ro")
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks offline project-file assets contract"
+            exit 1
+          fi
+          docker run --rm "${docker_init[@]}" "${asset_args[@]}" \
+            -e "WEBEEBLOCKS_STRICT_PROJECT_FILES=$strict_project" \
+            -e "WEBEEBLOCKS_PROJECT_HTTP_DRAIN=$project_drain" \
+            -e "WEBEEBLOCKS_BROWSER_SOURCE=$browser_source" \
+            -e LIBGL_ALWAYS_SOFTWARE=true \
+            -e WEBOTS_DISABLE_SAVE_SCREEN_PERSPECTIVE_ON_CLOSE=true \
+            -e WEBEEBLOCKS_CI_ARTIFACT_DIR=/workspace/ci-artifacts/runtime-v2-project-files \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            "$browser_image" \
+            bash -lc '
+              set -e
+              if [ "$WEBEEBLOCKS_BROWSER_SOURCE" = historical ]; then
+                apt-get update >/dev/null
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wget ca-certificates >/dev/null
+                wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+                DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb >/dev/null
+              fi
+              chmod +x /workspace/tools/ci/webots_runtime_v2_browser.sh
+              mkdir -p /workspace/ci-artifacts/runtime-v2-project-files /root/.config/Cyberbotics
+              printf "%s\n" \
+                "[RobotWindow]" \
+                "browser=/workspace/tools/ci/webots_runtime_v2_browser.sh" \
+                "newBrowserWindow=false" \
+                > /root/.config/Cyberbotics/Webots-R2025a.conf
+              drain_args=()
+              if [ "$WEBEEBLOCKS_PROJECT_HTTP_DRAIN" = 1 ]; then
+                drain_args=(--drain-on-term)
+              fi
+              python3 /workspace/tools/ci/runtime_wwi_event_server.py \
+                --output /workspace/ci-artifacts/runtime-v2-project-files/browser-events.jsonl "${drain_args[@]}" &
+              server=$!
+              if [ "$WEBEEBLOCKS_STRICT_PROJECT_FILES" = 1 ]; then
+                trap "kill $server 2>/dev/null || true; wait $server 2>/dev/null || true" EXIT
+              else
+                trap "kill $server 2>/dev/null || true" EXIT
+              fi
+              sleep 0.5
+              if [ "$WEBEEBLOCKS_STRICT_PROJECT_FILES" = 1 ]; then
+                xvfb-run -a -e /workspace/ci-artifacts/runtime-v2-project-files/xvfb.log \
+                  timeout -k 5s 90s python3 /workspace/tools/ci/run_runtime_v2_wwi_native.py --project-files
+              else
+                timeout -k 5s 90s xvfb-run -a webots --stdout --stderr --batch --mode=realtime /workspace/worlds/crazyflie_runtime_v2.wbt
+              fi
+              if [ "$WEBEEBLOCKS_PROJECT_HTTP_DRAIN" = 1 ]; then
+                # Success requires admitted HTTP handlers to finish and the server to exit 0.
+                kill -TERM "$server"
+                wait "$server"
+                trap - EXIT
+              fi
+            ' \
+            2>&1 | tee ci-artifacts/runtime-v2-project-files/webots.log
+          capture_status=("${PIPESTATUS[@]}")
+          code=${capture_status[0]}
+          set -e
+          echo "$code" > ci-artifacts/runtime-v2-project-files/exit-code.txt
+          if [ "$code" -ne 0 ] && { [ "$strict_project" = 1 ] || [ "$code" -ne 124 ]; }; then exit "$code"; fi
+          if [ "${capture_status[1]}" -ne 0 ]; then
+            echo '::error::native log capture failed'
+            exit 1
+          fi
+          python3 -c 'import sys; from tools.ci.grand_prix_u_log_capture import require_no_terminal_crash; require_no_terminal_crash(sys.argv[1])' ci-artifacts/runtime-v2-project-files/webots.log
+
+      - name: Validate causal project-file evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if grep -Fxq '# PROJECT_FILES_STRICT_RETIREMENT_V1' <<< "$target_workflow"; then
+            python3 tools/ci/run_runtime_v2_wwi_native.py --project-files --verify
+            exit 0
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::error::Exact PR subject lacks strict project-file retirement contract"
+            exit 1
+          fi
+          # Original exact historical target, not a modern fallback.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          event_path = Path('ci-artifacts/runtime-v2-project-files/browser-events.jsonl')
+          assert event_path.exists() and event_path.stat().st_size > 0, 'missing browser project-file evidence'
+          events = [json.loads(line) for line in event_path.read_text().splitlines() if line.strip()]
+          errors = [e for e in events if e.get('event') in ('ERROR','WINDOW_ERROR','UNHANDLED_REJECTION')]
+          assert not errors, errors[:1]
+          names = [e.get('event') for e in events]
+          for required in ('FILE_API_BOUNDARY','INITIAL_AST','SAVE_AS_OK','CANCELLATION_STATE_OK','EDIT_NO_WRITE_OK','OPEN_ROUNDTRIP_OK','PICKER_OPTIONS_OK','SAVE_UPDATE_OK','FAIL_CLOSED_OK','RUN_DEBUG_NO_WRITE_OK','PROJECT_FILES_TEST_COMPLETE'):
+              assert required in names, (required, names)
+          boundary = next(e['detail'] for e in events if e.get('event') == 'FILE_API_BOUNDARY')
+          assert set(boundary) == {'open','save','secureContext'}, boundary
+          save_as = next(e['detail'] for e in events if e.get('event') == 'SAVE_AS_OK')
+          save_update = next(e['detail'] for e in events if e.get('event') == 'SAVE_UPDATE_OK')
+          assert save_as['writes'] == 1, save_as
+          assert save_update['writes'] == 2, save_update
+          no_write = next(e['detail'] for e in events if e.get('event') == 'RUN_DEBUG_NO_WRITE_OK')
+          assert no_write['writes'] == 2, no_write
+          assert save_update['ast']['semantics'] == 'webeeblocks-ast-v1', save_update
+          log = Path('ci-artifacts/runtime-v2-project-files/webots.log').read_text(errors='replace')
+          assert 'ERROR:' not in log, log[-2000:]
+          print('PASS: real R2025a Robot Window explicit project round-trip/save/fail-closed; browser file API boundary=', boundary)
+          PY
+
+      - name: Prove integrated classroom context and document transitions in R2025a
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Like the other exact-target witnesses, keep historical subjects on
+          # their own contract and never silently skip the witness on a PR.
+          target_workflow="$(git show HEAD:.github/workflows/ci-runtime.yml)"
+          if ! grep -Fxq '# CLASSROOM_CONTEXT_NATIVE_V1' <<< "$target_workflow"; then
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              echo "::error::Exact PR subject lacks classroom-context native contract"
+              exit 1
+            fi
+            exit 0
+          fi
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-project-files/classroom-context
+          docker run --rm --init \
+            -e GITHUB_ACTIONS=true \
+            -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
+            -v "$PWD:/workspace" -w /workspace \
+            -v "$(command -v node):/opt/webeeblocks-ci/node:ro" "$browser_image" \
+            bash -lc 'chmod +x tools/ci/webots_runtime_v2_browser.sh
+              xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context/xvfb.log \
+                -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py'
+          python3 -c 'import json; from pathlib import Path; assert json.loads(Path("ci-artifacts/runtime-v2-project-files/classroom-context/result.json").read_text())["status"] == "NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE"'
+
+      - name: Upload project-file diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-v2-project-files-r2025a
+          path: ci-artifacts/runtime-v2-project-files/
+          if-no-files-found: error
