@@ -309,9 +309,8 @@ def activate_validated_dynamic_run(
         )
 
     class _HostBoundDynamicInflightTransport(TrustedDynamicControlledLandingTransport):
-        def send_controlled_landing(self, **kwargs):
-            controller.mark_landing_started()
-            return super().send_controlled_landing(**kwargs)
+        def _commit_landing(self, effect):
+            controller.commit_ordinary_landing(effect)
 
         def _read_current_binding(self) -> PhysicalRunBinding:
             current = self.teacher_binding

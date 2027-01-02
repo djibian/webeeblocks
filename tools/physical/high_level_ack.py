@@ -198,7 +198,7 @@ class HighLevelAckTransaction:
     def __enter__(self) -> "HighLevelAckTransaction":
         return self
 
-    def mark_emitted(self) -> None:
+    def mark_emitted(self, commit_effect=None) -> None:
         """Cross the effect boundary immediately before the caller's one send.
 
         The later physical transport must call this before invoking its send
@@ -215,6 +215,10 @@ class HighLevelAckTransaction:
         except Exception:
             self._state = self._AMBIGUOUS
             raise
+        # Final local commitment after the potentially fallible epoch read.
+        # A veto here leaves both transactions prepared: no packet can have left.
+        if commit_effect is not None:
+            commit_effect()
         self._state = self._EMITTED
 
     def resolve_reply(self, reply: object) -> HighLevelAckResult:

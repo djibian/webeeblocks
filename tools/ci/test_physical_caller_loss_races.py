@@ -348,6 +348,8 @@ if __name__ == "__main__":
         test_effect_ack_and_completion_loss_never_resend()
     elif not sys.argv[1:]:
         import subprocess
+        for case in ("motion-callback", "motion-epoch", "takeoff", "land-veto", "land-reject", "color"):
+            subprocess.run([sys.executable, str(ROOT / "tools/ci/test_physical_commit_veto.py"), case], check=True)
         test_nominal_and_terminal_reply()
         test_partial_frame_is_not_replayed()
         test_saturated_ordinary_socket_half_close_revokes_real_caller()

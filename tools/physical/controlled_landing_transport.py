@@ -120,6 +120,9 @@ class TrustedControlledLandingTransport(setpoint_hl_transport.TrustedSetpointHlT
             )
         return bytes(bound_command.request)
 
+    def _commit_landing(self, effect) -> None:
+        effect.mark_emitted()
+
     def send_controlled_landing(
         self,
         *,
@@ -198,8 +201,7 @@ class TrustedControlledLandingTransport(setpoint_hl_transport.TrustedSetpointHlT
                 try:
                     callback_installed = True
                     add_callback(setpoint_hl_transport._SETPOINT_HL_PORT, on_reply)
-                    acknowledgement.mark_emitted()
-                    effect.mark_emitted()
+                    acknowledgement.mark_emitted(lambda: self._commit_landing(effect))
                     send_packet(packet)
                     try:
                         reply = self._wait_for_reply(reply_event, read_reply, timeout)
