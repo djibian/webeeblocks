@@ -272,6 +272,8 @@ async function chromeSaveAs(c,manager,first=false) {
     requireThat(!control.disabled,'Chrome Save As unavailable');
     control.focus();
     document.title=title; // Native host sends real Enter to this focused control.
+    // Isolate each real stimulus from any activation retained after the last dialog.
+    await until(()=>!navigator.userActivation.isActive,10000);
     await record(first?'FIRST_ADMISSION_PICKER_READY':'CHROME_PICKER_READY',{...snapshot(),title:document.title,
       origin:location.origin,userAgent:navigator.userAgent,focused:document.activeElement===control,visible:document.visibilityState});
     requireThat(!navigator.userAgent.includes('HeadlessChrome/') && document.activeElement===control,
@@ -356,6 +358,8 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   try {
     requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
     saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
+    // Isolate each real stimulus from any activation retained after the last dialog.
+    await until(()=>!navigator.userActivation.isActive,10000);
     await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
     await until(()=>window.runtimeProjectPending,30000);
     observation.pendingObserved=true;
@@ -475,6 +479,8 @@ async function offlineDocument(c,manager) {
     },{once:true});
     requireThat(available('projectOpen'),'offline Open unavailable after Nouveau');
     open.focus();document.title='WebeeBlocks Offline Open Probe';
+    // Isolate each real stimulus from any activation retained after the last dialog.
+    await until(()=>!navigator.userActivation.isActive,10000);
     await record('CHROME_OFFLINE_OPEN_READY',{...snapshot(),title:document.title,focused:document.activeElement===open});
     await until(()=>window.runtimeProjectPending,30000);
     await until(()=>!window.runtimeProjectPending,35000);

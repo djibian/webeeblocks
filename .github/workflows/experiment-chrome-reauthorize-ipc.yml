@@ -1,0 +1,71 @@
+# Single-use native diagnosis on an isolated branch; not Candidate Evidence.
+# No change to canonical CI, no integration decision, no retry of #1348.
+name: Experimental integrated Chrome common picker relay
+on:
+  push:
+    branches: [experiment/chrome-common-picker-1342]
+permissions:
+  contents: read
+jobs:
+  integrated-chrome:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check both relay paths and handle Save
+        run: node tools/ci/experiment_picker_relay.js
+      - name: Prepare pinned Blockly 13.2.1 assets
+        run: ./tools/prepare_runtime_v2.sh
+      - name: Pull official Webots R2025a image
+        run: bash tools/ci/pull_pinned_historical_webots.sh
+      - name: Build unchanged Runtime v2 controller
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci-artifacts/runtime-v2-project-files
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace/controllers/crazyflie_runtime_v2 \
+            cyberbotics/webots:R2025a-ubuntu22.04 \
+            bash -lc 'make clean && make' \
+            2>&1 | tee ci-artifacts/runtime-v2-project-files/build.log
+      - name: Restore or save verified R2025a outcome asset cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-r2025a-outcome-assets
+          key: r2025a-outcome-${{ runner.os }}-${{ hashFiles('tools/ci/runtime_v2_outcome_assets.lock.json') }}-v1
+      - name: Exercise full classroom with common picker relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser_image="$(python3 tools/ci/prepare_webots_browser.py chrome-qt)"
+          mkdir -p ci-artifacts/runtime-v2-project-files/classroom-context
+          docker run --rm --init \
+            -e GITHUB_ACTIONS=true \
+            -e WEBEEBLOCKS_OUTCOME_ASSET_CACHE=/workspace/.ci-r2025a-outcome-assets \
+            -v "$PWD:/workspace" -w /workspace \
+            -v "$(command -v node):/opt/webeeblocks-ci/node:ro" "$browser_image" \
+            bash -lc 'chmod +x tools/ci/webots_runtime_v2_browser.sh
+              xvfb-run -a -e ci-artifacts/runtime-v2-project-files/classroom-context/xvfb.log \
+                -s "-screen 0 1280x900x24" python3 tools/ci/run_grand_prix_classroom_context_native.py'
+      - name: Require ordered IPC and complete classroom witness
+        if: always()
+        run: |
+          cd ci-artifacts/runtime-v2-project-files/classroom-context
+          for phase in first-admission session-target reauthorization offline-open; do
+            echo "$phase"
+            python3 ../../../tools/ci/experiment_picker_order.py "$phase-ipc/activation-ipc.json"
+          done
+          python3 -c 'import json; assert json.load(open("result.json"))["status"]=="NATIVE_CLASSROOM_CONTEXT_E2E_PASS_NOT_SCHOOL_ACCEPTANCE"'
+      - name: Preserve experiment evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: experimental-integrated-chrome-common-picker-relay
+          path: ci-artifacts/runtime-v2-project-files/
+          if-no-files-found: error
