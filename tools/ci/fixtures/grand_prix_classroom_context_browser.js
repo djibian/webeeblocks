@@ -299,6 +299,70 @@ async function chromeSaveAs(c,manager,first=false) {
   return actual;
 }
 // The host revokes the exact grant through Chromium's real settings handler.
+// Disposable Chrome fixture. Only the explicit post-revocation Save As.
+function installRelay(observation) {
+  const descriptor=Object.getOwnPropertyDescriptor(window,'showSaveFilePicker');
+  const native=window.showSaveFilePicker;
+  const probe=observation.relay={attempts:0,calls:0,keys:[],clicks:0};
+  const key=event=>probe.keys.push([event.type,event.key,event.isTrusted,event.repeat]);
+  window.addEventListener('keydown',key,true);
+  window.addEventListener('keyup',key,true);
+  let cancel;
+  function relay(...args) {
+    const start=performance.now();
+    return new Promise((resolve,reject)=>{
+      let rx,tx,timer,closed=false;
+      const topic=crypto.randomUUID(), nonce=crypto.randomUUID();
+      function close(){
+        closed=true;
+        clearTimeout(timer);
+        window.removeEventListener('blur',abort);
+        window.removeEventListener('pagehide',abort);
+        rx?.close();
+        tx?.close();
+      }
+      function abort(){
+        if(closed)return;
+        close();
+        reject(Error('relay cancelled'));
+      }
+      cancel=abort;
+      try {
+        requireThat(++probe.attempts===1 && probe.clicks===1 && probe.residual===false &&
+          observation.click?.trusted && observation.click.active && observation.click.focus &&
+          navigator.userActivation.isActive && document.hasFocus(),'missing fresh gesture');
+        rx=new BroadcastChannel(topic);
+        tx=new BroadcastChannel(topic);
+        rx.onmessage=event=>{
+          if(closed||event.data!==nonce)return;
+          probe.receipt=performance.now()-start;
+          close();
+          try {
+            probe.issue=performance.now()-start;
+            requireThat(probe.receipt<=probe.issue && probe.issue<=1000 &&
+              navigator.userActivation.isActive && document.hasFocus() &&
+              document.visibilityState==='visible','activation lost');
+            probe.calls++;
+            resolve(Reflect.apply(native,this,args));
+          } catch(error){reject(error);}
+        };
+        rx.onmessageerror=abort;
+        window.addEventListener('blur',abort);
+        window.addEventListener('pagehide',abort);
+        timer=setTimeout(abort,1000); // Abort only, never dispatch on timeout.
+        tx.postMessage(nonce);
+      } catch(error){close();reject(error);}
+    });
+  }
+  window.showSaveFilePicker=relay;
+  return ()=>{
+    cancel?.();
+    window.removeEventListener('keydown',key,true);
+    window.removeEventListener('keyup',key,true);
+    if(descriptor)Object.defineProperty(window,'showSaveFilePicker',descriptor);
+    else delete window.showSaveFilePicker;
+  };
+}
 async function revokedChromeSave(c,manager,clean,saved,safe) {
   const key=c.storageKey+'-target', entry=history.state?.[key], ws=window.workspace;
   requireThat(entry?.id===saved.binding&&entry.handle instanceof FileSystemFileHandle&&
@@ -337,7 +401,9 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   // private host CDP connection after the outcome, never during activation.
   const observation=window.__ciChromeReauthorize={click:null,admission:null,diagnostic:null,
     pendingObserved:false,settled:null};
+  const restore=installRelay(observation);
   const onClick=event=>{
+    observation.relay.clicks++;
     const active=navigator.userActivation.isActive;
     trusted=event.isTrusted&&active;
     observation.click={trusted:event.isTrusted,active,focus:document.hasFocus()};
@@ -356,15 +422,22 @@ async function revokedChromeSave(c,manager,clean,saved,safe) {
   try {
     requireThat(!saveAs.disabled,'explicit recovery Save As unavailable');
     saveAs.focus();document.title='WebeeBlocks Reauthorize File Probe';
+    observation.relay.residual=navigator.userActivation.isActive;
+    requireThat(!observation.relay.residual,'residual activation before Enter');
     await record('CHROME_REAUTHORIZE_READY',{...snapshot(),focused:document.activeElement===saveAs,bytes});
     await until(()=>window.runtimeProjectPending,30000);
     observation.pendingObserved=true;
     await until(()=>!window.runtimeProjectPending,35000);
   } finally {
+    restore();
     saveAs.removeEventListener('click',onClick,true);
     saveAs.removeEventListener('click',onAdmission);
     window.removeEventListener('webeeblocks-project-file-diagnostic',onSaveDiagnostic);
   }
+  const probe=observation.relay;
+  requireThat(probe.calls===1 && probe.attempts===1 && probe.clicks===1 &&
+    JSON.stringify(probe.keys)===JSON.stringify([['keydown','Enter',true,false],['keyup','Enter',true,false]]),
+    'ambiguous reauthorization gesture');
   // The actual operation has settled: no extra stimulus or work on its
   // activation path. Keep this witness even if the native read later fails.
   const baseline=manager.sessionDraft().clean;

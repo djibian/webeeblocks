@@ -339,7 +339,52 @@ def main():
             revocation_done = False
             reauthorize_origin = None
             reauthorize_observed = False
+            ipc_trace = None
+            ipc_log = None
             driver_log = None
+
+            def start_picker_trace(phase):
+                nonlocal ipc_trace, ipc_log
+                if ipc_trace is not None:
+                    raise RuntimeError('previous picker trace not retired')
+                trace_out = out / (phase + '-ipc')
+                trace_out.mkdir()
+                ipc_log = (trace_out / 'ipc-driver.log').open('wb')
+                ipc_trace = subprocess.Popen(['/opt/webeeblocks-ci/node',
+                    str(ROOT / 'tools/ci/trace_documentary_activation_ipc.js'),
+                    str(debug_profile), str(trace_out)], env=env, stdin=subprocess.PIPE,
+                    stdout=ipc_log, stderr=subprocess.STDOUT)
+                deadline = time.monotonic() + 15
+                while not (trace_out / 'ipc-trace-ready').exists():
+                    if ipc_trace.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError('experimental picker IPC trace unavailable')
+                    time.sleep(.025)
+
+            def finish_picker_trace():
+                nonlocal ipc_trace, ipc_log
+                if ipc_trace is None:
+                    return
+                try:
+                    if ipc_trace.poll() is None:
+                        ipc_trace.stdin.write(b'stop\n')
+                        ipc_trace.stdin.flush()
+                        ipc_trace.wait(timeout=30)
+                    if ipc_trace.returncode != 0:
+                        print('CHROME_PICKER_IPC_UNKNOWN tracer exit', ipc_trace.returncode, flush=True)
+                except (OSError, subprocess.SubprocessError) as error:
+                    print('CHROME_PICKER_IPC_UNKNOWN ' + str(error), flush=True)
+                finally:
+                    if ipc_trace.poll() is None:
+                        ipc_trace.kill()
+                        ipc_trace.wait(timeout=5)
+                    try:
+                        ipc_trace.stdin.close()
+                    except OSError:
+                        pass
+                    ipc_log.close()
+                    ipc_trace = None
+                    ipc_log = None
+
             def observe_chrome_file_action(origin, mode):
                 path = out / f'chrome-{mode}-observation.jsonl'
                 label = 'CHROME_' + mode.upper().replace('-', '_') + '_OBSERVATION'
@@ -489,10 +534,12 @@ def main():
                                 raise RuntimeError('native file changed after revoked Save')
                             reauthorize_origin = next(e['value']['origin'] for e in events
                                 if e['stage'] == 'CHROME_REVOKE_READY')
+                            start_picker_trace('reauthorization')
                             reauthorize_driver = start_driver('--chrome-reauthorize', 50)
                         if not args.firefox and offline_driver is None and any(e['stage'] == 'CHROME_OFFLINE_OPEN_READY' for e in events):
                             if driver is None or driver.poll() != 0 or reauthorize_driver is None or reauthorize_driver.wait(timeout=5) != 0:
                                 raise RuntimeError('Chrome Save pickers did not retire before Open')
+                            finish_picker_trace()
                             offline_driver = start_driver('--chrome-offline-open', 50)
                         if time.monotonic() >= next_census:
                             record_process_census(census, folder, 'running', process.pid,
@@ -539,6 +586,7 @@ def main():
                 if not terminal:
                     observe_incomplete_save_as()
                 observe_reauthorization()
+                finish_picker_trace()
                 try:
                     try:
                         if rendering and not rendering.stop.is_set():
