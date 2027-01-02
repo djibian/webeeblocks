@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Machine-only EOF races through host waits and real effect/recovery domains."""
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
 from io import StringIO
 import json
 from pathlib import Path
 import socket
 import sys
-from threading import Event
+from threading import Event, enumerate as live_threads
+from time import monotonic, sleep
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -265,6 +266,81 @@ def test_saturated_ordinary_socket_half_close_revokes_real_caller():
                 signaler.join(1)
     print("PASS real saturated caller SHUT_WR: oversized/incomplete/valid-prefix terminal revocation")
 
+@contextmanager
+def response_channel():
+    host, peer = socket.socketpair()
+    reader = host.makefile("r", encoding="utf-8")
+    lifetime = CallerLifetime(reader, max_message_bytes=8192)
+    try:
+        yield host, peer, lifetime
+    finally:
+        lifetime.stop()
+        host.shutdown(socket.SHUT_RDWR)
+        lifetime._thread.join(1)
+        reader.close()
+        host.close()
+        peer.close()
+        assert not lifetime._thread.is_alive()
+        deadline = monotonic() + 1
+        while any(t.name == "caller-response" for t in live_threads()) and monotonic() < deadline:
+            sleep(.005)
+        assert not any(t.name == "caller-response" for t in live_threads())
+
+
+def test_nominal_and_terminal_reply():
+    with response_channel() as (host, peer, life):
+        peer.settimeout(1)
+        with peer.makefile("r", encoding="utf-8") as reader:
+            for request_id in ("first", "second"):
+                payload = (json.dumps({"requestId": request_id, "ok": True,
+                                       "executionAuthority": False}) + "\n").encode()
+                assert life.deliver_response(host, payload)
+                assert reader.readline().encode() == payload
+                life.assert_open()
+            peer.shutdown(socket.SHUT_WR)
+            assert life._closed.wait(1)
+            assert life.close_reason == "caller EOF"
+            payload = b'{"ok":false,"executionAuthority":false}\n'
+            assert life.deliver_response(host, payload)
+            assert reader.readline().encode() == payload
+            assert life.close_reason == "caller EOF"
+    print("PASS serial nominal replies and readable terminal diagnostic; no reopening")
+
+
+def test_partial_frame_is_not_replayed():
+    with response_channel() as (host, peer, life):
+        host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        payload = b'{"ok":false,"diagnostic":"' + b"x" * 60_000 + b'"}\n'
+        # A concurrent queued request must lose all ordinary authority as soon
+        # as response delivery fails, even though the peer never sends EOF.
+        peer.sendall(b'{"op":"execute-next-inflight"}\n')
+        deadline = monotonic() + 1
+        while life._lines.empty() and monotonic() < deadline:
+            sleep(.005)
+        assert not life._lines.empty()
+        started = monotonic()
+        assert not life.deliver_response(host, payload)
+        elapsed = monotonic() - started
+        assert elapsed < 3, elapsed  # test discriminator, not a physical bound
+        assert life.close_reason == "caller response delivery timed out"
+        assert list(life) == []
+        # The owner may now recover before touching the socket. Only afterwards
+        # close both directions; do not flush a buffered writer or resend.
+        host.shutdown(socket.SHUT_RDWR)
+        peer.settimeout(1)
+        received = bytearray()
+        while True:
+            chunk = peer.recv(8192)
+            if not chunk:
+                break
+            received.extend(chunk)
+        assert 0 < len(received) < len(payload), len(received)
+        assert payload.startswith(received) and b"\n" not in received
+        assert life.close_reason == "caller response delivery timed out"
+    print("PASS actual partial frame discarded, queued operation revoked;",
+          len(received), "of", len(payload), "bytes accepted")
+
+
 if __name__ == "__main__":
     # Fixture substitutions are process-global. Keep the real-domain group
     # isolated rather than accidentally validating the host's fake transports.
@@ -272,6 +348,8 @@ if __name__ == "__main__":
         test_effect_ack_and_completion_loss_never_resend()
     elif not sys.argv[1:]:
         import subprocess
+        test_nominal_and_terminal_reply()
+        test_partial_frame_is_not_replayed()
         test_saturated_ordinary_socket_half_close_revokes_real_caller()
         test_host_wait_completion_and_epoch_races()
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--effects"], check=True)
